@@ -142,6 +142,8 @@ final class ThemeManager {
     var activeBookGroupOverride: String? = nil
 
     @ObservationIgnored private var compiledSnapshotCache: [String: CompiledThemeSnapshot] = [:]
+    @ObservationIgnored private var pendingPersistTask: Task<Void, Never>?
+    @ObservationIgnored private var lastScheduledScheme: ColorScheme?
 
     init(
         defaults: UserDefaults = .standard,
@@ -281,7 +283,13 @@ final class ThemeManager {
     func setApplicationActive(_ active: Bool) {
         let becameActive = active && !applicationActive
         applicationActive = active
-        if becameActive { refreshScheduleTick() }
+        if !active {
+            flushPendingPackPersistence()
+        }
+        if becameActive {
+            lastScheduledScheme = ThemeResolver.effectivePreferredColorScheme(context: routingContext, now: scheduleNow())
+            refreshScheduleTick()
+        }
         reconcileScheduleTask()
     }
 
@@ -290,6 +298,7 @@ final class ThemeManager {
             scheduleGeneration &+= 1
             scheduleTask?.cancel()
             scheduleTask = nil
+            lastScheduledScheme = nil
             return
         }
         guard scheduleTask == nil else { return }
@@ -297,6 +306,7 @@ final class ThemeManager {
         let generation = scheduleGeneration
         let now = scheduleNow
         let sleep = scheduleSleep
+        lastScheduledScheme = ThemeResolver.effectivePreferredColorScheme(context: routingContext, now: now())
         scheduleTask = Task { [weak self] in
             defer {
                 if self?.scheduleGeneration == generation { self?.scheduleTask = nil }
@@ -306,7 +316,11 @@ final class ThemeManager {
                 let delay = seconds.isFinite ? min(60, max(0.05, 60 - seconds.truncatingRemainder(dividingBy: 60))) : 60
                 do { try await sleep(UInt64(delay * 1_000_000_000)) } catch { return }
                 guard !Task.isCancelled, let self, self.scheduleGeneration == generation else { return }
-                self.refreshScheduleTick()
+                let resolved = ThemeResolver.effectivePreferredColorScheme(context: self.routingContext, now: now())
+                if resolved != self.lastScheduledScheme {
+                    self.lastScheduledScheme = resolved
+                    self.refreshScheduleTick()
+                }
             }
         }
     }
@@ -447,7 +461,7 @@ final class ThemeManager {
     }
 
     @discardableResult
-    func updatePack(_ updated: ThemePack, pruneOrphans: Bool = true) -> Bool {
+    func updatePack(_ updated: ThemePack, pruneOrphans: Bool = true, deferDiskWrite: Bool = false) -> Bool {
         guard !updated.isBuiltIn else { return false }
         var candidate = customPacks
         if let idx = candidate.firstIndex(where: { $0.id == updated.id }) {
@@ -456,11 +470,34 @@ final class ThemeManager {
         } else {
             candidate.insert(updated, at: 0)
         }
+        if deferDiskWrite {
+            customPacks = candidate
+            scheduleDeferredPackPersistence()
+            return true
+        }
         guard persistCustomPacks(candidate) else { return false }
         if pruneOrphans {
             pruneUnreferencedAssets()
         }
         return true
+    }
+
+    /// Flushes any coalesced in-memory slider edits to `packs.json` immediately.
+    func flushPendingPackPersistence() {
+        guard pendingPersistTask != nil else { return }
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        _ = persistCustomPacks(customPacks)
+    }
+
+    private func scheduleDeferredPackPersistence() {
+        pendingPersistTask?.cancel()
+        pendingPersistTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            self.pendingPersistTask = nil
+            _ = self.persistCustomPacks(self.customPacks)
+        }
     }
 
     struct ThemePackAssociatedAssetsSummary: Equatable {
@@ -781,6 +818,8 @@ final class ThemeManager {
     }
 
     private func persistCustomPacks(_ candidate: [ThemePack]) -> Bool {
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
         let ok = repository.saveCustomPacks(candidate)
         syncRepositoryState()
         if ok {

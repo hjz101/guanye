@@ -884,7 +884,7 @@ final class ReaderSettingsStore {
             chapterTitleCSS: pack.chapterTitleCSS,
             commentBubbleCSS: pack.commentBubbleCSS,
             godCommentCSS: pack.godCommentCSS,
-            themeAccentHex: UIColor(AppSkinPalette.palette(for: pack, colorScheme: isPaperDark ? .dark : .light).accent).hexString,
+            themeAccentHex: UIColor(ThemeManager.shared.compiledSnapshot(for: pack).appearance(for: isPaperDark ? .dark : .light).palette.accent).hexString,
             paperBackgroundImageFilename: eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: isPaperDark),
             paperBackgroundBlur: eInkPaper ? 0 : pack.readerPaper.backgroundBlur,
             paperBackgroundTileMode: eInkPaper ? false : pack.readerPaper.backgroundTileMode,

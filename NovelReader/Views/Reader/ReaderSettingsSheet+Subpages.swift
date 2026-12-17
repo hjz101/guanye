@@ -432,7 +432,7 @@ extension ReaderSettingsSheet {
         isSelected: Bool,
         isDedicated: Bool
     ) -> some View {
-        let packPalette = AppSkinPalette.palette(for: pack, colorScheme: isDark ? .dark : .light)
+        let packPalette = themeManager.compiledSnapshot(for: pack).appearance(for: isDark ? .dark : .light).palette
         let paperPair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark)
         let cardBg = paperPair.flatMap { UIColor(hexString: $0.backgroundHex) }.map(Color.init(uiColor:))
             ?? packPalette.cardSurface
@@ -440,16 +440,19 @@ extension ReaderSettingsSheet {
             ?? packPalette.inkPrimary
         let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
             ?? (isDark ? pack.chrome.darkBackgroundImageFilename : pack.chrome.backgroundImageFilename)
-        let bgImage = themeManager.assetStore.image(named: bgFilename)
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
         return VStack(spacing: 5) {
             ZStack {
                 cardBg
-                if let bgImage {
-                    Image(uiImage: bgImage)
-                        .resizable()
-                        .scaledToFill()
+                if let bgFilename, !bgFilename.isEmpty {
+                    ThemeAssetThumbnailView(
+                        filename: bgFilename,
+                        assetStore: themeManager.assetStore,
+                        maxPixelSize: 180,
+                        contentMode: .fill,
+                        placeholderColor: .clear
+                    )
                     cardBg.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.25), 0.72))
                 }
 

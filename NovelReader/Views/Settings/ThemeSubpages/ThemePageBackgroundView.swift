@@ -87,6 +87,8 @@ struct ThemePageBackgroundView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("页面壁纸与混色光晕")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .onDisappear { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
         .onChange(of: lightPhotoItem) { _, item in importPhoto(item, isDark: false) }
         .onChange(of: darkPhotoItem) { _, item in importPhoto(item, isDark: true) }
     }
@@ -203,7 +205,11 @@ struct ThemePageBackgroundView: View {
         let glowBinding = Binding<Double>(
             get: { activePack.chrome.canvasGlowIntensity },
             set: { newVal in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     pack.chrome.canvasGlowIntensity = newVal
                 }
             }
@@ -211,7 +217,11 @@ struct ThemePageBackgroundView: View {
         let blurBinding = Binding<Double>(
             get: { currentBlur },
             set: { newVal in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     if scope == .global {
                         pack.chrome.backgroundBlur = newVal
                     } else {
@@ -225,7 +235,11 @@ struct ThemePageBackgroundView: View {
         let overlayBinding = Binding<Double>(
             get: { currentOverlay },
             set: { newVal in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     if scope == .global {
                         pack.chrome.backgroundOverlayOpacity = newVal
                     } else {
@@ -243,7 +257,10 @@ struct ThemePageBackgroundView: View {
                 title: "顶部混色光晕（零图也通透）",
                 valueText: "\(Int((activePack.chrome.canvasGlowIntensity * 100).rounded()))%",
                 value: glowBinding,
-                range: 0...1
+                range: 0...1,
+                onEditingChanged: { editing in
+                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                }
             )
             Divider().opacity(0.28)
             ThemeSubpageSliderRow(
@@ -251,7 +268,11 @@ struct ThemePageBackgroundView: View {
                 title: "壁纸高斯模糊",
                 valueText: "\(Int(currentBlur.rounded())) pt",
                 value: blurBinding,
-                range: 0...32
+                range: 0...32,
+                step: 1,
+                onEditingChanged: { editing in
+                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                }
             )
             Divider().opacity(0.28)
             ThemeSubpageSliderRow(
@@ -259,7 +280,10 @@ struct ThemePageBackgroundView: View {
                 title: "可读性遮罩浓度",
                 valueText: "\(Int((currentOverlay * 100).rounded()))%",
                 value: overlayBinding,
-                range: 0...0.95
+                range: 0...0.95,
+                onEditingChanged: { editing in
+                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                }
             )
         }
         .padding(14)

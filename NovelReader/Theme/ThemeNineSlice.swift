@@ -123,6 +123,14 @@ enum CardNineSliceImageCache {
     nonisolated(unsafe) private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 48
+        c.totalCostLimit = 16 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            c.removeAllObjects()
+        }
         return c
     }()
 
@@ -141,7 +149,9 @@ enum CardNineSliceImageCache {
         }
         let cap = insets.clampedCapInsets(for: base.size)
         let resizable = base.resizableImage(withCapInsets: cap, resizingMode: .stretch)
-        cache.setObject(resizable, forKey: key)
+        let byteCost = resizable.cgImage.map { max(1, $0.bytesPerRow * $0.height) }
+            ?? max(1, Int(resizable.size.width * resizable.scale * resizable.size.height * resizable.scale * 4))
+        cache.setObject(resizable, forKey: key, cost: byteCost)
         return resizable
     }
 

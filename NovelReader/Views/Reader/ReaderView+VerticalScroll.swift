@@ -504,15 +504,17 @@ extension ReaderView {
             )
         }
 
-        let paragraphText = applyParagraphDecoration(
-            AnyView(
-                Text(paragraph.styledText)
-                    .font(bodyFont)
-                    .tracking(cfg.letterSpacing)
-                    .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
-                    .foregroundStyle(settings.effectiveTextColor)
+        let makeParagraphText: () -> AnyView = {
+            applyParagraphDecoration(
+                AnyView(
+                    Text(paragraph.styledText)
+                        .font(bodyFont)
+                        .tracking(cfg.letterSpacing)
+                        .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+                        .foregroundStyle(settings.effectiveTextColor)
+                )
             )
-        )
+        }
 
         VStack(alignment: .leading, spacing: 6) {
             Group {
@@ -527,7 +529,7 @@ extension ReaderView {
                             tintHex: cfg.dialogueColorHex,
                             isDark: settings.effectiveIsDark
                         ) {
-                            paragraphText
+                            makeParagraphText()
                         }
                         if bubbleSide == .left, let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -609,7 +611,7 @@ extension ReaderView {
                 case .thoughtBubble:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderThoughtGlassBubbleView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                            paragraphText
+                            makeParagraphText()
                         }
                         if let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -618,7 +620,7 @@ extension ReaderView {
                 case .systemHUDCard:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderSystemHUDGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                            paragraphText
+                            makeParagraphText()
                         }
                         if let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -627,7 +629,7 @@ extension ReaderView {
                 case .letterCard:
                     HStack(alignment: .bottom, spacing: 6) {
                         ReaderLetterGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                            paragraphText
+                            makeParagraphText()
                         }
                         if let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
@@ -635,7 +637,7 @@ extension ReaderView {
                     }
                 case .poetryCard:
                     ReaderPoetryGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
-                        paragraphText
+                        makeParagraphText()
                     }
                 case .sceneTransition(let label):
                     ReaderSceneTransitionPillView(

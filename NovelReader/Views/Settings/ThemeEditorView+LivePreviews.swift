@@ -67,22 +67,12 @@ extension ThemeEditorView {
             ZStack {
                 paperBgColor
                 if let resolvedBgFilename, !resolvedBgFilename.isEmpty {
-                    if session.draft.readerPaper.backgroundTileMode {
-                        if let img = themeManager.assetStore.blurredImage(named: resolvedBgFilename, radius: session.draft.readerPaper.backgroundBlur) {
-                            GeometryReader { geo in
-                                Image(uiImage: img)
-                                    .resizable(resizingMode: .tile)
-                                    .frame(width: geo.size.width, height: geo.size.height)
-                                    .clipped()
-                            }
-                        }
-                    } else {
-                        ThemeBlurredBackdropView(
-                            filename: resolvedBgFilename,
-                            blurRadius: session.draft.readerPaper.backgroundBlur,
-                            assetStore: themeManager.assetStore
-                        )
-                    }
+                    ThemeBlurredBackdropView(
+                        filename: resolvedBgFilename,
+                        blurRadius: session.draft.readerPaper.backgroundBlur,
+                        assetStore: themeManager.assetStore,
+                        tiled: session.draft.readerPaper.backgroundTileMode
+                    )
                     paperBgColor.opacity(min(max(session.draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
                 }
                 if session.draft.readerPaper.texture != .none {

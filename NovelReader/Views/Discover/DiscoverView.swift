@@ -185,6 +185,8 @@ struct DiscoverView: View {
                 activeFilterTask = nil
                 activeReloadTask?.cancel()
                 activeReloadTask = nil
+                focusedLoadTask?.cancel()
+                focusedLoadTask = nil
                 cancelAllLazySingleStoreShelfLoads()
                 isApplyingFilter = false
             }

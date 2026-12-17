@@ -240,6 +240,14 @@ final class LaunchAnimationStore {
         }
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         animatedImageCache.countLimit = 4
+        animatedImageCache.totalCostLimit = 24 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak animatedImageCache] _ in
+            animatedImageCache?.removeAllObjects()
+        }
 
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
         self.activeAnimationID = defaults.string(forKey: Keys.activeAnimationID) ?? LaunchAnimationItem.builtInPageTurnID

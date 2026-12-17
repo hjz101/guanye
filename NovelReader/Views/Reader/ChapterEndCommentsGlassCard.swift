@@ -222,8 +222,8 @@ struct ChapterEndCommentsGlassCard: View {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    (isDark ? Color.white.opacity(0.10) : Color.white.opacity(0.45 * opacity)),
-                                    resolvedAccent.opacity(isDark ? 0.05 : 0.025)
+                                    (isDark ? Color.white.opacity(0.06 + 0.24 * opacity) : Color.white.opacity(0.45 * opacity)),
+                                    resolvedAccent.opacity(isDark ? 0.05 * opacity : 0.025 * opacity)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom

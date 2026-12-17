@@ -16,15 +16,14 @@ extension AudiobookPlayerView {
                     .foregroundStyle(palette.accent)
             }
 
-            Slider(
-                value: Binding(
-                    get: { player.rateMultiplier },
-                    set: { player.rateMultiplier = ($0 * 20).rounded() / 20 }
-                ),
-                in: 0.5...2.0,
-                step: 0.05
-            )
-            .tint(palette.accent)
+            AudiobookDeferredStepSlider(
+                committedValue: player.rateMultiplier,
+                range: 0.5...2.0,
+                step: 0.05,
+                accent: palette.accent
+            ) { committed in
+                player.rateMultiplier = (committed * 20).rounded() / 20
+            }
 
             HStack(spacing: 8) {
                 ForEach(presets, id: \.self) { val in
@@ -393,5 +392,47 @@ extension AudiobookPlayerView {
             }
         }
         .studyCanvas(palette)
+    }
+}
+
+/// Step slider that buffers thumb movement locally and commits side-effecting changes (like TTS synthesis restarts)
+/// only when dragging ends, eliminating per-step stutter and redundant network cancellation storms.
+struct AudiobookDeferredStepSlider: View {
+    let committedValue: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let accent: Color
+    let onCommit: (Double) -> Void
+
+    @State private var draftValue: Double
+    @State private var isEditing = false
+
+    init(
+        committedValue: Double,
+        range: ClosedRange<Double>,
+        step: Double,
+        accent: Color,
+        onCommit: @escaping (Double) -> Void
+    ) {
+        self.committedValue = committedValue
+        self.range = range
+        self.step = step
+        self.accent = accent
+        self.onCommit = onCommit
+        self._draftValue = State(initialValue: min(max(committedValue, range.lowerBound), range.upperBound))
+    }
+
+    var body: some View {
+        Slider(value: $draftValue, in: range, step: step) { editing in
+            isEditing = editing
+            if !editing, abs(draftValue - committedValue) > 0.0001 {
+                onCommit(draftValue)
+            }
+        }
+        .tint(accent)
+        .onChange(of: committedValue) { _, newValue in
+            guard !isEditing else { return }
+            draftValue = min(max(newValue, range.lowerBound), range.upperBound)
+        }
     }
 }

@@ -89,6 +89,7 @@ struct ThemeDirectoryNavRow: View {
 }
 
 /// Reusable labeled slider row used uniformly across every theme subpage.
+/// Uses local drag state so thumb tracking stays 120Hz while coalescing model updates and flushing on release.
 struct ThemeSubpageSliderRow: View {
     let palette: AppSkinPalette
     let title: String
@@ -96,6 +97,40 @@ struct ThemeSubpageSliderRow: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     var step: Double? = nil
+    var onEditingChanged: ((Bool) -> Void)? = nil
+
+    @State private var draftValue: Double
+    @State private var isEditing = false
+
+    init(
+        palette: AppSkinPalette,
+        title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double? = nil,
+        onEditingChanged: ((Bool) -> Void)? = nil
+    ) {
+        self.palette = palette
+        self.title = title
+        self.valueText = valueText
+        self._value = value
+        self.range = range
+        self.step = step
+        self.onEditingChanged = onEditingChanged
+        let clamped = min(max(value.wrappedValue, range.lowerBound), range.upperBound)
+        self._draftValue = State(initialValue: clamped)
+    }
+
+    private var sliderBinding: Binding<Double> {
+        Binding(
+            get: { draftValue },
+            set: { newVal in
+                draftValue = newVal
+                value = newVal
+            }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -109,11 +144,24 @@ struct ThemeSubpageSliderRow: View {
                     .foregroundStyle(palette.accent)
             }
             if let step {
-                Slider(value: $value, in: range, step: step)
-                    .tint(palette.accent)
+                Slider(value: sliderBinding, in: range, step: step) { editing in
+                    isEditing = editing
+                    onEditingChanged?(editing)
+                }
+                .tint(palette.accent)
             } else {
-                Slider(value: $value, in: range)
-                    .tint(palette.accent)
+                Slider(value: sliderBinding, in: range) { editing in
+                    isEditing = editing
+                    onEditingChanged?(editing)
+                }
+                .tint(palette.accent)
+            }
+        }
+        .onChange(of: value) { _, newValue in
+            guard !isEditing else { return }
+            let clamped = min(max(newValue, range.lowerBound), range.upperBound)
+            if abs(draftValue - clamped) > 0.0001 {
+                draftValue = clamped
             }
         }
     }
@@ -127,6 +175,7 @@ enum ThemeSubpagePackMutator {
     static func mutateEffectivePack(
         themeManager: ThemeManager,
         colorScheme: ColorScheme,
+        deferDiskWrite: Bool = false,
         _ edit: (inout ThemePack) -> Void
     ) -> ThemePack? {
         var target = themeManager.effectivePack(for: colorScheme)
@@ -149,8 +198,12 @@ enum ThemeSubpagePackMutator {
             target = forked
         }
         edit(&target)
-        _ = themeManager.updatePack(target, pruneOrphans: false)
+        _ = themeManager.updatePack(target, pruneOrphans: false, deferDiskWrite: deferDiskWrite)
         return target
+    }
+
+    static func flush(themeManager: ThemeManager) {
+        themeManager.flushPendingPackPersistence()
     }
 }
 

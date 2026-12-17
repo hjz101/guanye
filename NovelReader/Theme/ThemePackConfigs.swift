@@ -1074,13 +1074,18 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         forTabKey tabKey: String?,
         isDark: Bool
     ) -> (filename: String?, blur: Double, overlayOpacity: Double) {
-        if let tabKey, let override = tabWallpaperOverrides[tabKey],
-           let tabFile = override.resolvedImageFilename(isDark: isDark) {
-            return (
-                filename: tabFile,
-                blur: override.blur ?? backgroundBlur,
-                overlayOpacity: override.overlayOpacity ?? backgroundOverlayOpacity
-            )
+        if let tabKey, let override = tabWallpaperOverrides[tabKey] {
+            let resolvedFile = override.resolvedImageFilename(isDark: isDark)
+                ?? resolvedBackgroundImageFilename(isDark: isDark)
+            if override.resolvedImageFilename(isDark: isDark) != nil
+                || override.blur != nil
+                || override.overlayOpacity != nil {
+                return (
+                    filename: resolvedFile,
+                    blur: override.blur ?? backgroundBlur,
+                    overlayOpacity: override.overlayOpacity ?? backgroundOverlayOpacity
+                )
+            }
         }
         return (
             filename: resolvedBackgroundImageFilename(isDark: isDark),
@@ -1276,12 +1281,16 @@ struct ChapterTitleThemeConfig: Codable, Hashable, Sendable {
         dropCapEnabled = try c.decodeIfPresent(Bool.self, forKey: .dropCapEnabled) ?? false
     }
 
+    private static let headingSplitRegex = try? NSRegularExpression(
+        pattern: #"^(第\s*[0-9一二三四五六七八九十百千万零两〇]+\s*[章节回卷集部话篇]|Chapter\s*\d+|卷[0-9一二三四五六七八九十]+)\s*[:：\-—·\s]+\s*(.+)$"#,
+        options: [.caseInsensitive]
+    )
+
     /// Splits `"第十二章 灰雾之上"` / `"第12回：山雨欲来"` into `(kicker: "第十二章", mainTitle: "灰雾之上")`.
     static func splitHeading(_ rawTitle: String) -> (kicker: String?, mainTitle: String) {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return (nil, "") }
-        let pattern = #"^(第\s*[0-9一二三四五六七八九十百千万零两〇]+\s*[章节回卷集部话篇]|Chapter\s*\d+|卷[0-9一二三四五六七八九十]+)\s*[:：\-—·\s]+\s*(.+)$"#
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        if let regex = Self.headingSplitRegex,
            let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
            let r1 = Range(match.range(at: 1), in: trimmed),
            let r2 = Range(match.range(at: 2), in: trimmed) {

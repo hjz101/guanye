@@ -69,6 +69,7 @@ struct MangaReaderView: View {
     @State private var guidedPanelIndex: Int = 0
     @State private var isDetectingGuidedPanels = false
     @State private var guidedLoadTask: Task<Void, Never>? = nil
+    @State private var scrubbingPageIndex: Double? = nil
     struct PageTarget: Hashable {
         let sectionID: UUID
         let pageIndex: Int
@@ -449,6 +450,8 @@ struct MangaReaderView: View {
             prefetchTask = nil
             pagePrefetchTask?.cancel()
             pagePrefetchTask = nil
+            guidedLoadTask?.cancel()
+            guidedLoadTask = nil
         }
         .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
             Button("加入书架") {
@@ -770,17 +773,28 @@ struct MangaReaderView: View {
     private var bottomHUD: some View {
         VStack(spacing: 4) {
             if visibleChapterTotalPages > 1 {
+                let displayPage = Int((scrubbingPageIndex ?? Double(min(max(visiblePageIndex, 0), visibleChapterTotalPages - 1))).rounded())
                 HStack(spacing: 10) {
-                    Text("\(min(visiblePageIndex + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
+                    Text("\(min(displayPage + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
                         .font(.system(.caption, design: .monospaced).weight(.semibold))
                         .foregroundStyle(palette.inkSecondary)
-                    Slider(value: Binding(
-                        get: { Double(min(max(visiblePageIndex, 0), visibleChapterTotalPages - 1)) },
-                        set: { jumpToPage($0) }
-                    ), in: 0...Double(visibleChapterTotalPages - 1), step: 1)
+                    Slider(
+                        value: Binding(
+                            get: { scrubbingPageIndex ?? Double(min(max(visiblePageIndex, 0), visibleChapterTotalPages - 1)) },
+                            set: { scrubbingPageIndex = $0 }
+                        ),
+                        in: 0...Double(visibleChapterTotalPages - 1),
+                        step: 1,
+                        onEditingChanged: { editing in
+                            if !editing, let target = scrubbingPageIndex {
+                                scrubbingPageIndex = nil
+                                jumpToPage(target)
+                            }
+                        }
+                    )
                     .tint(palette.accent)
                     .accessibilityLabel("本话页码")
-                    .accessibilityValue("第 \(visiblePageIndex + 1) 页，共 \(visibleChapterTotalPages) 页")
+                    .accessibilityValue("第 \(displayPage + 1) 页，共 \(visibleChapterTotalPages) 页")
                     .accessibilityIdentifier("manga-page-slider")
                 }
                 .padding(.horizontal, 10)

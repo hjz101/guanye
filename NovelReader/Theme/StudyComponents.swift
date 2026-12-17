@@ -117,6 +117,7 @@ struct ThemeBlurredBackdropView: View {
     let filename: String?
     let blurRadius: Double
     let assetStore: ThemeAssetStore
+    var tiled: Bool = false
 
     @State private var loadedImage: UIImage?
 
@@ -130,9 +131,14 @@ struct ThemeBlurredBackdropView: View {
             if let uiImage = displayImage {
                 Color.clear
                     .overlay {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFill()
+                        if tiled {
+                            Image(uiImage: uiImage)
+                                .resizable(resizingMode: .tile)
+                        } else {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFill()
+                        }
                     }
                     .clipped()
             }
@@ -167,11 +173,15 @@ struct StudyCanvasBackgroundView: View {
 
     private var resolvedBackdrop: (filename: String?, blur: Double, overlayOpacity: Double, glowIntensity: Double) {
         let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
-        if let tabKey = ownerTab?.rawValue {
-            if let tabOverride = chrome.tabWallpaperOverrides[tabKey],
-               let tabFile = tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance) {
+        if let tabKey = ownerTab?.rawValue,
+           let tabOverride = chrome.tabWallpaperOverrides[tabKey] {
+            let resolvedFile = tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance)
+                ?? palette.resolvedBackgroundImageFilename
+            if tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance) != nil
+                || tabOverride.blur != nil
+                || tabOverride.overlayOpacity != nil {
                 return (
-                    filename: tabFile,
+                    filename: resolvedFile,
                     blur: tabOverride.blur ?? Double(palette.backgroundBlur),
                     overlayOpacity: tabOverride.overlayOpacity ?? palette.backgroundOverlayOpacity,
                     glowIntensity: chrome.canvasGlowIntensity
@@ -277,35 +287,59 @@ extension View {
     ) -> some View {
         let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
         let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
-        let radius = compiled.cssBorderRadius ?? baseRadius
+        let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         Group {
             if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
+                let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
+                let normalizedOpacity = min(max((compiled.effectiveOpacity - 0.45) / 0.55, 0.0), 1.0)
+                let glassBackingAlpha: Double = {
+                    switch palette.glassMaterialStyle {
+                    case .clear: return normalizedOpacity * 0.62
+                    case .regular: return normalizedOpacity * 0.78
+                    case .frosted: return 0.14 + normalizedOpacity * 0.74
+                    case .solid: return compiled.effectiveOpacity
+                    }
+                }()
+                let glassTintOverride: Color? = {
+                    if let custom = compiled.customTintColor {
+                        return custom.opacity(min(max(compiled.effectiveOpacity * 0.55, 0.10), 0.60))
+                    }
+                    if palette.glassMaterialStyle == .frosted {
+                        return surfaceBase.opacity(glassBackingAlpha)
+                    }
+                    return nil
+                }()
                 self
                     .background {
-                        if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
-                            CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                        ZStack {
+                            if palette.glassMaterialStyle != .frosted && glassBackingAlpha > 0.005 {
+                                shape.fill(surfaceBase.opacity(glassBackingAlpha))
+                            }
+                            if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                                CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                    .clipShape(shape)
+                                    .allowsHitTesting(false)
+                            } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                                ThemeAssetThumbnailView(
+                                    filename: bgName,
+                                    assetStore: ThemeAssetStore.shared,
+                                    maxPixelSize: 540,
+                                    contentMode: .fill,
+                                    placeholderColor: .clear
+                                )
+                                .opacity(compiled.backgroundImageOpacity)
                                 .clipShape(shape)
                                 .allowsHitTesting(false)
-                        } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
-                            ThemeAssetThumbnailView(
-                                filename: bgName,
-                                assetStore: ThemeAssetStore.shared,
-                                maxPixelSize: 540,
-                                contentMode: .fill,
-                                placeholderColor: .clear
-                            )
-                            .opacity(compiled.backgroundImageOpacity)
-                            .clipShape(shape)
-                            .allowsHitTesting(false)
+                            }
                         }
                     }
                     .liquidGlassSurface(
                         palette,
                         in: shape,
                         interactive: false,
-                        tintOverride: compiled.customTintColor?.opacity(min(compiled.effectiveOpacity, 0.55))
+                        tintOverride: glassTintOverride
                     )
             } else {
                 self.background {

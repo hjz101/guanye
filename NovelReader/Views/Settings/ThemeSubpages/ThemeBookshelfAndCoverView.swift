@@ -42,6 +42,7 @@ struct ThemeBookshelfAndCoverView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("书架与默认封面")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .onChange(of: lightCoverItem) { _, item in importCover(item, isDark: false) }
         .onChange(of: darkCoverItem) { _, item in importCover(item, isDark: true) }
     }

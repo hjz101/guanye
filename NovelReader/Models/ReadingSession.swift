@@ -262,14 +262,11 @@ enum ReadingStatsCalculator {
 
         var best = 1
         var run = 1
-        let parser = DateFormatter()
-        parser.calendar = calendar
-        parser.dateFormat = "yyyy-MM-dd"
-        var prevDate = parser.date(from: sortedDays[0])
+        var prevDate = parseDayKey(sortedDays[0], calendar: calendar)
 
         for key in sortedDays.dropFirst() {
-            guard let date = parser.date(from: key), let prev = prevDate else {
-                prevDate = parser.date(from: key)
+            guard let date = parseDayKey(key, calendar: calendar), let prev = prevDate else {
+                prevDate = parseDayKey(key, calendar: calendar)
                 run = 1
                 continue
             }
@@ -324,12 +321,9 @@ enum ReadingStatsCalculator {
         calendar: Calendar = .current
     ) -> [TimeSlotHeatmapCell] {
         var gridSeconds = Array(repeating: Array(repeating: 0, count: 6), count: 7)
-        let parser = DateFormatter()
-        parser.calendar = calendar
-        parser.dateFormat = "yyyy-MM-dd"
 
         for s in sessions {
-            let anchorDate: Date? = s.startedAt ?? parser.date(from: s.dayKey)
+            let anchorDate: Date? = s.startedAt ?? parseDayKey(s.dayKey, calendar: calendar)
             guard let anchorDate else { continue }
             let weekdayIdx = (calendar.component(.weekday, from: anchorDate) + 5) % 7
             let hour = s.startedAt != nil ? calendar.component(.hour, from: anchorDate) : 20
@@ -414,10 +408,6 @@ enum ReadingStatsCalculator {
             return []
         }
 
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.dateFormat = "M/d"
-
         let count = max(1, weeks)
         var bands: [WeeklyStreakBand] = []
         var rawTotals: [(String, String, Int, Int)] = []
@@ -435,7 +425,8 @@ enum ReadingStatsCalculator {
             }
             let mins = totalSec / 60
             maxWeekMins = max(maxWeekMins, mins)
-            let label = idx == 0 ? "本周" : formatter.string(from: weekMon)
+            let comps = calendar.dateComponents([.month, .day], from: weekMon)
+            let label = idx == 0 ? "本周" : "\(comps.month ?? 1)/\(comps.day ?? 1)"
             rawTotals.append((dayKey(for: weekMon, calendar: calendar), label, mins, active))
         }
 
@@ -453,5 +444,15 @@ enum ReadingStatsCalculator {
             bands.append(WeeklyStreakBand(weekStartKey: key, label: label, totalMinutes: mins, activeDays: active, level: level))
         }
         return bands
+    }
+
+    /// Zero-allocation parser for `"yyyy-MM-dd"` day keys, avoiding repeated `DateFormatter` instantiation.
+    private static func parseDayKey(_ key: String, calendar: Calendar) -> Date? {
+        let parts = key.split(separator: "-")
+        guard parts.count == 3,
+              let y = Int(parts[0]),
+              let m = Int(parts[1]),
+              let d = Int(parts[2]) else { return nil }
+        return calendar.date(from: DateComponents(year: y, month: m, day: d))
     }
 }

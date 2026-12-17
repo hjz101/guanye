@@ -16,6 +16,7 @@ final class ThemeAssetStore: @unchecked Sendable {
     private let tabBarCache = NSCache<NSString, UIImage>()
     let fileManager = FileManager.default
     let directoryURL: URL
+    private let resolvedBasePath: String
     let libraryLock = NSLock()
     var cachedLibraryManifest: [ThemeLibraryAsset]? = nil
     var cachedProtectedFilenameSet: Set<String>? = nil
@@ -36,6 +37,7 @@ final class ThemeAssetStore: @unchecked Sendable {
         tabBarCache.countLimit = 40
         tabBarCache.totalCostLimit = 4 * 1024 * 1024
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
+        self.resolvedBasePath = self.directoryURL.standardizedFileURL.resolvingSymlinksInPath().path
 
         memoryWarningToken = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -155,20 +157,21 @@ final class ThemeAssetStore: @unchecked Sendable {
         return (count, saved)
     }
 
+    private static func isSafeFilename(_ filename: String) -> Bool {
+        !filename.isEmpty
+            && !filename.contains("/")
+            && !filename.contains("\\")
+            && !filename.contains("..")
+            && !filename.contains("\0")
+            && URL(fileURLWithPath: filename).lastPathComponent == filename
+    }
+
     /// Resolves a single safe asset filename strictly inside `directoryURL`, rejecting path traversal.
     private func confinedURL(for filename: String?) -> URL? {
-        guard let filename, !filename.isEmpty else { return nil }
-        guard !filename.contains("/"),
-              !filename.contains("\\"),
-              !filename.contains(".."),
-              !filename.contains("\0"),
-              URL(fileURLWithPath: filename).lastPathComponent == filename else {
-            return nil
-        }
-        let basePath = directoryURL.standardizedFileURL.resolvingSymlinksInPath().path
+        guard let filename, Self.isSafeFilename(filename) else { return nil }
         let candidate = directoryURL.appendingPathComponent(filename)
         let resolvedPath = candidate.standardizedFileURL.resolvingSymlinksInPath().path
-        guard resolvedPath.hasPrefix(basePath + "/") else { return nil }
+        guard resolvedPath.hasPrefix(resolvedBasePath + "/") else { return nil }
         return candidate
     }
 
@@ -178,10 +181,11 @@ final class ThemeAssetStore: @unchecked Sendable {
     }
 
     func image(named filename: String?) -> UIImage? {
-        guard let filename, let fileURL = confinedURL(for: filename) else { return nil }
+        guard let filename, Self.isSafeFilename(filename) else { return nil }
         if let cached = cache.object(forKey: filename as NSString) {
             return cached
         }
+        guard let fileURL = confinedURL(for: filename) else { return nil }
         // Decode with ImageIO thumbnail cap (2048px) so legacy full-res wallpapers never blow up RAM.
         if let img = Self.downsampledImage(at: fileURL, maxPixelSize: 2048) {
             cache.setObject(img, forKey: filename as NSString, cost: Self.imageByteCost(img))
@@ -262,13 +266,14 @@ final class ThemeAssetStore: @unchecked Sendable {
 
     /// Returns a cached Gaussian-blurred wallpaper for 120Hz CoreText & SwiftUI rendering without per-frame filter cost.
     func blurredImage(named filename: String?, radius: Double) -> UIImage? {
-        guard let filename, let fileURL = confinedURL(for: filename) else { return nil }
+        guard let filename, Self.isSafeFilename(filename) else { return nil }
         guard radius.isFinite, radius >= 0.5 else { return image(named: filename) }
         let rounded = Int(min(radius, 100).rounded())
         let cacheKey = "\(filename)_blur_\(rounded)" as NSString
         if let cached = cache.object(forKey: cacheKey) {
             return cached
         }
+        guard let fileURL = confinedURL(for: filename) else { return nil }
         guard let raw = Self.downsampledImage(at: fileURL, maxPixelSize: 900) ?? image(named: filename),
               let ciInput = CIImage(image: raw) else {
             return image(named: filename)

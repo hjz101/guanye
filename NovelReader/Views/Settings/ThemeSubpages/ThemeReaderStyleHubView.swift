@@ -51,6 +51,8 @@ struct ThemeReaderStyleHubView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("阅读界面")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .onDisappear { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
         .sheet(isPresented: $showTitleDesigner) {
             let snapshot = themeManager.compiledSnapshot(for: activePack)
             ChapterTitleVisualDesignerSheet(
@@ -113,7 +115,11 @@ struct ThemeReaderStyleHubView: View {
         let intensityBinding = Binding<Double>(
             get: { activePack.readerPaper.textureIntensity },
             set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     pack.readerPaper.textureIntensity = val
                 }
             }
@@ -158,7 +164,10 @@ struct ThemeReaderStyleHubView: View {
                     title: "纸纹浓度",
                     valueText: "\(Int((activePack.readerPaper.textureIntensity * 100).rounded()))%",
                     value: intensityBinding,
-                    range: 0.05...0.85
+                    range: 0.10...1.0,
+                    onEditingChanged: { editing in
+                        if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                    }
                 )
             }
         }
@@ -178,7 +187,11 @@ struct ThemeReaderStyleHubView: View {
         let bubbleScaleBinding = Binding<Double>(
             get: { activePack.commentStyle.bubbleScale },
             set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     pack.commentStyle.bubbleScale = val
                 }
             }
@@ -194,7 +207,11 @@ struct ThemeReaderStyleHubView: View {
         let chapterBarOpacity = Binding<Double>(
             get: { activePack.commentStyle.chapterBar.fillOpacity },
             set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     pack.commentStyle.chapterBar.fillOpacity = val
                 }
             }
@@ -218,8 +235,11 @@ struct ThemeReaderStyleHubView: View {
                 title: "段评气泡缩放",
                 valueText: String(format: "%.2f×", activePack.commentStyle.bubbleScale),
                 value: bubbleScaleBinding,
-                range: 0.5...2.0,
-                step: 0.05
+                range: 0.5...2.5,
+                step: 0.05,
+                onEditingChanged: { editing in
+                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                }
             )
 
             Divider().opacity(0.28)
@@ -235,7 +255,10 @@ struct ThemeReaderStyleHubView: View {
                     title: "热评栏玻璃浓度",
                     valueText: "\(Int((activePack.commentStyle.chapterBar.fillOpacity * 100).rounded()))%",
                     value: chapterBarOpacity,
-                    range: 0.15...1.0
+                    range: 0.15...1.0,
+                    onEditingChanged: { editing in
+                        if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                    }
                 )
             }
         }

@@ -1474,4 +1474,44 @@ struct ThemePackTests {
         #expect(store.fileURL(for: exclusiveWall) == nil)
         #expect(store.fileURL(for: sharedWall) != nil)
     }
+
+    @MainActor
+    @Test func deferredPackUpdateFlushesCleanlyAndCardAndTabClampsMatchSliders() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("theme-defer-flush-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = ThemeAssetStore(directoryURL: root.appendingPathComponent("Assets", isDirectory: true))
+        let suite = "theme.defer.flush.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("Packs", isDirectory: true), assetStore: store)
+
+        var pack = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "顺滑测试")
+        pack.chrome.cardCornerRadius = 30
+        pack.chrome.cardOpacity = 0.45
+        pack.chrome.backgroundImageFilename = "global.jpg"
+        pack.chrome.backgroundBlur = 32
+        pack.chrome.backgroundOverlayOpacity = 0.0
+        pack.chrome.tabWallpaperOverrides["bookshelf"] = TabWallpaperOverride(blur: 14, overlayOpacity: 0.35)
+
+        // Deferred live drag update reflects immediately in memory without sync disk write, then persists on flush.
+        #expect(manager.updatePack(pack, pruneOrphans: false, deferDiskWrite: true))
+        let livePalette = manager.resolvedPalette(colorScheme: .light)
+        #expect(livePalette.cardCornerRadius == 30)
+        #expect(abs(livePalette.cardOpacity - 0.45) < 0.001)
+        #expect(livePalette.backgroundBlur == 32)
+        #expect(abs(livePalette.backgroundOverlayOpacity - 0.0) < 0.001)
+
+        // Per-tab blur/overlay overrides apply even when the tab reuses the global wallpaper image.
+        let resolvedTab = pack.chrome.resolvedBackgroundImage(forTabKey: "bookshelf", isDark: false)
+        #expect(resolvedTab.filename == "global.jpg")
+        #expect(resolvedTab.blur == 14)
+        #expect(abs(resolvedTab.overlayOpacity - 0.35) < 0.001)
+
+        manager.flushPendingPackPersistence()
+        let reloaded = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("Packs", isDirectory: true), assetStore: store)
+        let saved = try #require(reloaded.customPacks.first(where: { $0.id == pack.id }))
+        #expect(saved.chrome.cardCornerRadius == 30)
+        #expect(abs(saved.chrome.cardOpacity - 0.45) < 0.001)
+    }
 }

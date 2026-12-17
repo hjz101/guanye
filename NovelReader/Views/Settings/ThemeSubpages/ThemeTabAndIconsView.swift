@@ -47,6 +47,7 @@ struct ThemeTabAndIconsView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("Tab 栏与全站图标")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .sheet(item: $editingSlot) { slot in
             IconSlotPickerSheet(
                 slot: slot,

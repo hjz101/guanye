@@ -19,10 +19,20 @@ final class ReaderSVGRenderer: @unchecked Sendable {
 
     private let svgCache = NSCache<NSString, SVGBox>()
     private let imageCache = NSCache<NSString, UIImage>()
+    private var memoryWarningToken: NSObjectProtocol?
 
     private init() {
         svgCache.countLimit = 96
-        imageCache.countLimit = 128
+        imageCache.countLimit = 96
+        imageCache.totalCostLimit = 24 * 1024 * 1024
+        memoryWarningToken = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.imageCache.removeAllObjects()
+            self?.svgCache.removeAllObjects()
+        }
     }
 
     struct ColorTokens: Equatable, Hashable, Sendable {
@@ -150,7 +160,9 @@ final class ReaderSVGRenderer: @unchecked Sendable {
                 ctx.draw(svg, in: rect)
             }
         }
-        imageCache.setObject(img, forKey: key)
+        let byteCost = img.cgImage.map { max(1, $0.bytesPerRow * $0.height) }
+            ?? max(1, Int(img.size.width * img.scale * img.size.height * img.scale * 4))
+        imageCache.setObject(img, forKey: key, cost: byteCost)
         return img
     }
 

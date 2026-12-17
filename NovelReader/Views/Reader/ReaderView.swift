@@ -163,6 +163,10 @@ struct ReaderView: View {
                         isReaderVisible = false
                         serialEndBannerTask?.cancel()
                         serialEndBannerTask = nil
+                        toastTask?.cancel()
+                        toastTask = nil
+                        brightnessHideTask?.cancel()
+                        brightnessHideTask = nil
                         settings.deactivateBookScope(book.id)
                         teleprompter.stop()
                         AmbientSoundPlayer.shared.setReaderActive(false, themePackID: nil)
@@ -782,17 +786,21 @@ struct ReaderView: View {
         @Environment(\.colorScheme) private var colorScheme
         @Environment(ReaderSettingsStore.self) private var settings
         @Environment(ThemeManager.self) private var themeManager
+        @State private var loadedImage: UIImage?
 
         var body: some View {
             let isDark = settings.effectiveIsDark
             let eInkPaper = settings.isEInkHighContrastPaperActive
             let pack = themeManager.effectiveReaderPack(for: isDark ? .dark : .light)
             let bgFilename = eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
+            let blurRadius = pack.readerPaper.backgroundBlur
+            let displayImage = loadedImage
+                ?? ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius)
             let activeTexture: ReaderPaperTexture = eInkPaper ? .xuanPaper : pack.readerPaper.texture
             let activeTextureIntensity = eInkPaper ? 0.14 : pack.readerPaper.textureIntensity
             ZStack {
                 settings.effectiveBackgroundColor
-                if let img = ThemeAssetStore.shared.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
+                if let img = displayImage {
                     GeometryReader { geo in
                         if pack.readerPaper.backgroundTileMode {
                             Image(uiImage: img)
@@ -815,6 +823,24 @@ struct ReaderView: View {
                         intensity: activeTextureIntensity,
                         isDark: isDark
                     )
+                }
+            }
+            .task(id: "\(bgFilename ?? "")_b\(Int(blurRadius.rounded()))") {
+                guard let bgFilename, !bgFilename.isEmpty else {
+                    loadedImage = nil
+                    return
+                }
+                if let hit = ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius) {
+                    loadedImage = hit
+                    return
+                }
+                let img = await ThemeAssetImagePipeline.shared.blurredBackdrop(
+                    named: bgFilename,
+                    radius: blurRadius,
+                    from: ThemeAssetStore.shared
+                )
+                if !Task.isCancelled {
+                    loadedImage = img
                 }
             }
         }

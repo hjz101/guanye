@@ -271,6 +271,14 @@ final class LoadingAnimationStore {
         }
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         imageCache.countLimit = 24
+        imageCache.totalCostLimit = 16 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak imageCache] _ in
+            imageCache?.removeAllObjects()
+        }
 
         self.activeAnimationID = defaults.string(forKey: Keys.activeAnimationID) ?? LoadingAnimationItem.builtInFlipBookID
         self.indicatorSize = LoadingIndicatorSize(rawValue: defaults.string(forKey: Keys.indicatorSize) ?? "") ?? .regular

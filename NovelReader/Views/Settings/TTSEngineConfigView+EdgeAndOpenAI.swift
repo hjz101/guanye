@@ -262,15 +262,14 @@ extension TTSEngineDetailSubpage {
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .foregroundStyle(palette.accent)
                     }
-                    Slider(
-                        value: Binding(
-                            get: { config.dialogueRateScale },
-                            set: { config.dialogueRateScale = $0 }
-                        ),
-                        in: 0.5...2.0,
-                        step: 0.1
-                    )
-                    .tint(palette.accent)
+                    AudiobookDeferredStepSlider(
+                        committedValue: config.dialogueRateScale,
+                        range: 0.5...2.0,
+                        step: 0.1,
+                        accent: palette.accent
+                    ) { committed in
+                        config.dialogueRateScale = committed
+                    }
                     Text("相对旁白语速的倍数。旁白仍按上方总语速朗读。")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)

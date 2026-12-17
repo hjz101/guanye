@@ -590,6 +590,14 @@ final class ReaderCSSRasterImageCache: @unchecked Sendable {
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 48
+        c.totalCostLimit = 16 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            c.removeAllObjects()
+        }
         return c
     }()
 
@@ -599,7 +607,9 @@ final class ReaderCSSRasterImageCache: @unchecked Sendable {
             return cached
         }
         guard let decoded = UIImage(data: data) else { return nil }
-        cache.setObject(decoded, forKey: key)
+        let byteCost = decoded.cgImage.map { max(1, $0.bytesPerRow * $0.height) }
+            ?? max(1, Int(decoded.size.width * decoded.scale * decoded.size.height * decoded.scale * 4))
+        cache.setObject(decoded, forKey: key, cost: byteCost)
         return decoded
     }
 }

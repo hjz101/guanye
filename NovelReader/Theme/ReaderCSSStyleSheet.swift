@@ -1612,10 +1612,19 @@ enum ReaderCSSStyleSheet {
         return b
     }
 
+    private static let transformTranslateRegex = try? NSRegularExpression(
+        pattern: #"translate(?:x|y)?\s*\(([^)]+)\)"#,
+        options: [.caseInsensitive]
+    )
+    private static let transformScaleRegex = try? NSRegularExpression(
+        pattern: #"scale\s*\(\s*([0-9.]+)\s*\)"#,
+        options: [.caseInsensitive]
+    )
+
     private static func applyTransform(_ raw: String, to block: inout CSSStyleBlock) {
         let ns = raw as NSString
         let full = NSRange(location: 0, length: ns.length)
-        if let regex = try? NSRegularExpression(pattern: #"translate(?:x|y)?\s*\(([^)]+)\)"#, options: [.caseInsensitive]) {
+        if let regex = Self.transformTranslateRegex {
             for match in regex.matches(in: raw, options: [], range: full) {
                 let whole = ns.substring(with: match.range).lowercased()
                 let args = ns.substring(with: match.range(at: 1))
@@ -1631,7 +1640,7 @@ enum ReaderCSSStyleSheet {
                 }
             }
         }
-        if let regex = try? NSRegularExpression(pattern: #"scale\s*\(\s*([0-9.]+)\s*\)"#, options: [.caseInsensitive]),
+        if let regex = Self.transformScaleRegex,
            let match = regex.firstMatch(in: raw, options: [], range: full),
            let s = Double(ns.substring(with: match.range(at: 1))) {
             block.bubbleScale = CGFloat(min(max(s, 0.5), 2.5))

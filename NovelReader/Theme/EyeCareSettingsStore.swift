@@ -271,18 +271,24 @@ private struct EyeCareDisplayModifier: ViewModifier {
         let eInkOn = active && eyeCare.eInkEnabled
         let tint = active ? eyeCare.resolvedTintOverlay(isDark: colorScheme == .dark) : nil
 
-        content
-            .saturation(eInkOn ? 0.0 : 1.0)
-            .contrast(eInkOn ? eyeCare.eInkContrast : 1.0)
-            .overlay {
-                if let tint {
-                    tint.color
-                        .opacity(tint.opacity)
-                        .blendMode(tint.usesMultiply ? .multiply : .normal)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
+        Group {
+            if eInkOn {
+                content
+                    .saturation(0.0)
+                    .contrast(eyeCare.eInkContrast)
+            } else {
+                content
             }
+        }
+        .overlay {
+            if let tint {
+                tint.color
+                    .opacity(tint.opacity)
+                    .blendMode(tint.usesMultiply ? .multiply : .normal)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

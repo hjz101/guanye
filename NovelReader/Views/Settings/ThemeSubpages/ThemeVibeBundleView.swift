@@ -32,6 +32,7 @@ struct ThemeVibeBundleView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("启动、加载与白噪音")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
         .task {
             let store = themeManager.assetStore
             storageBytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value

@@ -318,7 +318,7 @@ struct AppSkinPalette {
 
         let surfaceTokens = pack.resolvedSurfaceTokens
         let finalAccent = resolvedAccent ?? base.accent
-        let finalCardOpacity = min(max(pack.chrome.cardOpacity, 0.55), 1.0)
+        let finalCardOpacity = min(max(pack.chrome.cardOpacity, 0.45), 1.0)
         let compiledCard = CompiledCardSurfaceStyle.compile(
             settingsCard: pack.chrome.settingsCard,
             isDarkAppearance: isDark,
@@ -348,12 +348,12 @@ struct AppSkinPalette {
             shelfTop: base.shelfTop,
             shelfBottom: base.shelfBottom,
             shelfShadow: base.shelfShadow,
-            cardCornerRadius: CGFloat(min(max(pack.chrome.cardCornerRadius, 8), 28)),
+            cardCornerRadius: CGFloat(min(max(pack.chrome.cardCornerRadius, 8), 30)),
             cardOpacity: finalCardOpacity,
             backgroundImageFilename: pack.chrome.backgroundImageFilename,
             darkBackgroundImageFilename: pack.chrome.darkBackgroundImageFilename,
-            backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 28)),
-            backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.10), 0.92),
+            backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 32)),
+            backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.0), 0.95),
             glassMaterialStyle: pack.chrome.glassStyle,
             glassTintColor: resolvedGlassTintUI.map { Color(uiColor: $0) },
             glassTintOpacity: min(max(pack.chrome.glassTintOpacity, 0.0), 0.45),

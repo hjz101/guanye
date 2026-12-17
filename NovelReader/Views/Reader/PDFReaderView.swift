@@ -37,6 +37,7 @@ struct PDFReaderView: View {
     @State private var loadError: String?
     @State private var pdfReadRecorder = ReadingIntervalRecorder()
     @State private var isPDFVisible = false
+    @State private var scrubbingPageIndex: Double? = nil
 
     private enum NavigationTab: String, CaseIterable, Identifiable {
         case outline = "目录", bookmarks = "书签"
@@ -220,11 +221,17 @@ struct PDFReaderView: View {
             if pageCount > 1 {
                 Slider(
                     value: Binding(
-                        get: { Double(pageIndex) },
-                        set: { pageIndex = min(max(0, Int($0.rounded())), pageCount - 1) }
+                        get: { scrubbingPageIndex ?? Double(pageIndex) },
+                        set: { scrubbingPageIndex = $0 }
                     ),
                     in: 0...Double(max(1, pageCount - 1)),
-                    step: 1
+                    step: 1,
+                    onEditingChanged: { editing in
+                        if !editing, let target = scrubbingPageIndex {
+                            scrubbingPageIndex = nil
+                            pageIndex = min(max(0, Int(target.rounded())), pageCount - 1)
+                        }
+                    }
                 )
                 .tint(palette.accent)
                 .padding(.horizontal, 14)

@@ -64,12 +64,18 @@ struct ThemeCardAppearanceView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("卡片背景与九宫格")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .onDisappear { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
         .onChange(of: texturePhotoItem) { _, item in importTexture(item) }
         .sheet(isPresented: $showNineSliceEditor) {
             let binding = Binding<CardNineSliceConfig>(
                 get: { activePack.chrome.settingsCard.nineSlice ?? CardNineSliceConfig(isEnabled: true) },
                 set: { newVal in
-                    ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    ThemeSubpagePackMutator.mutateEffectivePack(
+                        themeManager: themeManager,
+                        colorScheme: colorScheme,
+                        deferDiskWrite: true
+                    ) { pack in
                         pack.chrome.settingsCard.nineSlice = newVal.hasAnyImage || newVal.isEnabled ? newVal : nil
                         if newVal.isEnabled {
                             pack.chrome.settingsCard.backgroundImageFilename = nil
@@ -217,12 +223,19 @@ struct ThemeCardAppearanceView: View {
                     value: Binding(
                         get: { cardConfig.backgroundImageOpacity },
                         set: { val in
-                            ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                            ThemeSubpagePackMutator.mutateEffectivePack(
+                                themeManager: themeManager,
+                                colorScheme: colorScheme,
+                                deferDiskWrite: true
+                            ) { pack in
                                 pack.chrome.settingsCard.backgroundImageOpacity = val
                             }
                         }
                     ),
-                    range: 0.05...0.75
+                    range: 0.05...0.75,
+                    onEditingChanged: { editing in
+                        if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                    }
                 )
 
             case .nineSlice:
@@ -261,7 +274,11 @@ struct ThemeCardAppearanceView: View {
         let radiusBinding = Binding<Double>(
             get: { activePack.chrome.cardCornerRadius },
             set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     pack.chrome.cardCornerRadius = val
                 }
             }
@@ -269,7 +286,11 @@ struct ThemeCardAppearanceView: View {
         let opacityBinding = Binding<Double>(
             get: { activePack.chrome.cardOpacity },
             set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                ThemeSubpagePackMutator.mutateEffectivePack(
+                    themeManager: themeManager,
+                    colorScheme: colorScheme,
+                    deferDiskWrite: true
+                ) { pack in
                     pack.chrome.cardOpacity = val
                 }
             }
@@ -293,7 +314,10 @@ struct ThemeCardAppearanceView: View {
                 valueText: "\(Int(activePack.chrome.cardCornerRadius.rounded())) pt",
                 value: radiusBinding,
                 range: 8...30,
-                step: 1
+                step: 1,
+                onEditingChanged: { editing in
+                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                }
             )
 
             ThemeSubpageSliderRow(
@@ -301,7 +325,10 @@ struct ThemeCardAppearanceView: View {
                 title: "卡片不透明度",
                 valueText: "\(Int((activePack.chrome.cardOpacity * 100).rounded()))%",
                 value: opacityBinding,
-                range: 0.45...1.0
+                range: 0.45...1.0,
+                onEditingChanged: { editing in
+                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                }
             )
         }
         .padding(14)

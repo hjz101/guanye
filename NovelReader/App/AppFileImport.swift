@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 import SwiftUI
+import UIKit
 import ZIPFoundation
 
 /// Recognized semantic category for an externally imported file.
@@ -88,12 +89,23 @@ final class ExternalImportFeedbackStore {
 
     func succeed(category: ExternalImportCategory, message: String) {
         status = .succeeded(category: category, message: message)
-        scheduleDismiss(afterSeconds: 5.5)
+        scheduleDismiss(afterSeconds: 6.5)
     }
 
     func fail(message: String) {
         status = .failed(message: message)
-        scheduleDismiss(afterSeconds: 7.5)
+        scheduleDismiss(afterSeconds: 8.0)
+    }
+
+    func refreshDismissTimerIfActive() {
+        switch status {
+        case .succeeded:
+            scheduleDismiss(afterSeconds: 6.5)
+        case .failed:
+            scheduleDismiss(afterSeconds: 8.0)
+        case .importing, .none:
+            break
+        }
     }
 
     func dismiss() {
@@ -214,6 +226,116 @@ struct ExternalImportBannerView: View {
     }
 }
 
+/// Pass-through scene-level window so external import banners stay visible above sheets & fullScreenCovers.
+private final class PassthroughImportBannerWindow: UIWindow {
+    var allowsTopBannerHit = false
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard allowsTopBannerHit, point.y <= safeAreaInsets.top + 124 else { return nil }
+        let hit = super.hitTest(point, with: event)
+        if hit === self || hit === rootViewController?.view { return nil }
+        return hit
+    }
+}
+
+@MainActor
+final class ExternalImportBannerWindowController {
+    private weak var sourceWindow: UIWindow?
+    private var bannerWindow: PassthroughImportBannerWindow?
+    private var isVisible = false
+    private var currentContent = AnyView(EmptyView())
+
+    func attach(to window: UIWindow?) {
+        guard let window, sourceWindow !== window else { return }
+        hide()
+        sourceWindow = window
+        refresh()
+    }
+
+    func update(visible: Bool, content: AnyView) {
+        isVisible = visible
+        currentContent = content
+        refresh()
+    }
+
+    private func refresh() {
+        guard isVisible else { hide(); return }
+        guard let sourceWindow, let scene = sourceWindow.windowScene else { return }
+        if let win = bannerWindow, let host = win.rootViewController as? UIHostingController<AnyView> {
+            host.rootView = currentContent
+            win.allowsTopBannerHit = true
+            win.isHidden = false
+            return
+        }
+        let host = UIHostingController(rootView: currentContent)
+        host.view.backgroundColor = .clear
+        let win = PassthroughImportBannerWindow(windowScene: scene)
+        win.frame = sourceWindow.frame
+        win.backgroundColor = .clear
+        win.windowLevel = .statusBar + 1
+        win.allowsTopBannerHit = true
+        win.rootViewController = host
+        win.isHidden = false
+        bannerWindow = win
+    }
+
+    func hide() {
+        guard let win = bannerWindow else { return }
+        win.allowsTopBannerHit = false
+        win.isHidden = true
+        win.rootViewController = nil
+        bannerWindow = nil
+    }
+}
+
+private final class ImportBannerWindowProbe: UIView {
+    var didAttach: ((UIWindow?) -> Void)?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        didAttach?(window)
+    }
+}
+
+struct ExternalImportBannerWindowBridge: UIViewRepresentable {
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appPrivacyLocked) private var appPrivacyLocked
+    let status: ExternalImportFeedbackStore.Status?
+
+    func makeCoordinator() -> ExternalImportBannerWindowController {
+        ExternalImportBannerWindowController()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let probe = ImportBannerWindowProbe()
+        probe.isUserInteractionEnabled = false
+        let coordinator = context.coordinator
+        probe.didAttach = { [weak coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        return probe
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        let visible = !appPrivacyLocked && status != nil
+        let overlay = AnyView(
+            VStack(spacing: 0) {
+                ExternalImportBannerView()
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .environment(themeManager)
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.appPrivacyLocked, appPrivacyLocked)
+        )
+        context.coordinator.update(visible: visible, content: overlay)
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: ExternalImportBannerWindowController) {
+        coordinator.hide()
+    }
+}
+
 /// Result of off-main-thread staging & parsing for an externally opened file or ZIP archive.
 struct PreparedExternalImport: Sendable {
     let originalFileName: String
@@ -267,18 +389,21 @@ enum AppFileImport {
         }.value
     }
 
-    /// Scans `Documents/Inbox` for any files iOS copied into the app sandbox via "Copy to 观页"
-    /// that might still be awaiting import after a cold start or interrupted launch.
+    /// Scans `Documents/Inbox` for any files or folders iOS copied into the app sandbox via Share / "Copy to 观页"
+    /// that might still be awaiting import after a cold start, warm share, or interrupted launch.
     static func pendingInboxFileURLs(fileManager: FileManager = .default) -> [URL] {
         guard let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else { return [] }
         let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
         guard let entries = try? fileManager.contentsOfDirectory(
             at: inbox,
-            includingPropertiesForKeys: [.isRegularFileKey, .creationDateKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .creationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return [] }
         return entries
-            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            .filter {
+                let rv = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+                return rv?.isRegularFile == true || rv?.isDirectory == true
+            }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 

@@ -163,6 +163,7 @@ struct MainTabView: View {
 
     @State private var uiBridge = LegadoUIBridge.shared
     @State private var urlRelay = ExternalURLRelay.shared
+    @State private var importFeedback = ExternalImportFeedbackStore.shared
     @State private var launchAnimationStore = LaunchAnimationStore.shared
     @State private var activeLaunchAnimation: LaunchAnimationItem?
     @State private var didPlayColdLaunch = false
@@ -299,29 +300,24 @@ struct MainTabView: View {
                         }
                     }
                 }
-                .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $audioReaderBook) { book in
                 ReaderView(book: book)
                     .id(book.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
-                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $deepLinkMangaBook) { book in
                 MangaReaderView(book: book)
                     .environment(\.appPrivacyLocked, privacyLocked)
-                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $deepLinkVideoBook) { book in
                 VideoPlayerView(book: book)
                     .environment(\.appPrivacyLocked, privacyLocked)
-                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .fullScreenCover(item: $localSearchTarget) { target in
                 ReaderView(book: target.book, localSearchTarget: target.readingTarget)
                     .id(target.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
-                    .overlay(alignment: .top) { ExternalImportBannerView() }
             }
             .sheet(isPresented: Binding(
                 get: { webArticleImportURL != nil },
@@ -375,7 +371,14 @@ struct MainTabView: View {
                     drainExternalURLRelay()
                     drainPendingInboxFiles()
                     drainPendingAppIntentRoutes()
+                    importFeedback.refreshDismissTimerIfActive()
+                    scheduleDelayedInboxSweep()
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                drainExternalURLRelay()
+                drainPendingInboxFiles()
+                importFeedback.refreshDismissTimerIfActive()
             }
     }
 
@@ -386,8 +389,19 @@ struct MainTabView: View {
     }
 
     private func drainPendingInboxFiles() {
-        for url in AppFileImport.pendingInboxFileURLs() {
-            handleIncomingURL(url)
+        let pending = AppFileImport.pendingInboxFileURLs()
+        guard !pending.isEmpty else { return }
+        for url in pending {
+            urlRelay.enqueue(url)
+        }
+        drainExternalURLRelay()
+    }
+
+    private func scheduleDelayedInboxSweep() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard scenePhase == .active else { return }
+            drainPendingInboxFiles()
         }
     }
 
@@ -467,6 +481,7 @@ struct MainTabView: View {
         }
         .background {
             StudyPrivacyShield(locked: privacyLocked) { studyLockOverlay }
+            ExternalImportBannerWindowBridge(status: importFeedback.status)
         }
         .environment(\.appPrivacyLocked, privacyLocked)
         .task(id: activeLaunchAnimation?.id) {
@@ -514,9 +529,6 @@ struct MainTabView: View {
                     triggerLaunchAnimationIfNeeded(isWarmResume: true)
                 }
             }
-        }
-        .overlay(alignment: .top) {
-            ExternalImportBannerView()
         }
         .overlay(alignment: .bottom) {
             if uiBridge.suppressToastOverlayCount == 0, let toast = uiBridge.toastMessage {

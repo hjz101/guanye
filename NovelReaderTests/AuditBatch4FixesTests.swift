@@ -352,4 +352,33 @@ final class AuditBatch4FixesTests: XCTestCase {
         XCTAssertEqual(savedSources.map(\.name), ["文件夹测试源"])
         XCTAssertTrue(themeManager.customPacks.contains(where: { $0.name == "文件夹测试主题" }))
     }
+
+    func testCopyToInboxInfoPlistAndSymlinkCanonicalDedupe() throws {
+        // 1. Copy-to-Inbox must be enabled (LSSupportsOpeningDocumentsInPlace = false) so iOS Files Share
+        // always writes an importable copy to Documents/Inbox even when openURLContexts is skipped.
+        let bundle = Bundle(for: AppLockManager.self)
+        let opensInPlace = bundle.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool
+        XCTAssertEqual(opensInPlace, false)
+
+        let docTypes = bundle.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] ?? []
+        let allUTIs = Set(docTypes.flatMap { ($0["LSItemContentTypes"] as? [String]) ?? [] })
+        XCTAssertTrue(allUTIs.contains("public.json"))
+        XCTAssertTrue(allUTIs.contains("public.folder"))
+
+        // 2. ExternalURLRelay must deduplicate symlink aliases (/var vs /private/var)
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("symlink-dedupe-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let targetFile = dir.appendingPathComponent("book.json")
+        try Data("[]".utf8).write(to: targetFile)
+        let aliasFile = dir.appendingPathComponent("book_link.json")
+        try fm.createSymbolicLink(at: aliasFile, withDestinationURL: targetFile)
+
+        let relay = ExternalURLRelay()
+        relay.enqueue(targetFile)
+        relay.enqueue(aliasFile)
+        XCTAssertEqual(relay.drainEntries().count, 1)
+    }
 }

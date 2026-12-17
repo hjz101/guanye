@@ -43,18 +43,22 @@ final class ExternalURLRelay {
     private var queuedEntries: [Entry] = []
     private var recentDeliveryTimes: [String: Date] = [:]
 
+    nonisolated static func canonicalKey(for url: URL) -> String {
+        if url.isFileURL {
+            return url.resolvingSymlinksInPath().standardizedFileURL.path
+        }
+        return url.absoluteString
+    }
+
     func enqueue(_ url: URL) {
-        let key = url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
+        let key = Self.canonicalKey(for: url)
         let now = Date()
-        recentDeliveryTimes = recentDeliveryTimes.filter { now.timeIntervalSince($0.value) < 3.0 }
-        // Deduplicate dual delivery when both UISceneDelegate and SwiftUI WindowGroup.onOpenURL fire.
-        if let prev = recentDeliveryTimes[key], now.timeIntervalSince(prev) < 1.5 {
+        recentDeliveryTimes = recentDeliveryTimes.filter { now.timeIntervalSince($0.value) < 4.0 }
+        // Deduplicate dual delivery across UISceneDelegate, WindowGroup.onOpenURL, and Documents/Inbox sweeps.
+        if let prev = recentDeliveryTimes[key], now.timeIntervalSince(prev) < 2.5 {
             return
         }
-        if queuedEntries.contains(where: {
-            let existingKey = $0.url.isFileURL ? $0.url.standardizedFileURL.path : $0.url.absoluteString
-            return existingKey == key
-        }) {
+        if queuedEntries.contains(where: { Self.canonicalKey(for: $0.url) == key }) {
             return
         }
         recentDeliveryTimes[key] = now
@@ -121,9 +125,9 @@ final class AppIngressCoordinator<Prepared: Sendable> {
         } else if scheme == "http" || scheme == "https" {
             pendingNavigation = AppIntentRoute.importWebArticle(url: url.absoluteString)
         } else if url.isFileURL {
-            // Preserve the callback URL's security scope; normalize only its deduplication identity.
-            let normalized = url.standardizedFileURL
-            guard !files.contains(where: { $0.url.standardizedFileURL == normalized }) else {
+            // Preserve the callback URL's security scope; normalize symlinks (/var vs /private/var) for dedupe.
+            let normalizedKey = ExternalURLRelay.canonicalKey(for: url)
+            guard !files.contains(where: { ExternalURLRelay.canonicalKey(for: $0.url) == normalizedKey }) else {
                 access?.release()
                 return
             }

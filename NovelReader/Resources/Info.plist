@@ -34,6 +34,7 @@
 			<array>
 				<string>public.json</string>
 				<string>public.data</string>
+				<string>public.folder</string>
 			</array>
 		</dict>
 		<dict>
@@ -268,7 +269,7 @@
 		</dict>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
+	<false/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

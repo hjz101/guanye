@@ -222,7 +222,7 @@ struct BookshelfView: View {
 
     var body: some View {
         NavigationStack {
-            AnyView(bookshelfPresentationsStage)
+            bookshelfPresentationsStage
                 .overlay {
                     if isProcessingImport {
                         AppLoadingIndicator(text: "正在装帧入架…")
@@ -278,7 +278,7 @@ struct BookshelfView: View {
     }
 
     private var bookshelfPresentationsStage: some View {
-        AnyView(bookshelfCanvasStage)
+        bookshelfCanvasStage
             .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem, let targetBook = coverPickingBook else { return }
@@ -404,9 +404,9 @@ struct BookshelfView: View {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             if books.isEmpty {
-                AnyView(emptyStudyView)
+                emptyStudyView
             } else {
-                AnyView(bookshelfScrollStage)
+                bookshelfScrollStage
             }
         }
         .overlay {
@@ -444,10 +444,10 @@ struct BookshelfView: View {
         let snapshot = makeShelfDerivedSnapshot()
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                AnyView(studyHeader(snapshot: snapshot))
+                studyHeader(snapshot: snapshot)
 
                 if isRadarVisible {
-                    AnyView(updateRadarCard)
+                    updateRadarCard
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
@@ -475,16 +475,16 @@ struct BookshelfView: View {
                 }
 
                 if showSearchBar {
-                    AnyView(searchField)
+                    searchField
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 if isBatchEditing {
-                    AnyView(batchEditToolbar(books: snapshot.displayedBooks))
+                    batchEditToolbar(books: snapshot.displayedBooks)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                AnyView(bookshelfLayoutContent(snapshot: snapshot))
+                bookshelfLayoutContent(snapshot: snapshot)
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)

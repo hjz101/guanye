@@ -135,18 +135,30 @@ final class AuditFixesRegressionTests: XCTestCase {
         XCTAssertTrue(parser.isDone)
     }
 
-    // MARK: - 10. WebDAV theme merge keeps readerPackID
+    // MARK: - 10. WebDAV theme restore keeps readerPackID
 
-    func testMergeSnapshotsKeepsReaderPackID() throws {
-        func payload(readerPackID: String?) -> NovelReaderBackupPayload {
-            NovelReaderBackupPayload(
-                schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now,
-                books: [], bookSources: [], replaceRules: [],
-                themes: ThemeBackupDTO(customPacks: [], activePackID: nil, readerPackID: readerPackID, bookThemeBindings: nil, assetsBase64: nil)
-            )
-        }
-        let merged = try WebDAVSyncService.mergeSnapshots(local: payload(readerPackID: nil), remote: payload(readerPackID: "reader.pack"))
-        XCTAssertEqual(merged.themes?.readerPackID, "reader.pack")
+    @MainActor
+    func testMergeRestoreKeepsReaderPackID() throws {
+        let suite = "AuditFixesRegressionTests.readerPack.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("theme-restore-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let themeManager = ThemeManager(defaults: defaults, storageDirectory: tempDir, assetStore: ThemeAssetStore(directoryURL: tempDir))
+        let readerPack = ThemePack(id: "reader.pack", name: "阅读专属", baseSkin: .pureGlass)
+        let payload = NovelReaderBackupPayload(
+            schemaVersion: NovelReaderBackupPayload.currentSchemaVersion, exportedAt: .now,
+            books: [], bookSources: [], replaceRules: [],
+            themes: ThemeBackupDTO(customPacks: [readerPack], activePackID: nil, readerPackID: "reader.pack", bookThemeBindings: nil, assetsBase64: nil)
+        )
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+
+        _ = try WebDAVSyncService.mergeRestore(payload, into: container.mainContext, themeManager: themeManager, defaults: defaults)
+        XCTAssertEqual(themeManager.readerPackID, "reader.pack")
     }
 
     // MARK: - 11. Dock visibility is tab-scoped

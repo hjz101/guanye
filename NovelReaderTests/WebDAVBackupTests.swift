@@ -198,25 +198,40 @@ final class WebDAVBackupTests: XCTestCase {
         return WebDAVSyncService(config: WebDAVConfigSnapshot(serverURL: "https://" + host, username: "alice", password: "secret", remoteFolder: ""), session: session, versionStore: store ?? makeVersionStore().0)
     }
 
-    func testMergeSnapshotsMergesNewerRemoteProgressAndCollections() throws {
+    @MainActor
+    func testMergeRestoreMergesNewerRemoteProgressAndCollections() throws {
+        let target = try container()
         let bookID = UUID()
         let localDate = Date(timeIntervalSince1970: 100)
         let remoteDate = Date(timeIntervalSince1970: 200)
-        let local = NovelReaderBackupPayload(
-            schemaVersion: 3, exportedAt: localDate,
-            books: [BookBackupDTO(id: bookID, title: "合并测试", author: "作者", intro: "", sourceTypeRaw: "customAPI", sourceIdentifier: "s", bookURL: "https://example.test/1", tocURL: "", coverRemoteURL: nil, currentChapterIndex: 2, currentCharOffset: 10, totalChapters: 20, isPinned: true, shelfGroup: "", lastReadAt: localDate, bookmarks: [])],
-            bookSources: [], replaceRules: []
+        let localBook = Book(
+            id: bookID,
+            title: "合并测试",
+            author: "作者",
+            sourceType: .customAPI,
+            sourceIdentifier: "s",
+            bookURL: "https://example.test/1",
+            currentChapterIndex: 2,
+            currentCharOffset: 10,
+            totalChapters: 20,
+            lastReadAt: localDate
         )
+        localBook.isPinned = true
+        localBook.shelfGroup = ""
+        target.mainContext.insert(localBook)
+        try target.mainContext.save()
+
         let remote = NovelReaderBackupPayload(
             schemaVersion: 3, exportedAt: remoteDate,
             books: [BookBackupDTO(id: bookID, title: "合并测试", author: "作者", intro: "", sourceTypeRaw: "customAPI", sourceIdentifier: "s", bookURL: "https://example.test/1", tocURL: "", coverRemoteURL: nil, currentChapterIndex: 8, currentCharOffset: 40, totalChapters: 20, isPinned: false, shelfGroup: "科幻", lastReadAt: remoteDate, bookmarks: [BookmarkBackupDTO(chapterIndex: 8, chapterTitle: "第八章", charOffset: 40, excerpt: "原文", note: "批注", createdAt: remoteDate)])],
             bookSources: [], replaceRules: []
         )
-        let merged = try WebDAVSyncService.mergeSnapshots(local: local, remote: remote)
-        XCTAssertEqual(merged.books.first?.currentChapterIndex, 8)
-        XCTAssertEqual(merged.books.first?.isPinned, true)
-        XCTAssertEqual(merged.books.first?.shelfGroup, "科幻")
-        XCTAssertEqual(merged.books.first?.bookmarks.count, 1)
+        _ = try WebDAVSyncService.mergeRestore(remote, into: target.mainContext)
+        let books = try target.mainContext.fetch(FetchDescriptor<Book>())
+        XCTAssertEqual(books.first?.currentChapterIndex, 8)
+        XCTAssertEqual(books.first?.isPinned, true)
+        XCTAssertEqual(books.first?.shelfGroup, "科幻")
+        XCTAssertEqual(books.first?.bookmarks.count, 1)
     }
 
     @MainActor

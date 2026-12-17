@@ -147,7 +147,7 @@ struct ReaderView: View {
                         }
                     }
             } else {
-                AnyView(readerRootStage)
+                readerRootStage
                     .eyeCareDisplay(eyeCare, surface: .reader)
                     .onAppear {
                         isReaderVisible = true
@@ -258,8 +258,8 @@ struct ReaderView: View {
                 .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     ZStack {
-                        AnyView(readerMainContent(vm: vm))
-                        AnyView(readerOverlayStack(vm: vm))
+                        readerMainContent(vm: vm)
+                        readerOverlayStack(vm: vm)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -466,7 +466,7 @@ struct ReaderView: View {
     }
 
     var readerLifecycleStage: some View {
-        AnyView(readerCoreCanvas)
+        readerCoreCanvas
         .onAppear {
             themeManager.activeBookOverrideID = book.id
             themeManager.activeBookGroupOverride = book.shelfGroup

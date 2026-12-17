@@ -57,10 +57,10 @@ struct ThemeCardAppearanceView: View {
                         .groupedStudyCard(palette)
                 }
 
-                AnyView(liveCardPreview)
-                AnyView(exclusiveModeCard)
-                AnyView(glassAndRadiusCard)
-                AnyView(ornamentAndBadgeCard)
+                liveCardPreview
+                exclusiveModeCard
+                glassAndRadiusCard
+                ornamentAndBadgeCard
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
@@ -332,31 +332,11 @@ struct ThemeCardAppearanceView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
 
-            Picker("玻璃材质", selection: glassBinding) {
-                ForEach(LiquidGlassMaterialStyle.allCases) { style in
-                    Text(style.displayName).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            ThemeSubpageSliderRow(
+            ThemeCardGeometryControls(
                 palette: palette,
-                title: "卡片圆角",
-                valueText: "\(Int(activePack.chrome.cardCornerRadius.rounded())) pt",
-                value: radiusBinding,
-                range: 8...30,
-                step: 1,
-                onEditingChanged: { editing in
-                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
-                }
-            )
-
-            ThemeSubpageSliderRow(
-                palette: palette,
-                title: "卡片不透明度",
-                valueText: "\(Int((activePack.chrome.cardOpacity * 100).rounded()))%",
-                value: opacityBinding,
-                range: 0.45...1.0,
+                glassStyle: glassBinding,
+                cardCornerRadius: radiusBinding,
+                cardOpacity: opacityBinding,
                 onEditingChanged: { editing in
                     if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
                 }

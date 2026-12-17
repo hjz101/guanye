@@ -213,7 +213,7 @@ extension ReaderView {
     }
 
     var readerRootStage: some View {
-        AnyView(readerMediaCoversStage)
+        readerMediaCoversStage
         .sheet(isPresented: $showTOC) {
             if let vm = viewModel {
                 ReaderTOCView(
@@ -367,7 +367,7 @@ extension ReaderView {
 
     @ViewBuilder
     private var readerMediaCoversStage: some View {
-        AnyView(readerLifecycleStage)
+        readerLifecycleStage
         .sheet(item: $quoteCardParagraph) { para in
             QuoteCardSheet(
                 excerpt: para.text,

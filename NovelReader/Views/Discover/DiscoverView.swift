@@ -159,7 +159,7 @@ struct DiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            AnyView(discoverMainStage)
+            discoverMainStage
                 .sheet(isPresented: $showCategorySheet) {
                     if let source = activeSingleSource {
                         categoryPickerSheet(for: source)
@@ -178,7 +178,7 @@ struct DiscoverView: View {
     }
 
     private var discoverMainStage: some View {
-        AnyView(discoverScrollCanvas)
+        discoverScrollCanvas
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
                 activeFilterTask?.cancel()

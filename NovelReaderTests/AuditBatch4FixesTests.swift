@@ -1,3 +1,5 @@
+import SwiftData
+import SwiftUI
 import XCTest
 import UIKit
 import ZIPFoundation
@@ -229,5 +231,52 @@ final class AuditBatch4FixesTests: XCTestCase {
         let mdB = try XCTUnwrap(extractedContents["GuanyeNotes/诡秘之主.md"])
         XCTAssertTrue(mdB.contains("# 《诡秘之主》读书笔记"))
         XCTAssertTrue(mdB.contains("克莱恩穿越开端。"))
+    }
+
+    // MARK: - 5. Shared theme controls & AnyView removal stack-safety render check
+
+    func testSharedThemeControlRangesAndCoreViewsRenderWithoutStackOverflow() throws {
+        XCTAssertEqual(ThemeCardGeometryControls.cornerRadiusRange, 8...30)
+        XCTAssertEqual(ThemeCardGeometryControls.opacityRange, 0.45...1.0)
+        XCTAssertEqual(ThemeBackdropBlurAndOverlaySection.blurRange, 0...32)
+        XCTAssertEqual(ThemeBackdropBlurAndOverlaySection.overlayRange, 0...0.95)
+
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, LocalReaderNote.self, ReadingSession.self,
+            PendingTXTRecovery.self
+        ])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let readerSettings = ReaderSettingsStore()
+        let apiConfig = CustomAPIConfigStore()
+        let ttsPlayer = TTSPlayer()
+
+        let settingsHost = UIHostingController(
+            rootView: SettingsView()
+                .modelContainer(container)
+                .environment(ThemeManager.shared)
+                .environment(readerSettings)
+                .environment(apiConfig)
+                .environment(ttsPlayer)
+        )
+        settingsHost.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        settingsHost.view.layoutIfNeeded()
+        XCTAssertGreaterThan(settingsHost.view.bounds.height, 0)
+
+        let subpageHosts: [UIViewController] = [
+            UIHostingController(rootView: ThemePageBackgroundView().environment(ThemeManager.shared)),
+            UIHostingController(rootView: ThemeCardAppearanceView().environment(ThemeManager.shared)),
+            UIHostingController(
+                rootView: ThemeBookshelfAndCoverView()
+                    .environment(ThemeManager.shared)
+                    .environment(readerSettings)
+            )
+        ]
+        for host in subpageHosts {
+            host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            host.view.layoutIfNeeded()
+            XCTAssertGreaterThan(host.view.bounds.height, 0)
+        }
     }
 }

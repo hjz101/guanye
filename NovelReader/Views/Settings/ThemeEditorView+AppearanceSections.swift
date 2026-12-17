@@ -197,10 +197,12 @@ extension ThemeEditorView {
 
                 let activeReaderFilename = session.draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
                 if let filename = activeReaderFilename,
-                   let img = themeManager.assetStore.image(named: filename) {
+                   themeManager.assetStore.fileURL(for: filename) != nil {
                     HStack(spacing: 8) {
                         Button {
-                            applyExtractedColors(from: img, sourceLabel: "阅读壁纸")
+                            if let img = themeManager.assetStore.image(named: filename) {
+                                applyExtractedColors(from: img, sourceLabel: "阅读壁纸")
+                            }
                         } label: {
                             Label("智能取色", systemImage: "wand.and.stars")
                                 .font(.caption.weight(.semibold))
@@ -330,10 +332,12 @@ extension ThemeEditorView {
                 }
 
                 if let filename = session.draft.chrome.resolvedBackgroundImageFilename(isDark: previewIsDark),
-                   let img = themeManager.assetStore.image(named: filename) {
+                   themeManager.assetStore.fileURL(for: filename) != nil {
                     HStack(spacing: 8) {
                         Button {
-                            applyExtractedColors(from: img, sourceLabel: "全局壁纸")
+                            if let img = themeManager.assetStore.image(named: filename) {
+                                applyExtractedColors(from: img, sourceLabel: "全局壁纸")
+                            }
                         } label: {
                             Label("智能取色", systemImage: "wand.and.stars")
                                 .font(.caption.weight(.semibold))
@@ -361,14 +365,11 @@ extension ThemeEditorView {
                         .buttonStyle(.plain)
                     }
 
-                    labeledSlider("背景模糊", valueText: "\(themeSafeInt(session.draft.chrome.backgroundBlur)) pt") {
-                        Slider(value: $session.draft.chrome.backgroundBlur, in: 0...24, step: 1)
-                            .tint(editorChromePalette.accent)
-                    }
-                    labeledSlider("蒙层压暗", valueText: "\(themeSafeInt(session.draft.chrome.backgroundOverlayOpacity * 100))%") {
-                        Slider(value: $session.draft.chrome.backgroundOverlayOpacity, in: 0.15...0.90, step: 0.05)
-                            .tint(editorChromePalette.accent)
-                    }
+                    ThemeBackdropBlurAndOverlaySection(
+                        palette: editorChromePalette,
+                        blur: $session.draft.chrome.backgroundBlur,
+                        overlayOpacity: $session.draft.chrome.backgroundOverlayOpacity
+                    )
                 }
             }
             .padding(12)
@@ -383,114 +384,32 @@ extension ThemeEditorView {
     }
 
     private var defaultCoverPoolCard: some View {
-        let lightPool = session.draft.chrome.defaultCoverLightFilenames
-        let darkPool = session.draft.chrome.defaultCoverDarkFilenames
-        let p = editorChromePalette
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("书架默认封面池（多图固定分配）")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(p.inkPrimary)
-                    Text("按书目稳定哈希分配封面，支持浅/深色独立池")
-                        .font(.caption2)
-                        .foregroundStyle(p.inkMuted)
-                }
-                Spacer()
-                if !lightPool.isEmpty || !darkPool.isEmpty {
-                    Button("清空") {
-                        session.draft.chrome.defaultCoverLightFilenames.removeAll()
-                        session.draft.chrome.defaultCoverDarkFilenames.removeAll()
+        ThemeDefaultCoverPoolControls(
+            palette: editorChromePalette,
+            assetStore: themeManager.assetStore,
+            lightFilenames: session.draft.chrome.defaultCoverLightFilenames,
+            darkFilenames: session.draft.chrome.defaultCoverDarkFilenames,
+            forceDefaultCover: $session.draft.chrome.forceDefaultCover,
+            lightPhotoItem: $defaultCoverLightPhotoItem,
+            darkPhotoItem: $defaultCoverDarkPhotoItem,
+            onClearAll: {
+                session.draft.chrome.defaultCoverLightFilenames.removeAll()
+                session.draft.chrome.defaultCoverDarkFilenames.removeAll()
+            },
+            onRemove: { idx, isDark in
+                if isDark {
+                    if idx < session.draft.chrome.defaultCoverDarkFilenames.count {
+                        session.draft.chrome.defaultCoverDarkFilenames.remove(at: idx)
                     }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(p.destructiveInk)
-                    .buttonStyle(.plain)
+                } else {
+                    if idx < session.draft.chrome.defaultCoverLightFilenames.count {
+                        session.draft.chrome.defaultCoverLightFilenames.remove(at: idx)
+                    }
                 }
             }
-
-            Toggle("强制替换所有书籍原有封面", isOn: $session.draft.chrome.forceDefaultCover)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(p.inkPrimary)
-                .tint(p.accent)
-
-            HStack(spacing: 8) {
-                PhotosPicker(selection: $defaultCoverLightPhotoItem, matching: .images) {
-                    Label("添加浅色封面 (\(lightPool.count))", systemImage: "sun.max")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(p.inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(p.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                PhotosPicker(selection: $defaultCoverDarkPhotoItem, matching: .images) {
-                    Label("添加深色封面 (\(darkPool.count))", systemImage: "moon")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(p.inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(p.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
-
-            if !lightPool.isEmpty {
-                defaultCoverThumbnailStrip(title: "浅色封面池", filenames: lightPool, isDark: false)
-            }
-            if !darkPool.isEmpty {
-                defaultCoverThumbnailStrip(title: "深色封面池", filenames: darkPool, isDark: true)
-            }
-        }
+        )
         .padding(12)
-        .background(p.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private func defaultCoverThumbnailStrip(title: String, filenames: [String], isDark: Bool) -> some View {
-        let p = editorChromePalette
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(p.inkMuted)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(filenames.enumerated()), id: \.offset) { idx, name in
-                        ZStack(alignment: .topTrailing) {
-                            if let img = themeManager.assetStore.image(named: name) {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 46, height: 64)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            } else {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(p.cardElevated)
-                                    .frame(width: 46, height: 64)
-                            }
-
-                            Button {
-                                if isDark {
-                                    if idx < session.draft.chrome.defaultCoverDarkFilenames.count {
-                                        session.draft.chrome.defaultCoverDarkFilenames.remove(at: idx)
-                                    }
-                                } else {
-                                    if idx < session.draft.chrome.defaultCoverLightFilenames.count {
-                                        session.draft.chrome.defaultCoverLightFilenames.remove(at: idx)
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(p.destructiveInk)
-                                    .background(p.cardSurface, in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .offset(x: 4, y: -4)
-                        }
-                        .padding(.top, 4)
-                        .padding(.trailing, 4)
-                    }
-                }
-            }
-        }
+        .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: - Deck Card 6: Colors, Liquid Glass Material & Layout Density (All Flat, Zero Buried Subpages)
@@ -697,36 +616,16 @@ extension ThemeEditorView {
                             Slider(value: $session.draft.chrome.glassTintOpacity, in: 0...0.45, step: 0.05)
                                 .tint(editorChromePalette.accent)
                         }
-                        HStack {
-                            Text("标题字体")
-                                .font(.caption)
-                                .foregroundStyle(editorChromePalette.inkPrimary)
-                            Spacer()
-                            Picker("标题字体", selection: $session.draft.chrome.titleFontStyle) {
-                                ForEach(ThemeTitleFontStyle.allCases) { f in Text(f.displayName).tag(f) }
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 184)
-                        }
-                        HStack {
-                            Text("列表密度")
-                                .font(.caption)
-                                .foregroundStyle(editorChromePalette.inkPrimary)
-                            Spacer()
-                            Picker("密度", selection: $session.draft.chrome.listDensity) {
-                                ForEach(ThemeListDensity.allCases) { d in Text(d.displayName).tag(d) }
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 160)
-                        }
-                        labeledSlider("卡片圆角", valueText: "\(themeSafeInt(session.draft.chrome.cardCornerRadius)) pt") {
-                            Slider(value: $session.draft.chrome.cardCornerRadius, in: 8...26, step: 2)
-                                .tint(editorChromePalette.accent)
-                        }
-                        labeledSlider("卡片不透明度", valueText: "\(themeSafeInt(session.draft.chrome.cardOpacity * 100))%") {
-                            Slider(value: $session.draft.chrome.cardOpacity, in: 0.55...1.0, step: 0.05)
-                                .tint(editorChromePalette.accent)
-                        }
+                        ThemeTitleAndDensityControls(
+                            palette: editorChromePalette,
+                            titleFontStyle: $session.draft.chrome.titleFontStyle,
+                            listDensity: $session.draft.chrome.listDensity
+                        )
+                        ThemeCardGeometryControls(
+                            palette: editorChromePalette,
+                            cardCornerRadius: $session.draft.chrome.cardCornerRadius,
+                            cardOpacity: $session.draft.chrome.cardOpacity
+                        )
                     }
                     .padding(.top, 8)
                 }

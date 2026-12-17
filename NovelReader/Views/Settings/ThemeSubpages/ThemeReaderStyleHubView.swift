@@ -40,10 +40,10 @@ struct ThemeReaderStyleHubView: View {
                         .groupedStudyCard(palette)
                 }
 
-                AnyView(readerSpecimenCard)
-                AnyView(chapterTitleAndPaperCard)
-                AnyView(commentAndChapterBarCard)
-                AnyView(headerFooterCard)
+                readerSpecimenCard
+                chapterTitleAndPaperCard
+                commentAndChapterBarCard
+                headerFooterCard
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)

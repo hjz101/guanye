@@ -23,8 +23,8 @@ struct ThemeVibeBundleView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                AnyView(animationsAndSystemCard)
-                AnyView(ambientBindingCard)
+                animationsAndSystemCard
+                ambientBindingCard
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)

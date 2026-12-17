@@ -76,9 +76,9 @@ struct ThemePageBackgroundView: View {
                         .groupedStudyCard(palette)
                 }
 
-                AnyView(liveBackdropPreview)
-                AnyView(scopeAndImageCard)
-                AnyView(slidersCard)
+                liveBackdropPreview
+                scopeAndImageCard
+                slidersCard
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
@@ -251,41 +251,15 @@ struct ThemePageBackgroundView: View {
             }
         )
 
-        return VStack(spacing: 14) {
-            ThemeSubpageSliderRow(
-                palette: palette,
-                title: "顶部混色光晕（零图也通透）",
-                valueText: "\(Int((activePack.chrome.canvasGlowIntensity * 100).rounded()))%",
-                value: glowBinding,
-                range: 0...1,
-                onEditingChanged: { editing in
-                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
-                }
-            )
-            Divider().opacity(0.28)
-            ThemeSubpageSliderRow(
-                palette: palette,
-                title: "壁纸高斯模糊",
-                valueText: "\(Int(currentBlur.rounded())) pt",
-                value: blurBinding,
-                range: 0...32,
-                step: 1,
-                onEditingChanged: { editing in
-                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
-                }
-            )
-            Divider().opacity(0.28)
-            ThemeSubpageSliderRow(
-                palette: palette,
-                title: "可读性遮罩浓度",
-                valueText: "\(Int((currentOverlay * 100).rounded()))%",
-                value: overlayBinding,
-                range: 0...0.95,
-                onEditingChanged: { editing in
-                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
-                }
-            )
-        }
+        return ThemeBackdropBlurAndOverlaySection(
+            palette: palette,
+            glowIntensity: glowBinding,
+            blur: blurBinding,
+            overlayOpacity: overlayBinding,
+            onEditingChanged: { editing in
+                if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+            }
+        )
         .padding(14)
         .groupedStudyCard(palette)
     }

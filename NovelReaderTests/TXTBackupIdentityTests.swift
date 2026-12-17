@@ -56,17 +56,23 @@ import SwiftData
         XCTAssertEqual(try target.mainContext.fetch(FetchDescriptor<LocalReaderNote>()).first?.id, note.id)
     }
 
-    func testSnapshotMergeRetainsExplicitActivityWhenLongerLegacyCopyHasNoType() throws {
+    func testMergeRestoreRetainsExplicitActivityWhenLongerLegacyCopyHasNoType() throws {
+        let target = try container()
         let id = UUID(), bookID = UUID()
-        let typed = ReadingSessionBackupDTO(id: id, bookID: bookID, bookTitle: "同书", dayKey: "2024-02-29", durationSeconds: 30, recordedAt: .now, activityKindRaw: "reading", startedAt: Date(timeIntervalSince1970: 1234))
+        let startedAt = Date(timeIntervalSince1970: 1234)
+        let localSession = ReadingSession(id: id, bookID: bookID, bookTitle: "同书", dayKey: "2024-02-29", durationSeconds: 30, startedAt: startedAt, activityKind: .reading)
+        target.mainContext.insert(localSession)
+        try target.mainContext.save()
+
         let legacy = ReadingSessionBackupDTO(id: id, bookID: bookID, bookTitle: "同书", dayKey: "2024-02-29", durationSeconds: 31, recordedAt: .now)
-        let local = NovelReaderBackupPayload(schemaVersion: 4, exportedAt: .now, books: [], bookSources: [], replaceRules: [], readingSessions: [typed])
         let remote = NovelReaderBackupPayload(schemaVersion: 3, exportedAt: .now, books: [], bookSources: [], replaceRules: [], readingSessions: [legacy])
-        let merged = try WebDAVSyncService.mergeSnapshots(local: local, remote: remote)
-        XCTAssertEqual(merged.readingSessions.count, 1)
-        XCTAssertEqual(merged.readingSessions.first?.durationSeconds, 31)
-        XCTAssertEqual(merged.readingSessions.first?.activityKindRaw, "reading")
-        XCTAssertEqual(merged.readingSessions.first?.startedAt, typed.startedAt)
+        _ = try WebDAVSyncService.mergeRestore(remote, into: target.mainContext)
+
+        let sessions = try target.mainContext.fetch(FetchDescriptor<ReadingSession>())
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sessions.first?.durationSeconds, 31)
+        XCTAssertEqual(sessions.first?.activityKindRaw, "reading")
+        XCTAssertEqual(sessions.first?.startedAt, startedAt)
     }
 
     func testReimportWithNewBookIDUsesUniqueExactDirectoryIdentityAndMapsAllRecords() throws {

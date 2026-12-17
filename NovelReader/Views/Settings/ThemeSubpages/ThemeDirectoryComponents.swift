@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -364,5 +365,245 @@ struct ThemeDirectoryHeroCard: View {
         }
         .padding(14)
         .groupedStudyCard(palette)
+    }
+}
+
+// MARK: - Shared Theme Editor Sections (Unified for ThemeSubpages & ThemeEditorView)
+
+/// Unified blur / readability overlay / optional top-glow sliders so subpages and canvas editor share exact ranges.
+struct ThemeBackdropBlurAndOverlaySection: View {
+    let palette: AppSkinPalette
+    var glowIntensity: Binding<Double>? = nil
+    @Binding var blur: Double
+    @Binding var overlayOpacity: Double
+    var onEditingChanged: ((Bool) -> Void)? = nil
+
+    static let blurRange: ClosedRange<Double> = 0...32
+    static let overlayRange: ClosedRange<Double> = 0...0.95
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let glowIntensity {
+                ThemeSubpageSliderRow(
+                    palette: palette,
+                    title: "顶部混色光晕（零图也通透）",
+                    valueText: "\(Int((glowIntensity.wrappedValue * 100).rounded()))%",
+                    value: glowIntensity,
+                    range: 0...1,
+                    onEditingChanged: onEditingChanged
+                )
+                Divider().opacity(0.28)
+            }
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "壁纸高斯模糊",
+                valueText: "\(Int(blur.rounded())) pt",
+                value: $blur,
+                range: Self.blurRange,
+                step: 1,
+                onEditingChanged: onEditingChanged
+            )
+            Divider().opacity(0.28)
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "可读性遮罩浓度",
+                valueText: "\(Int((overlayOpacity * 100).rounded()))%",
+                value: $overlayOpacity,
+                range: Self.overlayRange,
+                onEditingChanged: onEditingChanged
+            )
+        }
+    }
+}
+
+/// Unified card geometry sliders (and optional Liquid Glass material picker) with single source-of-truth ranges.
+struct ThemeCardGeometryControls: View {
+    let palette: AppSkinPalette
+    var glassStyle: Binding<LiquidGlassMaterialStyle>? = nil
+    @Binding var cardCornerRadius: Double
+    @Binding var cardOpacity: Double
+    var onEditingChanged: ((Bool) -> Void)? = nil
+
+    static let cornerRadiusRange: ClosedRange<Double> = 8...30
+    static let opacityRange: ClosedRange<Double> = 0.45...1.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let glassStyle {
+                Picker("玻璃材质", selection: glassStyle) {
+                    ForEach(LiquidGlassMaterialStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "卡片圆角",
+                valueText: "\(Int(cardCornerRadius.rounded())) pt",
+                value: $cardCornerRadius,
+                range: Self.cornerRadiusRange,
+                step: 1,
+                onEditingChanged: onEditingChanged
+            )
+
+            ThemeSubpageSliderRow(
+                palette: palette,
+                title: "卡片不透明度",
+                valueText: "\(Int((cardOpacity * 100).rounded()))%",
+                value: $cardOpacity,
+                range: Self.opacityRange,
+                onEditingChanged: onEditingChanged
+            )
+        }
+    }
+}
+
+/// Unified interface title font & list density pickers shared by Bookshelf subpage and Canvas editor.
+struct ThemeTitleAndDensityControls: View {
+    let palette: AppSkinPalette
+    @Binding var titleFontStyle: ThemeTitleFontStyle
+    @Binding var listDensity: ThemeListDensity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("界面标题字体风格")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Picker("标题字体", selection: $titleFontStyle) {
+                    ForEach(ThemeTitleFontStyle.allCases) { item in
+                        Text(item.displayName).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("列表行高密度")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Picker("列表密度", selection: $listDensity) {
+                    ForEach(ThemeListDensity.allCases) { item in
+                        Text(item.displayName).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+    }
+}
+
+/// Unified default cover pool editor with async thumbnail decoding (eliminates sync UIImage reads in ThemeEditorView).
+struct ThemeDefaultCoverPoolControls: View {
+    let palette: AppSkinPalette
+    let assetStore: ThemeAssetStore
+    let lightFilenames: [String]
+    let darkFilenames: [String]
+    @Binding var forceDefaultCover: Bool
+    @Binding var lightPhotoItem: PhotosPickerItem?
+    @Binding var darkPhotoItem: PhotosPickerItem?
+    let onClearAll: () -> Void
+    let onRemove: (_ index: Int, _ isDark: Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("默认封面池（按书名稳定分配）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("支持浅/深色独立封面池，自动按书名哈希分配")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                Spacer()
+                if !lightFilenames.isEmpty || !darkFilenames.isEmpty {
+                    Button("清空", action: onClearAll)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.destructiveInk)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $lightPhotoItem, matching: .images) {
+                    Label("添加浅色封面 (\(lightFilenames.count))", systemImage: "sun.max")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+
+                PhotosPicker(selection: $darkPhotoItem, matching: .images) {
+                    Label("添加深色封面 (\(darkFilenames.count))", systemImage: "moon")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+            }
+
+            if !lightFilenames.isEmpty {
+                thumbnailStrip(title: "浅色封面池", filenames: lightFilenames, isDark: false)
+            }
+            if !darkFilenames.isEmpty {
+                thumbnailStrip(title: "深色封面池", filenames: darkFilenames, isDark: true)
+            }
+
+            Divider().opacity(0.28)
+
+            Toggle(isOn: $forceDefaultCover) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("强制覆盖已有封面")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("关闭时仅用于无封面的本地/在线书籍")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .tint(palette.accent)
+        }
+    }
+
+    private func thumbnailStrip(title: String, filenames: [String], isDark: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(filenames.enumerated()), id: \.offset) { idx, name in
+                        ZStack(alignment: .topTrailing) {
+                            ThemeAssetThumbnailView(
+                                filename: name,
+                                assetStore: assetStore,
+                                maxPixelSize: 160,
+                                contentMode: .fill,
+                                placeholderColor: palette.cardElevated
+                            )
+                            .frame(width: 48, height: 66)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            Button {
+                                onRemove(idx, isDark)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(palette.destructiveInk)
+                                    .background(Circle().fill(palette.cardSurface))
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 4, y: -4)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+                .padding(.trailing, 6)
+            }
+        }
     }
 }

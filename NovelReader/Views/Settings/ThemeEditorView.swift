@@ -172,7 +172,7 @@ struct ThemeEditorView: View {
     }
 
     var body: some View {
-        AnyView(themeEditorCanvasStage)
+        themeEditorCanvasStage
         .onChange(of: isCodeEditorFocused) { _, focused in
             if focused && !isDeckExpanded {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
@@ -391,7 +391,7 @@ struct ThemeEditorView: View {
                 .padding(.bottom, 8)
 
                 // Interactive Direct-Manipulation Canvas
-                AnyView(activeCanvasPreview)
+                activeCanvasPreview
                     .frame(height: canvasHeight)
                     .padding(.horizontal, 14)
                     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
@@ -502,7 +502,7 @@ struct ThemeEditorView: View {
                     .padding(.top, 8)
 
                     if !isInspectorCollapsed {
-                        AnyView(deckCard(for: currentModule))
+                        deckCard(for: currentModule)
                             .padding(.horizontal, 14)
                             .padding(.bottom, 10)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -646,71 +646,71 @@ struct ThemeEditorView: View {
         }
     }
 
-    /// Type-erases the live canvas branches so SwiftUI never fuses all 4 interactive canvases into one deep `Body` type.
-    private var activeCanvasPreview: AnyView {
+    @ViewBuilder
+    private var activeCanvasPreview: some View {
         if isComparingBefore {
-            return AnyView(
-                ZStack(alignment: .topLeading) {
-                    ThemePaperSpecimenView(
-                        pack: initialSnapshot,
-                        colorScheme: effectivePreviewScheme,
-                        assetStore: themeManager.assetStore,
-                        compact: isDeckExpanded
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(editorChromePalette.accent, lineWidth: 1.5)
-                    )
+            ZStack(alignment: .topLeading) {
+                ThemePaperSpecimenView(
+                    pack: initialSnapshot,
+                    colorScheme: effectivePreviewScheme,
+                    assetStore: themeManager.assetStore,
+                    compact: isDeckExpanded
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(editorChromePalette.accent, lineWidth: 1.5)
+                )
 
-                    Text("修改前原貌 · 松手返回")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(editorChromePalette.primaryButtonFg)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(editorChromePalette.accent, in: Capsule())
-                        .padding(10)
-                }
-                .environment(\.colorScheme, effectivePreviewScheme)
-            )
-        }
-        switch canvasMode {
-        case .reader:
-            return AnyView(directTapReaderCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
-        case .bookshelf:
-            return AnyView(directTapBookshelfCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
-        case .settings:
-            return AnyView(directTapSettingsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
-        case .icons:
-            return AnyView(directTapIconsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme))
+                Text("修改前原貌 · 松手返回")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(editorChromePalette.primaryButtonFg)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(editorChromePalette.accent, in: Capsule())
+                    .padding(10)
+            }
+            .environment(\.colorScheme, effectivePreviewScheme)
+        } else {
+            switch canvasMode {
+            case .reader:
+                directTapReaderCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme)
+            case .bookshelf:
+                directTapBookshelfCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme)
+            case .settings:
+                directTapSettingsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme)
+            case .icons:
+                directTapIconsCanvas(compact: isDeckExpanded).environment(\.colorScheme, effectivePreviewScheme)
+            }
         }
     }
 
-    private func deckContent(for module: EditorDeckModule) -> AnyView {
+    @ViewBuilder
+    private func deckContent(for module: EditorDeckModule) -> some View {
         switch module {
         case .typography:
-            return AnyView(liveTypographyDeckControls)
+            liveTypographyDeckControls
         case .chapterTitle:
-            return AnyView(chapterTitleCSSDeckControls)
+            chapterTitleCSSDeckControls
         case .commentBubble:
-            return AnyView(commentBubbleCSSDeckControls)
+            commentBubbleCSSDeckControls
         case .godComment:
-            return AnyView(godCommentCSSDeckControls)
+            godCommentCSSDeckControls
         case .chapterBar:
-            return AnyView(chapterBarDeckControls)
+            chapterBarDeckControls
         case .paperAndWallpaper:
-            return AnyView(paperAndWallpaperDeckControls)
+            paperAndWallpaperDeckControls
         case .colorsAndGlass:
-            return AnyView(colorsAndGlassDeckControls)
+            colorsAndGlassDeckControls
         case .settingsCards:
-            return AnyView(settingsCardsDeckControls)
+            settingsCardsDeckControls
         case .icons:
-            return AnyView(iconSlotControls)
+            iconSlotControls
         case .headerFooter:
-            return AnyView(VStack(spacing: 12) {
+            VStack(spacing: 12) {
                 headerFooterControls
                 dialogueAndTTSCard
-            })
+            }
         }
     }
 

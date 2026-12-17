@@ -239,7 +239,7 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        AnyView(mainLayeredStage)
+        mainLayeredStage
             .sheet(item: $uiBridge.activeBrowserRequest) { req in
                 LegadoWebViewSheet(request: req) { result in
                     uiBridge.finishBrowser(requestID: req.id, result: result)
@@ -416,7 +416,7 @@ struct MainTabView: View {
     private var mainLayeredStage: some View {
         ZStack {
             if isMainContentMounted {
-                AnyView(mountedTabsStage)
+                mountedTabsStage
             } else {
                 Color.clear.ignoresSafeArea()
             }

@@ -37,9 +37,9 @@ struct ThemeTabAndIconsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                AnyView(liveDockPreviewCard)
-                AnyView(dockModeCard)
-                AnyView(iconSlotsGridCard)
+                liveDockPreviewCard
+                dockModeCard
+                iconSlotsGridCard
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)

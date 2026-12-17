@@ -85,85 +85,85 @@ struct ThemeStudioView: View {
         return focusedPack
     }
 
-    var body: some View {
-        let baseContent = AnyView(
-            ScrollView {
-                VStack(spacing: 16) {
-                    if let statusBanner {
-                        statusNoticeBanner(statusBanner)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-
-                    if let warning = themeManager.storageError ?? themeManager.storageWarning {
-                        Label(warning, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkPrimary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .groupedStudyCard(palette)
-                    }
-
-                    // Top Dual-Screen Specimen Hero -> Scheme D Direct-Manipulation Canvas
-                    ThemeDirectoryHeroCard(
-                        pack: activeGlobalPack,
-                        palette: palette,
-                        isDark: colorScheme == .dark,
-                        isDualDayNightEnabled: themeManager.autoSwitchDayNightPacks,
-                        hasDedicatedReaderPack: themeManager.readerPackID != nil,
-                        onOpenCanvas: { openEditor(activeGlobalPack) },
-                        onOpenFullscreenPreview: { previewingPack = activeGlobalPack }
-                    )
-
-                    // Group 1: Theme Switcher
-                    AnyView(switcherGroupSection)
-
-                    // Group 2: Interface Components (Leaflow Skeleton)
-                    AnyView(componentsGroupSection)
-
-                    // Group 3: Current Theme Surfaces
-                    AnyView(surfacesGroupSection)
-
-                    // Group 4: Assets & Import/Export
-                    AnyView(assetsAndImportGroupSection)
+    private var baseContent: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if let statusBanner {
+                    statusNoticeBanner(statusBanner)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
-            }
-            .animation(AppMotion.snappy, value: statusBanner)
-            .groupedStudyCanvas(palette)
-            .navigationTitle("外观与主题")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ThemeStudioToolbar(
+
+                if let warning = themeManager.storageError ?? themeManager.storageWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .groupedStudyCard(palette)
+                }
+
+                // Top Dual-Screen Specimen Hero -> Scheme D Direct-Manipulation Canvas
+                ThemeDirectoryHeroCard(
+                    pack: activeGlobalPack,
                     palette: palette,
-                    hasCustomPacks: !themeManager.customPacks.isEmpty,
-                    onWallpaperWizard: { showWallpaperWizard = true },
-                    onCreateFromFocused: { createCustomPackFromFocused() },
-                    onCopyAIPrompt: {
-                        UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
-                        statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
-                    },
-                    onImportFromClipboard: { importFromClipboardCode() },
-                    onImportFiles: { presentThemeFilePicker() },
-                    onExportCurrentPack: { exportPack(activeGlobalPack) },
-                    onExportCollection: { exportAllCustomThemesCollection() }
+                    isDark: colorScheme == .dark,
+                    isDualDayNightEnabled: themeManager.autoSwitchDayNightPacks,
+                    hasDedicatedReaderPack: themeManager.readerPackID != nil,
+                    onOpenCanvas: { openEditor(activeGlobalPack) },
+                    onOpenFullscreenPreview: { previewingPack = activeGlobalPack }
                 )
-            }
-            .hidesMainDock()
-            .onAppear {
-                if centeredPackID == nil {
-                    centeredPackID = activeGlobalPack.id
-                }
-            }
-            .task(id: themeManager.assetLibraryRevision) {
-                let store = themeManager.assetStore
-                let bytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value
-                if !Task.isCancelled { storageBytes = bytes }
-            }
-        )
 
-        return baseContent
+                // Group 1: Theme Switcher
+                switcherGroupSection
+
+                // Group 2: Interface Components (Leaflow Skeleton)
+                componentsGroupSection
+
+                // Group 3: Current Theme Surfaces
+                surfacesGroupSection
+
+                // Group 4: Assets & Import/Export
+                assetsAndImportGroupSection
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 28)
+        }
+        .animation(AppMotion.snappy, value: statusBanner)
+        .groupedStudyCanvas(palette)
+        .navigationTitle("外观与主题")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ThemeStudioToolbar(
+                palette: palette,
+                hasCustomPacks: !themeManager.customPacks.isEmpty,
+                onWallpaperWizard: { showWallpaperWizard = true },
+                onCreateFromFocused: { createCustomPackFromFocused() },
+                onCopyAIPrompt: {
+                    UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
+                    statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
+                },
+                onImportFromClipboard: { importFromClipboardCode() },
+                onImportFiles: { presentThemeFilePicker() },
+                onExportCurrentPack: { exportPack(activeGlobalPack) },
+                onExportCollection: { exportAllCustomThemesCollection() }
+            )
+        }
+        .hidesMainDock()
+        .onAppear {
+            if centeredPackID == nil {
+                centeredPackID = activeGlobalPack.id
+            }
+        }
+        .task(id: themeManager.assetLibraryRevision) {
+            let store = themeManager.assetStore
+            let bytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value
+            if !Task.isCancelled { storageBytes = bytes }
+        }
+    }
+
+    var body: some View {
+        baseContent
             .sheet(item: $editorPresentation.pack, onDismiss: {
                 finishEditing()
             }) { pack in

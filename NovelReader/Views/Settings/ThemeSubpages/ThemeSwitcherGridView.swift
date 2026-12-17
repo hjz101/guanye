@@ -68,9 +68,9 @@ struct ThemeSwitcherGridView: View {
                     .pickerStyle(.segmented)
                 }
 
-                AnyView(swatchGridCard)
-                AnyView(switchingBehaviorCard)
-                AnyView(readerBindingCard)
+                swatchGridCard
+                switchingBehaviorCard
+                readerBindingCard
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)

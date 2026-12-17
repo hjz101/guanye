@@ -32,10 +32,10 @@ struct ThemeBookshelfAndCoverView: View {
                         .groupedStudyCard(palette)
                 }
 
-                AnyView(coverSpecimenCard)
-                AnyView(progressStyleCard)
-                AnyView(coverPoolCard)
-                AnyView(bookshelfTypographyCard)
+                coverSpecimenCard
+                progressStyleCard
+                coverPoolCard
+                bookshelfTypographyCard
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
@@ -227,8 +227,6 @@ struct ThemeBookshelfAndCoverView: View {
     }
 
     private var coverPoolCard: some View {
-        let lightPool = activePack.chrome.defaultCoverLightFilenames
-        let darkPool = activePack.chrome.defaultCoverDarkFilenames
         let forceBinding = Binding<Bool>(
             get: { activePack.chrome.forceDefaultCover },
             set: { val in
@@ -238,115 +236,33 @@ struct ThemeBookshelfAndCoverView: View {
             }
         )
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("默认封面池（按书名稳定分配）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
-                if !lightPool.isEmpty || !darkPool.isEmpty {
-                    Button("清空") {
-                        ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
-                            pack.chrome.defaultCoverLightFilenames.removeAll()
-                            pack.chrome.defaultCoverDarkFilenames.removeAll()
-                        }
-                        notice = "已清空默认封面池"
+        return ThemeDefaultCoverPoolControls(
+            palette: palette,
+            assetStore: themeManager.assetStore,
+            lightFilenames: activePack.chrome.defaultCoverLightFilenames,
+            darkFilenames: activePack.chrome.defaultCoverDarkFilenames,
+            forceDefaultCover: forceBinding,
+            lightPhotoItem: $lightCoverItem,
+            darkPhotoItem: $darkCoverItem,
+            onClearAll: {
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    pack.chrome.defaultCoverLightFilenames.removeAll()
+                    pack.chrome.defaultCoverDarkFilenames.removeAll()
+                }
+                notice = "已清空默认封面池"
+            },
+            onRemove: { idx, isDark in
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    if isDark, idx < pack.chrome.defaultCoverDarkFilenames.count {
+                        pack.chrome.defaultCoverDarkFilenames.remove(at: idx)
+                    } else if !isDark, idx < pack.chrome.defaultCoverLightFilenames.count {
+                        pack.chrome.defaultCoverLightFilenames.remove(at: idx)
                     }
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(palette.destructiveInk)
-                    .buttonStyle(.plain)
                 }
             }
-
-            let inkPrimary = palette.inkPrimary
-            let cardElevated = palette.cardElevated
-            let lightCount = lightPool.count
-            let darkCount = darkPool.count
-
-            HStack(spacing: 10) {
-                PhotosPicker(selection: $lightCoverItem, matching: .images) {
-                    Label("添加浅色封面 (\(lightCount))", systemImage: "sun.max")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-
-                PhotosPicker(selection: $darkCoverItem, matching: .images) {
-                    Label("添加深色封面 (\(darkCount))", systemImage: "moon")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-            }
-
-            if !lightPool.isEmpty {
-                thumbnailStrip(title: "浅色封面池", filenames: lightPool, isDark: false)
-            }
-            if !darkPool.isEmpty {
-                thumbnailStrip(title: "深色封面池", filenames: darkPool, isDark: true)
-            }
-
-            Divider().opacity(0.28)
-
-            Toggle(isOn: forceBinding) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("强制覆盖已有封面")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(palette.inkPrimary)
-                    Text("关闭时仅用于无封面的本地/在线书籍")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-            }
-            .tint(palette.accent)
-        }
+        )
         .padding(14)
         .groupedStudyCard(palette)
-    }
-
-    private func thumbnailStrip(title: String, filenames: [String], isDark: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(palette.inkMuted)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(filenames.enumerated()), id: \.offset) { idx, name in
-                        ZStack(alignment: .topTrailing) {
-                            ThemeAssetThumbnailView(
-                                filename: name,
-                                assetStore: themeManager.assetStore,
-                                maxPixelSize: 160,
-                                contentMode: .fill,
-                                placeholderColor: palette.cardElevated
-                            )
-                            .frame(width: 48, height: 66)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            Button {
-                                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
-                                    if isDark, idx < pack.chrome.defaultCoverDarkFilenames.count {
-                                        pack.chrome.defaultCoverDarkFilenames.remove(at: idx)
-                                    } else if !isDark, idx < pack.chrome.defaultCoverLightFilenames.count {
-                                        pack.chrome.defaultCoverLightFilenames.remove(at: idx)
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(palette.destructiveInk)
-                                    .background(Circle().fill(palette.cardSurface))
-                            }
-                            .buttonStyle(.plain)
-                            .offset(x: 4, y: -4)
-                        }
-                    }
-                }
-                .padding(.top, 4)
-                .padding(.trailing, 6)
-            }
-        }
     }
 
     private var bookshelfTypographyCard: some View {
@@ -367,31 +283,11 @@ struct ThemeBookshelfAndCoverView: View {
             }
         )
 
-        return VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("界面标题字体风格")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                Picker("标题字体", selection: titleFontBinding) {
-                    ForEach(ThemeTitleFontStyle.allCases) { item in
-                        Text(item.displayName).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("列表行高密度")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                Picker("列表密度", selection: densityBinding) {
-                    ForEach(ThemeListDensity.allCases) { item in
-                        Text(item.displayName).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-        }
+        return ThemeTitleAndDensityControls(
+            palette: palette,
+            titleFontStyle: titleFontBinding,
+            listDensity: densityBinding
+        )
         .padding(14)
         .groupedStudyCard(palette)
     }

@@ -102,33 +102,57 @@ struct ThemeSwitcherGridView: View {
                 }
             }
         }
-        .alert(
-            "删除自定义主题？",
+        .confirmationDialog(
+            "删除主题「\(packPendingDelete?.name ?? "")」",
             isPresented: Binding(
                 get: { packPendingDelete != nil },
                 set: { if !$0 { packPendingDelete = nil } }
             ),
+            titleVisibility: .visible,
             presenting: packPendingDelete
         ) { pack in
-            Button("取消", role: .cancel) { packPendingDelete = nil }
-            Button("删除", role: .destructive) {
-                if themeManager.deletePack(pack.id) {
-                    statusBanner = "已删除主题「\(pack.name)」"
-                    onDeletePack(pack)
-                    if themeManager.customPacks.isEmpty {
-                        isManaging = false
-                    }
-                } else {
-                    statusBanner = themeManager.storageError ?? "删除主题失败"
+            let assetCount = themeManager.associatedAssetsSummary(for: pack).totalCount
+            if assetCount > 0 {
+                Button("仅删除主题（保留 \(assetCount) 项素材）") {
+                    performDelete(pack, deleteImportedAssets: false, assetCount: assetCount)
                 }
-                packPendingDelete = nil
+                Button("删除主题并清理 \(assetCount) 项素材", role: .destructive) {
+                    performDelete(pack, deleteImportedAssets: true, assetCount: assetCount)
+                }
+            } else {
+                Button("删除主题", role: .destructive) {
+                    performDelete(pack, deleteImportedAssets: false, assetCount: 0)
+                }
             }
+            Button("取消", role: .cancel) { packPendingDelete = nil }
         } message: { pack in
-            Text("主题「\(pack.name)」将被移除，已收录进素材库的壁纸与图标不会受影响。")
+            let assetCount = themeManager.associatedAssetsSummary(for: pack).totalCount
+            if assetCount > 0 {
+                Text("主题「\(pack.name)」关联了 \(assetCount) 项导入素材（壁纸、图标、样式或动效）。可选择是否一并删除；被其他主题引用的素材会自动保留。")
+            } else {
+                Text("主题「\(pack.name)」将被永久移除。")
+            }
         }
         .onAppear {
             editingDarkSlot = (colorScheme == .dark)
         }
+    }
+
+    private func performDelete(_ pack: ThemePack, deleteImportedAssets: Bool, assetCount: Int) {
+        if themeManager.deletePack(pack.id, deleteImportedAssets: deleteImportedAssets) {
+            if deleteImportedAssets && assetCount > 0 {
+                statusBanner = "已删除主题「\(pack.name)」并清理 \(assetCount) 项关联素材"
+            } else {
+                statusBanner = "已删除主题「\(pack.name)」"
+            }
+            onDeletePack(pack)
+            if themeManager.customPacks.isEmpty {
+                isManaging = false
+            }
+        } else {
+            statusBanner = themeManager.storageError ?? "删除主题失败"
+        }
+        packPendingDelete = nil
     }
 
     private var swatchGridCard: some View {

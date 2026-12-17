@@ -77,6 +77,9 @@ struct ThemeAssetLibraryView: View {
     @State var sortOrder: SortOrder = .grouped
     @State var isMultiSelectMode: Bool = false
     @State var selectedAssetIDs: Set<UUID> = []
+    @State var selectedLaunchIDs: Set<String> = []
+    @State var selectedLoaderIDs: Set<String> = []
+    @State var showBatchDeleteConfirm = false
     @State var photoPickerItems: [PhotosPickerItem] = []
     @State var activePhotoImportKind: ThemeAssetKind = .wallpaper
     @State var showPhotoPicker = false
@@ -124,12 +127,61 @@ struct ThemeAssetLibraryView: View {
         return 0
     }
 
+    var totalSelectedCount: Int {
+        selectedAssetIDs.count + selectedLaunchIDs.count + selectedLoaderIDs.count
+    }
+
+    var visibleLaunchItems: [LaunchAnimationItem] {
+        guard selectedFilter == .all || selectedFilter == .launchAnimation else { return [] }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return launchStore.customItems }
+        return launchStore.customItems.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    var visibleLoaderItems: [LoadingAnimationItem] {
+        guard selectedFilter == .all || selectedFilter == .launchAnimation else { return [] }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return loaderStore.customItems }
+        return loaderStore.customItems.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    func clearAllSelections() {
+        selectedAssetIDs.removeAll()
+        selectedLaunchIDs.removeAll()
+        selectedLoaderIDs.removeAll()
+    }
+
     func toggleAssetSelection(_ asset: ThemeLibraryAsset) {
         guard !asset.isBuiltIn else { return }
         if selectedAssetIDs.contains(asset.id) {
             selectedAssetIDs.remove(asset.id)
         } else {
             selectedAssetIDs.insert(asset.id)
+        }
+    }
+
+    func toggleLaunchSelection(_ item: LaunchAnimationItem) {
+        if selectedLaunchIDs.contains(item.id) {
+            selectedLaunchIDs.remove(item.id)
+        } else {
+            selectedLaunchIDs.insert(item.id)
+        }
+    }
+
+    func toggleLoaderSelection(_ item: LoadingAnimationItem) {
+        if selectedLoaderIDs.contains(item.id) {
+            selectedLoaderIDs.remove(item.id)
+        } else {
+            selectedLoaderIDs.insert(item.id)
+        }
+    }
+
+    func toggleAssetGroupSelection(_ removableIDs: Set<UUID>) {
+        guard !removableIDs.isEmpty else { return }
+        if removableIDs.isSubset(of: selectedAssetIDs) {
+            selectedAssetIDs.subtract(removableIDs)
+        } else {
+            selectedAssetIDs.formUnion(removableIDs)
         }
     }
 
@@ -238,7 +290,7 @@ struct ThemeAssetLibraryView: View {
                 Button(isMultiSelectMode ? "完成" : "多选") {
                     withAnimation(AppMotion.snappy) {
                         isMultiSelectMode.toggle()
-                        if !isMultiSelectMode { selectedAssetIDs.removeAll() }
+                        if !isMultiSelectMode { clearAllSelections() }
                     }
                 }
                 .font(.subheadline.weight(isMultiSelectMode ? .semibold : .regular))
@@ -331,6 +383,18 @@ struct ThemeAssetLibraryView: View {
                 }
                 renamingAsset = nil
             }
+        }
+        .confirmationDialog(
+            "批量删除 \(totalSelectedCount) 项素材",
+            isPresented: $showBatchDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("确认删除 \(totalSelectedCount) 项素材", role: .destructive) {
+                performBatchDelete()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将从素材库移除已选的 \(totalSelectedCount) 项素材；仍被现有主题引用的底层文件会自动保留。")
         }
         .task(id: themeManager.assetLibraryRevision) {
             let store = themeManager.assetStore
@@ -500,58 +564,76 @@ struct ThemeAssetLibraryView: View {
             return false
         }()
         let removableIDs = Set(bucket.items.filter { !$0.isBuiltIn }.map(\.id))
+        let groupAllSelected = !removableIDs.isEmpty && removableIDs.isSubset(of: selectedAssetIDs)
 
         return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
-            } label: {
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(bucket.group == .builtIn ? palette.cardElevated : palette.accent.opacity(0.12))
-                        Image(systemName: bucket.group.systemImage)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(bucket.group == .builtIn ? palette.inkSecondary : palette.accent)
+            HStack(spacing: 0) {
+                if isMultiSelectMode && !removableIDs.isEmpty {
+                    Button {
+                        toggleAssetGroupSelection(removableIDs)
+                    } label: {
+                        Image(systemName: groupAllSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(groupAllSelected ? palette.accent : palette.inkMuted)
+                            .frame(width: 44, height: 48)
+                            .contentShape(Rectangle())
                     }
-                    .frame(width: 28, height: 28)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(groupAllSelected ? "取消全选\(bucket.group.title)" : "全选\(bucket.group.title)")
+                }
 
-                    Text(bucket.group.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
+                Button {
+                    toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
+                } label: {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(bucket.group == .builtIn ? palette.cardElevated : palette.accent.opacity(0.12))
+                            Image(systemName: bucket.group.systemImage)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(bucket.group == .builtIn ? palette.inkSecondary : palette.accent)
+                        }
+                        .frame(width: 28, height: 28)
 
-                    if isActiveTheme {
-                        Text("当前主题")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.accent.opacity(0.12), in: Capsule())
-                    }
+                        Text(bucket.group.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
 
-                    Text("\(bucket.items.count) 项")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(palette.inkMuted)
+                        if isActiveTheme {
+                            Text("当前主题")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
 
-                    Spacer(minLength: 4)
+                        Text("\(bucket.items.count) 项")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(palette.inkMuted)
 
-                    if !expanded {
-                        HStack(spacing: 4) {
-                            ForEach(bucket.items.prefix(3)) { sample in
-                                assetMiniThumb(sample)
+                        Spacer(minLength: 4)
+
+                        if !expanded {
+                            HStack(spacing: 4) {
+                                ForEach(bucket.items.prefix(3)) { sample in
+                                    assetMiniThumb(sample)
+                                }
                             }
                         }
-                    }
 
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkMuted)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.leading, (isMultiSelectMode && !removableIDs.isEmpty) ? 2 : 12)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             .contextMenu {
                 Button {
                     toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)

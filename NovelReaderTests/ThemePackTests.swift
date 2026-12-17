@@ -1423,4 +1423,55 @@ struct ThemePackTests {
         defer { try? FileManager.default.removeItem(at: exportedURL) }
         #expect(FileManager.default.fileExists(atPath: exportedURL.path))
     }
+
+    @MainActor
+    @Test func deletePackOptionallyDeletesImportedAssetsWhileProtectingSharedFiles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("theme-delete-assets-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = ThemeAssetStore(directoryURL: root.appendingPathComponent("Assets", isDirectory: true))
+        let suite = "theme.delete.assets.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("Packs", isDirectory: true), assetStore: store)
+
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let exclusiveWall = try store.saveImage(from: png)
+        let sharedWall = try store.saveImage(from: png)
+        let unrelatedWall = try store.saveImage(from: png)
+
+        var packA = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "主题A")
+        packA.chrome.backgroundImageFilename = exclusiveWall
+        packA.chrome.darkBackgroundImageFilename = sharedWall
+        var packB = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "主题B")
+        packB.chrome.backgroundImageFilename = sharedWall
+        var packKeep = try manager.duplicatePack(ThemePack.builtInPacks[0], name: "保留素材主题")
+        packKeep.chrome.backgroundImageFilename = unrelatedWall
+
+        #expect(manager.updatePack(packA, pruneOrphans: false))
+        #expect(manager.updatePack(packB, pruneOrphans: false))
+        #expect(manager.updatePack(packKeep, pruneOrphans: false))
+
+        _ = manager.collectAssetsIntoLibrary(from: packA)
+        _ = manager.collectAssetsIntoLibrary(from: packKeep)
+        let summaryA = manager.associatedAssetsSummary(for: packA, attachmentProviders: [])
+        #expect(summaryA.libraryAssetIDs.count == 2)
+
+        // 1) Keep imported assets when deleteImportedAssets == false
+        #expect(manager.deletePack(packKeep.id, deleteImportedAssets: false, attachmentProviders: []))
+        let afterKeep = store.libraryAssets(kind: nil, includeBuiltInSVG: false)
+        #expect(afterKeep.contains { $0.filename == unrelatedWall })
+        #expect(store.fileURL(for: unrelatedWall) != nil)
+
+        // 2) Delete imported assets when deleteImportedAssets == true, preserving disk files still referenced by Pack B
+        #expect(manager.deletePack(packA.id, deleteImportedAssets: true, attachmentProviders: []))
+        let afterDelete = store.libraryAssets(kind: nil, includeBuiltInSVG: false)
+        #expect(!afterDelete.contains { $0.sourcePackID == packA.id })
+        #expect(afterDelete.contains { $0.filename == unrelatedWall })
+        #expect(store.fileURL(for: exclusiveWall) == nil)
+        #expect(store.fileURL(for: sharedWall) != nil)
+    }
 }

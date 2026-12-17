@@ -141,22 +141,33 @@ extension ThemeAssetLibraryView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 9)], spacing: 9) {
                             ForEach(bucket.items) { asset in
                                 let refs = asset.filename.flatMap { refCounts[$0] } ?? 0
+                                let isSelected = selectedAssetIDs.contains(asset.id)
                                 VStack(spacing: 5) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(palette.cardElevated)
-                                        if let filename = asset.filename, !filename.isEmpty {
-                                            ThemeAssetThumbnailView(
-                                                filename: filename,
-                                                assetStore: themeManager.assetStore,
-                                                maxPixelSize: 144,
-                                                contentMode: .fit,
-                                                placeholderColor: .clear
-                                            )
-                                            .frame(width: 32, height: 32)
+                                    ZStack(alignment: .topTrailing) {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(palette.cardElevated)
+                                            if let filename = asset.filename, !filename.isEmpty {
+                                                ThemeAssetThumbnailView(
+                                                    filename: filename,
+                                                    assetStore: themeManager.assetStore,
+                                                    maxPixelSize: 144,
+                                                    contentMode: .fit,
+                                                    placeholderColor: .clear
+                                                )
+                                                .frame(width: 32, height: 32)
+                                            }
+                                        }
+                                        .frame(width: 54, height: 54)
+
+                                        if isMultiSelectMode && !asset.isBuiltIn {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 16, weight: .semibold))
+                                                .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                                .background(Circle().fill(palette.cardSurface.opacity(0.9)))
+                                                .offset(x: 4, y: -4)
                                         }
                                     }
-                                    .frame(width: 54, height: 54)
 
                                     Text(asset.displayLabel(in: bucket.group))
                                         .font(.caption2.weight(.medium))
@@ -176,8 +187,12 @@ extension ThemeAssetLibraryView {
                                 .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                                        .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2 : 0.6)
                                 )
+                                .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .onTapGesture {
+                                    if isMultiSelectMode { toggleAssetSelection(asset) }
+                                }
                                 .contextMenu {
                                     assetContextMenu(for: asset, in: bucket.group)
                                 }
@@ -200,12 +215,21 @@ extension ThemeAssetLibraryView {
                 collapsibleAssetGroupCard(sectionKey: "svg", bucket: bucket, bucketIndex: idx) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                         ForEach(bucket.items) { asset in
+                            let isSelected = selectedAssetIDs.contains(asset.id)
                             VStack(alignment: .leading, spacing: 7) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .fill(palette.cardElevated)
-                                    if let svg = asset.svgContent {
-                                        ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 108, height: 48))
+                                ZStack(alignment: .topTrailing) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .fill(palette.cardElevated)
+                                        if let svg = asset.svgContent {
+                                            ThemeLibrarySVGPreview(svgXML: svg, palette: palette, size: CGSize(width: 108, height: 48))
+                                        }
+                                    }
+                                    if isMultiSelectMode && !asset.isBuiltIn {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                            .padding(6)
                                     }
                                 }
                                 .frame(height: 68)
@@ -232,8 +256,12 @@ extension ThemeAssetLibraryView {
                             .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                                    .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2 : 0.6)
                             )
+                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .onTapGesture {
+                                if isMultiSelectMode { toggleAssetSelection(asset) }
+                            }
                             .contextMenu {
                                 if let svg = asset.svgContent {
                                     Button {
@@ -271,16 +299,25 @@ extension ThemeAssetLibraryView {
                     collapsibleAssetGroupCard(sectionKey: "css", bucket: bucket, bucketIndex: idx) {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { asset in
+                                let isSelected = selectedAssetIDs.contains(asset.id)
                                 VStack(alignment: .leading, spacing: 7) {
-                                    ZStack(alignment: .topLeading) {
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .fill(palette.cardElevated)
-                                        Text((asset.cssContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(palette.inkSecondary)
-                                            .lineLimit(3)
-                                            .multilineTextAlignment(.leading)
-                                            .padding(8)
+                                    ZStack(alignment: .topTrailing) {
+                                        ZStack(alignment: .topLeading) {
+                                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                .fill(palette.cardElevated)
+                                            Text((asset.cssContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .lineLimit(3)
+                                                .multilineTextAlignment(.leading)
+                                                .padding(8)
+                                        }
+                                        if isMultiSelectMode && !asset.isBuiltIn {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 17, weight: .semibold))
+                                                .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                                .padding(6)
+                                        }
                                     }
                                     .frame(height: 68)
 
@@ -303,8 +340,12 @@ extension ThemeAssetLibraryView {
                                 .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                                        .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2 : 0.6)
                                 )
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .onTapGesture {
+                                    if isMultiSelectMode { toggleAssetSelection(asset) }
+                                }
                                 .contextMenu {
                                     if let css = asset.cssContent {
                                         Button {
@@ -391,76 +432,102 @@ extension ThemeAssetLibraryView {
     }
 
     var batchActionBar: some View {
-        let selectableIDs = Set(filteredVisibleAssets.filter { !$0.isBuiltIn }.map(\.id))
-        let allSelected = !selectableIDs.isEmpty && selectableIDs.isSubset(of: selectedAssetIDs)
+        let selectableAssetIDs = Set(filteredVisibleAssets.filter { !$0.isBuiltIn }.map(\.id))
+        let selectableLaunchIDs = Set(visibleLaunchItems.map(\.id))
+        let selectableLoaderIDs = Set(visibleLoaderItems.map(\.id))
+        let totalSelectable = selectableAssetIDs.count + selectableLaunchIDs.count + selectableLoaderIDs.count
+        let allSelected = totalSelectable > 0
+            && selectableAssetIDs.isSubset(of: selectedAssetIDs)
+            && selectableLaunchIDs.isSubset(of: selectedLaunchIDs)
+            && selectableLoaderIDs.isSubset(of: selectedLoaderIDs)
 
         return HStack(spacing: 10) {
             Button(allSelected ? "取消全选" : "全选") {
                 if allSelected {
-                    selectedAssetIDs.subtract(selectableIDs)
+                    selectedAssetIDs.subtract(selectableAssetIDs)
+                    selectedLaunchIDs.subtract(selectableLaunchIDs)
+                    selectedLoaderIDs.subtract(selectableLoaderIDs)
                 } else {
-                    selectedAssetIDs.formUnion(selectableIDs)
+                    selectedAssetIDs.formUnion(selectableAssetIDs)
+                    selectedLaunchIDs.formUnion(selectableLaunchIDs)
+                    selectedLoaderIDs.formUnion(selectableLoaderIDs)
                 }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(palette.accent)
             .buttonStyle(.plain)
+            .disabled(totalSelectable == 0)
 
-            Text("已选 \(selectedAssetIDs.count)")
+            Text("已选 \(totalSelectedCount)")
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundStyle(palette.inkSecondary)
 
             Spacer(minLength: 4)
 
-            Menu {
-                Button {
-                    batchMoveSelected(groupName: ThemeLibraryAsset.standaloneExplicitMarker, sourcePackID: nil, label: "单独导入")
-                } label: {
-                    Label("归入「单独导入」", systemImage: "tray.and.arrow.down.fill")
-                }
-                ForEach(themeManager.customPacks) { pack in
+            if selectedFilter != .launchAnimation {
+                Menu {
                     Button {
-                        batchMoveSelected(groupName: pack.name, sourcePackID: pack.id, label: pack.name)
+                        batchMoveSelected(groupName: ThemeLibraryAsset.standaloneExplicitMarker, sourcePackID: nil, label: "单独导入")
                     } label: {
-                        Label("归入「\(pack.name)」", systemImage: "paintpalette")
+                        Label("归入「单独导入」", systemImage: "tray.and.arrow.down.fill")
                     }
+                    ForEach(themeManager.customPacks) { pack in
+                        Button {
+                            batchMoveSelected(groupName: pack.name, sourcePackID: pack.id, label: pack.name)
+                        } label: {
+                            Label("归入「\(pack.name)」", systemImage: "paintpalette")
+                        }
+                    }
+                } label: {
+                    Label("移动分组", systemImage: "folder")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 11)
+                        .frame(minHeight: 34)
+                        .background(palette.cardElevated, in: Capsule())
                 }
-            } label: {
-                Label("移动分组", systemImage: "folder")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 11)
-                    .frame(minHeight: 34)
-                    .background(palette.cardElevated, in: Capsule())
+                .disabled(selectedAssetIDs.isEmpty)
             }
-            .disabled(selectedAssetIDs.isEmpty)
 
             Button {
-                let removed = (try? themeManager.assetStore.deleteLibraryAssets(
-                    ids: selectedAssetIDs,
-                    referencedByPacks: themeManager.allReferencedAssetFilenames
-                )) ?? 0
-                selectedAssetIDs.removeAll()
-                isMultiSelectMode = false
-                themeManager.bumpAssetLibraryRevision()
-                storageBytes = themeManager.assetStore.totalStorageBytes()
-                statusMessage = "已批量移除 \(removed) 项素材"
+                showBatchDeleteConfirm = true
             } label: {
                 Label("删除", systemImage: "trash")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 34)
-                    .background(selectedAssetIDs.isEmpty ? Color.gray.opacity(0.4) : palette.destructiveInk, in: Capsule())
+                    .background(totalSelectedCount == 0 ? palette.inkMuted.opacity(0.4) : palette.destructiveInk, in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(selectedAssetIDs.isEmpty)
+            .disabled(totalSelectedCount == 0)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
+    }
+
+    func performBatchDelete() {
+        var removed = 0
+        if !selectedAssetIDs.isEmpty {
+            removed += (try? themeManager.assetStore.deleteLibraryAssets(
+                ids: selectedAssetIDs,
+                referencedByPacks: themeManager.allReferencedAssetFilenames
+            )) ?? 0
+        }
+        if !selectedLaunchIDs.isEmpty {
+            removed += launchStore.deleteCustomAttachments(ids: Array(selectedLaunchIDs))
+        }
+        if !selectedLoaderIDs.isEmpty {
+            removed += loaderStore.deleteCustomAttachments(ids: Array(selectedLoaderIDs))
+        }
+        clearAllSelections()
+        isMultiSelectMode = false
+        themeManager.bumpAssetLibraryRevision()
+        storageBytes = themeManager.assetStore.totalStorageBytes()
+        statusMessage = "已批量移除 \(removed) 项素材"
     }
 
     private func batchMoveSelected(groupName: String, sourcePackID: String?, label: String) {
@@ -616,6 +683,9 @@ extension ThemeAssetLibraryView {
         sectionKey: String,
         bucket: ThemeAssetGroupBucket<Item>,
         bucketIndex: Int,
+        isGroupAllSelected: Bool,
+        onToggleGroupSelect: @escaping () -> Void,
+        onDeleteGroup: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) -> some View {
         let expanded = isGroupExpanded(
@@ -630,48 +700,76 @@ extension ThemeAssetLibraryView {
         }()
 
         return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
-            } label: {
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.accent.opacity(0.12))
-                        Image(systemName: bucket.group.systemImage)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(palette.accent)
+            HStack(spacing: 0) {
+                if isMultiSelectMode && !bucket.items.isEmpty {
+                    Button(action: onToggleGroupSelect) {
+                        Image(systemName: isGroupAllSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(isGroupAllSelected ? palette.accent : palette.inkMuted)
+                            .frame(width: 44, height: 48)
+                            .contentShape(Rectangle())
                     }
-                    .frame(width: 28, height: 28)
-
-                    Text(bucket.group.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-
-                    if isActiveTheme {
-                        Text("当前主题")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.accent.opacity(0.12), in: Capsule())
-                    }
-
-                    Text("\(bucket.items.count) 项")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(palette.inkMuted)
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.inkMuted)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isGroupAllSelected ? "取消全选\(bucket.group.title)" : "全选\(bucket.group.title)")
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+
+                Button {
+                    toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
+                } label: {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(palette.accent.opacity(0.12))
+                            Image(systemName: bucket.group.systemImage)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                        .frame(width: 28, height: 28)
+
+                        Text(bucket.group.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+
+                        if isActiveTheme {
+                            Text("当前主题")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+
+                        Text("\(bucket.items.count) 项")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(palette.inkMuted)
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.leading, (isMultiSelectMode && !bucket.items.isEmpty) ? 2 : 12)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    toggleGroupExpansion(sectionKey: sectionKey, group: bucket.group, currentlyExpanded: expanded)
+                } label: {
+                    Label(expanded ? "收起本组" : "展开本组", systemImage: expanded ? "chevron.up" : "chevron.down")
+                }
+                if !bucket.items.isEmpty {
+                    Divider()
+                    Button(role: .destructive, action: onDeleteGroup) {
+                        Label("删除本组全部动效（\(bucket.items.count) 项）", systemImage: "trash")
+                    }
+                }
+            }
 
             if expanded {
                 Divider()
@@ -687,13 +785,13 @@ extension ThemeAssetLibraryView {
 
     var launchAnimationSection: some View {
         let buckets = groupedCustomItems(
-            launchStore.customItems,
+            visibleLaunchItems,
             nameOf: \.name,
             idOf: \.id,
             themeBindings: launchStore.themeBindings
         )
         return VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("自定义启动动画", count: launchStore.customItems.count, actionTitle: "+ 导入") {
+            sectionTitle("自定义启动动画", count: visibleLaunchItems.count, actionTitle: "+ 导入") {
                 presentLaunchFilePicker()
             }
 
@@ -704,7 +802,23 @@ extension ThemeAssetLibraryView {
                 )
             } else {
                 ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
-                    collapsibleAnimationGroupCard(sectionKey: "launch", bucket: bucket, bucketIndex: idx) {
+                    let groupIDs = Set(bucket.items.map(\.id))
+                    let allPicked = !groupIDs.isEmpty && groupIDs.isSubset(of: selectedLaunchIDs)
+                    collapsibleAnimationGroupCard(
+                        sectionKey: "launch",
+                        bucket: bucket,
+                        bucketIndex: idx,
+                        isGroupAllSelected: allPicked,
+                        onToggleGroupSelect: {
+                            if allPicked { selectedLaunchIDs.subtract(groupIDs) }
+                            else { selectedLaunchIDs.formUnion(groupIDs) }
+                        },
+                        onDeleteGroup: {
+                            let removed = launchStore.deleteCustomAttachments(ids: Array(groupIDs))
+                            selectedLaunchIDs.subtract(groupIDs)
+                            statusMessage = "已删除「\(bucket.group.title)」中的 \(removed) 项启动动画"
+                        }
+                    ) {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { item in
                                 launchAnimationCard(item, in: bucket.group)
@@ -718,22 +832,35 @@ extension ThemeAssetLibraryView {
 
     private func launchAnimationCard(_ item: LaunchAnimationItem, in group: ThemeAssetOriginGroup) -> some View {
         let isActive = (launchStore.activeAnimationID == item.id)
+        let isSelected = selectedLaunchIDs.contains(item.id)
         return VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isActive ? palette.accent.opacity(0.16) : palette.cardElevated)
-                VStack(spacing: 4) {
-                    Image(systemName: item.kind.systemImage)
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(isActive ? palette.accent : palette.inkPrimary)
-                    Text(item.kind.badgeTitle)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(palette.inkSecondary)
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isActive ? palette.accent.opacity(0.16) : palette.cardElevated)
+                    VStack(spacing: 4) {
+                        Image(systemName: item.kind.systemImage)
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(isActive ? palette.accent : palette.inkPrimary)
+                        Text(item.kind.badgeTitle)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                }
+                if isMultiSelectMode {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                        .padding(6)
                 }
             }
             .frame(height: 82)
             .onTapGesture {
-                previewLaunchItem = item
+                if isMultiSelectMode {
+                    toggleLaunchSelection(item)
+                } else {
+                    previewLaunchItem = item
+                }
             }
 
             HStack(spacing: 6) {
@@ -762,6 +889,7 @@ extension ThemeAssetLibraryView {
                         .background(isActive ? palette.accent : palette.accent.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(isMultiSelectMode)
             }
             .padding(.horizontal, 2)
         }
@@ -769,8 +897,12 @@ extension ThemeAssetLibraryView {
         .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2 : 0.6)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            if isMultiSelectMode { toggleLaunchSelection(item) }
+        }
         .contextMenu {
             Button {
                 previewLaunchItem = item
@@ -810,13 +942,13 @@ extension ThemeAssetLibraryView {
 
     var loadingAnimationSection: some View {
         let buckets = groupedCustomItems(
-            loaderStore.customItems,
+            visibleLoaderItems,
             nameOf: \.name,
             idOf: \.id,
             themeBindings: loaderStore.themeBindings
         )
         return VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("自定义加载动画", count: loaderStore.customItems.count, actionTitle: "+ 导入") {
+            sectionTitle("自定义加载动画", count: visibleLoaderItems.count, actionTitle: "+ 导入") {
                 presentLoaderFilePicker()
             }
 
@@ -827,7 +959,23 @@ extension ThemeAssetLibraryView {
                 )
             } else {
                 ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
-                    collapsibleAnimationGroupCard(sectionKey: "loader", bucket: bucket, bucketIndex: idx) {
+                    let groupIDs = Set(bucket.items.map(\.id))
+                    let allPicked = !groupIDs.isEmpty && groupIDs.isSubset(of: selectedLoaderIDs)
+                    collapsibleAnimationGroupCard(
+                        sectionKey: "loader",
+                        bucket: bucket,
+                        bucketIndex: idx,
+                        isGroupAllSelected: allPicked,
+                        onToggleGroupSelect: {
+                            if allPicked { selectedLoaderIDs.subtract(groupIDs) }
+                            else { selectedLoaderIDs.formUnion(groupIDs) }
+                        },
+                        onDeleteGroup: {
+                            let removed = loaderStore.deleteCustomAttachments(ids: Array(groupIDs))
+                            selectedLoaderIDs.subtract(groupIDs)
+                            statusMessage = "已删除「\(bucket.group.title)」中的 \(removed) 项加载动画"
+                        }
+                    ) {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { item in
                                 loadingAnimationCard(item, in: bucket.group)
@@ -841,11 +989,20 @@ extension ThemeAssetLibraryView {
 
     private func loadingAnimationCard(_ item: LoadingAnimationItem, in group: ThemeAssetOriginGroup) -> some View {
         let isActive = (loaderStore.activeAnimationID == item.id)
+        let isSelected = selectedLoaderIDs.contains(item.id)
         return VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isActive ? palette.accent.opacity(0.14) : palette.cardElevated)
-                AppLoadingIndicator(compact: false, explicitItem: item)
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isActive ? palette.accent.opacity(0.14) : palette.cardElevated)
+                    AppLoadingIndicator(compact: false, explicitItem: item)
+                }
+                if isMultiSelectMode {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                        .padding(6)
+                }
             }
             .frame(height: 82)
 
@@ -874,6 +1031,7 @@ extension ThemeAssetLibraryView {
                         .background(isActive ? palette.accent : palette.accent.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(isMultiSelectMode)
             }
             .padding(.horizontal, 2)
         }
@@ -881,8 +1039,12 @@ extension ThemeAssetLibraryView {
         .background(palette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 2 : 0.6)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            if isMultiSelectMode { toggleLoaderSelection(item) }
+        }
         .contextMenu {
             Button {
                 if let url = try? loaderStore.exportPackageFile(for: item) {

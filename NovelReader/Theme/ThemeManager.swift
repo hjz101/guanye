@@ -463,11 +463,75 @@ final class ThemeManager {
         return true
     }
 
+    struct ThemePackAssociatedAssetsSummary: Equatable {
+        let libraryAssetIDs: Set<UUID>
+        let attachmentCount: Int
+
+        var totalCount: Int {
+            libraryAssetIDs.count + attachmentCount
+        }
+    }
+
+    /// Computes removable library assets and exclusive custom companion attachments imported with `pack`.
+    func associatedAssetsSummary(
+        for pack: ThemePack,
+        attachmentProviders: [any ThemeAttachmentProvider]? = nil
+    ) -> ThemePackAssociatedAssetsSummary {
+        let otherPacks = customPacks.filter { $0.id != pack.id }
+        let otherPackNames = Set(otherPacks.map(\.name))
+        let otherReferencedFiles = otherPacks.reduce(into: Set<String>()) { $0.formUnion($1.referencedAssetFilenames) }
+        let packReferencedFiles = pack.referencedAssetFilenames
+        let libraryItems = assetStore.libraryAssets(kind: nil, includeBuiltInSVG: false)
+
+        var matchedIDs = Set<UUID>()
+        for asset in libraryItems where !asset.isBuiltIn {
+            if asset.sourcePackID == pack.id {
+                matchedIDs.insert(asset.id)
+            } else if asset.sourcePackID == nil,
+                      !pack.name.isEmpty,
+                      asset.groupName == pack.name,
+                      !otherPackNames.contains(pack.name) {
+                matchedIDs.insert(asset.id)
+            } else if asset.sourcePackID == nil,
+                      asset.groupName == nil,
+                      let filename = asset.filename,
+                      packReferencedFiles.contains(filename),
+                      !otherReferencedFiles.contains(filename) {
+                matchedIDs.insert(asset.id)
+            }
+        }
+
+        let attachmentSnapshot = ThemeAttachmentRegistry.exclusiveCustomAttachmentSnapshot(
+            forThemePackID: pack.id,
+            packName: pack.name,
+            providers: attachmentProviders
+        )
+        return ThemePackAssociatedAssetsSummary(
+            libraryAssetIDs: matchedIDs,
+            attachmentCount: attachmentSnapshot.totalCount
+        )
+    }
+
     @discardableResult
-    func deletePack(_ id: String) -> Bool {
+    func deletePack(
+        _ id: String,
+        deleteImportedAssets: Bool = false,
+        attachmentProviders: [any ThemeAttachmentProvider]? = nil
+    ) -> Bool {
         guard let idx = customPacks.firstIndex(where: { $0.id == id }) else { return true }
         var candidate = customPacks
         let removed = candidate.remove(at: idx)
+        let summary = deleteImportedAssets
+            ? associatedAssetsSummary(for: removed, attachmentProviders: attachmentProviders)
+            : nil
+        let attachmentSnapshot = deleteImportedAssets
+            ? ThemeAttachmentRegistry.exclusiveCustomAttachmentSnapshot(
+                forThemePackID: removed.id,
+                packName: removed.name,
+                providers: attachmentProviders
+            )
+            : nil
+
         guard persistCustomPacks(candidate) else { return false }
         if activePackID == id { activePackID = ThemePack.builtInID(for: removed.baseSkin) }
         if readerPackID == id { readerPackID = nil }
@@ -478,7 +542,26 @@ final class ThemeManager {
         let remainingGroupBindings = groupThemeBindings.filter { $0.value != id }
         if remainingGroupBindings.count != groupThemeBindings.count { groupThemeBindings = remainingGroupBindings }
         pinnedPackIDs.remove(id)
-        ThemeAttachmentRegistry.unbindAll(forThemePackID: id)
+        ThemeAttachmentRegistry.unbindAll(forThemePackID: id, providers: attachmentProviders)
+
+        if deleteImportedAssets {
+            var didMutateAssets = false
+            if let ids = summary?.libraryAssetIDs, !ids.isEmpty {
+                let removedCount = (try? assetStore.deleteLibraryAssets(
+                    ids: ids,
+                    referencedByPacks: allReferencedAssetFilenames
+                )) ?? 0
+                if removedCount > 0 { didMutateAssets = true }
+            }
+            if let attachmentSnapshot, attachmentSnapshot.totalCount > 0 {
+                if ThemeAttachmentRegistry.deleteSnapshot(attachmentSnapshot) > 0 {
+                    didMutateAssets = true
+                }
+            }
+            if didMutateAssets {
+                bumpAssetLibraryRevision()
+            }
+        }
         pruneUnreferencedAssets()
         return true
     }

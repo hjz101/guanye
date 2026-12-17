@@ -22,10 +22,15 @@ struct ThemeCardAppearanceView: View {
     }
 
     @State private var texturePhotoItem: PhotosPickerItem?
+    @State private var selectedMode: SettingsCardThemeConfig.VisualBackgroundMode?
     @State private var showNineSliceEditor = false
     @State private var cssEditorTarget: CSSEditorTarget?
     @State private var libraryPickerTarget: LibraryPickerTarget?
     @State private var notice: String?
+
+    private var displayedBackgroundMode: SettingsCardThemeConfig.VisualBackgroundMode {
+        selectedMode ?? cardConfig.visualBackgroundMode
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -59,12 +64,14 @@ struct ThemeCardAppearanceView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 44)
         }
         .groupedStudyCanvas(palette)
         .navigationTitle("卡片背景与九宫格")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onChange(of: activePack.id) { _, _ in selectedMode = nil }
         .onDisappear { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
         .onChange(of: texturePhotoItem) { _, item in importTexture(item) }
         .sheet(isPresented: $showNineSliceEditor) {
@@ -140,7 +147,7 @@ struct ThemeCardAppearanceView: View {
                     palette: palette,
                     slot: .settingsTheme,
                     title: "外观与自定义主题",
-                    badge: cardConfig.visualBackgroundMode.displayName,
+                    badge: displayedBackgroundMode.displayName,
                     accentBadge: true
                 )
                 Divider().opacity(0.28).padding(.leading, 44)
@@ -157,8 +164,9 @@ struct ThemeCardAppearanceView: View {
 
     private var exclusiveModeCard: some View {
         let modeBinding = Binding<SettingsCardThemeConfig.VisualBackgroundMode>(
-            get: { cardConfig.visualBackgroundMode },
+            get: { displayedBackgroundMode },
             set: { newMode in
+                selectedMode = newMode
                 ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
                     pack.chrome.settingsCard.setVisualBackgroundMode(newMode)
                 }
@@ -183,24 +191,42 @@ struct ThemeCardAppearanceView: View {
             }
             .pickerStyle(.segmented)
 
-            switch cardConfig.visualBackgroundMode {
+            switch displayedBackgroundMode {
             case .glass:
                 Text("使用 iOS 27 原生液态玻璃与语义表面令牌，清晰干净、无图片遮挡。")
                     .font(.caption2)
                     .foregroundStyle(palette.inkMuted)
 
             case .texture:
-                let textureLabel = cardConfig.backgroundImageFilename == nil ? "选择底纹图" : "更换底纹图"
+                let textureLabel = cardConfig.backgroundImageFilename == nil ? "相册选图" : "相册换图"
                 let inkPrimary = palette.inkPrimary
                 let cardElevated = palette.cardElevated
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     PhotosPicker(selection: $texturePhotoItem, matching: .images) {
                         Label(textureLabel, systemImage: "photo")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(inkPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .frame(maxWidth: .infinity, minHeight: 40)
                             .background(cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+                    Button {
+                        libraryPickerTarget = LibraryPickerTarget(kind: .texture, title: "选择卡片底纹图") { asset in
+                            guard let filename = asset.filename, !filename.isEmpty else { return }
+                            selectedMode = .texture
+                            ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                                pack.chrome.settingsCard.setVisualBackgroundMode(.texture)
+                                pack.chrome.settingsCard.backgroundImageFilename = filename
+                            }
+                            notice = "已应用底纹「\(asset.name)」"
+                        }
+                    } label: {
+                        Label("素材库", systemImage: "square.stack.3d.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                     if cardConfig.backgroundImageFilename != nil {
                         Button("清除") {
                             ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
@@ -210,10 +236,15 @@ struct ThemeCardAppearanceView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(palette.destructiveInk)
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 38)
+                        .frame(minHeight: 40)
                         .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .buttonStyle(.plain)
                     }
+                }
+                if cardConfig.backgroundImageFilename == nil {
+                    Text("请选择一张底纹图片后生效（未选图前暂保持液态玻璃底面）。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
                 }
 
                 ThemeSubpageSliderRow(
@@ -520,8 +551,8 @@ struct ThemeCardAppearanceView: View {
             Label(title, systemImage: systemImage)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(highlighted ? palette.primaryButtonFg : palette.accent)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 34)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
                 .background(
                     highlighted ? palette.accent : palette.accent.opacity(0.11),
                     in: Capsule()

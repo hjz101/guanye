@@ -3,6 +3,8 @@ import SwiftUI
 
 extension ReaderViewModel {
 
+    static let maxVerticalTailSegments = 6
+
     /// Ordered list of chapters currently mounted in the seamless vertical scroll stream.
     var verticalStreamChapters: [VerticalScrollChapterSegment] {
         var result: [VerticalScrollChapterSegment] = []
@@ -13,12 +15,111 @@ extension ReaderViewModel {
         return result
     }
 
+    var activeVerticalSegment: VerticalScrollChapterSegment? {
+        verticalStreamChapters.first(where: { $0.chapterIndex == currentChapterIndex })
+    }
+
+    var isInVerticalTailSegment: Bool {
+        settings.effectivePageTurnMode(for: book.id) == .vertical
+            && verticalHeadSegment?.chapterIndex != currentChapterIndex
+    }
+
     var lastLoadedVerticalChapterIndex: Int {
         verticalTailSegments.last?.chapterIndex ?? verticalHeadSegment?.chapterIndex ?? currentChapterIndex
     }
 
     var hasMoreVerticalChaptersToAppend: Bool {
         lastLoadedVerticalChapterIndex + 1 < chapters.count
+    }
+
+    func cancelVerticalAppend() {
+        verticalAppendTask?.cancel()
+        verticalAppendTask = nil
+        if case .loading = verticalNextLoadState {
+            verticalNextLoadState = .idle
+        }
+    }
+
+    func scheduleAppendNextVerticalChapter(forceRetry: Bool = false) {
+        if case .loading = verticalNextLoadState { return }
+        if !forceRetry, case .failed = verticalNextLoadState { return }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.appendNextVerticalChapterIfNeeded(forceRetry: forceRetry)
+        }
+        verticalAppendTask = task
+    }
+
+    /// Computes UTF-16 character offset for `paragraphIndex` directly from `paragraphs`,
+    /// independent of head-only `pageSlices`.
+    static func verticalUTF16Offset(
+        forParagraphIndex paragraphIndex: Int,
+        in paragraphs: [ReaderParagraphStyler.Paragraph]
+    ) -> Int {
+        guard paragraphIndex > 0, !paragraphs.isEmpty else { return 0 }
+        let limit = min(paragraphIndex, paragraphs.count)
+        var offset = 0
+        for idx in 0..<limit {
+            offset += paragraphs[idx].rawText.utf16.count + 1
+        }
+        return offset
+    }
+
+    /// Resolves the paragraph text covering `utf16Offset` within `paragraphs`.
+    static func verticalParagraphText(
+        atUTF16Offset utf16Offset: Int,
+        in paragraphs: [ReaderParagraphStyler.Paragraph]
+    ) -> String {
+        guard !paragraphs.isEmpty else { return "" }
+        guard utf16Offset > 0 else { return paragraphs[0].rawText }
+        var cursor = 0
+        for para in paragraphs {
+            let nextCursor = cursor + para.rawText.utf16.count + 1
+            if utf16Offset < nextCursor {
+                return para.rawText
+            }
+            cursor = nextCursor
+        }
+        return paragraphs.last?.rawText ?? ""
+    }
+
+    func syncVerticalSegmentNotesAndHighlights(
+        chapterIndex: Int,
+        localNotes: [LocalReaderNote],
+        highlights: [Int: String],
+        comments: ChapterCommentsBundle
+    ) {
+        if let head = verticalHeadSegment, head.chapterIndex == chapterIndex {
+            verticalHeadSegment = VerticalScrollChapterSegment(
+                chapterIndex: head.chapterIndex,
+                chapterID: head.chapterID,
+                title: head.title,
+                rawText: head.rawText,
+                displayText: head.displayText,
+                paragraphs: head.paragraphs,
+                baseComments: head.baseComments,
+                comments: comments,
+                localNotes: localNotes,
+                highlights: highlights,
+                renderToken: head.renderToken
+            )
+        }
+        if let tailIdx = verticalTailSegments.firstIndex(where: { $0.chapterIndex == chapterIndex }) {
+            let seg = verticalTailSegments[tailIdx]
+            verticalTailSegments[tailIdx] = VerticalScrollChapterSegment(
+                chapterIndex: seg.chapterIndex,
+                chapterID: seg.chapterID,
+                title: seg.title,
+                rawText: seg.rawText,
+                displayText: seg.displayText,
+                paragraphs: seg.paragraphs,
+                baseComments: seg.baseComments,
+                comments: comments,
+                localNotes: localNotes,
+                highlights: highlights,
+                renderToken: seg.renderToken
+            )
+        }
     }
 
     /// Ensures the head segment matches the current `verticalStyling.paragraphs` (e.g. when switching
@@ -129,6 +230,35 @@ extension ReaderViewModel {
             return
         }
 
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performAppendNextVerticalChapter(
+                nextIndex: nextIndex,
+                privacyEpoch: privacyEpoch
+            )
+        }
+        verticalAppendTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if verticalAppendTask == task {
+            verticalAppendTask = nil
+        }
+    }
+
+    private func performAppendNextVerticalChapter(
+        nextIndex: Int,
+        privacyEpoch: UInt64
+    ) async {
+        guard canContinue(privacyGeneration: privacyEpoch),
+              chapters.indices.contains(nextIndex),
+              !verticalTailSegments.contains(where: { $0.chapterIndex == nextIndex }),
+              verticalHeadSegment?.chapterIndex != nextIndex else {
+            return
+        }
+
         let chapter = chapters[nextIndex]
         let chapterID = chapter.id
         let chapterMeta = chapter.meta
@@ -138,6 +268,7 @@ extension ReaderViewModel {
         verticalNextLoadState = .loading
 
         do {
+            try Task.checkCancellation()
             let config = activeTypographyConfig
             let accent = settings.readerPalette.accent
             let rules = activeReplaceRules()
@@ -274,6 +405,10 @@ extension ReaderViewModel {
                 renderToken: UUID()
             )
             verticalTailSegments.append(segment)
+            if verticalTailSegments.count > Self.maxVerticalTailSegments {
+                let excess = verticalTailSegments.count - Self.maxVerticalTailSegments
+                verticalTailSegments.removeFirst(excess)
+            }
             verticalNextLoadState = .idle
             schedulePreloadAndAdjacentPages(around: nextIndex)
         } catch {
@@ -308,6 +443,8 @@ extension ReaderViewModel {
         chapterComments = segment.comments
         currentChapterLocalNotes = segment.localNotes
         paragraphHighlights = segment.highlights
+        renderToken = segment.renderToken
+        visibleAIParagraphs.removeAll()
         currentCharOffset = 0
         let ordered = chapters.count == book.chapters.count ? chapters : nil
         book.updateUnreadProgress(position: chapterIndex, finishedChapter: false, orderedChapters: ordered)
@@ -325,7 +462,7 @@ extension ReaderViewModel {
         }
         let localCount = segment.localNotes.filter { $0.paragraphIndex == -1 }.count
         return CommentAnchor(
-            id: "chapter-\(segment.chapterIndex)",
+            id: "local-chapter-\(segment.chapterIndex)",
             paragraphIndex: -1,
             kind: .chapter,
             count: localCount,

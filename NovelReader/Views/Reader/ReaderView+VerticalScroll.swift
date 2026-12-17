@@ -76,7 +76,7 @@ extension ReaderView {
                 .id(isHead ? "para-\(paragraph.id)" : "ch-\(segment.chapterIndex)-para-\(paragraph.id)")
                 .onAppear {
                     if isLastLoaded && paragraph.id >= preloadThreshold && vm.hasMoreVerticalChaptersToAppend {
-                        Task { await vm.appendNextVerticalChapterIfNeeded() }
+                        vm.scheduleAppendNextVerticalChapter()
                     }
                 }
             }
@@ -91,7 +91,7 @@ extension ReaderView {
                         vm.markVerticalChapterEndVisible(renderToken: vm.renderToken)
                     }
                     if isLastLoaded && vm.hasMoreVerticalChaptersToAppend {
-                        Task { await vm.appendNextVerticalChapterIfNeeded() }
+                        vm.scheduleAppendNextVerticalChapter()
                     }
                 }
 
@@ -186,6 +186,9 @@ extension ReaderView {
                     }
                 }
             }
+            .onDisappear {
+                vm.cancelVerticalAppend()
+            }
             .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
                 if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
                     let targetID = vm.currentChapterIndex == headChapterIndex
@@ -247,7 +250,7 @@ extension ReaderView {
                 .padding(.vertical, 8)
             case .failed:
                 Button {
-                    Task { await vm.appendNextVerticalChapterIfNeeded(forceRetry: true) }
+                    vm.scheduleAppendNextVerticalChapter(forceRetry: true)
                 } label: {
                     Label("下一章加载失败 · 点击重试", systemImage: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
@@ -263,7 +266,7 @@ extension ReaderView {
                 Color.clear
                     .frame(height: 24)
                     .onAppear {
-                        Task { await vm.appendNextVerticalChapterIfNeeded() }
+                        vm.scheduleAppendNextVerticalChapter()
                     }
             }
         } else if !vm.chapters.isEmpty {
@@ -467,7 +470,7 @@ extension ReaderView {
                         if segment.chapterIndex != vm.currentChapterIndex {
                             vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                         }
-                        if isHeadSegment, vm.renderToken == renderToken {
+                        if segment.chapterIndex == vm.currentChapterIndex, vm.renderToken == renderToken {
                             vm.markAIParagraphVisible(idx, text: para)
                         }
                     }
@@ -476,7 +479,7 @@ extension ReaderView {
                         if visible && segment.chapterIndex != vm.currentChapterIndex {
                             vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                         }
-                        guard isHeadSegment,
+                        guard segment.chapterIndex == vm.currentChapterIndex,
                               let firstVisible = verticalParagraphVisibilityBox.value.update(
                                 paragraphIndex: idx, isVisible: visible,
                                 renderToken: renderToken, currentRenderToken: vm.renderToken
@@ -484,7 +487,7 @@ extension ReaderView {
                         vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
                     }
                     .onDisappear {
-                        guard isHeadSegment else { return }
+                        guard segment.chapterIndex == vm.currentChapterIndex else { return }
                         if let firstVisible = verticalParagraphVisibilityBox.value.update(
                             paragraphIndex: idx, isVisible: false,
                             renderToken: renderToken, currentRenderToken: vm.renderToken
@@ -701,7 +704,7 @@ extension ReaderView {
                 if segment.chapterIndex != vm.currentChapterIndex {
                     vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                 }
-                if isHeadSegment, vm.renderToken == renderToken {
+                if segment.chapterIndex == vm.currentChapterIndex, vm.renderToken == renderToken {
                     vm.markAIParagraphVisible(idx, text: para)
                 }
             }
@@ -710,7 +713,7 @@ extension ReaderView {
                 if visible && segment.chapterIndex != vm.currentChapterIndex {
                     vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                 }
-                guard isHeadSegment,
+                guard segment.chapterIndex == vm.currentChapterIndex,
                       let firstVisible = verticalParagraphVisibilityBox.value.update(
                         paragraphIndex: idx, isVisible: visible,
                         renderToken: renderToken, currentRenderToken: vm.renderToken
@@ -718,7 +721,7 @@ extension ReaderView {
                 vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
             }
             .onDisappear {
-                guard isHeadSegment else { return }
+                guard segment.chapterIndex == vm.currentChapterIndex else { return }
                 if let firstVisible = verticalParagraphVisibilityBox.value.update(
                     paragraphIndex: idx, isVisible: false,
                     renderToken: renderToken, currentRenderToken: vm.renderToken

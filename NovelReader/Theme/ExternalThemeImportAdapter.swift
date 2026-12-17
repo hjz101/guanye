@@ -7,6 +7,7 @@ import UIKit
 /// 3. Leaflow `.qipreset` reader preset archives (ZIP containing `manifest.json` with `preset` object)
 enum ExternalThemeImportAdapter {
     static let redMagicHeader = Data([0x52, 0x45, 0x44, 0x04]) // "RED\x04"
+    static let maximumRedArchiveBytes: Int64 = 80 * 1024 * 1024
 
     enum DetectedFormat: Equatable, Sendable {
         case redArchive
@@ -88,7 +89,31 @@ enum ExternalThemeImportAdapter {
         let didAccess = fileURL.startAccessingSecurityScopedResource()
         defer { if didAccess { fileURL.stopAccessingSecurityScopedResource() } }
 
+        let fileSize: Int64? = { () -> Int64? in
+            if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                return Int64(size)
+            }
+            if let attrSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size]) as? NSNumber {
+                return attrSize.int64Value
+            }
+            return nil
+        }()
+        if let fileSize, fileSize > maximumRedArchiveBytes {
+            throw NSError(
+                domain: "ExternalThemeImportAdapter",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: ".red 主题包体积超过 80 MB 限制"]
+            )
+        }
+
         var rawData = try Data(contentsOf: fileURL)
+        guard Int64(rawData.count) <= maximumRedArchiveBytes else {
+            throw NSError(
+                domain: "ExternalThemeImportAdapter",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: ".red 主题包体积超过 80 MB 限制"]
+            )
+        }
         guard rawData.count > 4, rawData.prefix(4) == redMagicHeader else {
             throw NSError(domain: "ExternalThemeImportAdapter", code: 1, userInfo: [NSLocalizedDescriptionKey: "无效的 .red 主题文件头"])
         }
@@ -132,43 +157,45 @@ enum ExternalThemeImportAdapter {
 
         // Light & Dark global wallpapers
         let lightBgFile = rootDir.appendingPathComponent("light/theme_bg.img")
-        if let data = try? Data(contentsOf: lightBgFile), !data.isEmpty,
+        if isSafeFile(lightBgFile, inside: extractDir),
+           let data = try? Data(contentsOf: lightBgFile), !data.isEmpty,
            let saved = try? assetStore.saveImage(from: data) {
             chrome.backgroundImageFilename = saved
             chrome.backgroundOverlayOpacity = 0.35
         }
         let darkBgFile = rootDir.appendingPathComponent("dark/theme_bg.img")
-        if let data = try? Data(contentsOf: darkBgFile), !data.isEmpty,
+        if isSafeFile(darkBgFile, inside: extractDir),
+           let data = try? Data(contentsOf: darkBgFile), !data.isEmpty,
            let saved = try? assetStore.saveImage(from: data) {
             chrome.darkBackgroundImageFilename = saved
         }
 
         // Cover gallery -> default cover pool
         if let coverId = redTheme.light.coverGalleryId,
-           let coverDir = resolveAssetSubdir(root: rootDir, category: "cover_gallery", id: coverId) {
-            let covers = importImagesInDirectory(coverDir, assetStore: assetStore, limit: 12)
+           let coverDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "cover_gallery", id: coverId) {
+            let covers = importImagesInDirectory(coverDir, inside: extractDir, assetStore: assetStore, limit: 12)
             if !covers.isEmpty { chrome.defaultCoverLightFilenames = covers }
         }
         if let darkCoverId = redTheme.dark?.coverGalleryId,
-           let coverDir = resolveAssetSubdir(root: rootDir, category: "cover_gallery", id: darkCoverId) {
-            let covers = importImagesInDirectory(coverDir, assetStore: assetStore, limit: 12)
+           let coverDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "cover_gallery", id: darkCoverId) {
+            let covers = importImagesInDirectory(coverDir, inside: extractDir, assetStore: assetStore, limit: 12)
             if !covers.isEmpty { chrome.defaultCoverDarkFilenames = covers }
         }
 
         // Navbar pack -> Tab icon overrides (normal + selected states)
         var iconOverrides: [String: ThemeIconOverride] = [:]
         if let navId = redTheme.light.navbarPackId,
-           let navDir = resolveAssetSubdir(root: rootDir, category: "navbar_pack", id: navId) {
+           let navDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "navbar_pack", id: navId) {
             for (redKey, slot) in redTabToIconSlot {
                 let normalURL = navDir.appendingPathComponent("\(redKey)_normal.png")
                 let selectedURL = navDir.appendingPathComponent("\(redKey)_selected.png")
                 let savedNormal: String? = {
-                    guard fm.fileExists(atPath: normalURL.path),
+                    guard isSafeFile(normalURL, inside: extractDir),
                           let data = try? Data(contentsOf: normalURL), !data.isEmpty else { return nil }
                     return try? assetStore.saveIconImage(from: data)
                 }()
                 let savedSelected: String? = {
-                    guard fm.fileExists(atPath: selectedURL.path),
+                    guard isSafeFile(selectedURL, inside: extractDir),
                           let data = try? Data(contentsOf: selectedURL), !data.isEmpty else { return nil }
                     return try? assetStore.saveIconImage(from: data)
                 }()
@@ -186,28 +213,34 @@ enum ExternalThemeImportAdapter {
         // Reader color schema -> ReaderPaperThemeConfig
         var readerPaper = ReaderPaperThemeConfig()
         if let schemaId = redTheme.light.readerColorSchemaId,
-           let schemaDir = resolveAssetSubdir(root: rootDir, category: "reader_schema", id: schemaId),
-           let schema = decodeRedReaderSchema(in: schemaDir) {
+           let schemaDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "reader_schema", id: schemaId),
+           let schema = decodeRedReaderSchema(in: schemaDir, inside: extractDir) {
             readerPaper.linkPaperColors = true
             readerPaper.lightBackgroundHex = normalizeHexColor(schema.backgroundColor)
             readerPaper.lightTextHex = normalizeHexColor(schema.textColor)
-            if let imgName = schema.backgroundImage,
-               let bgData = try? Data(contentsOf: schemaDir.appendingPathComponent(imgName)), !bgData.isEmpty,
-               let saved = try? assetStore.saveImage(from: bgData) {
-                readerPaper.backgroundImageFilename = saved
-                readerPaper.backgroundOverlayOpacity = 0.25
+            if let imgName = schema.backgroundImage, !imgName.isEmpty {
+                let bgURL = schemaDir.appendingPathComponent(imgName)
+                if isSafeFile(bgURL, inside: extractDir),
+                   let bgData = try? Data(contentsOf: bgURL), !bgData.isEmpty,
+                   let saved = try? assetStore.saveImage(from: bgData) {
+                    readerPaper.backgroundImageFilename = saved
+                    readerPaper.backgroundOverlayOpacity = 0.25
+                }
             }
         }
         if let darkSchemaId = redTheme.dark?.readerColorSchemaId,
-           let schemaDir = resolveAssetSubdir(root: rootDir, category: "reader_schema", id: darkSchemaId),
-           let schema = decodeRedReaderSchema(in: schemaDir) {
+           let schemaDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "reader_schema", id: darkSchemaId),
+           let schema = decodeRedReaderSchema(in: schemaDir, inside: extractDir) {
             readerPaper.linkPaperColors = true
             readerPaper.darkBackgroundHex = normalizeHexColor(schema.backgroundColor)
             readerPaper.darkTextHex = normalizeHexColor(schema.textColor)
-            if let imgName = schema.backgroundImage,
-               let bgData = try? Data(contentsOf: schemaDir.appendingPathComponent(imgName)), !bgData.isEmpty,
-               let saved = try? assetStore.saveImage(from: bgData) {
-                readerPaper.darkBackgroundImageFilename = saved
+            if let imgName = schema.backgroundImage, !imgName.isEmpty {
+                let bgURL = schemaDir.appendingPathComponent(imgName)
+                if isSafeFile(bgURL, inside: extractDir),
+                   let bgData = try? Data(contentsOf: bgURL), !bgData.isEmpty,
+                   let saved = try? assetStore.saveImage(from: bgData) {
+                    readerPaper.darkBackgroundImageFilename = saved
+                }
             }
         }
 
@@ -228,8 +261,8 @@ enum ExternalThemeImportAdapter {
         var importedSplashName: String?
         if let launchStore,
            let splashId = redTheme.light.customSplashId,
-           let splashDir = resolveAssetSubdir(root: rootDir, category: "custom_splash", id: splashId),
-           let splashImgURL = firstImageFile(in: splashDir),
+           let splashDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "custom_splash", id: splashId),
+           let splashImgURL = firstImageFile(in: splashDir, inside: extractDir),
            let item = try? launchStore.importFile(from: splashImgURL) {
             launchStore.bindAnimation(item.id, forThemePackID: pack.id)
             launchStore.isEnabled = true
@@ -602,19 +635,47 @@ enum ExternalThemeImportAdapter {
         return nil
     }
 
-    private static func resolveAssetSubdir(root: URL, category: String, id: String) -> URL? {
+    private static func resolveAssetSubdir(root: URL, extractDir: URL, category: String, id: String) -> URL? {
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty,
+              !trimmedID.contains("/"),
+              !trimmedID.contains("\\"),
+              !trimmedID.contains(".."),
+              !trimmedID.contains("\0") else {
+            return nil
+        }
         let fm = FileManager.default
-        let direct = root.appendingPathComponent(category).appendingPathComponent(id)
-        if fm.fileExists(atPath: direct.path) { return direct }
+        let extractRootPath = LocalArchiveSafety.canonicalPath(for: extractDir)
+        let normalizedRoot = extractRootPath.hasSuffix("/") ? extractRootPath : extractRootPath + "/"
+
+        func isSafeDirectory(_ candidate: URL) -> Bool {
+            let resolved = LocalArchiveSafety.canonicalPath(for: candidate)
+            guard resolved.hasPrefix(normalizedRoot),
+                  let rv = try? candidate.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  rv.isDirectory == true,
+                  rv.isSymbolicLink != true else {
+                return false
+            }
+            return true
+        }
+
+        let direct = root.appendingPathComponent(category).appendingPathComponent(trimmedID)
+        if fm.fileExists(atPath: direct.path) {
+            return isSafeDirectory(direct) ? direct : nil
+        }
         let catDir = root.appendingPathComponent(category)
-        guard let items = try? fm.contentsOfDirectory(at: catDir, includingPropertiesForKeys: [.isDirectoryKey]) else { return nil }
-        return items.first { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        guard isSafeDirectory(catDir),
+              let items = try? fm.contentsOfDirectory(at: catDir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+            return nil
+        }
+        return items.first { isSafeDirectory($0) }
     }
 
-    private static func decodeRedReaderSchema(in dir: URL) -> RedReaderSchema? {
+    private static func decodeRedReaderSchema(in dir: URL, inside extractDir: URL) -> RedReaderSchema? {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return nil }
         for url in items where url.pathExtension.lowercased() == "json" {
+            guard isSafeFile(url, inside: extractDir) else { continue }
             if let data = try? Data(contentsOf: url),
                let schema = try? JSONDecoder().decode(RedReaderSchema.self, from: data) {
                 return schema
@@ -623,12 +684,12 @@ enum ExternalThemeImportAdapter {
         return nil
     }
 
-    private static func importImagesInDirectory(_ dir: URL, assetStore: ThemeAssetStore, limit: Int) -> [String] {
+    private static func importImagesInDirectory(_ dir: URL, inside extractDir: URL, assetStore: ThemeAssetStore, limit: Int) -> [String] {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey]) else { return [] }
         let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "img"]
         let sorted = items
-            .filter { imageExts.contains($0.pathExtension.lowercased()) }
+            .filter { imageExts.contains($0.pathExtension.lowercased()) && isSafeFile($0, inside: extractDir) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         return sorted.prefix(limit).compactMap { url in
             guard let data = try? Data(contentsOf: url), !data.isEmpty, UIImage(data: data) != nil else { return nil }
@@ -636,12 +697,12 @@ enum ExternalThemeImportAdapter {
         }
     }
 
-    private static func firstImageFile(in dir: URL) -> URL? {
+    private static func firstImageFile(in dir: URL, inside extractDir: URL) -> URL? {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey]) else { return nil }
         let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "mp4"]
         return items
-            .filter { imageExts.contains($0.pathExtension.lowercased()) }
+            .filter { imageExts.contains($0.pathExtension.lowercased()) && isSafeFile($0, inside: extractDir) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .first
     }

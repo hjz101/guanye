@@ -180,12 +180,43 @@ extension ReaderViewModel {
     }
 
     func updateVerticalReadingPosition(paragraphIndex: Int, renderToken: UUID) {
-        guard renderToken == self.renderToken, pendingVerticalScrollAnchor == nil else { return }
+        guard canContinue(privacyGeneration: currentPrivacyGeneration()),
+              pendingVerticalScrollAnchor == nil else { return }
+        let activeSegment = activeVerticalSegment
+        let expectedToken = activeSegment?.renderToken ?? self.renderToken
+        guard renderToken == expectedToken || renderToken == self.renderToken else { return }
+
+        if isInVerticalTailSegment {
+            guard let segment = activeSegment else { return }
+            let newOffset = Self.verticalUTF16Offset(forParagraphIndex: paragraphIndex, in: segment.paragraphs)
+            guard newOffset != currentCharOffset else { return }
+            currentCharOffset = newOffset
+            ReadingPaceEstimator.shared.recordPageAdvance(toCharOffset: currentCharOffset)
+            if deferIntraChapterPersistence {
+                scheduleDebouncedProgressSave()
+            } else {
+                let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+                saveProgress(updateLastReadAt: shouldTouchTimestamp)
+            }
+            return
+        }
+
         if sliceContainsParagraph(currentPageIndex, paragraphIndex: paragraphIndex) {
             return
         }
         if let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
             handlePageChanged(to: page)
+        } else if let segment = activeSegment {
+            let newOffset = Self.verticalUTF16Offset(forParagraphIndex: paragraphIndex, in: segment.paragraphs)
+            guard newOffset != currentCharOffset else { return }
+            currentCharOffset = newOffset
+            ReadingPaceEstimator.shared.recordPageAdvance(toCharOffset: currentCharOffset)
+            if deferIntraChapterPersistence {
+                scheduleDebouncedProgressSave()
+            } else {
+                let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+                saveProgress(updateLastReadAt: shouldTouchTimestamp)
+            }
         }
     }
 
@@ -203,6 +234,12 @@ extension ReaderViewModel {
     }
 
     var chapterRemainingETAText: String {
+        if isInVerticalTailSegment {
+            let totalLen = currentChapterText.utf16.count
+            guard totalLen > 0 else { return "" }
+            let remaining = max(0, totalLen - min(currentCharOffset, totalLen))
+            return ReadingPaceEstimator.shared.estimatedRemainingText(remainingCharacters: remaining)
+        }
         let totalLen = fullAttributedText.length
         guard totalLen > 0 else { return "" }
         let remaining: Int
@@ -327,7 +364,14 @@ extension ReaderViewModel {
             modelContext.delete(existing)
         } else {
             let excerpt: String
-            if pageSlices.indices.contains(currentPageIndex), !pageSlices[currentPageIndex].plainTextPreview.isEmpty {
+            if isInVerticalTailSegment {
+                if let segment = activeVerticalSegment, !segment.paragraphs.isEmpty {
+                    let activePara = Self.verticalParagraphText(atUTF16Offset: currentCharOffset, in: segment.paragraphs)
+                    excerpt = String(activePara.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+                } else {
+                    excerpt = String(currentChapterText.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+                }
+            } else if pageSlices.indices.contains(currentPageIndex), !pageSlices[currentPageIndex].plainTextPreview.isEmpty {
                 excerpt = pageSlices[currentPageIndex].plainTextPreview
             } else {
                 excerpt = String(currentChapterText.prefix(60)).replacingOccurrences(of: "\n", with: " ")

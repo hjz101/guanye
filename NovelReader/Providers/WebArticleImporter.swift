@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SwiftData
 import SwiftSoup
@@ -201,7 +202,7 @@ enum WebArticleExtractor {
         func appendLine(_ raw: String) {
             let collapsed = raw
                 .replacingOccurrences(of: "\u{00A0}", with: " ")
-                .replacingOccurrences(of: #"[ \t]+"#, with: " ")
+                .replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard collapsed.count >= 2 else { return }
             if seen.insert(collapsed).inserted {
@@ -252,23 +253,83 @@ enum WebArticleImporter {
         return nil
     }
 
+    private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _didBlockRedirect = false
+
+        var didBlockRedirect: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return _didBlockRedirect
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let targetURL = request.url, WebArticleImporter.isSafePublicURL(targetURL) else {
+                lock.lock()
+                _didBlockRedirect = true
+                lock.unlock()
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
+    private static func isBlockedIPv4(_ addr: in_addr) -> Bool {
+        let ip = UInt32(bigEndian: addr.s_addr)
+        let b0 = (ip >> 24) & 0xFF
+        let b1 = (ip >> 16) & 0xFF
+        if b0 == 0 { return true }                       // 0.0.0.0/8 unspecified
+        if b0 == 10 { return true }                      // 10.0.0.0/8 private
+        if b0 == 100 && (b1 & 0xC0) == 64 { return true } // 100.64.0.0/10 CGNAT
+        if b0 == 127 { return true }                     // 127.0.0.0/8 loopback
+        if b0 == 169 && b1 == 254 { return true }        // 169.254.0.0/16 link-local
+        if b0 == 172 && (16...31).contains(b1) { return true } // 172.16.0.0/12 private
+        if b0 == 192 && b1 == 168 { return true }        // 192.168.0.0/16 private
+        return false
+    }
+
+    private static func isBlockedIPv6(_ addr: in6_addr) -> Bool {
+        let bytes = withUnsafeBytes(of: addr) { Array($0) }
+        guard bytes.count == 16 else { return true }
+        if bytes.allSatisfy({ $0 == 0 }) { return true } // :: unspecified
+        if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true } // ::1 loopback
+        if (bytes[0] & 0xFE) == 0xFC { return true }     // fc00::/7 private ULA
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true } // fe80::/10 link-local
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            return true                                  // ::ffff:0:0/96 IPv4-mapped IPv6
+        }
+        return false
+    }
+
     static func isSafePublicURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
-              let host = url.host?.lowercased(), !host.isEmpty else {
+              var host = url.host?.lowercased(), !host.isEmpty else {
             return false
         }
-        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.hasSuffix(".local") {
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        if let percentIdx = host.firstIndex(of: "%") {
+            host = String(host[..<percentIdx])
+        }
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
             return false
         }
-        if host.hasPrefix("10.") || host.hasPrefix("192.168.") || host.hasPrefix("169.254.") {
-            return false
+        var v4 = in_addr()
+        if host.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 {
+            return !isBlockedIPv4(v4)
         }
-        if host.hasPrefix("172.") {
-            let parts = host.split(separator: ".")
-            if parts.count >= 2, let second = Int(parts[1]), (16...31).contains(second) {
-                return false
-            }
+        var v6 = in6_addr()
+        if host.withCString({ Darwin.inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            return !isBlockedIPv6(v6)
         }
         return true
     }
@@ -295,12 +356,19 @@ enum WebArticleImporter {
         req.setValue("text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         req.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
 
+        let redirectDelegate = SafeRedirectDelegate()
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: req)
+            (data, response) = try await session.data(for: req, delegate: redirectDelegate)
         } catch {
+            if redirectDelegate.didBlockRedirect {
+                throw WebArticleExtractor.ExtractionError.blockedHost
+            }
             throw WebArticleExtractor.ExtractionError.networkFailure(error.localizedDescription)
+        }
+        if redirectDelegate.didBlockRedirect {
+            throw WebArticleExtractor.ExtractionError.blockedHost
         }
 
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {

@@ -127,7 +127,12 @@ final class BackgroundUpdateNotifier {
         }
     }
 
-    func performSilentUpdateCheck(modelContainer: ModelContainer) async -> Bool {
+    func performSilentUpdateCheck(
+        modelContainer: ModelContainer,
+        chapterFetcher: (@MainActor (Book, BookDescriptor, [String: LegadoBookSource], CustomAPISettingsSnapshot) async -> [ChapterMeta]?)? = nil,
+        saveContext: (@MainActor (ModelContext) throws -> Void)? = nil,
+        notificationSender: (@MainActor (String, String) async -> Void)? = nil
+    ) async -> Bool {
         let context = ModelContext(modelContainer)
         let allBooks = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         let candidates = allBooks
@@ -145,9 +150,10 @@ final class BackgroundUpdateNotifier {
 
         let allSources = (try? context.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
         let sourceLookup: [String: LegadoBookSource] = Dictionary(
-            uniqueKeysWithValues: allSources.compactMap { rec in
+            allSources.compactMap { rec in
                 rec.parsedSource.map { (rec.sourceURL, $0) }
-            }
+            },
+            uniquingKeysWith: { first, _ in first }
         )
         let apiConfig = CustomAPIConfigStore().snapshot
 
@@ -157,42 +163,45 @@ final class BackgroundUpdateNotifier {
             if Task.isCancelled { break }
             let descriptor = BookDescriptor(book: book)
             let fetchedChapters: [ChapterMeta]?
-            switch book.sourceType {
-            case .customAPI:
-                fetchedChapters = try? await CustomAPIProvider(config: apiConfig).fetchChapters(for: descriptor)
-            case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
-                if let src = sourceLookup[book.sourceIdentifier] {
-                    fetchedChapters = try? await LegadoProvider(source: src).fetchChapters(for: descriptor)
-                } else {
+            if let chapterFetcher {
+                fetchedChapters = await chapterFetcher(book, descriptor, sourceLookup, apiConfig)
+            } else {
+                switch book.sourceType {
+                case .customAPI:
+                    fetchedChapters = try? await CustomAPIProvider(config: apiConfig).fetchChapters(for: descriptor)
+                case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
+                    if let src = sourceLookup[book.sourceIdentifier] {
+                        fetchedChapters = try? await LegadoProvider(source: src).fetchChapters(for: descriptor)
+                    } else {
+                        fetchedChapters = nil
+                    }
+                default:
                     fetchedChapters = nil
                 }
-            default:
-                fetchedChapters = nil
             }
 
             guard let fetchedChapters, !fetchedChapters.isEmpty else { continue }
-            let previousCount = max(book.totalChapters, book.chapters.count)
-            let delta = fetchedChapters.count - previousCount
-            book.lastUpdateCheckAt = .now
-            if delta > 0 {
-                let existingByIndex = Dictionary(uniqueKeysWithValues: book.chapters.map { ($0.index, $0) })
-                for meta in fetchedChapters where existingByIndex[meta.index] == nil {
-                    let ch = Chapter(index: meta.index, title: meta.title, url: meta.url, book: book)
-                    context.insert(ch)
-                }
-                book.totalChapters = fetchedChapters.count
-                book.unreadUpdateCount += delta
-                book.lastChapterDiscoveredAt = .now
+            let added = book.mergeOnlineDirectory(fetchedChapters, in: context, discoveredAt: .now)
+            if added > 0 {
                 updatedResults.append((
                     title: book.title,
-                    addedCount: delta,
+                    addedCount: added,
                     isFattenReady: book.isFattenGoalReached,
                     unreadTotal: book.unreadUpdateCount
                 ))
             }
         }
 
-        try? context.save()
+        do {
+            if let saveContext {
+                try saveContext(context)
+            } else {
+                try context.save()
+            }
+        } catch {
+            return false
+        }
+
         let now = Date.now
         lastRunAt = now
         defaults.set(now.timeIntervalSince1970, forKey: Keys.lastRunAt)
@@ -200,16 +209,20 @@ final class BackgroundUpdateNotifier {
         if let notification = Self.composeNotificationContent(updatedBooks: updatedResults) {
             lastSummary = notification.body
             defaults.set(notification.body, forKey: Keys.lastSummary)
-            let content = UNMutableNotificationContent()
-            content.title = notification.title
-            content.body = notification.body
-            content.sound = .default
-            let request = UNNotificationRequest(
-                identifier: "guanye.update.\(UUID().uuidString)",
-                content: content,
-                trigger: nil
-            )
-            try? await UNUserNotificationCenter.current().add(request)
+            if let notificationSender {
+                await notificationSender(notification.title, notification.body)
+            } else {
+                let content = UNMutableNotificationContent()
+                content.title = notification.title
+                content.body = notification.body
+                content.sound = .default
+                let request = UNNotificationRequest(
+                    identifier: "guanye.update.\(UUID().uuidString)",
+                    content: content,
+                    trigger: nil
+                )
+                try? await UNUserNotificationCenter.current().add(request)
+            }
         } else {
             lastSummary = "后台检查完成，暂无新章"
             defaults.set(lastSummary, forKey: Keys.lastSummary)

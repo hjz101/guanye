@@ -288,6 +288,12 @@ extension ReaderViewModel {
         currentChapterLocalNotes = state.notes
         paragraphHighlights = state.highlights
         chapterComments = state.comments
+        syncVerticalSegmentNotesAndHighlights(
+            chapterIndex: currentChapterIndex,
+            localNotes: state.notes,
+            highlights: state.highlights,
+            comments: state.comments
+        )
         localNotesRevision &+= 1
     }
 

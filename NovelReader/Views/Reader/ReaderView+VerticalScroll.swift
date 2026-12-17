@@ -411,10 +411,12 @@ extension ReaderView {
                 }
                 .onDisappear {
                     guard isHeadSegment else { return }
-                    _ = verticalParagraphVisibility.update(
+                    if let firstVisible = verticalParagraphVisibility.update(
                         paragraphIndex: idx, isVisible: false,
                         renderToken: renderToken, currentRenderToken: vm.renderToken
-                    )
+                    ), vm.pendingVerticalScrollAnchor == nil {
+                        vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                    }
                 }
                 .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
                 .padding(.trailing, hasTint ? 6 : 0)
@@ -603,10 +605,12 @@ extension ReaderView {
                     }
                     .onDisappear {
                         guard isHeadSegment else { return }
-                        _ = verticalParagraphVisibility.update(
+                        if let firstVisible = verticalParagraphVisibility.update(
                             paragraphIndex: idx, isVisible: false,
                             renderToken: renderToken, currentRenderToken: vm.renderToken
-                        )
+                        ), vm.pendingVerticalScrollAnchor == nil {
+                            vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                        }
                     }
                 case .thoughtBubble:
                     HStack(alignment: .bottom, spacing: 6) {

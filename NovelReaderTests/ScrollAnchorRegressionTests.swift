@@ -15,9 +15,16 @@ final class ScrollAnchorRegressionTests: XCTestCase {
         var ready = false
         let (window, host) = try fixture.hostReader { ready = true }
         defer { window.isHidden = true; window.rootViewController = nil }
-        let loaded = await eventually { ready && fixture.vm.pendingVerticalScrollAnchor == nil && self.readerScrollView(in: host.view).map { $0.contentSize.height > $0.bounds.height * 4 } == true }
+        let loaded = await eventually { ready && fixture.vm.pendingVerticalScrollAnchor == nil && self.readerScrollView(in: host.view) != nil }
         XCTAssertTrue(loaded)
         let scroll = try XCTUnwrap(readerScrollView(in: host.view))
+        // In iOS 27 LazyVStack, offscreen paragraph 20 is estimated at average row height until scrolled near the viewport.
+        if scroll.contentSize.height <= scroll.bounds.height * 4 {
+            scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+            host.view.layoutIfNeeded()
+        }
+        let materialized = await eventually { scroll.contentSize.height > scroll.bounds.height * 4 }
+        XCTAssertTrue(materialized, "Paragraph 20 must expand contentSize well beyond viewport height once materialized")
         let longParagraphPage = try XCTUnwrap(fixture.vm.pageIndex(containingParagraph: 20))
         scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height * 0.6), animated: false)
         host.view.layoutIfNeeded()

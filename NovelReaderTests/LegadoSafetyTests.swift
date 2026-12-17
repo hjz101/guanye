@@ -76,16 +76,20 @@ final class LegadoSafetyTests: XCTestCase {
         let url = URL(string: "https://a.example.test/private/login")!
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "secret=one; HttpOnly; Secure; Path=/private"])!
         store.captureResponseCookies(from: response, url: url, sourceKey: "A")
-        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "")
+        // Same-source Legado scripts can read source-scoped HttpOnly login cookies, while Secure/Path/source boundaries hold.
+        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "secret=one")
         store.setCookie("visible=two; Secure; Path=/private", for: url.absoluteString, sourceKey: "A")
         XCTAssertEqual(store.getCookie(for: "http://a.example.test/private/x", sourceKey: "A"), "")
         XCTAssertEqual(store.getCookie(for: "https://a.example.test/public", sourceKey: "A"), "")
         XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "B"), "")
         store.setCookie("visible=deleted; Max-Age=0; Path=/private", for: url.absoluteString, sourceKey: "A")
-        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "")
+        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "secret=one")
+        // Script setCookie cannot overwrite an existing HttpOnly cookie.
         store.setCookie("secret=overwrite; Path=/private", for: url.absoluteString, sourceKey: "A")
-        store.removeCookie(for: url.absoluteString, sourceKey: "A")
         XCTAssertEqual(store.requestCookieHeader(for: url.absoluteString, sourceKey: "A"), "secret=one")
+        // Explicit removeCookie clears matching source cookies (including HttpOnly) so source logout works.
+        store.removeCookie(for: url.absoluteString, sourceKey: "A")
+        XCTAssertEqual(store.requestCookieHeader(for: url.absoluteString, sourceKey: "A"), "")
     }
 
     func testCookieDomainHostOnlyPathOrderingExpiryAndPersistence() throws {

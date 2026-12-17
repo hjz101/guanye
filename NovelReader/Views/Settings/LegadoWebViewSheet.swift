@@ -71,8 +71,9 @@ struct LegadoWebViewSheet: View {
 
         if request.sourceKey != nil {
             let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-            guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
-            request.persistBrowserCookies(cookies)
+            if !cookies.isEmpty || LegadoUIBridge.shared.isBrowserRequestActive(request.id) {
+                request.persistBrowserCookies(cookies)
+            }
         }
 
         let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
@@ -89,7 +90,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
     @Binding var webViewRef: WKWebView?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(currentURL: $currentURL, isLoading: $isLoading)
+        Coordinator(request: request, currentURL: $currentURL, isLoading: $isLoading)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -99,6 +100,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
         webView.customUserAgent = parsed.customUserAgent ?? LegadoNetwork.defaultUserAgent
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        config.websiteDataStore.httpCookieStore.add(context.coordinator)
 
         DispatchQueue.main.async {
             self.webViewRef = webView
@@ -106,6 +108,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
 
         Task { @MainActor in
             await request.seedCookies(in: config.websiteDataStore.httpCookieStore)
+            context.coordinator.isSeeded = true
             guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
             if let html = request.htmlContent, !html.isEmpty {
                 webView.loadHTMLString(html, baseURL: parsed.url)
@@ -124,18 +127,32 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.websiteDataStore.httpCookieStore.remove(coordinator)
         uiView.stopLoading()
         uiView.navigationDelegate = nil
         uiView.uiDelegate = nil
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPCookieStoreObserver {
+        let request: LegadoBrowserRequest
         @Binding var currentURL: String
         @Binding var isLoading: Bool
+        var isSeeded = false
 
-        init(currentURL: Binding<String>, isLoading: Binding<Bool>) {
+        init(request: LegadoBrowserRequest, currentURL: Binding<String>, isLoading: Binding<Bool>) {
+            self.request = request
             _currentURL = currentURL
             _isLoading = isLoading
+        }
+
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+            guard isSeeded, let sourceKey = request.sourceKey else { return }
+            let store = request.store
+            Task { @MainActor in
+                let cookies = await cookieStore.allCookies()
+                guard !cookies.isEmpty else { return }
+                store.mergeBrowserCookies(cookies, sourceKey: sourceKey)
+            }
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -145,6 +162,14 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoading = false
             currentURL = webView.url?.absoluteString ?? ""
+            guard isSeeded, let sourceKey = request.sourceKey else { return }
+            let cookieStore = webView.configuration.websiteDataStore.httpCookieStore
+            let store = request.store
+            Task { @MainActor in
+                let cookies = await cookieStore.allCookies()
+                guard !cookies.isEmpty else { return }
+                store.mergeBrowserCookies(cookies, sourceKey: sourceKey)
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -237,7 +262,7 @@ extension LegadoBrowserRequest {
 
     @MainActor
     func seedCookies(in cookieStore: WKHTTPCookieStore) async {
-        guard enabledCookieJar, let sourceKey else { return }
+        guard let sourceKey else { return }
         for cookie in store.allCookies(sourceKey: sourceKey) { await cookieStore.setCookie(cookie) }
     }
 }

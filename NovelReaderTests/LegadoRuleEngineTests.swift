@@ -336,7 +336,9 @@ final class LegadoRuleEngineTests: XCTestCase {
             headerFields: ["Set-Cookie": "httponly=secret; HttpOnly; Path=/"]
         )!
         store.captureResponseCookies(from: response, url: URL(string: "https://a.example.com")!, sourceKey: "sourceA")
-        XCTAssertFalse(store.getCookie(for: "https://a.example.com", sourceKey: "sourceA").contains("httponly"))
+        XCTAssertTrue(store.getCookie(for: "https://a.example.com", sourceKey: "sourceA").contains("httponly=secret"))
+        XCTAssertFalse(store.getCookie(for: "https://a.example.com", sourceKey: "sourceB").contains("httponly"))
+        XCTAssertFalse(store.getCookie(for: "https://b.example.com", sourceKey: "sourceA").contains("httponly"))
     }
 
     func testTimeFormatClampsOutOfRangeTimestamps() throws {

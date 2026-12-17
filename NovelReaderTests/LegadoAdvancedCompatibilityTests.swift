@@ -16,7 +16,7 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         let configuration = request.makeWebConfiguration()
         await request.seedCookies(in: configuration.websiteDataStore.httpCookieStore)
         let seeded = await configuration.websiteDataStore.httpCookieStore.allCookies()
-        XCTAssertTrue(seeded.isEmpty)
+        XCTAssertEqual(seeded.map(\.name), ["qttoken"])
         let visible = try XCTUnwrap(HTTPCookie(properties: [.domain: "fanqienovel.com", .path: "/", .name: "sessionid", .value: "visible"]))
         let psl = try XCTUnwrap(HTTPCookie(properties: [.domain: ".co.uk", .path: "/", .name: "bad", .value: "rejected"]))
         let loginURL = try XCTUnwrap(URL(string: "https://fanqienovel.com/"))
@@ -28,20 +28,20 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         let output = try await LegadoJSSandbox.evaluateAsync(
             script: "cookie.getKey('fanqienovel.com', 'sessionid') + '|' + cookie.getKey('api.example.test', 'qttoken') + '|' + cookie.getKey('fanqienovel.com', 'secret');",
             result: "", config: LegadoJSContextConfig(source: source, baseUrl: request.url, store: store))
-        XCTAssertEqual(output, "visible|kept|")
-        XCTAssertFalse(store.requestCookieHeader(for: request.url, sourceKey: source.bookSourceUrl).contains("secret="))
+        XCTAssertEqual(output, "visible|kept|hidden")
+        XCTAssertTrue(store.requestCookieHeader(for: request.url, sourceKey: source.bookSourceUrl).contains("secret=hidden"))
         XCTAssertEqual(store.getCookie(for: request.url, sourceKey: "聚合源B"), "")
         XCTAssertEqual(store.requestCookieHeader(for: "https://victim.co.uk", sourceKey: source.bookSourceUrl), "")
-        // Pre-existing HttpOnly response cookies remain hidden from scripts and cannot be downgraded by visible browser cookies.
+        // Pre-existing HttpOnly response cookies cannot be downgraded by script setCookie.
         store.captureResponseCookies(from: try XCTUnwrap(HTTPURLResponse(url: loginURL, statusCode: 200, httpVersion: nil,
             headerFields: ["Set-Cookie": "protected=server; HttpOnly; Secure; Path=/"])), url: loginURL, sourceKey: source.bookSourceUrl)
-        let downgradeAttempt = try XCTUnwrap(HTTPCookie(properties: [.domain: "fanqienovel.com", .path: "/", .name: "protected", .value: "client"]))
-        request.persistBrowserCookies([visible, downgradeAttempt])
-        XCTAssertEqual(store.getCookieValue(for: "https://fanqienovel.com/", key: "protected", sourceKey: source.bookSourceUrl), "")
+        store.setCookie("protected=client", for: "https://fanqienovel.com/", sourceKey: source.bookSourceUrl)
+        XCTAssertEqual(store.getCookieValue(for: "https://fanqienovel.com/", key: "protected", sourceKey: source.bookSourceUrl), "server")
         XCTAssertTrue(store.requestCookieHeader(for: "https://fanqienovel.com/", sourceKey: source.bookSourceUrl).contains("protected=server"))
-        await request.seedCookies(in: configuration.websiteDataStore.httpCookieStore)
-        let stillNotSeeded = await configuration.websiteDataStore.httpCookieStore.allCookies()
-        XCTAssertTrue(stillNotSeeded.isEmpty)
+        let freshConfig = request.makeWebConfiguration()
+        await request.seedCookies(in: freshConfig.websiteDataStore.httpCookieStore)
+        let reseeded = await freshConfig.websiteDataStore.httpCookieStore.allCookies()
+        XCTAssertTrue(reseeded.contains { $0.name == "secret" && $0.isHTTPOnly })
         request.persistBrowserCookies([])
         XCTAssertEqual(store.getCookieValue(for: "api.example.test", key: "qttoken", sourceKey: source.bookSourceUrl), "kept")
     }

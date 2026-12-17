@@ -229,6 +229,17 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             let targetPath = encodedPath.isEmpty ? "/" : encodedPath
             return targetPath == path || (targetPath.hasPrefix(path) && (path.hasSuffix("/") || targetPath.dropFirst(path.count).hasPrefix("/")))
         }
+        /// Parent/child domain match for explicit same-source Legado JS `cookie.getCookie` / `cookie.getKey`
+        /// lookups (e.g. WebView logged in on `m.fanqienovel.com`, script queries `"fanqienovel.com"`),
+        /// while enforcing Secure scheme, Path boundary, and sibling subdomain isolation.
+        func matchesDomainHierarchy(_ url: URL) -> Bool {
+            guard let host = url.host?.lowercased(),
+                  host == domain || host.hasSuffix("." + domain) || domain.hasSuffix("." + host),
+                  !secure || url.scheme?.lowercased() == "https" else { return false }
+            let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            let targetPath = encodedPath.isEmpty ? "/" : encodedPath
+            return targetPath == path || (targetPath.hasPrefix(path) && (path.hasSuffix("/") || targetPath.dropFirst(path.count).hasPrefix("/")))
+        }
         var cookie: HTTPCookie? {
             var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value,
                 .domain: hostOnly ? domain : "." + domain, .path: path]
@@ -284,17 +295,34 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         return url
     }
 
-    /// Script-readable cookies exclude HttpOnly; requests use the separate accessor below.
+    /// Legado 3.0 `cookie.getCookie` / `cookie.getKey` / `java.getCookie` reads all source-scoped
+    /// cookies (including `HttpOnly` login sessions like Fanqie `sessionid`), preferring strict RFC
+    /// matches and falling back to parent/child domain matches (e.g. `m.fanqienovel.com` ↔ `fanqienovel.com`).
     func getCookie(for urlString: String, sourceKey: String? = nil) -> String {
-        cookieHeader(for: urlString, sourceKey: sourceKey, includeHTTPOnly: false)
-    }
-    func requestCookieHeader(for urlString: String, sourceKey: String?) -> String {
-        cookieHeader(for: urlString, sourceKey: sourceKey, includeHTTPOnly: true)
-    }
-    private func cookieHeader(for urlString: String, sourceKey: String?, includeHTTPOnly: Bool) -> String {
         guard let url = Self.normalizedCookieURL(from: urlString) else { return "" }
         return lock.withLock {
-            recordsLocked(sourceKey).filter { $0.matches(url) && (includeHTTPOnly || !$0.httpOnly) }
+            let all = recordsLocked(sourceKey)
+            let exact = all
+                .filter { $0.matches(url) }
+                .sorted { $0.path.count > $1.path.count }
+            let related = all
+                .filter { !$0.matches(url) && $0.matchesDomainHierarchy(url) }
+                .sorted { $0.path.count > $1.path.count }
+            var seenNames = Set<String>()
+            var ordered: [CookieRecord] = []
+            for record in exact + related {
+                if seenNames.insert(record.name).inserted {
+                    ordered.append(record)
+                }
+            }
+            return ordered.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        }
+    }
+    /// Strict RFC 6265 cookie header for automatic HTTP network transport (enforces Secure, Path, HostOnly).
+    func requestCookieHeader(for urlString: String, sourceKey: String?) -> String {
+        guard let url = Self.normalizedCookieURL(from: urlString) else { return "" }
+        return lock.withLock {
+            recordsLocked(sourceKey).filter { $0.matches(url) }
                 .sorted { $0.path.count > $1.path.count }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
         }
     }
@@ -348,7 +376,9 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
     func removeCookie(for urlString: String, sourceKey: String? = nil) {
         guard let url = Self.normalizedCookieURL(from: urlString) else { return }
-        lock.withLock { saveLocked(recordsLocked(sourceKey).filter { !$0.matches(url) || $0.httpOnly }, sourceKey: sourceKey) }
+        lock.withLock {
+            saveLocked(recordsLocked(sourceKey).filter { !$0.matches(url) && !$0.matchesDomainHierarchy(url) }, sourceKey: sourceKey)
+        }
     }
     func getCookieValue(for urlString: String, key: String, sourceKey: String? = nil) -> String {
         for pair in getCookie(for: urlString, sourceKey: sourceKey).split(separator: ";") {
@@ -401,12 +431,12 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         lock.withLock { saveLocked(records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }, sourceKey: sourceKey) }
     }
 
-    /// An unseeded browser cannot replace the source's other domains. Script-style
-    /// merging also prevents visible cookies from downgrading existing HttpOnly cookies.
+    /// Merges browser login cookies (including `HttpOnly` session cookies like Fanqie `sessionid`)
+    /// into this source's jar without wiping cookies for other domains or turning on automatic HTTP jar.
     func mergeBrowserCookies(_ cookies: [HTTPCookie], sourceKey: String) {
-        let records = Self.browserCookieRecords(cookies.filter { !$0.isHTTPOnly })
+        let records = Self.browserCookieRecords(cookies)
             .filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }
-        lock.withLock { mergeLocked(records, sourceKey: sourceKey, fromScript: true) }
+        lock.withLock { mergeLocked(records, sourceKey: sourceKey, fromScript: false) }
     }
 
     private static func browserCookieRecords(_ cookies: [HTTPCookie]) -> [CookieRecord] {

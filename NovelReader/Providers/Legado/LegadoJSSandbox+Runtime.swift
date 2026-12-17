@@ -231,7 +231,7 @@ extension LegadoJSSandbox {
                 LegadoNetwork.defaultUserAgent
             }
             let javaGetCookieFn: @convention(block) (String, JSValue?) -> String = { url, keyVal in
-                // Explicit script-side cookie access stays source-scoped and non-HttpOnly regardless of HTTP cookie jar auto-capture.
+                // Explicit script-side cookie access stays source-scoped (including HttpOnly login sessions) regardless of HTTP cookie jar auto-capture.
                 let key = LegadoJSSandbox.jsValueToString(keyVal)
                 if !key.isEmpty {
                     return config.store.getCookieValue(for: url, key: key, sourceKey: sourceKey)

@@ -32,9 +32,41 @@ final class LegadoNetworkSafetyTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LegadoRuntimeStore(defaults: defaults)
         let key = "disabled-browser"
-        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "target.test", .path: "/", .name: "sessionid", .value: "browser"]))
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: ".target.test",
+            .path: "/",
+            .name: "sessionid",
+            .value: "browser",
+            .secure: "TRUE",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE"
+        ]))
         store.mergeBrowserCookies([cookie], sourceKey: key)
         XCTAssertEqual(store.getCookieValue(for: "target.test", key: "sessionid", sourceKey: key), "browser")
+        // Domain cookie on .fanqienovel.com (real Fanqie sessionid) matches root and subdomains.
+        let domainCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: ".fanqienovel.com",
+            .path: "/",
+            .name: "sid_tt",
+            .value: "fq-sid-999",
+            .secure: "TRUE",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE"
+        ]))
+        // Host-only cookie on m.fanqienovel.com resolves for parent domain fanqienovel.com without leaking to sibling subdomains.
+        let subCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: "m.fanqienovel.com",
+            .path: "/",
+            .name: "sessionid",
+            .value: "fq-session-123",
+            .secure: "TRUE",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE"
+        ]))
+        store.mergeBrowserCookies([domainCookie, subCookie], sourceKey: key)
+        XCTAssertEqual(store.getCookieValue(for: "fanqienovel.com", key: "sid_tt", sourceKey: key), "fq-sid-999")
+        XCTAssertEqual(store.getCookieValue(for: "https://www.fanqienovel.com", key: "sid_tt", sourceKey: key), "fq-sid-999")
+        XCTAssertEqual(store.getCookieValue(for: "fanqienovel.com", key: "sessionid", sourceKey: key), "fq-session-123")
+        XCTAssertEqual(store.getCookieValue(for: "https://m.fanqienovel.com", key: "sessionid", sourceKey: key), "fq-session-123")
+        XCTAssertEqual(store.getCookieValue(for: "https://www.fanqienovel.com", key: "sessionid", sourceKey: key), "")
+        XCTAssertEqual(store.getCookieValue(for: "other.com", key: "sessionid", sourceKey: key), "")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [LegadoCookieProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -82,10 +114,10 @@ final class LegadoNetworkSafetyTests: XCTestCase {
         let cookiesDisabled = await configDisabled.websiteDataStore.httpCookieStore.allCookies()
         XCTAssertEqual(cookiesA.map(\.name), ["secret"])
         XCTAssertEqual(cookiesB.map(\.name), ["visible"])
-        XCTAssertTrue(cookiesDisabled.isEmpty)
+        XCTAssertEqual(cookiesDisabled.map(\.name), ["secret"])
         XCTAssertEqual(cookiesA.first?.isHTTPOnly, true)
         store.synchronizeBrowserCookies(cookiesA, sourceKey: "A")
-        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "")
+        XCTAssertEqual(store.getCookie(for: url.absoluteString, sourceKey: "A"), "secret=one")
         XCTAssertEqual(store.requestCookieHeader(for: url.absoluteString, sourceKey: "A"), "secret=one")
         XCTAssertEqual(store.requestCookieHeader(for: "http://target.test/private/login", sourceKey: "A"), "")
         XCTAssertEqual(store.requestCookieHeader(for: "https://target.test/public", sourceKey: "A"), "")
@@ -116,7 +148,7 @@ final class LegadoNetworkSafetyTests: XCTestCase {
         let foreign = try await content(other, "https://target.test/private/echo")
         XCTAssertEqual(foreign, "none")
         let js = try await LegadoJSSandbox.evaluateAsync(script: "JSON.parse(java.ajax('https://target.test/private/echo')).cookie + ':' + cookie.getCookie('https://target.test/private/echo');", result: "", config: LegadoJSContextConfig(source: source, baseUrl: "https://target.test", store: store, session: session))
-        XCTAssertEqual(js, "secret=one:")
+        XCTAssertEqual(js, "secret=one:secret=one")
         source.enabledCookieJar = false
         let disabled = try await content(source, "https://target.test/private/echo")
         XCTAssertEqual(disabled, "none")

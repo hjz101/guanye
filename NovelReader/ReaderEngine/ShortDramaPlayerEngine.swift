@@ -246,7 +246,7 @@ final class ShortDramaPlayerEngine {
     var isBoostSpeedActive = false {
         didSet { applyEffectiveRateToActivePlayer() }
     }
-    var isAspectFill = true {
+    var isAspectFill = false {
         didSet { onVideoGravityChanged?(isAspectFill) }
     }
     var skipIntroSeconds: Int = 0 {

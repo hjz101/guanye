@@ -92,7 +92,7 @@ final class ShortDramaPlayerSurfaceView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.videoGravity = .resizeAspect
     }
 
     @available(*, unavailable)
@@ -115,7 +115,7 @@ final class ShortDramaPagingContainerView: UIView, UIScrollViewDelegate, UIGestu
 
     private var episodeCount: Int = 0
     private var activeIndex: Int = 0
-    private var isAspectFill: Bool = true
+    private var isAspectFill: Bool = false
     private var isInteractionDisabled: Bool = false
     private var lastScrollTriggerID = UUID()
     private var lastLayoutSize: CGSize = .zero

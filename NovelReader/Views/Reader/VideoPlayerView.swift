@@ -62,6 +62,7 @@ struct VideoPlayerView: View {
 
     @State private var showHUD = true
     @State private var isCleanScreen = false
+    @State private var isLandscapeFullscreen = false
     @State private var showEpisodesSheet = false
     @State private var showSourceSwitch = false
     @State private var showSkipConfigSheet = false
@@ -305,16 +306,25 @@ struct VideoPlayerView: View {
                     topHUD
                         .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
-                    HStack(alignment: .bottom, spacing: 12) {
-                        Spacer()
-                        rightActionRail
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    if !isLandscapeFullscreen {
+                        HStack(alignment: .bottom, spacing: 12) {
+                            Spacer()
+                            rightActionRail
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 14)
                     }
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 14)
                     bottomHUD
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+            }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > proxy.size.height
+        } action: { _, landscape in
+            if isLandscapeFullscreen != landscape {
+                isLandscapeFullscreen = landscape
             }
         }
         .animation(AppMotion.snappy, value: showHUD)
@@ -384,6 +394,9 @@ struct VideoPlayerView: View {
         }
         .onDisappear {
             isVisible = false
+            if isLandscapeFullscreen {
+                requestVideoOrientation(.portrait)
+            }
             hudAutoHideTask?.cancel()
             videoSleepTask?.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -441,7 +454,9 @@ struct VideoPlayerView: View {
     private var topHUD: some View {
         HStack(spacing: 10) {
             LiquidGlassIconOrb(palette: palette) {
-                if !book.isInBookshelf {
+                if isLandscapeFullscreen {
+                    toggleLandscapeFullscreen()
+                } else if !book.isInBookshelf {
                     engine.pause()
                     showPreviewShelfPrompt = true
                 } else {
@@ -452,7 +467,7 @@ struct VideoPlayerView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AppSkinPalette.media.ink)
             }
-            .accessibilityLabel("返回")
+            .accessibilityLabel(isLandscapeFullscreen ? "退出横屏" : "返回")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title)
@@ -498,14 +513,13 @@ struct VideoPlayerView: View {
             }
 
             LiquidGlassIconOrb(palette: palette) {
-                engine.isAspectFill.toggle()
-                showToast(engine.isAspectFill ? "画面已铺满全屏" : "画面已自适应比例")
+                toggleLandscapeFullscreen()
             } label: {
-                Image(systemName: engine.isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                Image(systemName: isLandscapeFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AppSkinPalette.media.ink)
             }
-            .accessibilityLabel("切换画面填充比例")
+            .accessibilityLabel(isLandscapeFullscreen ? "退出横屏模式" : "切换横屏模式")
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
@@ -771,15 +785,19 @@ struct VideoPlayerView: View {
 
                 Spacer()
 
-                Text("上下滑切集 · 左右拖进度 · 长按 2×")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.62))
-                    .lineLimit(1)
+                if isLandscapeFullscreen {
+                    landscapeInlineControls
+                } else {
+                    Text("上下滑切集 · 左右拖进度 · 长按 2×")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppSkinPalette.media.ink.opacity(0.62))
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 16)
+        .padding(.top, isLandscapeFullscreen ? 8 : 14)
+        .padding(.bottom, isLandscapeFullscreen ? 10 : 16)
         .background(
             LinearGradient(
                 colors: [.clear, AppSkinPalette.media.scrim.opacity(0.82)],
@@ -788,6 +806,126 @@ struct VideoPlayerView: View {
             )
             .ignoresSafeArea(edges: .bottom)
         )
+    }
+
+    private func toggleLandscapeFullscreen() {
+        let enterLandscape = !isLandscapeFullscreen
+        engine.isAspectFill = false
+        requestVideoOrientation(enterLandscape ? .landscapeRight : .portrait)
+        showToast(enterLandscape ? "已切换横屏模式" : "已切换竖屏模式")
+    }
+
+    private func requestVideoOrientation(_ mask: UIInterfaceOrientationMask) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+            return
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+    }
+
+    /// Compact horizontal control strip shown in the bottom deck during landscape playback
+    /// so controls never overflow or collide vertically on 440pt-tall landscape screens.
+    private var landscapeInlineControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                showEpisodesSheet = true
+            } label: {
+                Text("选集")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                ForEach(rates, id: \.self) { r in
+                    Button {
+                        engine.playbackRate = r
+                        UserDefaults.standard.set(r, forKey: "video.playbackRate")
+                        showToast(String(format: "倍速 %.2g×", r))
+                    } label: {
+                        HStack {
+                            Text(String(format: "%.2g×", r))
+                            if abs(engine.playbackRate - r) < 0.01 {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(String(format: "%.2g×", engine.playbackRate))
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+            }
+
+            Menu {
+                if engine.discoveredQualities.count > 1 {
+                    Button("自动（自适应）") {
+                        engine.selectQualityPreference(.auto)
+                        UserDefaults.standard.set(VideoQualityPreference.auto.rawValue, forKey: "video.preferredQuality")
+                        showToast("清晰度：自动")
+                    }
+                    ForEach(engine.discoveredQualities) { variant in
+                        Button(variant.menuTitle) {
+                            engine.selectDiscoveredQuality(variant)
+                            showToast("清晰度：\(variant.label)")
+                        }
+                    }
+                } else {
+                    ForEach(VideoQualityPreference.allCases) { pref in
+                        Button(pref.displayTitle) {
+                            engine.selectQualityPreference(pref)
+                            UserDefaults.standard.set(pref.rawValue, forKey: "video.preferredQuality")
+                            showToast("清晰度：\(pref.shortLabel)")
+                        }
+                    }
+                }
+            } label: {
+                Text(engine.activeQualityShortLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+            }
+
+            Button {
+                showSkipConfigSheet = true
+            } label: {
+                Image(systemName: "forward.frame")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("跳过片头片尾")
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isCleanScreen = true
+                    showHUD = false
+                }
+            } label: {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("清屏模式")
+        }
     }
 
     // MARK: - Horizontal Scrub Preview Pill

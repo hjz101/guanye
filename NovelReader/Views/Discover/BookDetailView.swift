@@ -52,6 +52,25 @@ struct BookDetailView: View {
         return bookSources.first(where: { $0.sourceURL == activeResult.sourceIdentifier })?.parsedSource
     }
 
+    private var matchingLegadoProvider: LegadoProvider? {
+        matchingLegadoSource.map { LegadoProvider(source: $0) }
+    }
+
+    private func triggerDetailCallback(event: String) {
+        guard let provider = matchingLegadoProvider else { return }
+        let descriptor = BookDescriptor(
+            id: existingBook?.id ?? existingPreviewBook?.id ?? UUID(),
+            title: activeResult.title,
+            sourceType: resolvedTargetSourceType,
+            sourceIdentifier: activeResult.sourceIdentifier,
+            bookURL: activeResult.bookURL,
+            tocURL: activeResult.tocURL.isEmpty ? (existingBook?.tocURL ?? existingPreviewBook?.tocURL ?? "") : activeResult.tocURL
+        )
+        Task {
+            _ = try? await provider.runContentCallback(event: event, book: descriptor)
+        }
+    }
+
     private var existingBook: Book? {
         shelfBooks.first {
             $0.isInBookshelf && matchesActiveResult($0)
@@ -150,9 +169,27 @@ struct BookDetailView: View {
                                     .font(.bookSerif(size: 21, weight: .bold))
                                     .foregroundStyle(palette.inkPrimary)
 
-                                Label(activeResult.author.isEmpty ? "佚名" : activeResult.author, systemImage: "person")
-                                    .font(.subheadline)
-                                    .foregroundStyle(palette.inkSecondary)
+                                if matchingLegadoProvider?.supportsAuthorCallback == true {
+                                    Button {
+                                        triggerDetailCallback(event: "clickAuthor")
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Label(activeResult.author.isEmpty ? "佚名" : activeResult.author, systemImage: "person")
+                                                .font(.subheadline)
+                                                .foregroundStyle(palette.accent)
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(palette.accent.opacity(0.75))
+                                        }
+                                        .frame(minHeight: 30, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    Label(activeResult.author.isEmpty ? "佚名" : activeResult.author, systemImage: "person")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
 
                                 if !detailKindTags.isEmpty {
                                     HStack(spacing: 6) {
@@ -295,6 +332,21 @@ struct BookDetailView: View {
                                     )
                             }
                             .disabled(existingBook != nil)
+                        }
+
+                        if matchingLegadoProvider?.supportsCustomButtonAction == true {
+                            Button {
+                                triggerDetailCallback(event: "clickCustomButton")
+                            } label: {
+                                Label("书评与源站扩展", systemImage: "bubble.left.and.bubble.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(minHeight: 44)
+                                    .background(palette.cardElevated, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                            }
+                            .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
                         }
 
                         if let shelfFeedback {
@@ -621,6 +673,7 @@ struct BookDetailView: View {
                     : activeResult.author
                 let mergedLatest = (info.lastChapter?.isEmpty == false) ? info.lastChapter : activeResult.latestChapter
                 let mergedCover = (info.coverURL?.isEmpty == false) ? info.coverURL : activeResult.coverURL
+                let mergedTocURL = (info.tocURL?.isEmpty == false) ? info.tocURL! : activeResult.tocURL
                 activeResult = SearchBookResult(
                     id: activeResult.id,
                     title: activeResult.title,
@@ -628,7 +681,7 @@ struct BookDetailView: View {
                     intro: mergedIntro,
                     coverURL: mergedCover,
                     bookURL: activeResult.bookURL,
-                    tocURL: activeResult.tocURL,
+                    tocURL: mergedTocURL,
                     latestChapter: mergedLatest,
                     sourceName: activeResult.sourceName,
                     sourceIdentifier: activeResult.sourceIdentifier,
@@ -673,7 +726,11 @@ struct BookDetailView: View {
             BookshelfPreviewCoordinator.promoteToBookshelf(preview, in: modelContext)
             return preview
         }
-        return createBookRecord(isPreviewOnly: nil)
+        if let created = createBookRecord(isPreviewOnly: nil) {
+            BookshelfPreviewCoordinator.notifyLegadoShelfEvent("addBookShelf", for: created, in: modelContext)
+            return created
+        }
+        return nil
     }
 
     private func syncMetadataIfNeeded(_ book: Book) {
@@ -681,6 +738,11 @@ struct BookDetailView: View {
         let targetType = resolvedTargetSourceType
         if targetType != book.sourceType && targetType != .legadoSource {
             book.sourceType = targetType
+            didMutate = true
+        }
+        if book.tocURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !activeResult.tocURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            book.tocURL = activeResult.tocURL
             didMutate = true
         }
         if book.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

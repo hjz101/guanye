@@ -39,6 +39,23 @@ struct LegadoBookInfoMetadata: Sendable, Equatable {
     let kind: String?
     let lastChapter: String?
     let coverURL: String?
+    let tocURL: String?
+
+    init(
+        author: String? = nil,
+        intro: String? = nil,
+        kind: String? = nil,
+        lastChapter: String? = nil,
+        coverURL: String? = nil,
+        tocURL: String? = nil
+    ) {
+        self.author = author
+        self.intro = intro
+        self.kind = kind
+        self.lastChapter = lastChapter
+        self.coverURL = coverURL
+        self.tocURL = tocURL
+    }
 
     var kindTags: [String] {
         guard let kind, !kind.isEmpty else { return [] }
@@ -422,6 +439,17 @@ struct LegadoProvider: BookContentProvider, Sendable {
                 )
                 if !extractedTocURL.isEmpty && extractedTocURL != infoResp.finalURL {
                     targetTocURL = extractedTocURL
+                    if extractBookInfo {
+                        let existing = extractedBookInfo
+                        extractedBookInfo = LegadoBookInfoMetadata(
+                            author: existing?.author,
+                            intro: existing?.intro,
+                            kind: existing?.kind,
+                            lastChapter: existing?.lastChapter,
+                            coverURL: existing?.coverURL,
+                            tocURL: extractedTocURL
+                        )
+                    }
                 } else {
                     htmlBody = infoPayload
                     finalURL = infoResp.finalURL

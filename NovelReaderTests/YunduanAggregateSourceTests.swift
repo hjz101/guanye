@@ -375,4 +375,135 @@ final class YunduanAggregateSourceTests: XCTestCase {
         )
         XCTAssertTrue(LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl, store: store))
     }
+
+    func testLRCSubtitleParsingAndOrdering() {
+        let lrc = """
+        [ti:第一章]
+        [ar:主播]
+        [00:12.50]第二句台词
+        [00:01.20][00:25.00]重复句
+        [00:05.00]第一句台词
+        """
+        let lines = LegadoProvider.parseLRCSubtitles(lrc)
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(lines[0].text, "重复句")
+        XCTAssertEqual(lines[0].time, 1.20, accuracy: 0.01)
+        XCTAssertEqual(lines[1].text, "第一句台词")
+        XCTAssertEqual(lines[1].time, 5.0, accuracy: 0.01)
+        XCTAssertEqual(lines[2].text, "第二句台词")
+        XCTAssertEqual(lines[2].time, 12.5, accuracy: 0.01)
+        XCTAssertEqual(lines[3].text, "重复句")
+        XCTAssertEqual(lines[3].time, 25.0, accuracy: 0.01)
+
+        let plain = LegadoProvider.parseLRCSubtitles("无时间戳第一段\n\n无时间戳第二段")
+        XCTAssertEqual(plain.map(\.text), ["无时间戳第一段", "无时间戳第二段"])
+        XCTAssertEqual(plain.map(\.time), [-1, -1])
+    }
+
+    func testRealYunduanCallbacksPayActionAndSubContent() async throws {
+        let sourcePath = "/Users/a138/Library/Containers/com.tencent.qq/Data/Downloads/☁️云端聚合V6.20261201.2(1)(1).json"
+        guard FileManager.default.fileExists(atPath: sourcePath) else { return }
+        let rawData = try Data(contentsOf: URL(fileURLWithPath: sourcePath))
+        let source = try XCTUnwrap(try LegadoBookSource.decodeSources(from: rawData).first)
+
+        let (store, suite) = try makeIsolatedStore()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let session = makeMockSession()
+        defer { MockURLProtocol.handler = nil }
+
+        store.setSourceVariable(
+            #"[{"shelf_sync":"on","fanqie_sessionid":"fq_sess_1","jj_token":"12345_token"}]"#,
+            sourceKey: source.bookSourceUrl
+        )
+
+        var shelfSyncActions: [String] = []
+        var buyRequestHit = false
+        var lrcRequestHit = false
+
+        func readBodyString(_ req: URLRequest) -> String {
+            if let data = req.httpBody {
+                return String(data: data, encoding: .utf8) ?? ""
+            }
+            guard let stream = req.httpBodyStream else { return "" }
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buf, maxLength: buf.count)
+                if n <= 0 { break }
+                data.append(buf, count: n)
+            }
+            return String(data: data, encoding: .utf8) ?? ""
+        }
+
+        MockURLProtocol.handler = { req in
+            let url = try XCTUnwrap(req.url)
+            let path = url.path
+            let resp = try XCTUnwrap(HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json; charset=utf-8"]
+            ))
+            if path == "/api/bookshelf/sync" {
+                let bodyStr = readBodyString(req)
+                if bodyStr.contains("\"action\":\"add\"") { shelfSyncActions.append("add") }
+                if bodyStr.contains("\"action\":\"del\"") { shelfSyncActions.append("del") }
+                return (resp, Data(#"{"code":0,"message":"ok"}"#.utf8))
+            }
+            if path == "/androidapi/buy" {
+                let bodyStr = readBodyString(req)
+                if bodyStr.contains("novelId=888") && bodyStr.contains("chapters=999") && bodyStr.contains("sign=") {
+                    buyRequestHit = true
+                }
+                return (resp, Data(#"{"message":"购买成功"}"#.utf8))
+            }
+            if path == "/api/lrc" {
+                lrcRequestHit = true
+                let plain = #"{"code":0,"data":{"lrc":"[00:00.50]欢迎收听\n[00:04.00]精彩继续"}}"#
+                let enc = try Self.encryptAESGCMEnvelope(plain)
+                return (resp, Data(enc.utf8))
+            }
+            return (resp, Data("{}".utf8))
+        }
+
+        let provider = LegadoProvider(source: source, store: store, session: session)
+        XCTAssertTrue(provider.supportsCustomButtonAction)
+        XCTAssertTrue(provider.supportsEventListener)
+        XCTAssertTrue(provider.supportsAuthorCallback)
+        XCTAssertTrue(provider.supportsPayAction)
+        XCTAssertTrue(provider.supportsSubContent)
+
+        let tocPayload = Data(#"{"source":"番茄小说","book_id":"b_99"}"#.utf8).base64EncodedString()
+        let tocURL = #"data:catalogUrl;base64,\#(tocPayload),{"type":"qingci"}"#
+        let book = BookDescriptor(
+            id: UUID(),
+            title: "测试书",
+            sourceType: .legadoSource,
+            sourceIdentifier: source.bookSourceUrl,
+            bookURL: tocURL,
+            tocURL: tocURL
+        )
+
+        let added = try await provider.runContentCallback(event: "addBookShelf", book: book)
+        let deleted = try await provider.runContentCallback(event: "delBookShelf", book: book)
+        XCTAssertTrue(added)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(shelfSyncActions, ["add", "del"])
+
+        let jjChapterPayload = Data(#"{"source":"晋江","book_id":"888","item_id":"999"}"#.utf8).base64EncodedString()
+        let jjChapter = ChapterMeta(index: 0, title: "VIP章", url: #"data:contentUrl;base64,\#(jjChapterPayload),{"type":"qingci"}"#)
+        let unlocked = try await provider.runPayAction(book: book, chapter: jjChapter)
+        XCTAssertTrue(unlocked)
+        XCTAssertTrue(buyRequestHit)
+
+        let audioChapterPayload = Data(#"{"source":"番茄听书","book_id":"a_1","item_id":"ep_1"}"#.utf8).base64EncodedString()
+        let audioChapter = ChapterMeta(index: 0, title: "第1集", url: #"data:contentUrl;base64,\#(audioChapterPayload),{"type":"qingci"}"#)
+        let rawLRC = try await provider.fetchSubContent(for: book, chapter: audioChapter)
+        XCTAssertTrue(lrcRequestHit)
+        let parsedLRC = LegadoProvider.parseLRCSubtitles(rawLRC)
+        XCTAssertEqual(parsedLRC.map(\.text), ["欢迎收听", "精彩继续"])
+        XCTAssertEqual(parsedLRC.map(\.time), [0.5, 4.0])
+    }
 }

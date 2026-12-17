@@ -1,11 +1,28 @@
+import SwiftData
 import SwiftUI
 
 extension ReaderView {
 
     // MARK: - Ultra-Slim Native iOS 27 Liquid Glass Reader HUD
 
+    private func resolvedLegadoProvider() -> LegadoProvider? {
+        guard book.sourceType.isLegadoBacked else { return nil }
+        let sourceURL = book.sourceIdentifier
+        guard !sourceURL.isEmpty else { return nil }
+        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+        guard let source = (try? modelContext.fetch(query).first)?.parsedSource else { return nil }
+        return LegadoProvider(source: source)
+    }
+
+    private func currentChapterMeta(vm: ReaderViewModel) -> ChapterMeta? {
+        let sorted = book.sortedChapters
+        guard sorted.indices.contains(vm.currentChapterIndex) else { return nil }
+        return sorted[vm.currentChapterIndex].meta
+    }
+
     func hudOverlay(vm: ReaderViewModel) -> some View {
-        ReaderHUDOverlayView(
+        let legadoProvider = resolvedLegadoProvider()
+        return ReaderHUDOverlayView(
             book: book,
             vm: vm,
             palette: palette,
@@ -75,6 +92,56 @@ extension ReaderView {
                     showIllustrationGallery = true
                 }
             },
+            onTriggerSourceCustomButton: (legadoProvider?.supportsCustomButtonAction == true) ? {
+                guard let provider = legadoProvider else { return }
+                let descriptor = BookDescriptor(book: book)
+                let chapter = currentChapterMeta(vm: vm)
+                showHUD = false
+                Task {
+                    do {
+                        _ = try await provider.runContentCallback(
+                            event: "clickCustomButton",
+                            book: descriptor,
+                            chapter: chapter
+                        )
+                    } catch {
+                        showQuickToast("源站扩展执行失败：\(error.localizedDescription)")
+                    }
+                }
+            } : nil,
+            onTriggerSourceAuthor: (legadoProvider?.supportsAuthorCallback == true) ? {
+                guard let provider = legadoProvider else { return }
+                let descriptor = BookDescriptor(book: book)
+                let chapter = currentChapterMeta(vm: vm)
+                showHUD = false
+                Task {
+                    do {
+                        _ = try await provider.runContentCallback(
+                            event: "clickAuthor",
+                            book: descriptor,
+                            chapter: chapter
+                        )
+                    } catch {
+                        showQuickToast("打开作者主页失败：\(error.localizedDescription)")
+                    }
+                }
+            } : nil,
+            onTriggerSourcePayAction: (legadoProvider?.supportsPayAction == true) ? {
+                guard let provider = legadoProvider, let chapter = currentChapterMeta(vm: vm) else { return }
+                let descriptor = BookDescriptor(book: book)
+                showHUD = false
+                Task {
+                    do {
+                        let unlocked = try await provider.runPayAction(book: descriptor, chapter: chapter)
+                        if unlocked {
+                            await vm.refreshCurrentChapter()
+                            showQuickToast("已解锁并刷新本章")
+                        }
+                    } catch {
+                        showQuickToast("解锁本章失败：\(error.localizedDescription)")
+                    }
+                }
+            } : nil,
             onToggleAutoPage: {
                 if settings.effectivePageTurnMode(for: book.id) == .vertical {
                     if teleprompter.isActive {
@@ -415,6 +482,9 @@ private struct ReaderHUDOverlayView: View {
     let onOpenHighlightRules: () -> Void
     let onOpenContextualTypesetting: () -> Void
     let onOpenEPUBIllustrations: () -> Void
+    let onTriggerSourceCustomButton: (() -> Void)?
+    let onTriggerSourceAuthor: (() -> Void)?
+    let onTriggerSourcePayAction: (() -> Void)?
     let onToggleAutoPage: () -> Void
     let onDismissOverlays: () -> Void
     let onOpenTOC: () -> Void
@@ -447,6 +517,9 @@ private struct ReaderHUDOverlayView: View {
                 onOpenHighlightRules: onOpenHighlightRules,
                 onOpenContextualTypesetting: onOpenContextualTypesetting,
                 onOpenEPUBIllustrations: onOpenEPUBIllustrations,
+                onTriggerSourceCustomButton: onTriggerSourceCustomButton,
+                onTriggerSourceAuthor: onTriggerSourceAuthor,
+                onTriggerSourcePayAction: onTriggerSourcePayAction,
                 onToggleAutoPage: onToggleAutoPage
             )
             .padding(.horizontal, 14)
@@ -498,6 +571,9 @@ private struct ReaderHUDTopBarView: View {
     let onOpenHighlightRules: () -> Void
     let onOpenContextualTypesetting: () -> Void
     let onOpenEPUBIllustrations: () -> Void
+    let onTriggerSourceCustomButton: (() -> Void)?
+    let onTriggerSourceAuthor: (() -> Void)?
+    let onTriggerSourcePayAction: (() -> Void)?
     let onToggleAutoPage: () -> Void
 
     var body: some View {
@@ -563,6 +639,9 @@ private struct ReaderHUDTopBarView: View {
                     onOpenHighlightRules: onOpenHighlightRules,
                     onOpenContextualTypesetting: onOpenContextualTypesetting,
                     onOpenEPUBIllustrations: onOpenEPUBIllustrations,
+                    onTriggerSourceCustomButton: onTriggerSourceCustomButton,
+                    onTriggerSourceAuthor: onTriggerSourceAuthor,
+                    onTriggerSourcePayAction: onTriggerSourcePayAction,
                     onToggleAutoPage: onToggleAutoPage
                 )
             }
@@ -619,6 +698,9 @@ private struct ReaderHUDMoreMenuView: View {
     let onOpenHighlightRules: () -> Void
     let onOpenContextualTypesetting: () -> Void
     let onOpenEPUBIllustrations: () -> Void
+    let onTriggerSourceCustomButton: (() -> Void)?
+    let onTriggerSourceAuthor: (() -> Void)?
+    let onTriggerSourcePayAction: (() -> Void)?
     let onToggleAutoPage: () -> Void
 
     var body: some View {
@@ -662,6 +744,25 @@ private struct ReaderHUDMoreMenuView: View {
             if isLocalEPUB {
                 Button(action: onOpenEPUBIllustrations) {
                     Label("本章插图", systemImage: "photo.on.rectangle")
+                }
+            }
+
+            if onTriggerSourceCustomButton != nil || onTriggerSourceAuthor != nil || onTriggerSourcePayAction != nil {
+                Divider()
+                if let onTriggerSourceCustomButton {
+                    Button(action: onTriggerSourceCustomButton) {
+                        Label("源站章节讨论", systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+                if let onTriggerSourceAuthor {
+                    Button(action: onTriggerSourceAuthor) {
+                        Label("查看作者主页", systemImage: "person.text.rectangle")
+                    }
+                }
+                if let onTriggerSourcePayAction {
+                    Button(action: onTriggerSourcePayAction) {
+                        Label("购买 / 解锁本章", systemImage: "cart.badge.plus")
+                    }
                 }
             }
 

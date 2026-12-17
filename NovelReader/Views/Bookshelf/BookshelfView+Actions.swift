@@ -214,6 +214,9 @@ extension BookshelfView {
             ttsPlayer.stop()
         }
         for book in targets {
+            if book.isInBookshelf {
+                BookshelfPreviewCoordinator.notifyLegadoShelfEvent("delBookShelf", for: book, in: modelContext)
+            }
             let bookID = book.id
             OfflineDownloadManager.shared.cancelDownloads(for: bookID)
             RecentBookBridge.clearIfMatching(bookID)

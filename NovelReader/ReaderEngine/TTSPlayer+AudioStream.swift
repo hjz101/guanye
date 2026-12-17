@@ -299,6 +299,11 @@ extension TTSPlayer {
                 self.currentExcerpt = chapter.title
                 self.updateNowPlayingInfo()
 
+                // Quietly load optional `ruleContent.subContent` (LRC lyrics/transcript) without blocking playback
+                if book.sourceType.isLegadoBacked {
+                    self.scheduleAudioSubtitlesFetch(for: book, descriptor: descriptor, chapter: meta, epoch: loadEpoch)
+                }
+
                 // Quietly pre-cache the next episode in the background for online audiobooks
                 if book.sourceType == .legadoAudio {
                     self.scheduleNextEpisodePrefetch(for: book, afterIndex: targetIndex)
@@ -372,6 +377,9 @@ extension TTSPlayer {
         streamPlayer?.pause()
         streamPlayer?.replaceCurrentItem(with: nil)
         streamPlayer = nil
+        subtitleLoadTask?.cancel()
+        subtitleLoadTask = nil
+        audioSubtitleTimings = []
         cachedAudioFile = nil
         currentChapterBaseOffset = 0
         currentChapterDeclaredSeconds = 0
@@ -719,6 +727,60 @@ extension TTSPlayer {
             return
         }
 
+        // Sync timed LRC subtitle highlight in `AudiobookPlayerView` transcript stage
+        if !audioSubtitleTimings.isEmpty, audioSubtitleTimings.count == paragraphs.count {
+            var matched = -1
+            for i in audioSubtitleTimings.indices {
+                let t = audioSubtitleTimings[i]
+                if t >= 0 && t <= relativeSec + 0.15 {
+                    matched = i
+                } else if t > relativeSec + 0.15 {
+                    break
+                }
+            }
+            if matched >= 0, matched != currentParagraphIndex {
+                currentParagraphIndex = matched
+                currentExcerpt = paragraphs[matched]
+            }
+        }
+
         persistAudioProgress(force: false)
+    }
+
+    private func scheduleAudioSubtitlesFetch(
+        for book: Book,
+        descriptor: BookDescriptor,
+        chapter: ChapterMeta,
+        epoch: Int
+    ) {
+        subtitleLoadTask?.cancel()
+        audioSubtitleTimings = []
+        paragraphs = []
+        currentParagraphIndex = 0
+
+        let sourceURL = book.sourceIdentifier
+        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+        guard let source = (try? boundModelContext?.fetch(query).first)?.parsedSource else { return }
+        let provider = LegadoProvider(source: source)
+        guard provider.supportsSubContent else { return }
+
+        subtitleLoadTask = Task { [weak self] in
+            guard let raw = try? await provider.fetchSubContent(for: descriptor, chapter: chapter),
+                  !Task.isCancelled else { return }
+            let lines = LegadoProvider.parseLRCSubtitles(raw)
+            guard !lines.isEmpty else { return }
+            await MainActor.run { [weak self] in
+                guard let self,
+                      self.isAudioStreamMode,
+                      self.chapterLoadEpoch == epoch,
+                      self.activeBook?.id == book.id else { return }
+                self.paragraphs = lines.map(\.text)
+                self.audioSubtitleTimings = lines.map(\.time)
+                self.currentParagraphIndex = 0
+                if let first = lines.first {
+                    self.currentExcerpt = first.text
+                }
+            }
+        }
     }
 }

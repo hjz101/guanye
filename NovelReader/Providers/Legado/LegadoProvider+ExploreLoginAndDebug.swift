@@ -338,4 +338,230 @@ extension LegadoProvider {
 
         return trimmed
     }
+
+    // MARK: - Content Event Callbacks, Pay Action & SubContent (LRC)
+
+    var supportsCustomButtonAction: Bool {
+        source.customButton == true
+            && !(source.ruleContent?.callBackJs?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    var supportsEventListener: Bool {
+        source.eventListener == true
+            && !(source.ruleContent?.callBackJs?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    var supportsAuthorCallback: Bool {
+        guard supportsEventListener,
+              let js = source.ruleContent?.callBackJs else { return false }
+        return js.contains("clickAuthor")
+    }
+
+    var supportsPayAction: Bool {
+        !(source.ruleContent?.payAction?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    var supportsSubContent: Bool {
+        !(source.ruleContent?.subContent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    /// Executes `ruleContent.callBackJs` with `event` (`clickCustomButton`, `clickAuthor`, `addBookShelf`, `delBookShelf`),
+    /// `book`, and optional `chapter` injected into the source's `jsLib` sandbox.
+    @discardableResult
+    func runContentCallback(
+        event: String,
+        book: BookDescriptor,
+        chapter: ChapterMeta? = nil,
+        executionTimeout: TimeInterval = 30
+    ) async throws -> Bool {
+        guard let rawJS = source.ruleContent?.callBackJs?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawJS.isEmpty else {
+            return false
+        }
+        let bodyScript: String = {
+            if rawJS.hasPrefix("@js:") { return String(rawJS.dropFirst(4)) }
+            if let s = rawJS.range(of: "<js>"), let e = rawJS.range(of: "</js>") {
+                return String(rawJS[s.upperBound..<e.lowerBound])
+            }
+            return rawJS
+        }()
+        let resolvedHeader = try? await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let bookSnapshot = LegadoJSBookSnapshot(
+            id: book.id.uuidString,
+            name: book.title,
+            bookUrl: book.bookURL,
+            tocUrl: book.tocURL,
+            durChapterIndex: chapter?.index ?? 0,
+            durChapterTitle: chapter?.title ?? ""
+        )
+        let config = LegadoJSContextConfig(
+            source: source,
+            baseUrl: chapter?.url.isEmpty == false ? chapter!.url : (book.tocURL.isEmpty ? book.bookURL : book.tocURL),
+            book: bookSnapshot,
+            chapterIndex: chapter?.index ?? 0,
+            chapterTitle: chapter?.title ?? "",
+            chapterUrl: chapter?.url ?? "",
+            resolvedHeaderJSON: resolvedHeader,
+            store: store,
+            session: session,
+            executionTimeout: executionTimeout
+        )
+        let eventJSON = (try? JSONSerialization.data(withJSONObject: [event]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        let script = """
+        var event = (\(eventJSON))[0];
+        \(bodyScript)
+        """
+        let output = try await LegadoJSSandbox.evaluateAsync(
+            script: script,
+            result: "",
+            config: config,
+            parseResultAsJSON: false,
+            extraPrelude: strippedLoginURLPrelude()
+        )
+        return output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    /// Executes `ruleContent.payAction` for the given chapter, returning `true` when purchase/unlock succeeded.
+    @discardableResult
+    func runPayAction(
+        book: BookDescriptor,
+        chapter: ChapterMeta,
+        executionTimeout: TimeInterval = 30
+    ) async throws -> Bool {
+        guard let rawJS = source.ruleContent?.payAction?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawJS.isEmpty else {
+            return false
+        }
+        let bodyScript: String = {
+            if rawJS.hasPrefix("@js:") { return String(rawJS.dropFirst(4)) }
+            if let s = rawJS.range(of: "<js>"), let e = rawJS.range(of: "</js>") {
+                return String(rawJS[s.upperBound..<e.lowerBound])
+            }
+            return rawJS
+        }()
+        let resolvedHeader = try? await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let bookSnapshot = LegadoJSBookSnapshot(
+            id: book.id.uuidString,
+            name: book.title,
+            bookUrl: book.bookURL,
+            tocUrl: book.tocURL,
+            durChapterIndex: chapter.index,
+            durChapterTitle: chapter.title
+        )
+        let config = LegadoJSContextConfig(
+            source: source,
+            baseUrl: chapter.url,
+            book: bookSnapshot,
+            chapterIndex: chapter.index,
+            chapterTitle: chapter.title,
+            chapterUrl: chapter.url,
+            resolvedHeaderJSON: resolvedHeader,
+            store: store,
+            session: session,
+            executionTimeout: executionTimeout
+        )
+        let output = try await LegadoJSSandbox.evaluateAsync(
+            script: bodyScript,
+            result: "",
+            config: config,
+            parseResultAsJSON: false,
+            extraPrelude: strippedLoginURLPrelude()
+        )
+        return output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    /// Evaluates `ruleContent.subContent` (e.g. LRC subtitles for audiobook sources) against the chapter URL response.
+    func fetchSubContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String {
+        guard let subRule = source.ruleContent?.subContent?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !subRule.isEmpty,
+              !chapter.url.isEmpty else {
+            return ""
+        }
+        let resolvedHeader = try? await LegadoJSSandbox.resolveSourceHeaderJSONAsync(source: source, store: store, session: session)
+        let resp = try await LegadoNetwork.fetch(
+            urlSpec: chapter.url,
+            baseUrl: source.bookSourceUrl,
+            sourceHeaderJSON: resolvedHeader,
+            store: store,
+            session: session,
+            sourceKey: source.bookSourceUrl,
+            enabledCookieJar: source.enabledCookieJar,
+            concurrentRate: source.concurrentRate
+        )
+        let bookSnapshot = LegadoJSBookSnapshot(
+            id: book.id.uuidString,
+            name: book.title,
+            bookUrl: book.bookURL,
+            tocUrl: book.tocURL,
+            durChapterIndex: chapter.index,
+            durChapterTitle: chapter.title
+        )
+        let engine = LegadoRuleEngine(config: LegadoJSContextConfig(
+            source: source,
+            baseUrl: resp.finalURL,
+            book: bookSnapshot,
+            chapterIndex: chapter.index,
+            chapterTitle: chapter.title,
+            chapterUrl: chapter.url,
+            resolvedHeaderJSON: resolvedHeader,
+            store: store,
+            session: session
+        ))
+        return try await engine.evaluateStringAsync(rule: subRule, in: resp.body)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    struct LRCSubtitleLine: Sendable, Equatable {
+        let time: Double
+        let text: String
+    }
+
+    /// Parses standard `[mm:ss.xx]` / `[mm:ss]` LRC text into time-sorted lines (or untimed paragraphs as fallback).
+    static func parseLRCSubtitles(_ raw: String) -> [LRCSubtitleLine] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let tagRegex = try? NSRegularExpression(pattern: #"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
+        var timed: [LRCSubtitleLine] = []
+        var plainLines: [String] = []
+
+        for rawLine in trimmed.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            let ns = line as NSString
+            let matches = tagRegex?.matches(in: line, range: NSRange(location: 0, length: ns.length)) ?? []
+            if matches.isEmpty {
+                // Skip LRC metadata tags like [ti:...], [ar:...], [al:...], [by:...]
+                if line.hasPrefix("[") && line.hasSuffix("]") && line.contains(":") {
+                    continue
+                }
+                plainLines.append(line)
+                continue
+            }
+            var content = line
+            for m in matches.reversed() {
+                content = (content as NSString).replacingCharacters(in: m.range, with: "")
+            }
+            let cleanText = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanText.isEmpty else { continue }
+            for m in matches {
+                guard m.numberOfRanges >= 3 else { continue }
+                let minutes = Double(ns.substring(with: m.range(at: 1))) ?? 0
+                let seconds = Double(ns.substring(with: m.range(at: 2))) ?? 0
+                var fraction: Double = 0
+                if m.numberOfRanges >= 4 && m.range(at: 3).location != NSNotFound {
+                    let fracStr = ns.substring(with: m.range(at: 3))
+                    if let rawFrac = Double(fracStr) {
+                        fraction = rawFrac / pow(10.0, Double(fracStr.count))
+                    }
+                }
+                timed.append(LRCSubtitleLine(time: minutes * 60 + seconds + fraction, text: cleanText))
+            }
+        }
+
+        if !timed.isEmpty {
+            return timed.sorted { $0.time < $1.time }
+        }
+        return plainLines.map { LRCSubtitleLine(time: -1, text: $0) }
+    }
 }

@@ -52,7 +52,24 @@ enum BookshelfPreviewCoordinator {
         if showAutoAddToast {
             LegadoUIBridge.shared.showToast(autoAddNotice(for: book), long: true)
         }
+        notifyLegadoShelfEvent("addBookShelf", for: book, in: modelContext)
         return true
+    }
+
+    /// Fires `ruleContent.callBackJs` (`addBookShelf` / `delBookShelf`) in the background when the book's
+    /// Legado source enables `eventListener`.
+    static func notifyLegadoShelfEvent(_ event: String, for book: Book, in modelContext: ModelContext) {
+        guard book.sourceType.isLegadoBacked else { return }
+        let sourceURL = book.sourceIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sourceURL.isEmpty else { return }
+        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+        guard let source = (try? modelContext.fetch(query).first)?.parsedSource else { return }
+        let provider = LegadoProvider(source: source)
+        guard provider.supportsEventListener else { return }
+        let descriptor = BookDescriptor(book: book)
+        Task.detached(priority: .utility) {
+            _ = try? await provider.runContentCallback(event: event, book: descriptor)
+        }
     }
 
     /// Deletes a temporary preview book and all of its associated caches/notes when the user declines adding it.

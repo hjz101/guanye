@@ -209,6 +209,8 @@ final class TTSPlayer: NSObject {
     var currentBookTitle: String = ""
     var currentChapterTitle: String = ""
     var paragraphs: [String] = []
+    @ObservationIgnored var audioSubtitleTimings: [Double] = []
+    @ObservationIgnored var subtitleLoadTask: Task<Void, Never>?
 
     var currentParagraphIndex: Int = 0
     var currentExcerpt: String = ""
@@ -741,6 +743,14 @@ final class TTSPlayer: NSObject {
 
     func jumpToParagraph(_ index: Int) {
         guard isActive, paragraphs.indices.contains(index) else { return }
+        if isAudioStreamMode {
+            if audioSubtitleTimings.indices.contains(index), audioSubtitleTimings[index] >= 0 {
+                currentParagraphIndex = index
+                currentExcerpt = paragraphs[index]
+                seekAudio(to: audioSubtitleTimings[index])
+            }
+            return
+        }
         speakParagraph(at: index)
     }
 

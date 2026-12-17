@@ -229,6 +229,33 @@ struct SourceDataProtectionTests {
         #expect(retried.updatedSources == 1)
         #expect(local.name == "Two")
     }
+
+    @Test func removingSubscriptionDeletesOnlyExclusiveTrackedSourcesWhenRequested() async throws {
+        let sharedDefaults = defaults()
+        let context = try context()
+        let shared = LegadoBookSource(bookSourceUrl: "https://shared.test", bookSourceName: "Shared")
+        let exclusive = LegadoBookSource(bookSourceUrl: "https://exclusive.test", bookSourceName: "Exclusive")
+        let localOnly = BookSourceRecord(sourceURL: "https://local.test", name: "Local", rawJSON: LegadoBookSource(bookSourceUrl: "https://local.test", bookSourceName: "Local").toPrettyJSONString())
+        context.insert(localOnly)
+        try context.save()
+
+        let store = BookSourceSubscriptionStore(defaults: sharedDefaults, fetch: { url in
+            if url.absoluteString.contains("sub-a") {
+                return try JSONEncoder().encode([shared, exclusive])
+            }
+            return try JSONEncoder().encode([shared])
+        })
+        let subA = try #require(store.addSubscription(name: "Sub A", urlString: "https://sub-a.test/sources.json"))
+        let subB = try #require(store.addSubscription(name: "Sub B", urlString: "https://sub-b.test/sources.json"))
+        _ = await store.refreshAll(into: context, existingRecords: [localOnly])
+
+        #expect(store.exclusiveTrackedSourceURLs(for: subA.id) == ["https://exclusive.test"])
+        let removedCount = store.removeSubscription(subA.id, deleteTrackedSourcesIn: context)
+        #expect(removedCount == 1)
+        #expect(store.subscriptions.map(\.id) == [subB.id])
+        let remainingURLs = Set(try context.fetch(FetchDescriptor<BookSourceRecord>()).map(\.sourceURL))
+        #expect(remainingURLs == ["https://shared.test", "https://local.test"])
+    }
 }
 
 @MainActor

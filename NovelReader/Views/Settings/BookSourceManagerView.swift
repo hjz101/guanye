@@ -52,6 +52,7 @@ struct BookSourceManagerView: View {
     @State private var showAddSubscriptionAlert = false
     @State private var newSubName = ""
     @State private var newSubURL = ""
+    @State private var pendingDeleteSubscription: BookSourceSubscription?
 
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -407,17 +408,34 @@ struct BookSourceManagerView: View {
                                     .foregroundStyle(palette.inkSecondary)
                             }
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         Button(role: .destructive) {
-                            subscriptionStore.removeSubscription(sub.id)
+                            requestDeleteSubscription(sub)
                         } label: {
                             Image(systemName: "trash")
-                                .font(.caption2)
-                                .foregroundStyle(palette.inkMuted)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.destructiveInk)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("删除订阅 \(sub.name)")
                     }
                     .studyListRow(palette)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            requestDeleteSubscription(sub)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            requestDeleteSubscription(sub)
+                        } label: {
+                            Label("删除订阅", systemImage: "trash")
+                        }
+                    }
                 }
             }
 
@@ -550,6 +568,37 @@ struct BookSourceManagerView: View {
         } message: {
             Text("支持任意返回阅读 3.0 JSON 数组的远程链接。")
         }
+        .confirmationDialog(
+            "删除订阅「\(pendingDeleteSubscription?.name ?? "")」",
+            isPresented: Binding(
+                get: { pendingDeleteSubscription != nil },
+                set: { if !$0 { pendingDeleteSubscription = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let sub = pendingDeleteSubscription {
+                let count = trackedSourceCount(for: sub)
+                Button("仅删除订阅（保留 \(count) 个书源）") {
+                    withAnimation(AppMotion.snappy) {
+                        subscriptionStore.removeSubscription(sub.id)
+                        statusBanner = "已删除订阅「\(sub.name)」，保留已导入书源"
+                    }
+                    pendingDeleteSubscription = nil
+                }
+                Button("删除订阅及 \(count) 个已拉取书源", role: .destructive) {
+                    withAnimation(AppMotion.snappy) {
+                        let removed = subscriptionStore.removeSubscription(sub.id, deleteTrackedSourcesIn: modelContext)
+                        statusBanner = "已删除订阅「\(sub.name)」及 \(removed) 个书源"
+                    }
+                    pendingDeleteSubscription = nil
+                }
+                Button("取消", role: .cancel) {
+                    pendingDeleteSubscription = nil
+                }
+            }
+        } message: {
+            Text("可选择仅取消订阅链接，或一并清理该订阅拉取的书源。")
+        }
         .searchable(text: $searchText, prompt: "搜索书源名称或分组")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -640,6 +689,25 @@ struct BookSourceManagerView: View {
             Button("取消", role: .cancel) {}
             Button("导入") {
                 Task { await importFromURL(importURLString) }
+            }
+        }
+    }
+
+    private func trackedSourceCount(for sub: BookSourceSubscription) -> Int {
+        let exclusive = subscriptionStore.exclusiveTrackedSourceURLs(for: sub.id)
+        guard !exclusive.isEmpty else { return 0 }
+        return sources.reduce(into: 0) { count, record in
+            if exclusive.contains(record.sourceURL) { count += 1 }
+        }
+    }
+
+    private func requestDeleteSubscription(_ sub: BookSourceSubscription) {
+        if trackedSourceCount(for: sub) > 0 {
+            pendingDeleteSubscription = sub
+        } else {
+            withAnimation(AppMotion.snappy) {
+                subscriptionStore.removeSubscription(sub.id)
+                statusBanner = "已删除订阅「\(sub.name)」"
             }
         }
     }

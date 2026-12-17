@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import SwiftData
@@ -92,9 +93,38 @@ final class BookSourceSubscriptionStore {
     }
 
     func removeSubscription(_ id: UUID) {
+        _ = removeSubscription(id, deleteTrackedSourcesIn: nil)
+    }
+
+    /// Returns source URLs tracked by `id` that are not also tracked by any other subscription.
+    func exclusiveTrackedSourceURLs(for id: UUID) -> Set<String> {
+        guard let mine = appliedJSON[id.uuidString], !mine.isEmpty else { return [] }
+        var otherURLs = Set<String>()
+        for (subID, map) in appliedJSON where subID != id.uuidString {
+            otherURLs.formUnion(map.keys)
+        }
+        return Set(mine.keys).subtracting(otherURLs)
+    }
+
+    /// Removes the subscription entry and optionally deletes its exclusively tracked `BookSourceRecord`s.
+    @discardableResult
+    func removeSubscription(_ id: UUID, deleteTrackedSourcesIn modelContext: ModelContext?) -> Int {
+        let exclusiveURLs = exclusiveTrackedSourceURLs(for: id)
         subscriptions.removeAll { $0.id == id }
         appliedJSON.removeValue(forKey: id.uuidString)
         persist()
+
+        guard let modelContext, !exclusiveURLs.isEmpty else { return 0 }
+        let allRecords = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        var deleted = 0
+        for record in allRecords where exclusiveURLs.contains(record.sourceURL) {
+            modelContext.delete(record)
+            deleted += 1
+        }
+        if deleted > 0 {
+            try? save(modelContext)
+        }
+        return deleted
     }
 
     /// Fetches all saved subscriptions and merges decoded `LegadoBookSource` entries by `bookSourceUrl`.
@@ -143,13 +173,17 @@ final class BookSourceSubscriptionStore {
                 // No await between examining current JSON, applying changes and saving.
                 for src in uniqueSources {
                     let rawJSON = src.toPrettyJSONString()
+                    let rawDigest = Self.baselineDigest(for: rawJSON)
                     if let existing = byURL[src.bookSourceUrl] {
                         let baseline = nextBaseline[src.bookSourceUrl]
-                        guard existing.rawJSON == baseline || (baseline == nil && existing.rawJSON == rawJSON) else {
+                        let existingDigest = Self.baselineDigest(for: existing.rawJSON)
+                        let matchesBaseline = baseline.map { $0 == existingDigest || $0 == existing.rawJSON }
+                            ?? (existing.rawJSON == rawJSON)
+                        guard matchesBaseline else {
                             subscriptionSkipped += 1
                             continue
                         }
-                        nextBaseline[src.bookSourceUrl] = rawJSON
+                        nextBaseline[src.bookSourceUrl] = rawDigest
                         guard existing.rawJSON != rawJSON || existing.name != src.bookSourceName || existing.groupName != (src.bookSourceGroup ?? "") else { continue }
                         previousValues.append((existing, existing.name, existing.groupName, existing.rawJSON, existing.updatedAt))
                         existing.name = src.bookSourceName
@@ -168,7 +202,7 @@ final class BookSourceSubscriptionStore {
                         modelContext.insert(rec)
                         byURL[src.bookSourceUrl] = rec
                         insertedRecords.append(rec)
-                        nextBaseline[src.bookSourceUrl] = rawJSON
+                        nextBaseline[src.bookSourceUrl] = rawDigest
                     }
                 }
                 do {
@@ -208,9 +242,29 @@ final class BookSourceSubscriptionStore {
         )
     }
 
+    private static func baselineDigest(for json: String) -> String {
+        let hash = SHA256.hash(data: Data(json.utf8))
+        return "sha256:" + hash.map { String(format: "%02x", $0) }.joined()
+    }
+
     private func load() {
+        var needsCompaction = false
         if let data = defaults.data(forKey: Keys.appliedJSON),
-           let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
+           var decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
+            // Migrate legacy full-JSON baselines to compact SHA-256 digests so UserDefaults never overflows.
+            for (subID, entries) in decoded {
+                var compacted: [String: String] = [:]
+                compacted.reserveCapacity(entries.count)
+                for (url, value) in entries {
+                    if value.hasPrefix("sha256:") {
+                        compacted[url] = value
+                    } else {
+                        compacted[url] = Self.baselineDigest(for: value)
+                        needsCompaction = true
+                    }
+                }
+                decoded[subID] = compacted
+            }
             appliedJSON = decoded
         }
         guard let data = defaults.data(forKey: Keys.subscriptions),
@@ -219,6 +273,9 @@ final class BookSourceSubscriptionStore {
             return
         }
         subscriptions = decoded
+        if needsCompaction {
+            persist()
+        }
     }
 
     private func persist() {

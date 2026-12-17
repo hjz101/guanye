@@ -196,7 +196,12 @@ extension DiscoverView {
                 $0.isLoading = false
                 $0.errorMessage = nil
             }
-        } catch is CancellationError {
+        } catch where Self.isCancellationError(error) {
+            if loadGeneration == generation {
+                updateAggregatedShelf(id: source.bookSourceUrl) {
+                    if $0.books.isEmpty { $0.isLoading = false }
+                }
+            }
             return
         } catch {
             guard loadGeneration == generation else { return }
@@ -262,7 +267,7 @@ extension DiscoverView {
                 cache.kindsBySource[source.bookSourceUrl] = loadedKinds
                 singleSourceKinds = loadedKinds
                 isLoadingSingleKinds = false
-            } catch is CancellationError {
+            } catch where Self.isCancellationError(error) {
                 guard loadGeneration == gen else { return }
                 isLoadingSingleKinds = false
                 return
@@ -329,7 +334,18 @@ extension DiscoverView {
         }
     }
 
+    static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError || Task.isCancelled { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+    }
+
     func cancelLazySingleStoreShelfLoad(shelfID: String) {
+        // Only cancel during the pre-fetch dwell window; never abort an already-running HTTP fetch
+        // when a shelf above expands and shifts LazyVStack layout.
+        guard let shelf = singleSourceShelves.first(where: { $0.id == shelfID }),
+              !shelf.isLoading else { return }
         lazyShelfTasks.removeValue(forKey: shelfID)?.cancel()
     }
 
@@ -371,7 +387,12 @@ extension DiscoverView {
                 $0.hasLoaded = true
                 $0.errorMessage = nil
             }
-        } catch is CancellationError {
+        } catch where Self.isCancellationError(error) {
+            if loadGeneration == generation {
+                updateSingleStoreShelf(id: kind.id) {
+                    if !$0.hasLoaded { $0.isLoading = false }
+                }
+            }
             return
         } catch {
             guard loadGeneration == generation else { return }
@@ -448,7 +469,7 @@ extension DiscoverView {
                 focusedBooks = fetched
                 if !fetched.isEmpty { cache.booksByKey[key] = fetched }
             }
-        } catch is CancellationError {
+        } catch where Self.isCancellationError(error) {
             return
         } catch {
             guard !Task.isCancelled,

@@ -12,15 +12,20 @@ struct AppLoadingIndicator: View {
     var text: String? = nil
     var compact: Bool = false
     var tint: Color? = nil
+    var useReaderTheme: Bool = false
     /// Optional explicit item override (used inside Settings / Asset Library preview tiles).
     var explicitItem: LoadingAnimationItem? = nil
 
     private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        useReaderTheme
+            ? themeManager.resolvedReaderPalette(colorScheme: colorScheme)
+            : themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     private var activePackID: String {
-        themeManager.effectivePack(for: colorScheme).id
+        useReaderTheme
+            ? themeManager.effectiveReaderPack(for: colorScheme).id
+            : themeManager.effectivePack(for: colorScheme).id
     }
 
     private var activeItem: LoadingAnimationItem {
@@ -44,6 +49,7 @@ struct AppLoadingIndicator: View {
         VStack(spacing: compact ? 4 : 10) {
             indicatorGraphic
                 .frame(width: indicatorDimension, height: indicatorDimension)
+                .clipped()
 
             if let caption, !caption.isEmpty {
                 Text(caption)
@@ -75,7 +81,7 @@ struct AppLoadingIndicator: View {
 
         case .animatedImage:
             if let img = store.cachedMediaImage(for: item) {
-                CachedAnimatedUIImageView(image: img)
+                CachedAnimatedUIImageView(image: img, size: indicatorDimension)
             } else {
                 BuiltInOrbitRingLoader(accent: effectiveAccent, size: indicatorDimension)
             }
@@ -262,14 +268,20 @@ private struct StickerMotionLoader: View {
     }
 }
 
-private struct CachedAnimatedUIImageView: UIViewRepresentable {
+struct CachedAnimatedUIImageView: UIViewRepresentable {
     let image: UIImage
+    let size: CGFloat
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView(image: image)
         view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         view.backgroundColor = .clear
+        // Prevent UIImageView's native pixel intrinsicContentSize from overflowing SwiftUI .frame(...)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return view
     }
 
@@ -277,6 +289,10 @@ private struct CachedAnimatedUIImageView: UIViewRepresentable {
         if uiView.image !== image {
             uiView.image = image
         }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? size, height: proposal.height ?? size)
     }
 }
 

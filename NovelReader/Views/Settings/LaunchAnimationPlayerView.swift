@@ -605,6 +605,10 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         imageView.backgroundColor = .clear
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         if let cached = store.cachedAnimatedImage(forFilename: filename) {
             imageView.image = cached

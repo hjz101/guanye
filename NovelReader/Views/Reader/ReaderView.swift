@@ -387,7 +387,7 @@ struct ReaderView: View {
         .overlay {
             if vm.isLoading {
                 VStack(spacing: 12) {
-                    AppLoadingIndicator(text: "正在载入章节…")
+                    AppLoadingIndicator(text: "正在载入章节…", useReaderTheme: true)
                     Button("取消加载") {
                         vm.cancelChapterLoading()
                     }

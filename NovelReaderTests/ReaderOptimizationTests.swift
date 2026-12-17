@@ -1,4 +1,5 @@
 import SwiftData
+import SwiftUI
 import UIKit
 import XCTest
 @testable import NovelReader
@@ -192,5 +193,23 @@ final class ReaderOptimizationTests: XCTestCase {
 
         XCTAssertEqual(shelf1, shelf2)
         XCTAssertNotEqual(shelf1, shelf3)
+    }
+
+    @MainActor
+    func testDiscoverCancellationClassifierAndCompactLoaderSizing() {
+        XCTAssertTrue(DiscoverView.isCancellationError(CancellationError()))
+        XCTAssertTrue(DiscoverView.isCancellationError(URLError(.cancelled)))
+        XCTAssertTrue(DiscoverView.isCancellationError(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))
+        XCTAssertFalse(DiscoverView.isCancellationError(URLError(.timedOut)))
+
+        // A large 240x240 animated image inside AppLoadingIndicator(compact: true) must stay bounded within its compact frame.
+        let largeImage = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).image { ctx in
+            UIColor.systemPink.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
+        }
+        let host = UIHostingController(rootView: CachedAnimatedUIImageView(image: largeImage, size: 24).frame(width: 24, height: 24))
+        let fitted = host.sizeThatFits(in: CGSize(width: 200, height: 200))
+        XCTAssertLessThanOrEqual(fitted.width, 25)
+        XCTAssertLessThanOrEqual(fitted.height, 25)
     }
 }

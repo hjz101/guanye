@@ -92,11 +92,26 @@ struct BookSourceHealthCenterSheet: View {
                             .studyCard(palette, cornerRadius: 12)
                     }
 
-                    AnyView(tierFilterBar)
+                    tierFilterBar
 
                     LazyVStack(spacing: 10) {
                         ForEach(filteredSources) { source in
-                            AnyView(sourceRow(source))
+                            BookSourceHealthRowView(
+                                source: source,
+                                record: healthStore.record(for: source.sourceURL),
+                                palette: palette,
+                                onToggleEnabled: { isEnabled in
+                                    source.enabled = isEnabled
+                                    try? modelContext.save()
+                                },
+                                onDiagnose: { parsed in
+                                    aiDiagnosisTarget = AIDiagnosisTarget(
+                                        record: source,
+                                        source: parsed,
+                                        debugSteps: lastDebugStepsByURL[source.sourceURL] ?? []
+                                    )
+                                }
+                            )
                         }
                     }
                 }
@@ -301,101 +316,6 @@ struct BookSourceHealthCenterSheet: View {
         .buttonStyle(.plain)
     }
 
-    private func sourceRow(_ source: BookSourceRecord) -> some View {
-        let rec = healthStore.record(for: source.sourceURL)
-        let invalidTags = rec?.resolvedInvalidTags ?? []
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(source.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(source.enabled ? palette.inkPrimary : palette.inkMuted)
-                            .lineLimit(1)
-                        if !source.enabled {
-                            Text("已停用")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(palette.inkMuted)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(palette.cardElevated, in: Capsule())
-                        }
-                    }
-                    if let err = rec?.lastError, rec?.tier == .failed {
-                        Text(err)
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                            .lineLimit(1)
-                    } else if let rec {
-                        Text("命中 \(rec.resultCount) 本 · 成功 \(rec.successCount) 次")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.inkSecondary)
-                    } else {
-                        Text("尚未体检")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                }
-
-                Spacer(minLength: 6)
-
-                if let rec {
-                    Text(rec.latencyMs.map { "\(rec.tier.rawValue) \($0)ms" } ?? rec.tier.rawValue)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(rec.tier == .fast ? palette.primaryButtonFg : palette.inkPrimary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            rec.tier == .fast ? palette.accent : palette.cardElevated,
-                            in: Capsule()
-                        )
-                }
-
-                Toggle("", isOn: Binding(
-                    get: { source.enabled },
-                    set: {
-                        source.enabled = $0
-                        try? modelContext.save()
-                    }
-                ))
-                .labelsHidden()
-                .tint(palette.accent)
-            }
-
-            if rec?.tier == .failed {
-                HStack(spacing: 6) {
-                    ForEach(invalidTags, id: \.self) { tag in
-                        Text(tag)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(palette.destructiveInk)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(palette.destructiveInk.opacity(0.10), in: Capsule())
-                    }
-                    Spacer(minLength: 4)
-                    if let parsed = source.parsedSource {
-                        Button {
-                            aiDiagnosisTarget = AIDiagnosisTarget(
-                                record: source,
-                                source: parsed,
-                                debugSteps: lastDebugStepsByURL[source.sourceURL] ?? []
-                            )
-                        } label: {
-                            Label("AI 诊断修复", systemImage: "sparkles")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(palette.accent.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .studyCard(palette, cornerRadius: 14)
-    }
 
     private func startFullHealthCheck() {
         probeTask?.cancel()
@@ -608,5 +528,101 @@ struct BookSourceHealthCenterSheet: View {
         }
         try? modelContext.save()
         statusBanner = "已一键停用 \(count) 条失效书源。"
+    }
+}
+
+private struct BookSourceHealthRowView: View {
+    let source: BookSourceRecord
+    let record: BookSourceHealthRecord?
+    let palette: AppSkinPalette
+    let onToggleEnabled: (Bool) -> Void
+    let onDiagnose: (LegadoBookSource) -> Void
+
+    var body: some View {
+        let invalidTags = record?.resolvedInvalidTags ?? []
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(source.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(source.enabled ? palette.inkPrimary : palette.inkMuted)
+                            .lineLimit(1)
+                        if !source.enabled {
+                            Text("已停用")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.cardElevated, in: Capsule())
+                        }
+                    }
+                    if let err = record?.lastError, record?.tier == .failed {
+                        Text(err)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                            .lineLimit(1)
+                    } else if let record {
+                        Text("命中 \(record.resultCount) 本 · 成功 \(record.successCount) 次")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkSecondary)
+                    } else {
+                        Text("尚未体检")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                if let record {
+                    Text(record.latencyMs.map { "\(record.tier.rawValue) \($0)ms" } ?? record.tier.rawValue)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(record.tier == .fast ? palette.primaryButtonFg : palette.inkPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            record.tier == .fast ? palette.accent : palette.cardElevated,
+                            in: Capsule()
+                        )
+                }
+
+                Toggle("", isOn: Binding(
+                    get: { source.enabled },
+                    set: { onToggleEnabled($0) }
+                ))
+                .labelsHidden()
+                .tint(palette.accent)
+            }
+
+            if record?.tier == .failed {
+                HStack(spacing: 6) {
+                    ForEach(invalidTags, id: \.self) { tag in
+                        Text(tag)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.destructiveInk)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(palette.destructiveInk.opacity(0.10), in: Capsule())
+                    }
+                    Spacer(minLength: 4)
+                    if let parsed = source.parsedSource {
+                        Button {
+                            onDiagnose(parsed)
+                        } label: {
+                            Label("AI 诊断修复", systemImage: "sparkles")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .studyCard(palette, cornerRadius: 14)
     }
 }

@@ -21,24 +21,6 @@ struct ThemeDayNightValue<Value: Codable & Hashable & Sendable>: Codable, Hashab
     }
 }
 
-/// Unified 4-level semantic surface hierarchy for iOS 27 Liquid Glass rendering:
-/// Level 0 Canvas -> Level 1 Glass -> Level 2 Elevated Card -> Level 3 Specular Rim Highlight.
-enum ThemeSurfaceLevel: Int, CaseIterable, Codable, Sendable {
-    case canvas = 0
-    case glass = 1
-    case elevatedCard = 2
-    case specularRim = 3
-
-    var displayName: String {
-        switch self {
-        case .canvas: return "画布底层"
-        case .glass: return "液态玻璃层"
-        case .elevatedCard: return "浮起卡片层"
-        case .specularRim: return "顶部高光边"
-        }
-    }
-}
-
 /// Optional Schema v5 semantic surface tokens persisted alongside `ChromeThemeConfig`.
 /// Fully backward-compatible with Schema v4 `packs.json` and `.qtheme` archives (omitted fields fall back to v4 chrome values).
 struct ThemeSurfaceTokens: Codable, Hashable, Sendable {

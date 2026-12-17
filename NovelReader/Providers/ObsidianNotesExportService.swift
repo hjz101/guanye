@@ -1,4 +1,5 @@
 import Foundation
+import ZIPFoundation
 
 struct ObsidianExportOptions: Equatable, Sendable {
     var includeYAMLFrontmatter: Bool = true
@@ -158,8 +159,8 @@ enum ObsidianNotesExportService {
         return url
     }
 
-    /// Packages multiple books as individual `.md` files inside a standard uncompressed ZIP archive
-    /// ready to drop directly into an Obsidian Vault.
+    /// Packages multiple books as individual `.md` files inside a standard ZIP archive
+    /// using `ZIPFoundation.Archive`, ready to drop directly into an Obsidian Vault.
     nonisolated static func writeVaultZipArchive(
         payloads: [ObsidianBookExportPayload],
         options: ObsidianExportOptions
@@ -176,13 +177,28 @@ enum ObsidianNotesExportService {
             entries.append((name: "GuanyeNotes/\(base).md", data: Data(md.utf8)))
         }
 
-        let zipData = buildStoredZip(entries: entries)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GuanyeObsidianExports", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmm"
         let url = dir.appendingPathComponent("观页书房笔记-Obsidian-\(formatter.string(from: Date())).zip")
-        try zipData.write(to: url, options: .atomic)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+
+        let archive = try Archive(url: url, accessMode: .create)
+        for entry in entries {
+            try archive.addEntry(
+                with: entry.name,
+                type: .file,
+                uncompressedSize: Int64(entry.data.count),
+                compressionMethod: .deflate
+            ) { position, size in
+                let start = Int(position)
+                let end = min(entry.data.count, start + size)
+                return entry.data.subdata(in: start..<end)
+            }
+        }
         return url
     }
 
@@ -198,96 +214,5 @@ enum ObsidianNotesExportService {
     nonisolated private static func escapeYAML(_ text: String) -> String {
         text.replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\n", with: " ")
-    }
-
-    // MARK: - Minimal RFC-1952 / PKZIP Stored Archive Writer (Zero External Dependencies)
-
-    nonisolated private static func buildStoredZip(entries: [(name: String, data: Data)]) -> Data {
-        var archive = Data()
-        var centralDirectory = Data()
-
-        for entry in entries {
-            let nameData = Data(entry.name.utf8)
-            let content = entry.data
-            let crc = crc32(content)
-            let localHeaderOffset = UInt32(archive.count)
-
-            // Local file header
-            archive.appendLE(UInt32(0x04034B50))
-            archive.appendLE(UInt16(20)) // version needed
-            archive.appendLE(UInt16(0x0800)) // UTF-8 flag
-            archive.appendLE(UInt16(0)) // method: store
-            archive.appendLE(UInt16(0)) // mod time
-            archive.appendLE(UInt16(0)) // mod date
-            archive.appendLE(crc)
-            archive.appendLE(UInt32(content.count))
-            archive.appendLE(UInt32(content.count))
-            archive.appendLE(UInt16(nameData.count))
-            archive.appendLE(UInt16(0)) // extra length
-            archive.append(nameData)
-            archive.append(content)
-
-            // Central directory header
-            centralDirectory.appendLE(UInt32(0x02014B50))
-            centralDirectory.appendLE(UInt16(20)) // version made by
-            centralDirectory.appendLE(UInt16(20)) // version needed
-            centralDirectory.appendLE(UInt16(0x0800)) // UTF-8 flag
-            centralDirectory.appendLE(UInt16(0)) // method: store
-            centralDirectory.appendLE(UInt16(0))
-            centralDirectory.appendLE(UInt16(0))
-            centralDirectory.appendLE(crc)
-            centralDirectory.appendLE(UInt32(content.count))
-            centralDirectory.appendLE(UInt32(content.count))
-            centralDirectory.appendLE(UInt16(nameData.count))
-            centralDirectory.appendLE(UInt16(0))
-            centralDirectory.appendLE(UInt16(0))
-            centralDirectory.appendLE(UInt16(0))
-            centralDirectory.appendLE(UInt16(0))
-            centralDirectory.appendLE(UInt32(0))
-            centralDirectory.appendLE(localHeaderOffset)
-            centralDirectory.append(nameData)
-        }
-
-        let cdOffset = UInt32(archive.count)
-        let cdSize = UInt32(centralDirectory.count)
-        archive.append(centralDirectory)
-
-        // End of central directory record
-        archive.appendLE(UInt32(0x06054B50))
-        archive.appendLE(UInt16(0))
-        archive.appendLE(UInt16(0))
-        archive.appendLE(UInt16(entries.count))
-        archive.appendLE(UInt16(entries.count))
-        archive.appendLE(cdSize)
-        archive.appendLE(cdOffset)
-        archive.appendLE(UInt16(0))
-        return archive
-    }
-
-    nonisolated private static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFFFFFF
-        for byte in data {
-            crc ^= UInt32(byte)
-            for _ in 0..<8 {
-                if (crc & 1) != 0 {
-                    crc = (crc >> 1) ^ 0xEDB88320
-                } else {
-                    crc >>= 1
-                }
-            }
-        }
-        return ~crc
-    }
-}
-
-private extension Data {
-    nonisolated mutating func appendLE(_ value: UInt16) {
-        var v = value.littleEndian
-        Swift.withUnsafeBytes(of: &v) { append(contentsOf: $0) }
-    }
-
-    nonisolated mutating func appendLE(_ value: UInt32) {
-        var v = value.littleEndian
-        Swift.withUnsafeBytes(of: &v) { append(contentsOf: $0) }
     }
 }

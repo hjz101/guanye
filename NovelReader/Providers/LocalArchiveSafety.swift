@@ -84,7 +84,8 @@ enum LocalArchiveSafety {
     /// Resolves an archive path inside `directory`, rejecting absolute paths, backslashes and escapes.
     static func sandboxedURL(
         _ reference: String, relativeTo directory: URL, root: URL,
-        percentEncoded: Bool = true, allowRoot: Bool = false
+        percentEncoded: Bool = true, allowRoot: Bool = false,
+        canonicalRootPath: String? = nil
     ) throws -> URL {
         let path: String
         if percentEncoded {
@@ -101,7 +102,7 @@ enum LocalArchiveSafety {
             throw BookProviderError.invalidEPUB("非法压缩包路径")
         }
         let resolvedPath = canonicalPath(for: directory.appendingPathComponent(path))
-        let rootPath = canonicalPath(for: root)
+        let rootPath = canonicalRootPath ?? canonicalPath(for: root)
         guard resolvedPath.hasPrefix(rootPath + "/") || (allowRoot && resolvedPath == rootPath) else {
             throw BookProviderError.invalidEPUB("压缩包路径超出书籍目录")
         }

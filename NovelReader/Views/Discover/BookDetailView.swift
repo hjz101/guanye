@@ -390,7 +390,8 @@ struct BookDetailView: View {
                                             isTOCReversed ? palette.accent.opacity(0.14) : palette.cardElevated,
                                             in: Circle()
                                         )
-                                        .contentShape(Circle())
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(isTOCReversed ? "切换正序" : "切换倒序")
@@ -404,7 +405,8 @@ struct BookDetailView: View {
                                         .foregroundStyle(palette.accent)
                                         .frame(width: 30, height: 30)
                                         .background(palette.accent.opacity(0.12), in: Circle())
-                                        .contentShape(Circle())
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("刷新目录")

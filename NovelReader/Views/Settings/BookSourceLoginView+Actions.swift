@@ -128,13 +128,13 @@ extension BookSourceLoginView {
                         HStack(alignment: .top, spacing: 6) {
                             Text(item.text)
                                 .font(.caption2.monospaced())
-                                .foregroundStyle(Color(red: 0.90, green: 0.93, blue: 0.97))
+                                .foregroundStyle(palette.inkPrimary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if item.count > 1 {
                                 Text("×\(item.count)")
                                     .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(Color(red: 0.98, green: 0.78, blue: 0.36))
+                                    .foregroundStyle(palette.accent)
                             }
                         }
                     }
@@ -142,7 +142,7 @@ extension BookSourceLoginView {
                 .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(red: 0.07, green: 0.09, blue: 0.12))
+                        .fill(palette.cardElevated)
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

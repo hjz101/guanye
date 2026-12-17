@@ -596,7 +596,7 @@ struct ReadingStatsView: View {
         }
         .overlay(alignment: .topTrailing) {
             if isEditingBoard {
-                HStack(spacing: 4) {
+                HStack(spacing: 0) {
                     if supportedSizes.count > 1 {
                         Button {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
@@ -609,6 +609,8 @@ struct ReadingStatsView: View {
                                 .padding(.horizontal, 8)
                                 .frame(minHeight: 28)
                                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("切换小组件尺寸")
@@ -622,6 +624,8 @@ struct ReadingStatsView: View {
                             .foregroundStyle(palette.inkPrimary)
                             .frame(width: 28, height: 28)
                             .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("编辑小组件内容")
@@ -637,8 +641,11 @@ struct ReadingStatsView: View {
                                 .foregroundStyle(palette.inkPrimary)
                                 .frame(width: 28, height: 28)
                                 .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("上移小组件")
                     }
 
                     if canMoveDown {
@@ -652,11 +659,14 @@ struct ReadingStatsView: View {
                                 .foregroundStyle(palette.inkPrimary)
                                 .frame(width: 28, height: 28)
                                 .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("下移小组件")
                     }
                 }
-                .padding(6)
+                .padding(2)
             }
         }
         .contextMenu {

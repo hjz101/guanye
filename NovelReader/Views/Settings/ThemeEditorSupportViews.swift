@@ -346,21 +346,13 @@ struct ThemeFullscreenReaderPreview: View {
         ZStack {
             paperBgColor.ignoresSafeArea()
 
-            if let img = themeManager.assetStore.blurredImage(named: bgFilename, radius: pack.readerPaper.backgroundBlur) {
-                GeometryReader { geo in
-                    if pack.readerPaper.backgroundTileMode {
-                        Image(uiImage: img)
-                            .resizable(resizingMode: .tile)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    } else {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    }
-                }
+            if let bgFilename, !bgFilename.isEmpty {
+                ThemeBlurredBackdropView(
+                    filename: bgFilename,
+                    blurRadius: pack.readerPaper.backgroundBlur,
+                    assetStore: themeManager.assetStore,
+                    tiled: pack.readerPaper.backgroundTileMode
+                )
                 .ignoresSafeArea()
                 paperBgColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
                     .ignoresSafeArea()

@@ -543,7 +543,7 @@ struct ThemeSlotIconView: View {
     var body: some View {
         if let ov = activeOverride,
            let resolvedName = ov.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: isSelected),
-           let img = ThemeAssetStore.shared.image(named: resolvedName) {
+           let img = themeManager.assetStore.image(named: resolvedName) {
             let imgSide = customImageSize ?? (size + 4)
             Image(uiImage: img)
                 .renderingMode(ov.useOriginalColors ? .original : .template)
@@ -581,7 +581,8 @@ struct SettingsThemedIconBadge: View {
 
     var body: some View {
         if let ov = activeOverride,
-           let img = ThemeAssetStore.shared.image(named: ov.imageFilename) {
+           let resolvedName = ov.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: false),
+           let img = themeManager.assetStore.image(named: resolvedName) {
             Image(uiImage: img)
                 .renderingMode(ov.useOriginalColors ? .original : .template)
                 .resizable()
@@ -684,29 +685,6 @@ struct ThemedSymbolIconBadge: View {
     }
 }
 
-/// TabView-friendly label supporting custom PNG/JPG tab icons scaled to standard 24×24pt UIKit tab-bar bounds.
-struct ThemeTabLabel: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ThemeManager.self) private var themeManager
-
-    let title: String
-    let slot: ThemeIconSlot
-
-    var body: some View {
-        let pack = themeManager.effectivePack(for: colorScheme)
-        let ov = slot.resolvedOverride(in: pack)
-        if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
-            Label {
-                Text(title)
-            } icon: {
-                Image(uiImage: scaled)
-            }
-        } else {
-            Label(title, systemImage: slot.resolvedSymbolName(in: pack))
-        }
-    }
-}
-
 /// Menu-friendly label supporting both custom SF Symbol and custom PNG/JPG overrides inside SwiftUI `Menu`.
 struct ThemeMenuLabel: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -719,7 +697,9 @@ struct ThemeMenuLabel: View {
     var body: some View {
         let pack = themeManager.effectivePack(for: colorScheme)
         let ov = slot.resolvedOverride(in: pack)
-        if let ov, let scaled = ThemeAssetStore.shared.tabBarImage(named: ov.imageFilename, originalColors: ov.useOriginalColors) {
+        if let ov,
+           let resolvedName = ov.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: false),
+           let scaled = themeManager.assetStore.tabBarImage(named: resolvedName, originalColors: ov.useOriginalColors) {
             Label {
                 Text(title)
             } icon: {

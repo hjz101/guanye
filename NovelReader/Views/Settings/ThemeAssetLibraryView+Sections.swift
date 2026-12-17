@@ -494,7 +494,7 @@ extension ThemeAssetLibraryView {
             } label: {
                 Label("删除", systemImage: "trash")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.primaryButtonFg)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 34)
                     .background(totalSelectedCount == 0 ? palette.inkMuted.opacity(0.4) : palette.destructiveInk, in: Capsule())

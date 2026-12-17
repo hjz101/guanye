@@ -69,10 +69,10 @@ struct WallpaperThemeWizardSheet: View {
                                     .overlay(alignment: .bottomTrailing) {
                                         Label("更换图片", systemImage: "photo.badge.arrow.down")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(palette.primaryButtonFg)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
-                                            .background(.ultraThinMaterial, in: Capsule())
+                                            .background(palette.primaryButtonBg.opacity(0.85), in: Capsule())
                                             .padding(10)
                                     }
                             } else {

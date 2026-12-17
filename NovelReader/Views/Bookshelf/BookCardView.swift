@@ -142,8 +142,15 @@ struct HardcoverBookView: View {
     private var coverContent: some View {
         if themeChrome.forceDefaultCover,
            let defaultFilename = themeDefaultCoverFilename,
-           let img = themeManager.assetStore.image(named: defaultFilename) {
-            themeDefaultCoverView(img)
+           !defaultFilename.isEmpty {
+            ThemeDefaultCoverAsyncView(
+                filename: defaultFilename,
+                assetStore: themeManager.assetStore,
+                title: book.title,
+                author: book.author
+            ) {
+                modernEditorialCover
+            }
         } else if let localRel = book.coverLocalPath, !localRel.isEmpty {
             CachedLocalCoverImage(
                 bookID: book.id,
@@ -170,45 +177,17 @@ struct HardcoverBookView: View {
     @ViewBuilder
     private var clothEditionCover: some View {
         if let defaultFilename = themeDefaultCoverFilename,
-           let img = themeManager.assetStore.image(named: defaultFilename) {
-            themeDefaultCoverView(img)
+           !defaultFilename.isEmpty {
+            ThemeDefaultCoverAsyncView(
+                filename: defaultFilename,
+                assetStore: themeManager.assetStore,
+                title: book.title,
+                author: book.author
+            ) {
+                modernEditorialCover
+            }
         } else {
             modernEditorialCover
-        }
-    }
-
-    private func themeDefaultCoverView(_ img: UIImage) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            Image(uiImage: img)
-                .resizable()
-                .scaledToFill()
-
-            LinearGradient(
-                colors: [
-                    Color.clear,
-                    AppSkinPalette.covers.shade.opacity(0.68)
-                ],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(.bookSerif(size: 12.5, weight: .bold))
-                    .foregroundStyle(AppSkinPalette.covers.highlight)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-
-                if !book.author.isEmpty {
-                    Text(book.author)
-                        .font(.system(size: 9))
-                        .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.82))
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .padding(.leading, 4)
         }
     }
 
@@ -586,5 +565,81 @@ enum LocalCoverImageCache {
 
     private static func cacheKey(bookID: UUID, relativePath: String) -> NSString {
         "\(bookID.uuidString)|\(relativePath)" as NSString
+    }
+}
+
+/// Async theme default cover renderer: hits `ThemeAssetStore.thumbnailCache` synchronously
+/// and decodes off-thread via `ThemeAssetImagePipeline` on cold cache miss.
+private struct ThemeDefaultCoverAsyncView<Fallback: View>: View {
+    let filename: String
+    let assetStore: ThemeAssetStore
+    let title: String
+    let author: String
+    @ViewBuilder let fallback: () -> Fallback
+
+    @State private var loadedImage: UIImage?
+    @State private var loadedFilename: String = ""
+
+    private var activeImage: UIImage? {
+        if loadedFilename == filename, let loadedImage {
+            return loadedImage
+        }
+        return assetStore.cachedThumbnail(named: filename, maxPixelSize: 540)
+    }
+
+    var body: some View {
+        Group {
+            if let img = activeImage {
+                ZStack(alignment: .bottomLeading) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            AppSkinPalette.covers.shade.opacity(0.68)
+                        ],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.bookSerif(size: 12.5, weight: .bold))
+                            .foregroundStyle(AppSkinPalette.covers.highlight)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        if !author.isEmpty {
+                            Text(author)
+                                .font(.system(size: 9))
+                                .foregroundStyle(AppSkinPalette.covers.highlight.opacity(0.82))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 4)
+                }
+            } else {
+                fallback()
+            }
+        }
+        .task(id: filename) {
+            if let hit = assetStore.cachedThumbnail(named: filename, maxPixelSize: 540) {
+                loadedImage = hit
+                loadedFilename = filename
+                return
+            }
+            let decoded = await ThemeAssetImagePipeline.shared.thumbnail(
+                named: filename,
+                maxPixelSize: 540,
+                from: assetStore
+            )
+            guard !Task.isCancelled else { return }
+            loadedImage = decoded
+            loadedFilename = filename
+        }
     }
 }

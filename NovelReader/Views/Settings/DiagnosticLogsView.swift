@@ -825,7 +825,7 @@ struct DiagnosticLogsView: View {
             HStack(spacing: 6) {
                 Text(entry.level.shortLabel)
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.primaryButtonFg)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(badgeColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -1051,7 +1051,7 @@ struct DiagnosticLogsView: View {
                     HStack(spacing: 8) {
                         Text(entry.level.rawValue)
                             .font(.caption.weight(.bold).monospaced())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.primaryButtonFg)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(levelColor(entry.level), in: Capsule())

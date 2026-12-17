@@ -611,15 +611,10 @@ struct SettingsView: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                if let img = themeManager.assetStore.image(named: bgFilename) {
-                    GeometryReader { geo in
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                    }
-                } else {
+                SettingsThemeTileThumbnailView(
+                    filename: bgFilename,
+                    assetStore: themeManager.assetStore
+                ) {
                     ThemeSlotIconView(slot: .settingsTheme, size: 18, weight: .semibold, customImageSize: 28, explicitPack: pack)
                         .foregroundStyle(packPalette.accent)
                 }
@@ -779,5 +774,59 @@ struct SettingsCompactRow: View {
         }
         .frame(minHeight: 48)
         .contentShape(Rectangle())
+    }
+}
+
+/// Async thumbnail view for the Settings appearance hero tile; avoids synchronous 2048px disk decode in `View.body`.
+private struct SettingsThemeTileThumbnailView<Placeholder: View>: View {
+    let filename: String?
+    let assetStore: ThemeAssetStore
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loadedImage: UIImage?
+    @State private var loadedFilename: String = ""
+
+    private var activeImage: UIImage? {
+        guard let filename, !filename.isEmpty else { return nil }
+        if loadedFilename == filename, let loadedImage {
+            return loadedImage
+        }
+        return assetStore.cachedThumbnail(named: filename, maxPixelSize: 180)
+    }
+
+    var body: some View {
+        Group {
+            if let img = activeImage {
+                GeometryReader { geo in
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: filename ?? "") {
+            guard let filename, !filename.isEmpty else {
+                loadedImage = nil
+                loadedFilename = ""
+                return
+            }
+            if let hit = assetStore.cachedThumbnail(named: filename, maxPixelSize: 180) {
+                loadedImage = hit
+                loadedFilename = filename
+                return
+            }
+            let decoded = await ThemeAssetImagePipeline.shared.thumbnail(
+                named: filename,
+                maxPixelSize: 180,
+                from: assetStore
+            )
+            guard !Task.isCancelled else { return }
+            loadedImage = decoded
+            loadedFilename = filename
+        }
     }
 }

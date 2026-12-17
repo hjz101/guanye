@@ -53,18 +53,24 @@ struct ContextualTypesettingView: View {
 
     private var previewPaperColor: Color {
         if let override = previewDarkOverride {
-            return override
-                ? Color(red: 0.11, green: 0.11, blue: 0.12)
-                : Color(red: 0.97, green: 0.95, blue: 0.90)
+            let pack = themeManager.effectiveReaderPack(for: override ? .dark : .light)
+            if let linked = pack.readerPaper.resolvedPaperHexPair(isDark: override),
+               let ui = UIColor(hexString: linked.backgroundHex) {
+                return Color(uiColor: ui)
+            }
+            return override ? ReaderTheme.dark.backgroundColor : ReaderTheme.paper.backgroundColor
         }
         return settings.effectiveBackgroundColor
     }
 
     private var previewInkColor: Color {
         if let override = previewDarkOverride {
-            return override
-                ? Color(red: 0.87, green: 0.85, blue: 0.81)
-                : Color(red: 0.18, green: 0.15, blue: 0.12)
+            let pack = themeManager.effectiveReaderPack(for: override ? .dark : .light)
+            if let linked = pack.readerPaper.resolvedPaperHexPair(isDark: override),
+               let ui = UIColor(hexString: linked.textHex) {
+                return Color(uiColor: ui)
+            }
+            return override ? ReaderTheme.dark.textColor : ReaderTheme.paper.textColor
         }
         return settings.effectiveTextColor
     }
@@ -408,7 +414,7 @@ struct ContextualTypesettingView: View {
                 if let hex = effectiveDialogueColorHex, let ui = UIColor(hexString: hex) {
                     return Color(uiColor: ui)
                 }
-                return isGlassBubbles ? Color(red: 0.32, green: 0.84, blue: 0.38) : palette.accent
+                return palette.accent
             },
             set: { newColor in
                 store.beginOverrideIfNeeded(from: activeThemePaper)

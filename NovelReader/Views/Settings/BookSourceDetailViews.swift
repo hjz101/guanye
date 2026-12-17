@@ -202,7 +202,9 @@ struct BookSourceDetailDebugView: View {
         record.rawJSON = patched.toPrettyJSONString()
         draftJSON = record.rawJSON
         record.updatedAt = .now
+        debugSteps = []
         try? modelContext.save()
+        LegadoUIBridge.shared.showToast("已应用 AI 修复补丁至「\(patched.bookSourceName)」，可点击运行全链路调试验证", long: true)
     }
 
     private func runDebug() async {

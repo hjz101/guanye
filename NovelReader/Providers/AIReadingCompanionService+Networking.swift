@@ -29,12 +29,13 @@ extension AIReadingCompanionStore {
     func askWithPrompt(
         systemPrompt: String,
         userPrompt: String,
+        maxTokens: Int = 1_200,
         configuration: AICompanionRequestConfiguration? = nil
     ) async throws -> String {
         try await sendMessages(
             systemPrompt: systemPrompt,
             messages: [(role: "user", content: userPrompt)],
-            maxTokens: 1_200,
+            maxTokens: maxTokens,
             configuration: configuration
         )
     }

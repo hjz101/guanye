@@ -122,6 +122,57 @@ struct V02Wave2FeaturesTests {
         #expect(draft.source.bookSourceUrl == "https://biqu.example.com")
     }
 
+    @Test("BookSourceAIDiagnosticService ignores think/template braces, preserves jsLib on merge patch, and keeps core rules in compact context")
+    func bookSourceAIDiagnosisPreservesJsLibAndHandlesReasoningProse() throws {
+        let bigJsLib = String(repeating: "function helper() { return 1; }\n", count: 300) // ~9.6 KB
+        let original = LegadoBookSource(
+            bookSourceUrl: "https://bigjs.example.com",
+            bookSourceName: "大脚本书源",
+            jsLib: bigJsLib,
+            loginUrl: "https://bigjs.example.com/login",
+            searchUrl: "/search?q={{key}}",
+            exploreUrl: "玄幻::/xuanhuan/",
+            ruleSearch: LegadoRuleSearch(bookList: ".old-item", name: "a@text", bookUrl: "a@href"),
+            ruleToc: LegadoRuleToc(chapterList: ".old-toc a", chapterName: "text", chapterUrl: "href"),
+            ruleContent: LegadoRuleContent(content: "#old-body@html")
+        )
+
+        // Compact context must keep core rules visible even when jsLib is huge.
+        let compact = BookSourceAIDiagnosticService.buildCompactSourceContext(for: original)
+        #expect(compact.contains(".old-toc a"))
+        #expect(compact.contains("#old-body@html"))
+        #expect(compact.contains("省略其余"))
+
+        // Reply includes <think> block and incidental {{key}} braces before the actual JSON patch.
+        let trickyReply = """
+        <think>先检查 searchUrl 里的 {{key}} 占位符和 {page}，看来不需要改 searchUrl。</think>
+        我发现 searchUrl 里的 {{key}} 是正确的，问题出在目录和正文规则：
+        ```json
+        {
+          "summary": "仅修正目录与正文选择器",
+          "rootCause": "页面改版后目录改为 .new-list a，正文容器为 #chapter-text",
+          "failedStage": "目录",
+          "patches": {
+            "ruleToc.chapterList": ".new-list a",
+            "ruleContent": {
+              "content": "#chapter-text@html"
+            }
+          }
+        }
+        ```
+        """
+
+        let diagnosis = try BookSourceAIDiagnosticService.parseDiagnosisResponse(trickyReply, original: original)
+        #expect(diagnosis.patchedSource.ruleToc?.chapterList == ".new-list a")
+        #expect(diagnosis.patchedSource.ruleContent?.content == "#chapter-text@html")
+        // Untouched fields must be preserved losslessly!
+        #expect(diagnosis.patchedSource.jsLib == bigJsLib)
+        #expect(diagnosis.patchedSource.loginUrl == "https://bigjs.example.com/login")
+        #expect(diagnosis.patchedSource.exploreUrl == "玄幻::/xuanhuan/")
+        #expect(diagnosis.patchedSource.ruleSearch?.bookList == ".old-item")
+        #expect(diagnosis.diffs.count == 2)
+    }
+
     // MARK: - 3. 每日一签 + 书摘复习 + 金句小组件
 
     @Test("DailyQuoteReviewStore deterministic daily pick, Leitner intervals, and widget store round-trip")

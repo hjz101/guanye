@@ -301,6 +301,24 @@ extension BookshelfView {
                     }
 
                     Menu {
+                        ForEach(BookshelfProgressStyle.allCases) { style in
+                            Button {
+                                withAnimation(AppMotion.fluid) {
+                                    settings.shelfProgressStyle = style
+                                }
+                            } label: {
+                                if settings.shelfProgressStyle == style {
+                                    Label(style.displayName, systemImage: "checkmark")
+                                } else {
+                                    Label(style.displayName, systemImage: style.systemImage)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("进度图案（\(settings.shelfProgressStyle.displayName)）", systemImage: settings.shelfProgressStyle.systemImage)
+                    }
+
+                    Menu {
                         ForEach(ShelfSortOrder.allCases) { order in
                             Button {
                                 settings.shelfSortOrder = order

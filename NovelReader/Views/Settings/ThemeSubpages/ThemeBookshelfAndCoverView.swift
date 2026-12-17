@@ -5,6 +5,7 @@ import SwiftUI
 struct ThemeBookshelfAndCoverView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(ReaderSettingsStore.self) private var settings
 
     @State private var lightCoverItem: PhotosPickerItem?
     @State private var darkCoverItem: PhotosPickerItem?
@@ -32,12 +33,14 @@ struct ThemeBookshelfAndCoverView: View {
                 }
 
                 AnyView(coverSpecimenCard)
+                AnyView(progressStyleCard)
                 AnyView(coverPoolCard)
                 AnyView(bookshelfTypographyCard)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 40)
         }
         .groupedStudyCanvas(palette)
         .navigationTitle("书架与默认封面")
@@ -48,56 +51,174 @@ struct ThemeBookshelfAndCoverView: View {
     }
 
     private var coverSpecimenCard: some View {
-        let sampleBooks = ["剑来", "诡秘之主", "长安十二时辰"]
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("默认封面效果预览")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkSecondary)
+        let sampleBooks: [(title: String, progress: Double)] = [
+            ("剑来", 0.45),
+            ("诡秘之主", 0.78),
+            ("长安十二时辰", 1.0)
+        ]
+        let style = settings.shelfProgressStyle
+        let showsCaption = style == .bottomBarPie || style == .fiveNodeBamboo || style == .pageEdgeGauge
 
-            HStack(spacing: 12) {
-                ForEach(sampleBooks, id: \.self) { title in
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("默认封面与进度预览")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                Text(style.displayName)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(palette.accent)
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(sampleBooks, id: \.title) { sample in
+                    let info = BookshelfReadingProgressInfo(progress: sample.progress, hasChapters: true)
                     let filename = activePack.chrome.resolvedDefaultCoverFilename(
-                        forBookKey: title,
+                        forBookKey: sample.title,
                         isDark: colorScheme == .dark
                     )
-                    Color.clear
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 120)
-                        .overlay {
-                            if let filename {
-                                ThemeAssetThumbnailView(
-                                    filename: filename,
-                                    assetStore: themeManager.assetStore,
-                                    maxPixelSize: 320,
-                                    contentMode: .fill,
-                                    placeholderColor: palette.cardElevated
-                                )
-                            } else {
-                                let cloth = AppSkinPalette.covers.cloth(for: title)
-                                LinearGradient(
-                                    colors: [cloth.top, cloth.bottom],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            }
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            LinearGradient(
-                                colors: [.clear, Color.black.opacity(0.45)],
-                                startPoint: .center,
-                                endPoint: .bottom
-                            )
-                            Text(title)
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                                .padding(8)
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
+                    VStack(alignment: .leading, spacing: 5) {
+                        ZStack(alignment: .trailing) {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(palette.cardBorder, lineWidth: 0.7)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            AppSkinPalette.covers.pageNear,
+                                            AppSkinPalette.covers.pageMiddle,
+                                            AppSkinPalette.covers.pageFar
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .overlay {
+                                    if style == .pageEdgeGauge {
+                                        BookshelfPageEdgeGaugeOverlay(
+                                            info: info,
+                                            palette: palette,
+                                            cornerRadius: 10
+                                        )
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                                .offset(x: 4)
+
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 120)
+                                .overlay {
+                                    if let filename {
+                                        ThemeAssetThumbnailView(
+                                            filename: filename,
+                                            assetStore: themeManager.assetStore,
+                                            maxPixelSize: 320,
+                                            contentMode: .fill,
+                                            placeholderColor: palette.cardElevated
+                                        )
+                                    } else {
+                                        let cloth = AppSkinPalette.covers.cloth(for: sample.title)
+                                        LinearGradient(
+                                            colors: [cloth.top, cloth.bottom],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    }
+                                }
+                                .overlay(alignment: .bottomLeading) {
+                                    LinearGradient(
+                                        colors: [.clear, AppSkinPalette.covers.shade.opacity(0.45)],
+                                        startPoint: .center,
+                                        endPoint: .bottom
+                                    )
+                                    Text(sample.title)
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(AppSkinPalette.covers.highlight)
+                                        .lineLimit(2)
+                                        .padding(8)
+                                        .padding(.bottom, style == .bottomBarPie ? 6 : 0)
+                                }
+                                .overlay {
+                                    if style == .glassRing || style == .bottomBarPie || style == .moonPhase {
+                                        BookshelfCoverProgressOverlay(
+                                            info: info,
+                                            style: style,
+                                            palette: palette
+                                        )
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(palette.cardBorder, lineWidth: 0.7)
+                                )
+                        }
+                        .padding(.trailing, style == .pageEdgeGauge ? 6 : 4)
+
+                        if showsCaption {
+                            BookshelfCaptionProgressRow(
+                                info: info,
+                                style: style,
+                                palette: palette
+                            )
+                            .frame(height: 14, alignment: .leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(14)
+        .groupedStudyCard(palette)
+    }
+
+    private var progressStyleCard: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("书架阅读进度图案")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                Text("书架与列表同步生效")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(BookshelfProgressStyle.allCases) { option in
+                    let isSelected = settings.shelfProgressStyle == option
+                    Button {
+                        withAnimation(AppMotion.fluid) {
+                            settings.shelfProgressStyle = option
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: option.systemImage)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(isSelected ? palette.accent : palette.inkSecondary)
+                            Text(option.displayName)
+                                .font(.caption2.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .padding(.horizontal, 6)
+                        .background(
+                            isSelected ? palette.accent.opacity(0.14) : palette.cardElevated,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(isSelected ? palette.accent : palette.cardBorder.opacity(0.7), lineWidth: isSelected ? 1.2 : 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

@@ -3,6 +3,39 @@ import Observation
 import SwiftUI
 import UIKit
 
+enum BookshelfProgressStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case glassRing = "glassRing"
+    case bottomBarPie = "bottomBarPie"
+    case moonPhase = "moonPhase"
+    case pageEdgeGauge = "pageEdgeGauge"
+    case fiveNodeBamboo = "fiveNodeBamboo"
+    case none = "none"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .glassRing: return "液态玻璃环"
+        case .bottomBarPie: return "底槽扇形"
+        case .moonPhase: return "月相盈亏"
+        case .pageEdgeGauge: return "书页切口"
+        case .fiveNodeBamboo: return "五节水墨"
+        case .none: return "关闭"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .glassRing: return "circle.circle"
+        case .bottomBarPie: return "chart.pie"
+        case .moonPhase: return "moonphase.waxing.gibbous"
+        case .pageEdgeGauge: return "book.pages"
+        case .fiveNodeBamboo: return "ellipsis.rectangle"
+        case .none: return "eye.slash"
+        }
+    }
+}
+
 enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case spine3D = "spine3d"
     case vinylCrate = "vinylCrate"
@@ -129,6 +162,7 @@ final class ReaderSettingsStore {
         static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
         static let shelfLayoutMode = "shelf.layoutMode"
+        static let shelfProgressStyle = "shelf.progressStyle"
         static let shelfShowcaseFullscreen = "shelf.showcaseFullscreen"
         static let shelfSortOrder = "shelf.sortOrder"
         static let shelfPrecacheLatestChapter = "shelf.precacheLatestChapter"
@@ -326,6 +360,11 @@ final class ReaderSettingsStore {
             defaults.set(shelfLayoutMode != .list, forKey: Keys.shelfIsGrid)
         }
     }
+    var shelfProgressStyle: BookshelfProgressStyle {
+        didSet {
+            defaults.set(shelfProgressStyle.rawValue, forKey: Keys.shelfProgressStyle)
+        }
+    }
     /// When true, interactive showcase layouts (3D spine & 7 creative stages) display full-screen without the Archive Index grid below.
     var shelfShowcaseFullscreen: Bool {
         didSet {
@@ -481,6 +520,9 @@ final class ReaderSettingsStore {
         } else {
             self.shelfLayoutMode = .spine3D
         }
+        self.shelfProgressStyle = BookshelfProgressStyle(
+            rawValue: defaults.string(forKey: Keys.shelfProgressStyle) ?? ""
+        ) ?? .glassRing
         self.shelfShowcaseFullscreen = defaults.object(forKey: Keys.shelfShowcaseFullscreen) as? Bool ?? false
         self.shelfSortOrder = ShelfSortOrder(rawValue: defaults.string(forKey: Keys.shelfSortOrder) ?? "") ?? .recentRead
         self.shelfPrecacheLatestChapter = defaults.bool(forKey: Keys.shelfPrecacheLatestChapter)
@@ -562,6 +604,12 @@ final class ReaderSettingsStore {
         let nextDiscoverOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])
         if discoverSourceOrder != nextDiscoverOrder {
             discoverSourceOrder = nextDiscoverOrder
+        }
+        let nextProgressStyle = BookshelfProgressStyle(
+            rawValue: defaults.string(forKey: Keys.shelfProgressStyle) ?? ""
+        ) ?? .glassRing
+        if shelfProgressStyle != nextProgressStyle {
+            shelfProgressStyle = nextProgressStyle
         }
         if let profileData = defaults.data(forKey: Keys.bookProfiles),
            let decodedProfiles = try? JSONDecoder().decode([String: BookReadingProfile].self, from: profileData),

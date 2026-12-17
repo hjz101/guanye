@@ -281,7 +281,11 @@ extension BookshelfView {
                         HStack(alignment: .bottom, spacing: 16) {
                             ForEach(rowBooks) { book in
                                 let isSelected = selectedBookIDs.contains(book.id)
-                                BookCardView(book: book, palette: palette)
+                                BookCardView(
+                                    book: book,
+                                    palette: palette,
+                                    progressStyle: settings.shelfProgressStyle
+                                )
                                     .frame(maxWidth: .infinity)
                                     .overlay(alignment: .topTrailing) {
                                         if isBatchEditing {
@@ -365,7 +369,11 @@ extension BookshelfView {
                                     .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
                             }
-                            BookListRowView(book: book, palette: palette)
+                            BookListRowView(
+                                book: book,
+                                palette: palette,
+                                progressStyle: settings.shelfProgressStyle
+                            )
                         }
                     }
                     .buttonStyle(.plain)

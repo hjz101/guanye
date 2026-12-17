@@ -347,4 +347,53 @@ struct FeatureExtensionsTests {
         let reloaded = HighlightRuleStore(defaults: defaults)
         #expect(reloaded.enabledCount == 1)
     }
+
+    @Test @MainActor func bookshelfProgressInfoAndStylePersistence() {
+        let untouched = Book(title: "新书", author: "作者", sourceType: .localTXT, totalChapters: 100)
+        #expect(untouched.shelfReadingProgress == 0)
+        let untouchedInfo = BookshelfReadingProgressInfo(book: untouched)
+        #expect(untouchedInfo.isUnread)
+        #expect(!untouchedInfo.isFinished)
+        #expect(untouchedInfo.percentInt == 0)
+        #expect(untouchedInfo.shortLabel == "未读")
+
+        let started = Book(title: "在读", author: "作者", sourceType: .localTXT, totalChapters: 1000)
+        started.lastReadAt = started.addedAt.addingTimeInterval(10)
+        let startedInfo = BookshelfReadingProgressInfo(book: started)
+        #expect(!startedInfo.isUnread)
+        #expect(startedInfo.percentInt == 1)
+        #expect(startedInfo.shortLabel == "1%")
+
+        let mid = Book(title: "过半", author: "作者", sourceType: .localTXT, totalChapters: 100)
+        mid.currentChapterIndex = 49
+        let midInfo = BookshelfReadingProgressInfo(book: mid)
+        #expect(midInfo.percentInt == 50)
+        #expect(midInfo.shortLabel == "50%")
+
+        let finished = Book(title: "完结", author: "作者", sourceType: .localTXT, totalChapters: 20)
+        finished.currentChapterIndex = 19
+        let finishedInfo = BookshelfReadingProgressInfo(book: finished)
+        #expect(finishedInfo.isFinished)
+        #expect(finishedInfo.percentInt == 100)
+        #expect(finishedInfo.shortLabel == "已读完")
+
+        let markedFinished = Book(title: "手动完结", author: "作者", sourceType: .localTXT, totalChapters: 50)
+        markedFinished.readingStatus = .finished
+        #expect(BookshelfReadingProgressInfo(book: markedFinished).isFinished)
+
+        let suite = "test.shelf.progress.style.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = ReaderSettingsStore(defaults: defaults)
+        #expect(settings.shelfProgressStyle == .glassRing)
+
+        settings.shelfProgressStyle = .moonPhase
+        let reloaded = ReaderSettingsStore(defaults: defaults)
+        #expect(reloaded.shelfProgressStyle == .moonPhase)
+
+        defaults.set(BookshelfProgressStyle.fiveNodeBamboo.rawValue, forKey: "shelf.progressStyle")
+        reloaded.reloadSyncedPreferencesFromDefaults()
+        #expect(reloaded.shelfProgressStyle == .fiveNodeBamboo)
+    }
 }

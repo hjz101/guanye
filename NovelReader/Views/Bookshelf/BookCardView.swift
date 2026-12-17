@@ -9,9 +9,19 @@ struct HardcoverBookView: View {
     var showBellyBand: Bool = true
     var cornerRadius: CGFloat = 8
     var showShadow: Bool = true
+    var progressStyle: BookshelfProgressStyle = .none
+    var palette: AppSkinPalette? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     private let themeManager = ThemeManager.shared
+
+    private var resolvedPalette: AppSkinPalette {
+        palette ?? themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var progressInfo: BookshelfReadingProgressInfo {
+        BookshelfReadingProgressInfo(book: book)
+    }
 
     private var themeChrome: ChromeThemeConfig {
         themeManager.effectivePack(for: colorScheme).chrome
@@ -43,6 +53,15 @@ struct HardcoverBookView: View {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(AppSkinPalette.covers.shade.opacity(0.08), lineWidth: 0.5)
                 )
+                .overlay {
+                    if progressStyle == .pageEdgeGauge {
+                        BookshelfPageEdgeGaugeOverlay(
+                            info: progressInfo,
+                            palette: resolvedPalette,
+                            cornerRadius: cornerRadius
+                        )
+                    }
+                }
                 .padding(.vertical, 3)
                 .offset(x: 4.5)
                 .shadow(
@@ -103,11 +122,20 @@ struct HardcoverBookView: View {
                             .padding(5)
                             .background(AppSkinPalette.covers.shade.opacity(0.55), in: Circle())
                             .padding(.leading, 10)
-                            .padding(.bottom, 6)
+                            .padding(.bottom, progressStyle == .bottomBarPie ? 13 : 6)
+                    }
+                }
+                .overlay {
+                    if progressStyle == .glassRing || progressStyle == .bottomBarPie || progressStyle == .moonPhase {
+                        BookshelfCoverProgressOverlay(
+                            info: progressInfo,
+                            style: progressStyle,
+                            palette: resolvedPalette
+                        )
                     }
                 }
         }
-        .padding(.trailing, 4.5)
+        .padding(.trailing, progressStyle == .pageEdgeGauge ? 6.5 : 4.5)
     }
 
     @ViewBuilder
@@ -215,7 +243,7 @@ struct HardcoverBookView: View {
                     .foregroundStyle(inkMuted)
                     .lineLimit(1)
 
-                if showBellyBand {
+                if showBellyBand && progressStyle == .none {
                     let clampedProgress = min(max(book.readingProgress, 0.04), 1.0)
                     Capsule()
                         .fill(inkPrimary.opacity(0.10))
@@ -276,12 +304,23 @@ struct HardcoverBookView: View {
 struct BookCardView: View {
     let book: Book
     let palette: AppSkinPalette
+    var progressStyle: BookshelfProgressStyle = .glassRing
+
+    private var showsCaptionProgress: Bool {
+        progressStyle == .bottomBarPie
+            || progressStyle == .fiveNodeBamboo
+            || progressStyle == .pageEdgeGauge
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                HardcoverBookView(book: book)
-                    .aspectRatio(0.70, contentMode: .fit)
+                HardcoverBookView(
+                    book: book,
+                    progressStyle: progressStyle,
+                    palette: palette
+                )
+                .aspectRatio(0.70, contentMode: .fit)
 
                 if book.isFattenGoalReached {
                     Text("已肥可宰")
@@ -304,16 +343,27 @@ struct BookCardView: View {
                 }
             }
 
-            HStack(spacing: 3) {
-                if book.isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(palette.accent)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 3) {
+                    if book.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(palette.accent)
+                    }
+                    Text(book.title)
+                        .font(.bookSerif(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(palette.inkPrimary)
                 }
-                Text(book.title)
-                    .font(.bookSerif(size: 13.5, weight: .semibold))
-                    .lineLimit(1)
-                    .foregroundStyle(palette.inkPrimary)
+
+                if showsCaptionProgress {
+                    BookshelfCaptionProgressRow(
+                        info: BookshelfReadingProgressInfo(book: book),
+                        style: progressStyle,
+                        palette: palette
+                    )
+                    .frame(height: 14, alignment: .leading)
+                }
             }
         }
     }
@@ -337,11 +387,19 @@ private struct BookUnreadBadge: View {
 struct BookListRowView: View {
     let book: Book
     let palette: AppSkinPalette
+    var progressStyle: BookshelfProgressStyle = .glassRing
 
     var body: some View {
+        let progressInfo = BookshelfReadingProgressInfo(book: book)
         HStack(spacing: 14) {
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5)
-                .frame(width: 52, height: 74)
+            HardcoverBookView(
+                book: book,
+                showBellyBand: false,
+                cornerRadius: 5,
+                progressStyle: progressStyle == .pageEdgeGauge ? .pageEdgeGauge : .none,
+                palette: palette
+            )
+            .frame(width: 52, height: 74)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
@@ -359,7 +417,7 @@ struct BookListRowView: View {
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(1)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     let category = book.resolvedMediaCategory
                     Text(category == .novel ? book.sourceType.displayName : category.label)
                         .font(.system(size: 10, weight: .medium))
@@ -368,10 +426,27 @@ struct BookListRowView: View {
                         .padding(.vertical, 2)
                         .background(palette.accent.opacity(0.12), in: Capsule())
 
+                    if progressStyle != .none {
+                        BookshelfListProgressGlyph(
+                            info: progressInfo,
+                            style: progressStyle,
+                            palette: palette
+                        )
+                    }
+
                     if book.totalChapters > 0 {
-                        Text("第 \(book.currentChapterIndex + 1)/\(book.totalChapters) \(category.unitLabel) · \(Int(book.readingProgress * 100))%")
+                        let summaryText = progressInfo.isUnread
+                            ? "共 \(book.totalChapters) \(category.unitLabel) · 未读"
+                            : "第 \(book.currentChapterIndex + 1)/\(book.totalChapters) \(category.unitLabel) · \(progressInfo.shortLabel)"
+                        Text(summaryText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(progressInfo.isFinished ? palette.accent : palette.inkMuted)
+                            .lineLimit(1)
+                    } else if progressStyle != .none {
+                        Text(progressInfo.shortLabel)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(palette.inkMuted)
+                            .lineLimit(1)
                     }
                 }
             }

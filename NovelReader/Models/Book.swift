@@ -271,6 +271,19 @@ final class Book {
         return min(max(Double(currentChapterIndex + 1) / Double(totalChapters), 0), 1)
     }
 
+    /// Distinguishes untouched books (`0.0`) from started (`0 < p < 1`) and finished (`1.0`) for bookshelf progress graphics.
+    var shelfReadingProgress: Double {
+        if readingStatus == .finished { return 1 }
+        guard totalChapters > 0 else { return 0 }
+        let hasRecordedProgress = currentChapterIndex > 0
+            || currentCharOffset > 0
+            || audioResumeSeconds > 0
+            || lastFinishedChapterIndex != nil
+            || lastReadAt.timeIntervalSince(addedAt) > 1.0
+        guard hasRecordedProgress else { return 0 }
+        return min(max(Double(currentChapterIndex + 1) / Double(totalChapters), 0), 1)
+    }
+
     init(
         id: UUID = UUID(),
         title: String,

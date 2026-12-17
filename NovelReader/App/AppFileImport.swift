@@ -292,6 +292,16 @@ enum AppFileImport {
         }.value
 
         do {
+            // Support importing an entire folder dropped/opened from iOS Files
+            let isDir = (try? stagedURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            if isDir {
+                return try await prepareDirectoryImport(
+                    at: stagedURL,
+                    cleanupDir: cleanupDir,
+                    originalFileName: originalFileName
+                )
+            }
+
             var ext = resolveEffectiveExtension(for: stagedURL, fallbackName: originalFileName)
 
             // Many Chinese book sources / AI theme configs / replace rules / httpTTS files are shared as `.txt`.
@@ -572,6 +582,72 @@ enum AppFileImport {
             zipIsThemeCollection: false,
             zipExtractedBooks: allBooks,
             zipExtractedAuxiliaryFiles: inspection.auxiliaryURLs
+        )
+    }
+
+    /// Prepares an imported folder (e.g. a directory containing book sources, themes, books, or fonts).
+    static func prepareDirectoryImport(
+        at directoryURL: URL,
+        cleanupDir: URL,
+        originalFileName: String
+    ) async throws -> PreparedExternalImport {
+        let scanned = try await Task.detached(priority: .userInitiated) {
+            let discoveredFiles = collectRegularFiles(in: directoryURL)
+            var extractedBooks: [(book: ImportedLocalBook, fileName: String)] = []
+            var audioURLs: [URL] = []
+            var auxiliaryURLs: [URL] = []
+
+            for fileURL in discoveredFiles {
+                let ext = resolveEffectiveExtension(for: fileURL, fallbackName: fileURL.lastPathComponent)
+                if ext == "txt" && sniffTextFileAsStructuredJSON(at: fileURL, fileName: fileURL.lastPathComponent) {
+                    auxiliaryURLs.append(fileURL)
+                } else if zipDocumentBookExtensions.contains(ext) {
+                    if let imported = try? parseBookFile(at: fileURL, ext: ext) {
+                        extractedBooks.append((imported, fileURL.lastPathComponent))
+                    }
+                } else if LocalAudioProvider.supportedExtensions.contains(ext) {
+                    audioURLs.append(fileURL)
+                } else if zipAuxiliaryExtensions.contains(ext) {
+                    auxiliaryURLs.append(fileURL)
+                }
+            }
+            return (extractedBooks: extractedBooks, audioURLs: audioURLs, auxiliaryURLs: auxiliaryURLs)
+        }.value
+
+        var allBooks = scanned.extractedBooks
+        var preparedSucceeded = false
+        defer {
+            if !preparedSucceeded {
+                for item in allBooks {
+                    LocalFileStorage.deleteBookFiles(for: item.book.bookID)
+                }
+            }
+        }
+        if !scanned.audioURLs.isEmpty {
+            let audioBook = try await LocalAudioProvider().importAudioFiles(from: scanned.audioURLs)
+            allBooks.append((audioBook, originalFileName))
+        }
+
+        guard !allBooks.isEmpty || !scanned.auxiliaryURLs.isEmpty else {
+            throw BookProviderError.parseError("文件夹内未找到可导入的书源、主题、书籍或资源文件")
+        }
+
+        let keepCleanup = !scanned.auxiliaryURLs.isEmpty
+        if !keepCleanup {
+            try? FileManager.default.removeItem(at: cleanupDir)
+        }
+
+        preparedSucceeded = true
+        return PreparedExternalImport(
+            originalFileName: originalFileName,
+            resolvedExtension: "folder",
+            book: nil,
+            stagedFileURL: nil,
+            cleanupDirectory: keepCleanup ? cleanupDir : nil,
+            zipIsThemeBundle: false,
+            zipIsThemeCollection: false,
+            zipExtractedBooks: allBooks,
+            zipExtractedAuxiliaryFiles: scanned.auxiliaryURLs
         )
     }
 
@@ -913,7 +989,8 @@ enum AppFileImport {
             if bookCount > 0 { parts.append("\(bookCount) 本书") }
             if !auxResults.isEmpty { parts.append("\(auxResults.count) 项配置/资源") }
             let category: ExternalImportCategory = (bookCount > 0 && auxResults.isEmpty) ? .book : .mixed
-            return ExternalImportOutcome(category: category, message: "已从 ZIP 导入 \(parts.joined(separator: "、"))", importedBooksCount: bookCount)
+            let sourceLabel = prepared.resolvedExtension == "folder" ? "文件夹" : "ZIP"
+            return ExternalImportOutcome(category: category, message: "已从\(sourceLabel)导入 \(parts.joined(separator: "、"))", importedBooksCount: bookCount)
         }
 
         if let stagedURL = prepared.stagedFileURL {

@@ -617,7 +617,8 @@ struct BookSourceManagerView: View {
                         SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
                             guard let url = urls.first else { return }
                             do {
-                                let data = try SystemFilePicker.readFileData(from: url)
+                                let rawData = try SystemFilePicker.readFileData(from: url)
+                                let data = AppFileImport.normalizedJSONData(from: rawData)
                                 importFromData(data)
                             } catch {
                                 statusBanner = "读取文件失败：\(error.localizedDescription)"

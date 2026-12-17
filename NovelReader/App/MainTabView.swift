@@ -345,7 +345,10 @@ struct MainTabView: View {
             .sheet(isPresented: $showDeepLinkVocabulary) {
                 VocabularySheet(initialText: "", contextSentence: "", bookTitle: "")
             }
-            .onChange(of: urlRelay.revision) { _, _ in
+            .onChange(of: urlRelay.revision, initial: true) { _, _ in
+                drainExternalURLRelay()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ExternalURLRelay.didEnqueueNotification)) { _ in
                 drainExternalURLRelay()
             }
             .onContinueUserActivity(CSSearchableItemActionType) { activity in
@@ -376,8 +379,8 @@ struct MainTabView: View {
     }
 
     private func drainExternalURLRelay() {
-        for url in urlRelay.drain() {
-            handleIncomingURL(url)
+        for entry in urlRelay.drainEntries() {
+            handleIncomingURL(entry.url, access: entry.access)
         }
     }
 
@@ -396,7 +399,7 @@ struct MainTabView: View {
         }
     }
 
-    private func handleIncomingURL(_ url: URL) {
+    private func handleIncomingURL(_ url: URL, access: ScopedIngressFile? = nil) {
         let scheme = url.scheme?.lowercased()
         if url.isFileURL || scheme == AppIntentRoute.scheme || scheme == "http" || scheme == "https" {
             isMainContentMounted = true
@@ -409,7 +412,7 @@ struct MainTabView: View {
                 }
             }
         }
-        ingress.receive(url, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
+        ingress.receive(url, access: access, lockManager: lockManager, lockEnabled: settings.appLockEnabled, sceneActive: scenePhase == .active)
         configurePrivacy(authenticate: true)
     }
 
@@ -631,9 +634,6 @@ struct MainTabView: View {
                 .animation(AppMotion.snappy, value: ttsPlayer.isActive)
                 .animation(AppMotion.snappy, value: selectedTab)
             }
-        }
-        .overlay(alignment: .top) {
-            ExternalImportBannerView()
         }
         .overlay(alignment: .bottom) {
             let dockHidden = dockVisibility.isHidden(for: selectedTab)

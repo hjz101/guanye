@@ -279,4 +279,77 @@ final class AuditBatch4FixesTests: XCTestCase {
             XCTAssertGreaterThan(host.view.bounds.height, 0)
         }
     }
+
+    // MARK: - 6. ExternalURLRelay dedupe & folder import (book source + theme)
+
+    func testExternalURLRelayDeduplicatesDualDeliveryAndFolderImportCommitsSourceAndTheme() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("folder-import-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // 1. Relay deduplication (UISceneDelegate + WindowGroup.onOpenURL dual delivery)
+        let relay = ExternalURLRelay()
+        let sampleFile = tempDir.appendingPathComponent("source.json")
+        let sourceJSON = """
+        [{"bookSourceName":"文件夹测试源","bookSourceUrl":"https://folder-test.example.com","bookSourceType":0,"enabled":true}]
+        """
+        try Data(sourceJSON.utf8).write(to: sampleFile)
+
+        let themeFile = tempDir.appendingPathComponent("custom-theme.json")
+        let themePack = ThemePack(id: "folder.theme.\(UUID().uuidString)", name: "文件夹测试主题", baseSkin: .pureGlass)
+        try JSONEncoder().encode(themePack).write(to: themeFile)
+
+        var notificationCount = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: ExternalURLRelay.didEnqueueNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            notificationCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        relay.enqueue(sampleFile)
+        relay.enqueue(sampleFile) // duplicate within 1.5s window must be ignored
+        let drained = relay.drainEntries()
+        XCTAssertEqual(drained.count, 1)
+        XCTAssertEqual(drained.first?.url, sampleFile)
+        XCTAssertNotNil(drained.first?.access)
+        XCTAssertEqual(notificationCount, 1)
+
+        // 2. Prepare & commit entire folder containing both a book source JSON and a theme JSON
+        let prepared = try await AppFileImport.prepareExternal(tempDir)
+        XCTAssertEqual(prepared.resolvedExtension, "folder")
+        XCTAssertEqual(prepared.zipExtractedAuxiliaryFiles.count, 2)
+
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+        let suite = "AuditBatch4FixesTests.folderImport.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let themeDir = fm.temporaryDirectory.appendingPathComponent("theme-folder-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: themeDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: themeDir) }
+        let themeManager = ThemeManager(defaults: defaults, storageDirectory: themeDir, assetStore: ThemeAssetStore(directoryURL: themeDir))
+        let readerSettings = ReaderSettingsStore()
+
+        let outcome = try AppFileImport.commitPreparedExternal(
+            prepared,
+            originalURL: tempDir,
+            themeManager: themeManager,
+            settings: readerSettings,
+            modelContext: container.mainContext
+        )
+        XCTAssertTrue(outcome.message.contains("文件夹"))
+        let savedSources = try container.mainContext.fetch(FetchDescriptor<BookSourceRecord>())
+        XCTAssertEqual(savedSources.map(\.name), ["文件夹测试源"])
+        XCTAssertTrue(themeManager.customPacks.contains(where: { $0.name == "文件夹测试主题" }))
+    }
 }

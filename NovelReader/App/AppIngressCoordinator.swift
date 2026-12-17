@@ -25,26 +25,54 @@ final class ScopedIngressFile: @unchecked Sendable {
     deinit { release() }
 }
 
-/// Process-wide URL relay written directly by `WindowGroup.onOpenURL` so cold-launch and
-/// modal-presented Open-In deliveries are never lost behind nested sheets or `AnyView` wrappers.
+/// Process-wide URL relay written by both `UISceneDelegate` / `UIApplicationDelegate` and
+/// `WindowGroup.onOpenURL` so cold-launch, in-place Files opens, and modal-presented Open-In
+/// deliveries never lose security-scoped access or get dropped behind sheets.
 @Observable
 @MainActor
 final class ExternalURLRelay {
     static let shared = ExternalURLRelay()
+    static let didEnqueueNotification = Notification.Name("NovelReader.externalURLDidEnqueue")
+
+    struct Entry {
+        let url: URL
+        let access: ScopedIngressFile?
+    }
 
     private(set) var revision: Int = 0
-    private var queuedURLs: [URL] = []
+    private var queuedEntries: [Entry] = []
+    private var recentDeliveryTimes: [String: Date] = [:]
 
     func enqueue(_ url: URL) {
-        queuedURLs.append(url)
+        let key = url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
+        let now = Date()
+        recentDeliveryTimes = recentDeliveryTimes.filter { now.timeIntervalSince($0.value) < 3.0 }
+        // Deduplicate dual delivery when both UISceneDelegate and SwiftUI WindowGroup.onOpenURL fire.
+        if let prev = recentDeliveryTimes[key], now.timeIntervalSince(prev) < 1.5 {
+            return
+        }
+        if queuedEntries.contains(where: {
+            let existingKey = $0.url.isFileURL ? $0.url.standardizedFileURL.path : $0.url.absoluteString
+            return existingKey == key
+        }) {
+            return
+        }
+        recentDeliveryTimes[key] = now
+        let access = url.isFileURL ? ScopedIngressFile(url: url) : nil
+        queuedEntries.append(Entry(url: url, access: access))
         revision &+= 1
+        NotificationCenter.default.post(name: Self.didEnqueueNotification, object: nil)
+    }
+
+    func drainEntries() -> [Entry] {
+        guard !queuedEntries.isEmpty else { return [] }
+        let items = queuedEntries
+        queuedEntries.removeAll()
+        return items
     }
 
     func drain() -> [URL] {
-        guard !queuedURLs.isEmpty else { return [] }
-        let items = queuedURLs
-        queuedURLs.removeAll()
-        return items
+        drainEntries().map(\.url)
     }
 }
 
@@ -76,13 +104,17 @@ final class AppIngressCoordinator<Prepared: Sendable> {
     func setLocked(_ locked: Bool) { isLocked = locked }
 
     /// The production URL callback uses this overload, including before root onAppear.
-    func receive(_ url: URL, lockManager: AppLockManager, lockEnabled: Bool, sceneActive: Bool) {
+    func receive(_ url: URL, access: ScopedIngressFile? = nil, lockManager: AppLockManager, lockEnabled: Bool, sceneActive: Bool) {
         lockManager.initialize(enabled: lockEnabled)
         setLocked(lockEnabled && (lockManager.isLocked || !sceneActive))
-        receive(url)
+        receive(url, access: access)
     }
 
     func receive(_ url: URL) {
+        receive(url, access: nil)
+    }
+
+    func receive(_ url: URL, access: ScopedIngressFile?) {
         let scheme = url.scheme?.lowercased()
         if scheme == "guanye" {
             pendingNavigation = url
@@ -91,9 +123,16 @@ final class AppIngressCoordinator<Prepared: Sendable> {
         } else if url.isFileURL {
             // Preserve the callback URL's security scope; normalize only its deduplication identity.
             let normalized = url.standardizedFileURL
-            guard !files.contains(where: { $0.url.standardizedFileURL == normalized }) else { return }
-            guard files.count < maximumFiles else { overflowed = true; return }
-            files.append(FileEntry(url: url, access: acquire(url)))
+            guard !files.contains(where: { $0.url.standardizedFileURL == normalized }) else {
+                access?.release()
+                return
+            }
+            guard files.count < maximumFiles else {
+                access?.release()
+                overflowed = true
+                return
+            }
+            files.append(FileEntry(url: url, access: access ?? acquire(url)))
         }
     }
 

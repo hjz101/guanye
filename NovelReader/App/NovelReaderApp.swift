@@ -1,6 +1,7 @@
 import SQLite3
 import SwiftData
 import SwiftUI
+import UIKit
 
 enum SwiftDataStoreResolver {
     private static let trackedTables = [
@@ -195,8 +196,45 @@ enum SwiftDataStoreResolver {
     }
 }
 
+@MainActor
+final class NovelReaderSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        for context in connectionOptions.urlContexts {
+            ExternalURLRelay.shared.enqueue(context.url)
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts {
+            ExternalURLRelay.shared.enqueue(context.url)
+        }
+    }
+}
+
+@MainActor
+final class NovelReaderAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        for context in options.urlContexts {
+            ExternalURLRelay.shared.enqueue(context.url)
+        }
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        config.delegateClass = NovelReaderSceneDelegate.self
+        return config
+    }
+
+    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        ExternalURLRelay.shared.enqueue(url)
+        return true
+    }
+}
+
 @main
 struct NovelReaderApp: App {
+    @UIApplicationDelegateAdaptor(NovelReaderAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var settings = ReaderSettingsStore()
     @State private var apiConfig = CustomAPIConfigStore()

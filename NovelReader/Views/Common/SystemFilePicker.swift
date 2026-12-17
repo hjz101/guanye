@@ -41,15 +41,44 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
         picker.allowsMultipleSelection = allowsMultipleSelection
         picker.delegate = self
 
-        // Slight delay ensures any enclosing SwiftUI Menu popover finishes dismissing first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+        // Wait for any enclosing SwiftUI Menu / popover dismissal transition before presenting.
+        attemptPresent(picker, retriesRemaining: 8)
+    }
+
+    private func attemptPresent(_ picker: UIDocumentPickerViewController, retriesRemaining: Int) {
+        let delay: TimeInterval = retriesRemaining == 8 ? 0.08 : 0.07
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
-            self.isPresentingPending = false
-            guard let presenter = Self.topMostViewController(),
-                  !(presenter is UIDocumentPickerViewController) else {
+            guard let presenter = Self.topMostViewController() else {
+                if retriesRemaining > 0 {
+                    self.attemptPresent(picker, retriesRemaining: retriesRemaining - 1)
+                } else {
+                    self.isPresentingPending = false
+                    self.onComplete = nil
+                }
+                return
+            }
+            if presenter is UIDocumentPickerViewController {
+                self.isPresentingPending = false
                 self.onComplete = nil
                 return
             }
+            // If a Menu popover or sheet is mid-dismissal on iOS 26/27, wait for its transition to finish.
+            if presenter.isBeingDismissed || presenter.presentedViewController != nil || presenter.transitionCoordinator != nil {
+                if let coordinator = presenter.transitionCoordinator {
+                    coordinator.animate(alongsideTransition: nil) { _ in
+                        Task { @MainActor in
+                            self.attemptPresent(picker, retriesRemaining: max(0, retriesRemaining - 1))
+                        }
+                    }
+                    return
+                }
+                if retriesRemaining > 0 {
+                    self.attemptPresent(picker, retriesRemaining: retriesRemaining - 1)
+                    return
+                }
+            }
+            self.isPresentingPending = false
             presenter.present(picker, animated: true)
         }
     }
@@ -168,7 +197,10 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
         }
 
         if let coordinatorError {
-            // Fallback direct read for non-coordinated local sandbox URLs
+            // Fallback direct copy for non-coordinated local sandbox URLs (supports both files and folders)
+            if (try? fm.copyItem(at: url, to: destURL)) != nil {
+                return (destURL, stagingDir)
+            }
             if let bytes = try? Data(contentsOf: url) {
                 try bytes.write(to: destURL, options: .atomic)
                 return (destURL, stagingDir)
@@ -198,9 +230,16 @@ final class SystemFilePicker: NSObject, UIDocumentPickerDelegate {
     private static func topMostViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
-        let keyWindow = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first
+        let normalWindows = (activeScene?.windows ?? []).filter { $0.windowLevel == .normal && !$0.isHidden }
+        let keyWindow = normalWindows.first(where: \.isKeyWindow)
+            ?? normalWindows.first
+            ?? activeScene?.windows.first(where: \.isKeyWindow)
+            ?? activeScene?.windows.first
         var top = keyWindow?.rootViewController
         while let presented = top?.presentedViewController {
+            if presented.isBeingDismissed {
+                break
+            }
             top = presented
         }
         return top

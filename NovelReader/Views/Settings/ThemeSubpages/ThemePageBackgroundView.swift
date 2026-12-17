@@ -76,9 +76,9 @@ struct ThemePageBackgroundView: View {
                         .groupedStudyCard(palette)
                 }
 
-                liveBackdropPreview
-                scopeAndImageCard
-                slidersCard
+                AnyView(liveBackdropPreview)
+                AnyView(scopeAndImageCard)
+                AnyView(slidersCard)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)

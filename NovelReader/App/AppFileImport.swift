@@ -591,7 +591,7 @@ enum AppFileImport {
         cleanupDir: URL,
         originalFileName: String
     ) async throws -> PreparedExternalImport {
-        let scanned = try await Task.detached(priority: .userInitiated) {
+        let scanned = await Task.detached(priority: .userInitiated) {
             let discoveredFiles = collectRegularFiles(in: directoryURL)
             var extractedBooks: [(book: ImportedLocalBook, fileName: String)] = []
             var audioURLs: [URL] = []

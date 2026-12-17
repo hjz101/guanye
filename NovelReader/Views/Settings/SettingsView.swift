@@ -75,7 +75,8 @@ struct SettingsView: View {
             ?? computeJournalStrip(signature: stripSig)
 
         NavigationStack {
-            settingsScrollStage(journalStrip: journalStrip)
+            // Stack guard: keeps SettingsView.Body < 8 KB for iOS 1 MB main-thread stack.
+            AnyView(settingsScrollStage(journalStrip: journalStrip))
                 .trackDockScrollCollapse()
                 .groupedStudyCanvas(palette)
                 .toolbar(.hidden, for: .navigationBar)
@@ -128,8 +129,9 @@ struct SettingsView: View {
         }
     }
 
-    private func headerAndBentoSection(journalStrip: JournalStripSummary) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
+    private func headerAndBentoSection(journalStrip: JournalStripSummary) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 11) {
                 // 1. Minimal Header + Quick Appearance Orb
                 HStack(alignment: .center) {
                     Text("设置")
@@ -211,10 +213,11 @@ struct SettingsView: View {
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.982))
             }
+        )
     }
 
     // 4. Group 1: Book Sources & Interfaces
-    private var sourcesGroupSection: some View {
+    private var sourcesGroupSection: AnyView {
         settingsGroupCard {
             NavigationLink {
                 BookSourceManagerView()
@@ -261,7 +264,7 @@ struct SettingsView: View {
     }
 
     // 5. Group 2: Reading, TTS, AI & Notes
-    private var readingGroupSection: some View {
+    private var readingGroupSection: AnyView {
         settingsGroupCard {
             Button {
                 showTypographySheet = true
@@ -353,7 +356,7 @@ struct SettingsView: View {
     }
 
     // 6. Group 3: Text Rules
-    private var rulesGroupSection: some View {
+    private var rulesGroupSection: AnyView {
         settingsGroupCard {
             NavigationLink {
                 ReplaceRulesView()
@@ -418,7 +421,7 @@ struct SettingsView: View {
     }
 
     // 7. Group 4: Sync, Transfer & Storage
-    private var syncStorageGroupSection: some View {
+    private var syncStorageGroupSection: AnyView {
         settingsGroupCard {
             NavigationLink {
                 CloudKitSyncSettingsView()
@@ -520,7 +523,7 @@ struct SettingsView: View {
     }
 
     // 8. Group 5: Privacy & Diagnostics
-    private var privacyGroupSection: some View {
+    private var privacyGroupSection: AnyView {
         settingsGroupCard {
             HStack(spacing: 12) {
                 SettingsThemedIconBadge(slot: .settingsPrivacy, palette: palette)
@@ -560,17 +563,19 @@ struct SettingsView: View {
     }
 
     // 9. Minimal Colophon
-    private var colophonSection: some View {
-        HStack(spacing: 4) {
-            Text("观页")
-                .font(.appTitle(size: 12, weight: .semibold, palette: palette))
-                .foregroundStyle(palette.inkSecondary)
-            Text("· v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0")")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(palette.inkMuted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 2)
+    private var colophonSection: AnyView {
+        AnyView(
+            HStack(spacing: 4) {
+                Text("观页")
+                    .font(.appTitle(size: 12, weight: .semibold, palette: palette))
+                    .foregroundStyle(palette.inkSecondary)
+                Text("· v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0")")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 2)
+        )
     }
 
     // MARK: - Bento Subviews
@@ -668,12 +673,14 @@ struct SettingsView: View {
 
     private func settingsGroupCard<Content: View>(
         @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(spacing: 0) {
-            content()
-        }
-        .padding(.horizontal, 14)
-        .groupedStudyCard(palette)
+    ) -> AnyView {
+        AnyView(
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 14)
+            .groupedStudyCard(palette)
+        )
     }
 }
 

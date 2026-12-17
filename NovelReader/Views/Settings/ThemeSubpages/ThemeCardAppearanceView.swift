@@ -57,10 +57,10 @@ struct ThemeCardAppearanceView: View {
                         .groupedStudyCard(palette)
                 }
 
-                liveCardPreview
-                exclusiveModeCard
-                glassAndRadiusCard
-                ornamentAndBadgeCard
+                AnyView(liveCardPreview)
+                AnyView(exclusiveModeCard)
+                AnyView(glassAndRadiusCard)
+                AnyView(ornamentAndBadgeCard)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)

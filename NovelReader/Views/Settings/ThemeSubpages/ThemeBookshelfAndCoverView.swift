@@ -32,10 +32,10 @@ struct ThemeBookshelfAndCoverView: View {
                         .groupedStudyCard(palette)
                 }
 
-                coverSpecimenCard
-                progressStyleCard
-                coverPoolCard
-                bookshelfTypographyCard
+                AnyView(coverSpecimenCard)
+                AnyView(progressStyleCard)
+                AnyView(coverPoolCard)
+                AnyView(bookshelfTypographyCard)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)

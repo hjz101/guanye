@@ -114,16 +114,16 @@ struct ThemeStudioView: View {
                 )
 
                 // Group 1: Theme Switcher
-                switcherGroupSection
+                AnyView(switcherGroupSection)
 
                 // Group 2: Interface Components (Leaflow Skeleton)
-                componentsGroupSection
+                AnyView(componentsGroupSection)
 
                 // Group 3: Current Theme Surfaces
-                surfacesGroupSection
+                AnyView(surfacesGroupSection)
 
                 // Group 4: Assets & Import/Export
-                assetsAndImportGroupSection
+                AnyView(assetsAndImportGroupSection)
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
@@ -163,7 +163,8 @@ struct ThemeStudioView: View {
     }
 
     var body: some View {
-        baseContent
+        // Stack guard: keeps ThemeStudioView.Body < 8 KB for iOS 1 MB main-thread stack.
+        AnyView(baseContent)
             .sheet(item: $editorPresentation.pack, onDismiss: {
                 finishEditing()
             }) { pack in

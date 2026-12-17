@@ -147,7 +147,8 @@ struct ReaderView: View {
                         }
                     }
             } else {
-                readerRootStage
+                // Stack guard: keeps ReaderView.Body < 8 KB for iOS 1 MB main-thread stack.
+                AnyView(readerRootStage)
                     .eyeCareDisplay(eyeCare, surface: .reader)
                     .onAppear {
                         isReaderVisible = true
@@ -258,8 +259,8 @@ struct ReaderView: View {
                 .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     ZStack {
-                        readerMainContent(vm: vm)
-                        readerOverlayStack(vm: vm)
+                        AnyView(readerMainContent(vm: vm))
+                        AnyView(readerOverlayStack(vm: vm))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -466,7 +467,7 @@ struct ReaderView: View {
     }
 
     var readerLifecycleStage: some View {
-        readerCoreCanvas
+        AnyView(readerCoreCanvas)
         .onAppear {
             themeManager.activeBookOverrideID = book.id
             themeManager.activeBookGroupOverride = book.shelfGroup

@@ -239,7 +239,8 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        mainLayeredStage
+        // Stack guard: keeps MainTabView.Body < 8 KB for iOS 1 MB main-thread stack (SwiftUIStackSafetyTests).
+        AnyView(mainLayeredStage)
             .sheet(item: $uiBridge.activeBrowserRequest) { req in
                 LegadoWebViewSheet(request: req) { result in
                     uiBridge.finishBrowser(requestID: req.id, result: result)
@@ -419,7 +420,7 @@ struct MainTabView: View {
     private var mainLayeredStage: some View {
         ZStack {
             if isMainContentMounted {
-                mountedTabsStage
+                AnyView(mountedTabsStage)
             } else {
                 Color.clear.ignoresSafeArea()
             }

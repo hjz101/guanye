@@ -159,7 +159,8 @@ struct DiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            discoverMainStage
+            // Stack guard: keeps DiscoverView.Body < 8 KB for iOS 1 MB main-thread stack.
+            AnyView(discoverMainStage)
                 .sheet(isPresented: $showCategorySheet) {
                     if let source = activeSingleSource {
                         categoryPickerSheet(for: source)
@@ -178,7 +179,7 @@ struct DiscoverView: View {
     }
 
     private var discoverMainStage: some View {
-        discoverScrollCanvas
+        AnyView(discoverScrollCanvas)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
                 activeFilterTask?.cancel()

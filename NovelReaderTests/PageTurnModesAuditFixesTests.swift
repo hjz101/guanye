@@ -105,4 +105,51 @@ final class PageTurnModesAuditFixesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fastDuration, 0.08)
         XCTAssertLessThanOrEqual(slowDuration, 0.23)
     }
+
+    @MainActor
+    func testGlobalPageTurnTuningClampingPersistenceAndSlideMigration() throws {
+        XCTAssertTrue(PageTurnMode.slide.usesCustomInteractiveContainer)
+        XCTAssertTrue(PageTurnMode.slide.supportsCustomTurnTuning)
+        XCTAssertTrue(PageTurnMode.slide.supportsAnimationIntensity)
+        XCTAssertFalse(PageTurnMode.curl.supportsCustomTurnTuning)
+        XCTAssertFalse(PageTurnMode.vertical.supportsCustomTurnTuning)
+        XCTAssertFalse(PageTurnMode.none.supportsAnimationIntensity)
+        XCTAssertFalse(PageTurnMode.fade.supportsAnimationIntensity)
+
+        // Clamping guards out-of-range inputs and scales effective duration inversely with speed.
+        let clampedLow = PageTurnTuning(speedScale: 0.1, responsiveness: -1.0, animationIntensity: 0.0)
+        XCTAssertEqual(clampedLow.speedScale, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(clampedLow.responsiveness, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(clampedLow.animationIntensity, 0.3, accuracy: 0.0001)
+
+        let clampedHigh = PageTurnTuning(speedScale: 5.0, responsiveness: 3.0, animationIntensity: 9.0)
+        XCTAssertEqual(clampedHigh.speedScale, 1.6, accuracy: 0.0001)
+        XCTAssertEqual(clampedHigh.responsiveness, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(clampedHigh.animationIntensity, 1.6, accuracy: 0.0001)
+
+        XCTAssertLessThan(
+            PageTurnTuning.snappy.effectiveDuration(for: .cover),
+            PageTurnTuning.gentle.effectiveDuration(for: .cover)
+        )
+        XCTAssertLessThan(
+            PageTurnTuning.snappy.commitDistanceThreshold,
+            PageTurnTuning.gentle.commitDistanceThreshold
+        )
+        XCTAssertLessThan(
+            PageTurnTuning.snappy.dragActivationThreshold,
+            PageTurnTuning.gentle.dragActivationThreshold
+        )
+
+        // Global persistence survives store recreation and is shared across per-book scopes.
+        let suite = "PageTurnTuningTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let storeA = ReaderSettingsStore(defaults: defaults)
+        let custom = PageTurnTuning(speedScale: 1.4, responsiveness: 0.85, animationIntensity: 1.3)
+        storeA.pageTurnTuning = custom
+
+        let storeB = ReaderSettingsStore(defaults: defaults)
+        XCTAssertEqual(storeB.pageTurnTuning, custom)
+    }
 }

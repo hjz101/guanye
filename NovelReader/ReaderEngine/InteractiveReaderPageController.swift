@@ -21,6 +21,7 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var nextChapterFirstPage: AdjacentPagePreview? = nil
     var tapPagingLayout: TapPagingLayout = .standard
     var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
+    var pageTurnTuning: PageTurnTuning = .default
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil
@@ -71,6 +72,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         let mode: PageTurnMode
         let direction: TurnDirection
         let targetVC: ReaderPageContentViewController
+        let intensity: CGFloat
         var progress: CGFloat
         var shadowLayer: CAGradientLayer?
         var dimView: UIView?
@@ -117,6 +119,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     var lastInteractionPoint: CGPoint?
 
     var isTransitioning: Bool { activeTransition != nil }
+    var activeTuning: PageTurnTuning { state?.pageTurnTuning ?? .default }
 
     deinit {
         displayLink?.invalidate()

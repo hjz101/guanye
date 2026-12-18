@@ -49,10 +49,12 @@ extension InteractiveReaderPageContainerController {
         incomingVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         incomingVC.view.layoutIfNeeded()
 
+        let intensity = CGFloat(activeTuning.clampedIntensity)
         var transition = ActiveTransition(
             mode: mode,
             direction: direction,
             targetVC: incomingVC,
+            intensity: intensity,
             progress: 0
         )
 
@@ -64,12 +66,12 @@ extension InteractiveReaderPageContainerController {
             } else {
                 view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
             }
-            let shadow = makeEdgeShadowLayer(vertical: mode == .verticalCover)
+            let shadow = makeEdgeShadowLayer(vertical: mode == .verticalCover, intensity: intensity)
             view.layer.addSublayer(shadow)
             transition.shadowLayer = shadow
             if mode == .depth {
                 let dim = UIView(frame: bounds)
-                dim.backgroundColor = UIColor.black.withAlphaComponent(0.24)
+                dim.backgroundColor = UIColor.black.withAlphaComponent(min(0.46, 0.24 * intensity))
                 dim.isUserInteractionEnabled = false
                 if direction == .forward {
                     view.insertSubview(dim, aboveSubview: incomingVC.view)
@@ -79,9 +81,9 @@ extension InteractiveReaderPageContainerController {
                 transition.dimView = dim
             }
 
-        case .verticalSlide:
+        case .slide, .verticalSlide:
             view.insertSubview(incomingVC.view, aboveSubview: currentVC.view)
-            let shadow = makeEdgeShadowLayer(vertical: true)
+            let shadow = makeEdgeShadowLayer(vertical: mode == .verticalSlide, intensity: intensity)
             view.layer.addSublayer(shadow)
             transition.shadowLayer = shadow
 
@@ -102,7 +104,8 @@ extension InteractiveReaderPageContainerController {
                 oldView: currentVC.view,
                 newView: incomingVC.view,
                 origin: origin,
-                inkTint: inkTint
+                inkTint: inkTint,
+                intensity: intensity
             )
             view.insertSubview(inkView, aboveSubview: currentVC.view)
             transition.inkSpreadView = inkView
@@ -130,7 +133,7 @@ extension InteractiveReaderPageContainerController {
                 transition.clippedView = incomingVC.view
             }
             transition.clipContainer = clipContainer
-            let shadow = makeEdgeShadowLayer(vertical: false)
+            let shadow = makeEdgeShadowLayer(vertical: false, intensity: intensity)
             view.layer.addSublayer(shadow)
             transition.shadowLayer = shadow
 
@@ -169,8 +172,10 @@ extension InteractiveReaderPageContainerController {
             let baseTint = (state?.config.resolvedBackgroundUIColor ?? .white)
             let hasWallpaper = (state?.config.paperBackgroundImageFilename?.isEmpty == false)
             let veilAlpha: CGFloat = hasWallpaper ? (isDark ? 0.35 : 0.25) : (isDark ? 0.72 : 0.62)
-            let sheen = isDark ? UIColor.white.withAlphaComponent(0.10) : UIColor.white.withAlphaComponent(0.32)
-            let edgeDark = UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.20)
+            let sheen = isDark
+                ? UIColor.white.withAlphaComponent(min(0.24, 0.10 * intensity))
+                : UIColor.white.withAlphaComponent(min(0.54, 0.32 * intensity))
+            let edgeDark = UIColor.black.withAlphaComponent(min(0.64, (isDark ? 0.42 : 0.20) * intensity))
             highlight.colors = [
                 edgeDark.cgColor,
                 baseTint.withAlphaComponent(veilAlpha).cgColor,
@@ -183,7 +188,7 @@ extension InteractiveReaderPageContainerController {
             transition.curlBackContainer = backContainer
             transition.curlHighlightLayer = highlight
 
-            let shadow = makeEdgeShadowLayer(vertical: false)
+            let shadow = makeEdgeShadowLayer(vertical: false, intensity: intensity)
             view.layer.addSublayer(shadow)
             transition.shadowLayer = shadow
 
@@ -199,19 +204,19 @@ extension InteractiveReaderPageContainerController {
                 turningView = incomingVC.view
             }
             let dim = UIView(frame: bounds)
-            dim.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+            dim.backgroundColor = UIColor.black.withAlphaComponent(min(0.48, 0.28 * intensity))
             dim.isUserInteractionEnabled = false
             view.insertSubview(dim, aboveSubview: direction == .forward ? incomingVC.view : currentVC.view)
             transition.dimView = dim
             let flipShade = UIView(frame: turningView.bounds)
             flipShade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            flipShade.backgroundColor = UIColor.black.withAlphaComponent(0.30)
+            flipShade.backgroundColor = UIColor.black.withAlphaComponent(min(0.50, 0.30 * intensity))
             flipShade.alpha = 0
             flipShade.isUserInteractionEnabled = false
             turningView.addSubview(flipShade)
             transition.flipShadeView = flipShade
 
-        case .eInkFlash, .none, .curl, .slide, .vertical:
+        case .eInkFlash, .none, .curl, .vertical:
             view.insertSubview(incomingVC.view, belowSubview: currentVC.view)
         }
 
@@ -228,6 +233,8 @@ extension InteractiveReaderPageContainerController {
         let h = bounds.height
         let targetView = transition.targetVC.view!
         let currentView = currentVC.view!
+        let amp = transition.intensity
+        let shadowWidth = min(38, max(10, 24 * amp))
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -244,29 +251,43 @@ extension InteractiveReaderPageContainerController {
                 targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
                 edgeX = w * p
             }
-            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi))
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi), thickness: shadowWidth)
+
+        case .slide:
+            let seamX: CGFloat
+            if transition.direction == .forward {
+                currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
+                targetView.transform = CGAffineTransform(translationX: w * (1 - p), y: 0)
+                seamX = w * (1 - p)
+            } else {
+                currentView.transform = CGAffineTransform(translationX: w * p, y: 0)
+                targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
+                seamX = w * p
+            }
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: seamX, bounds: bounds, intensity: sin(p * .pi) * 0.72, thickness: shadowWidth * 0.85)
 
         case .depth:
             let edgeX: CGFloat
+            let scaleDelta = min(0.14, max(0.025, 0.08 * amp))
             if transition.direction == .forward {
                 currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
-                let scale = 0.92 + 0.08 * p
+                let scale = (1.0 - scaleDelta) + scaleDelta * p
                 targetView.transform = CGAffineTransform(scaleX: scale, y: scale)
                 transition.dimView?.alpha = 1 - p
                 edgeX = w * (1 - p)
             } else {
                 targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
-                let scale = 1.0 - 0.08 * p
+                let scale = 1.0 - scaleDelta * p
                 currentView.transform = CGAffineTransform(scaleX: scale, y: scale)
                 transition.dimView?.alpha = p
                 edgeX = w * p
             }
-            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi))
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi), thickness: shadowWidth)
 
         case .wipe:
             let cutX = transition.direction == .forward ? w * (1 - p) : w * p
             transition.clipContainer?.frame = CGRect(x: 0, y: 0, width: max(0, cutX), height: h)
-            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi) * 0.85)
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi) * 0.85, thickness: shadowWidth)
 
         case .inkSpread:
             transition.inkSpreadView?.render(progress: p)
@@ -284,7 +305,9 @@ extension InteractiveReaderPageContainerController {
 
             // Dynamic curled-leaf backside fold width tapers naturally to 0 at both edges (0 white flash!).
             let pulled = w - cutX
-            let foldW = min(cutX, min(w * 0.34, pulled * 0.44))
+            let maxFoldRatio = min(0.42, max(0.18, 0.34 * (0.60 + 0.40 * amp)))
+            let pullRatio = min(0.56, max(0.26, 0.44 * (0.65 + 0.35 * amp)))
+            let foldW = min(cutX, min(w * maxFoldRatio, pulled * pullRatio))
             if let backContainer = transition.curlBackContainer {
                 let foldX = max(0, cutX - foldW)
                 backContainer.frame = CGRect(x: foldX, y: 0, width: foldW, height: h)
@@ -298,12 +321,12 @@ extension InteractiveReaderPageContainerController {
                 }
                 transition.curlHighlightLayer?.frame = CGRect(x: 0, y: 0, width: foldW, height: h)
             }
-            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi))
+            updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: cutX, bounds: bounds, intensity: sin(p * .pi), thickness: shadowWidth)
 
         case .flip3D:
             let angle: CGFloat
             var transform = CATransform3DIdentity
-            transform.m34 = -1.0 / 850.0
+            transform.m34 = -amp / 850.0
             if transition.direction == .forward {
                 angle = -(.pi * 0.50) * p
                 currentView.layer.transform = CATransform3DRotate(transform, angle, 0, 1, 0)
@@ -327,7 +350,7 @@ extension InteractiveReaderPageContainerController {
                 targetView.transform = CGAffineTransform(translationX: 0, y: -h * (1 - p))
                 seamY = h * p
             }
-            updateEdgeShadow(transition.shadowLayer, vertical: true, edgePos: seamY, bounds: bounds, intensity: sin(p * .pi) * 0.72)
+            updateEdgeShadow(transition.shadowLayer, vertical: true, edgePos: seamY, bounds: bounds, intensity: sin(p * .pi) * 0.72, thickness: shadowWidth * 0.85)
 
         case .verticalCover:
             let edgeY: CGFloat
@@ -340,9 +363,9 @@ extension InteractiveReaderPageContainerController {
                 targetView.transform = CGAffineTransform(translationX: 0, y: -h * (1 - p))
                 edgeY = h * p
             }
-            updateEdgeShadow(transition.shadowLayer, vertical: true, edgePos: edgeY, bounds: bounds, intensity: sin(p * .pi))
+            updateEdgeShadow(transition.shadowLayer, vertical: true, edgePos: edgeY, bounds: bounds, intensity: sin(p * .pi), thickness: shadowWidth)
 
-        case .eInkFlash, .none, .curl, .slide, .vertical:
+        case .eInkFlash, .none, .curl, .vertical:
             break
         }
 
@@ -444,13 +467,17 @@ extension InteractiveReaderPageContainerController {
             return v
         }()
         let ink = state?.config.resolvedTextUIColor ?? .darkGray
+        let tuning = activeTuning
+        let flashAlpha = min(0.38, max(0.08, 0.22 * CGFloat(tuning.clampedIntensity)))
+        let inDuration = max(0.025, 0.045 / tuning.clampedSpeed)
+        let outDuration = max(0.030, 0.050 / tuning.clampedSpeed)
         overlay.frame = view.bounds
-        overlay.backgroundColor = ink.withAlphaComponent(0.22)
+        overlay.backgroundColor = ink.withAlphaComponent(flashAlpha)
         overlay.alpha = 0
         view.bringSubviewToFront(overlay)
 
         let epoch = transitionEpoch
-        UIView.animate(withDuration: 0.045, delay: 0, options: [.curveEaseIn]) {
+        UIView.animate(withDuration: inDuration, delay: 0, options: [.curveEaseIn]) {
             overlay.alpha = 1.0
         } completion: { [weak self] _ in
             guard let self else { return }
@@ -461,7 +488,7 @@ extension InteractiveReaderPageContainerController {
             self.finalizeTransition(completed: true, notifyCallback: notifyCallback)
             overlay.alpha = 1.0
             self.view.bringSubviewToFront(overlay)
-            UIView.animate(withDuration: 0.050, delay: 0.008, options: [.curveEaseOut]) {
+            UIView.animate(withDuration: outDuration, delay: 0.008, options: [.curveEaseOut]) {
                 overlay.alpha = 0
             }
         }
@@ -576,17 +603,7 @@ extension InteractiveReaderPageContainerController {
     // MARK: - Visual Helpers
 
     func defaultDuration(for mode: PageTurnMode) -> CFTimeInterval {
-        switch mode {
-        case .fade: return 0.20
-        case .wipe: return 0.24
-        case .inkSpread: return 0.36
-        case .customCurl: return 0.28
-        case .flip3D: return 0.30
-        case .cover, .depth, .verticalCover, .verticalSlide: return 0.23
-        case .eInkFlash: return 0.10
-        case .none: return 0.0
-        case .curl, .slide, .vertical: return 0.23
-        }
+        activeTuning.effectiveDuration(for: mode)
     }
 
     private func configureSpineAnchor(for targetView: UIView) {
@@ -608,12 +625,14 @@ extension InteractiveReaderPageContainerController {
         CATransaction.commit()
     }
 
-    private func makeEdgeShadowLayer(vertical: Bool) -> CAGradientLayer {
+    private func makeEdgeShadowLayer(vertical: Bool, intensity: CGFloat = 1.0) -> CAGradientLayer {
         let layer = CAGradientLayer()
         layer.anchorPoint = .zero
+        let peakAlpha = min(0.44, max(0.06, 0.24 * intensity))
+        let midAlpha = min(0.18, max(0.02, 0.08 * intensity))
         layer.colors = [
-            UIColor.black.withAlphaComponent(0.24).cgColor,
-            UIColor.black.withAlphaComponent(0.08).cgColor,
+            UIColor.black.withAlphaComponent(peakAlpha).cgColor,
+            UIColor.black.withAlphaComponent(midAlpha).cgColor,
             UIColor.clear.cgColor
         ]
         layer.locations = [0.0, 0.45, 1.0]
@@ -632,15 +651,15 @@ extension InteractiveReaderPageContainerController {
         vertical: Bool,
         edgePos: CGFloat,
         bounds: CGRect,
-        intensity: CGFloat
+        intensity: CGFloat,
+        thickness: CGFloat = 24
     ) {
         guard let shadow else { return }
         let clampedIntensity = min(max(intensity, 0), 1)
         shadow.opacity = Float(clampedIntensity)
-        let shadowThickness: CGFloat = 24
         let targetSize = vertical
-            ? CGSize(width: bounds.width, height: shadowThickness)
-            : CGSize(width: shadowThickness, height: bounds.height)
+            ? CGSize(width: bounds.width, height: thickness)
+            : CGSize(width: thickness, height: bounds.height)
         if shadow.bounds.size != targetSize {
             shadow.bounds = CGRect(origin: .zero, size: targetSize)
         }

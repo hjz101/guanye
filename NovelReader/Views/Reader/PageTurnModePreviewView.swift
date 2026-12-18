@@ -8,6 +8,7 @@ struct PageTurnModePreviewStage: View {
     let paperColor: Color
     let inkColor: Color
     let isDark: Bool
+    var tuning: PageTurnTuning = .default
 
     @State private var progress: CGFloat = 0
     @State private var replayToken: Int = 0
@@ -69,7 +70,7 @@ struct PageTurnModePreviewStage: View {
         }
         .padding(12)
         .studyCard(palette, cornerRadius: 16)
-        .task(id: "\(mode.rawValue)-\(replayToken)") {
+        .task(id: "\(mode.rawValue)-\(replayToken)-\(Int(round(tuning.clampedSpeed * 10)))-\(Int(round(tuning.clampedIntensity * 10)))") {
             await runPreviewLoop()
         }
     }
@@ -93,16 +94,20 @@ struct PageTurnModePreviewStage: View {
                 try? await Task.sleep(for: .milliseconds(550))
 
             case .eInkFlash:
-                withAnimation(.easeIn(duration: 0.06)) {
-                    eInkFlashAlpha = 0.28
+                let amp = CGFloat(tuning.clampedIntensity)
+                let flashAlpha = min(0.45, max(0.10, 0.28 * amp))
+                let inDur = max(0.03, 0.06 / tuning.clampedSpeed)
+                let outDur = max(0.04, 0.08 / tuning.clampedSpeed)
+                withAnimation(.easeIn(duration: inDur)) {
+                    eInkFlashAlpha = flashAlpha
                 }
-                try? await Task.sleep(for: .milliseconds(65))
+                try? await Task.sleep(for: .milliseconds(Int((inDur + 0.01) * 1000)))
                 guard !Task.isCancelled else { return }
                 showingSecondPageInstant = true
-                withAnimation(.easeOut(duration: 0.08)) {
+                withAnimation(.easeOut(duration: outDur)) {
                     eInkFlashAlpha = 0
                 }
-                try? await Task.sleep(for: .milliseconds(1050))
+                try? await Task.sleep(for: .milliseconds(950))
 
             case .vertical:
                 withAnimation(.linear(duration: 1.55)) {
@@ -113,16 +118,15 @@ struct PageTurnModePreviewStage: View {
                 try? await Task.sleep(for: .milliseconds(250))
 
             default:
-                let duration: Double = switch mode {
-                case .fade: 0.55
-                case .inkSpread: 0.78
-                case .customCurl, .curl, .flip3D: 0.72
-                default: 0.60
-                }
-                withAnimation(.easeInOut(duration: duration)) {
+                // Use 1.8x real duration in the miniature preview so speed differences stay clearly visible.
+                let realDuration = mode.supportsCustomTurnTuning
+                    ? tuning.effectiveDuration(for: mode)
+                    : PageTurnTuning.baseDuration(for: mode)
+                let duration = max(0.18, min(1.35, realDuration * 1.85))
+                withAnimation(.easeOut(duration: duration)) {
                     progress = 1.0
                 }
-                try? await Task.sleep(for: .milliseconds(Int((duration + 0.85) * 1000)))
+                try? await Task.sleep(for: .milliseconds(Int((duration + 0.72) * 1000)))
             }
         }
     }
@@ -130,7 +134,9 @@ struct PageTurnModePreviewStage: View {
     @ViewBuilder
     private func animatedStage(width w: CGFloat, height h: CGFloat) -> some View {
         let p = min(max(progress, 0), 1)
-        let shadowIntensity = sin(p * .pi)
+        let amp: CGFloat = mode.supportsAnimationIntensity ? CGFloat(tuning.clampedIntensity) : 1.0
+        let shadowIntensity = min(1.4, sin(p * .pi) * amp)
+        let shadowThickness = min(28, max(8, 18 * amp))
 
         switch mode {
         case .cover:
@@ -138,21 +144,22 @@ struct PageTurnModePreviewStage: View {
                 miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
                     .offset(x: -w * p)
-                edgeShadow(vertical: false, thickness: 18, intensity: shadowIntensity)
-                    .frame(width: 18, height: h)
-                    .position(x: w * (1 - p) + 9, y: h * 0.5)
+                edgeShadow(vertical: false, thickness: shadowThickness, intensity: shadowIntensity)
+                    .frame(width: shadowThickness, height: h)
+                    .position(x: w * (1 - p) + shadowThickness * 0.5, y: h * 0.5)
             }
 
         case .depth:
+            let scaleDelta = min(0.16, max(0.03, 0.10 * amp))
             ZStack {
                 miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
-                    .scaleEffect(0.90 + 0.10 * p)
-                    .overlay(Color.black.opacity(0.24 * (1 - p)))
+                    .scaleEffect((1.0 - scaleDelta) + scaleDelta * p)
+                    .overlay(Color.black.opacity(min(0.46, 0.24 * amp) * (1 - p)))
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
                     .offset(x: -w * p)
-                edgeShadow(vertical: false, thickness: 18, intensity: shadowIntensity)
-                    .frame(width: 18, height: h)
-                    .position(x: w * (1 - p) + 9, y: h * 0.5)
+                edgeShadow(vertical: false, thickness: shadowThickness, intensity: shadowIntensity)
+                    .frame(width: shadowThickness, height: h)
+                    .position(x: w * (1 - p) + shadowThickness * 0.5, y: h * 0.5)
             }
 
         case .wipe:
@@ -164,15 +171,17 @@ struct PageTurnModePreviewStage: View {
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: max(0, cutX), height: h)
                     }
-                edgeShadow(vertical: false, thickness: 16, intensity: shadowIntensity * 0.9)
-                    .frame(width: 16, height: h)
-                    .position(x: cutX + 8, y: h * 0.5)
+                edgeShadow(vertical: false, thickness: shadowThickness, intensity: shadowIntensity * 0.9)
+                    .frame(width: shadowThickness, height: h)
+                    .position(x: cutX + shadowThickness * 0.5, y: h * 0.5)
             }
 
         case .customCurl, .curl:
             let cutX = w * (1 - p)
             let pulled = w - cutX
-            let foldW = min(cutX, min(w * 0.32, pulled * 0.48))
+            let maxFoldRatio = mode == .curl ? 0.32 : min(0.42, max(0.18, 0.32 * (0.60 + 0.40 * amp)))
+            let pullRatio = mode == .curl ? 0.48 : min(0.56, max(0.28, 0.48 * (0.65 + 0.35 * amp)))
+            let foldW = min(cutX, min(w * maxFoldRatio, pulled * pullRatio))
             ZStack(alignment: .leading) {
                 miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
@@ -210,10 +219,10 @@ struct PageTurnModePreviewStage: View {
 
         case .inkSpread:
             let maxR = hypot(w, h) * 1.05
-            let feather: CGFloat = 24
+            let feather: CGFloat = 24 * (0.65 + 0.35 * amp)
             let radius = max(0.01, (maxR + feather) * p)
             let innerStop = max(0, min(0.92, (radius - feather) / max(radius, 0.01)))
-            let haloAlpha = sin(p * .pi)
+            let haloAlpha = min(1.0, sin(p * .pi) * amp)
             let center = UnitPoint(x: 0.76, y: 0.58)
             ZStack {
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
@@ -234,8 +243,8 @@ struct PageTurnModePreviewStage: View {
                 RadialGradient(
                     stops: [
                         .init(color: .clear, location: max(0, innerStop - 0.16)),
-                        .init(color: palette.inkPrimary.opacity(0.32 * haloAlpha), location: min(0.95, innerStop + 0.04)),
-                        .init(color: palette.accent.opacity(0.22 * haloAlpha), location: min(0.98, innerStop + 0.14)),
+                        .init(color: palette.inkPrimary.opacity(min(0.65, 0.32 * haloAlpha)), location: min(0.95, innerStop + 0.04)),
+                        .init(color: palette.accent.opacity(min(0.50, 0.22 * haloAlpha)), location: min(0.98, innerStop + 0.14)),
                         .init(color: .clear, location: 1.0)
                     ],
                     center: center,
@@ -256,25 +265,26 @@ struct PageTurnModePreviewStage: View {
         case .flip3D:
             ZStack {
                 miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
-                    .overlay(Color.black.opacity(0.28 * (1 - p)))
+                    .overlay(Color.black.opacity(min(0.48, 0.28 * amp) * (1 - p)))
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
-                    .overlay(Color.black.opacity(0.30 * p))
+                    .overlay(Color.black.opacity(min(0.50, 0.30 * amp) * p))
                     .rotation3DEffect(
                         .degrees(-90 * p),
                         axis: (x: 0, y: 1, z: 0),
                         anchor: .leading,
-                        perspective: 0.42
+                        perspective: min(0.75, max(0.18, 0.42 * amp))
                     )
             }
 
         case .slide:
-            let gap: CGFloat = 8
             ZStack {
-                palette.cardBorder.opacity(0.45)
                 miniPage(number: 1, title: "第一页 · 长安暮色", lines: [0.90, 0.78, 0.95, 0.64])
-                    .offset(x: -(w + gap) * p)
+                    .offset(x: -w * p)
                 miniPage(number: 2, title: "第二页 · 檐下灯火", lines: [0.84, 0.92, 0.72, 0.88])
-                    .offset(x: (w + gap) * (1 - p))
+                    .offset(x: w * (1 - p))
+                edgeShadow(vertical: false, thickness: shadowThickness * 0.85, intensity: shadowIntensity * 0.72)
+                    .frame(width: shadowThickness * 0.85, height: h)
+                    .position(x: w * (1 - p) + shadowThickness * 0.425, y: h * 0.5)
             }
 
         case .verticalCover:

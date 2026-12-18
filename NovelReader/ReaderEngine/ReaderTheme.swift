@@ -139,10 +139,26 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
     /// True for all custom 120Hz interactive paged modes handled by `InteractiveReaderPageContainerController`.
     var usesCustomInteractiveContainer: Bool {
         switch self {
-        case .curl, .slide, .vertical:
+        case .curl, .vertical:
             return false
         case .cover, .customCurl, .depth, .wipe, .inkSpread, .fade, .flip3D,
-             .verticalCover, .verticalSlide, .eInkFlash, .none:
+             .slide, .verticalCover, .verticalSlide, .eInkFlash, .none:
+            return true
+        }
+    }
+
+    /// True when the mode honors custom speed & responsiveness sliders (native `.curl`/`.vertical` are iOS-controlled).
+    var supportsCustomTurnTuning: Bool {
+        usesCustomInteractiveContainer
+    }
+
+    /// True when the mode has visual effect amplitude (shadow, ink halo, depth scale, curl fold, 3D perspective, e-ink flash).
+    var supportsAnimationIntensity: Bool {
+        switch self {
+        case .curl, .vertical, .none, .fade:
+            return false
+        case .cover, .customCurl, .depth, .wipe, .inkSpread, .flip3D,
+             .slide, .verticalCover, .verticalSlide, .eInkFlash:
             return true
         }
     }
@@ -150,6 +166,97 @@ enum PageTurnMode: String, CaseIterable, Identifiable, Codable, Sendable {
     /// True for paged modes driven by vertical drag gestures rather than horizontal swipes.
     var isVerticalPaged: Bool {
         self == .verticalSlide || self == .verticalCover
+    }
+}
+
+/// Global interactive page-turn feel & animation parameters shared across all books.
+struct PageTurnTuning: Codable, Equatable, Sendable {
+    static let speedRange: ClosedRange<Double> = 0.6...1.6
+    static let responsivenessRange: ClosedRange<Double> = 0.0...1.0
+    static let intensityRange: ClosedRange<Double> = 0.3...1.6
+
+    var speedScale: Double
+    var responsiveness: Double
+    var animationIntensity: Double
+
+    init(
+        speedScale: Double = 1.0,
+        responsiveness: Double = 0.65,
+        animationIntensity: Double = 1.0
+    ) {
+        self.speedScale = Self.clamp(speedScale, to: Self.speedRange)
+        self.responsiveness = Self.clamp(responsiveness, to: Self.responsivenessRange)
+        self.animationIntensity = Self.clamp(animationIntensity, to: Self.intensityRange)
+    }
+
+    static let `default` = PageTurnTuning()
+    static let snappy = PageTurnTuning(speedScale: 1.3, responsiveness: 0.90, animationIntensity: 0.70)
+    static let balanced = PageTurnTuning.default
+    static let gentle = PageTurnTuning(speedScale: 0.8, responsiveness: 0.45, animationIntensity: 1.30)
+
+    private static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
+        guard value.isFinite else { return range.lowerBound }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    var clampedSpeed: Double { Self.clamp(speedScale, to: Self.speedRange) }
+    var clampedResponsiveness: Double { Self.clamp(responsiveness, to: Self.responsivenessRange) }
+    var clampedIntensity: Double { Self.clamp(animationIntensity, to: Self.intensityRange) }
+
+    /// Baseline duration (at `speedScale == 1.0`) for each page-turn mode.
+    static func baseDuration(for mode: PageTurnMode) -> CFTimeInterval {
+        switch mode {
+        case .fade: return 0.20
+        case .wipe: return 0.24
+        case .inkSpread: return 0.36
+        case .customCurl: return 0.28
+        case .flip3D: return 0.30
+        case .cover, .depth, .slide, .verticalCover, .verticalSlide, .curl, .vertical: return 0.23
+        case .eInkFlash: return 0.10
+        case .none: return 0.0
+        }
+    }
+
+    func effectiveDuration(for mode: PageTurnMode) -> CFTimeInterval {
+        let base = Self.baseDuration(for: mode)
+        guard base > 0 else { return 0 }
+        return max(0.05, base / clampedSpeed)
+    }
+
+    /// Pan displacement (pt) required before starting a continuous drag transition.
+    var dragActivationThreshold: CGFloat {
+        CGFloat(3.0 - 2.5 * clampedResponsiveness)
+    }
+
+    /// Instant-mode (`.none` / `.eInkFlash`) swipe distance (pt) needed to commit.
+    var instantSwipeThreshold: CGFloat {
+        CGFloat(40.0 - 18.0 * clampedResponsiveness)
+    }
+
+    /// Normalized page progress above which releasing completes the turn.
+    var commitDistanceThreshold: CGFloat {
+        CGFloat(0.24 - 0.12 * clampedResponsiveness)
+    }
+
+    /// Forward release velocity (pt/s) above which releasing completes the turn.
+    var commitVelocityThreshold: CGFloat {
+        CGFloat(340.0 - 160.0 * clampedResponsiveness)
+    }
+
+    /// Reverse flick velocity magnitude (pt/s) that cancels an active turn even past distance threshold.
+    var reverseCancelVelocityThreshold: CGFloat {
+        CGFloat(320.0 - 100.0 * clampedResponsiveness)
+    }
+
+    /// Multiplier mapping flick velocity to settle duration (lower = crisper acceleration on fast flicks).
+    var velocitySettleFactor: Double {
+        0.78 - 0.36 * clampedResponsiveness
+    }
+
+    var responsivenessLabel: String {
+        if clampedResponsiveness <= 0.35 { return "防误触" }
+        if clampedResponsiveness <= 0.75 { return "标准" }
+        return "极灵敏"
     }
 }
 

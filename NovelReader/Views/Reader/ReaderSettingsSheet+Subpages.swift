@@ -947,7 +947,8 @@ extension ReaderSettingsSheet {
                     palette: palette,
                     paperColor: settings.effectiveBackgroundColor,
                     inkColor: settings.effectiveTextColor,
-                    isDark: settings.effectiveIsDark
+                    isDark: settings.effectiveIsDark,
+                    tuning: settings.pageTurnTuning
                 )
 
                 LazyVGrid(columns: twoColumns, spacing: 10) {
@@ -992,6 +993,12 @@ extension ReaderSettingsSheet {
                 }
                 .padding(12)
                 .studyCard(palette, cornerRadius: 16)
+
+                PageTurnTuningCard(
+                    mode: settings.pageTurnMode,
+                    palette: palette,
+                    settings: settings
+                )
 
                 VStack(spacing: 10) {
                     if let onToggleAutoPaging {
@@ -1225,6 +1232,188 @@ extension ReaderSettingsSheet {
             } catch {
                 fontImportMessage = error.localizedDescription
             }
+        }
+    }
+}
+
+/// Global page-turn feel & animation tuning card shared across all books.
+private struct PageTurnTuningCard: View {
+    let mode: PageTurnMode
+    let palette: AppSkinPalette
+    @Bindable var settings: ReaderSettingsStore
+
+    private enum FeelPreset: String, CaseIterable, Identifiable {
+        case snappy = "极速"
+        case balanced = "平衡"
+        case gentle = "舒缓"
+
+        var id: String { rawValue }
+        var tuning: PageTurnTuning {
+            switch self {
+            case .snappy: return .snappy
+            case .balanced: return .balanced
+            case .gentle: return .gentle
+            }
+        }
+    }
+
+    var body: some View {
+        let tuning = settings.pageTurnTuning
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("翻页手感与动效")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer(minLength: 4)
+                if mode.supportsCustomTurnTuning {
+                    HStack(spacing: 6) {
+                        ForEach(FeelPreset.allCases) { preset in
+                            let isActive = matches(tuning, preset.tuning)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    settings.pageTurnTuning = preset.tuning
+                                }
+                            } label: {
+                                Text(preset.rawValue)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(isActive ? palette.accent : palette.inkSecondary)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 28)
+                                    .background(
+                                        isActive ? palette.accent.opacity(0.16) : palette.cardElevated,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(isActive ? palette.accent : palette.cardBorder, lineWidth: isActive ? 1.1 : 0.7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if mode.supportsCustomTurnTuning {
+                let speedActive = (mode != .none)
+                let durationMs = Int(round(tuning.effectiveDuration(for: mode) * 1000))
+                let speedText = speedActive
+                    ? String(format: "%.1fx · %dms", tuning.clampedSpeed, durationMs)
+                    : "0ms 瞬切"
+
+                tuningSlider(
+                    title: "翻页速度",
+                    valueText: speedText,
+                    footnote: speedActive ? "数值越大翻页越快，全局共用" : "无动画模式始终零延迟切换",
+                    disabled: !speedActive
+                ) {
+                    Slider(
+                        value: $settings.pageTurnSpeedScale,
+                        in: PageTurnTuning.speedRange,
+                        step: 0.1
+                    )
+                    .tint(palette.accent)
+                    .disabled(!speedActive)
+                }
+
+                Divider().opacity(0.35)
+
+                let respPercent = Int(round(tuning.clampedResponsiveness * 100))
+                tuningSlider(
+                    title: "触控响应",
+                    valueText: "\(tuning.responsivenessLabel) · \(respPercent)%",
+                    footnote: "右调轻划即翻更跟手，左调抬高门槛防误触",
+                    disabled: false
+                ) {
+                    Slider(
+                        value: $settings.pageTurnResponsiveness,
+                        in: PageTurnTuning.responsivenessRange,
+                        step: 0.05
+                    )
+                    .tint(palette.accent)
+                }
+
+                Divider().opacity(0.35)
+
+                let intensityActive = mode.supportsAnimationIntensity
+                let intensityPercent = Int(round(tuning.clampedIntensity * 100))
+                tuningSlider(
+                    title: "动画强度",
+                    valueText: intensityActive ? "\(intensityPercent)%" : "当前模式无",
+                    footnote: intensityActive
+                        ? "调节阴影、卷折、景深、3D 透视与水墨晕染幅度"
+                        : "「\(mode.displayName)」不含阴影或水墨等视觉强度项",
+                    disabled: !intensityActive
+                ) {
+                    Slider(
+                        value: $settings.pageTurnAnimationIntensity,
+                        in: PageTurnTuning.intensityRange,
+                        step: 0.1
+                    )
+                    .tint(palette.accent)
+                    .disabled(!intensityActive)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("「\(mode.displayName)」为系统原生翻页，速度与动效幅度由 iOS 控制；切换「柔滑仿真」或其它自研模式即可自定义全部手感。")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if mode == .curl {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                settings.pageTurnMode = .customCurl
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: PageTurnMode.customCurl.systemIcon)
+                                    .font(.caption.weight(.semibold))
+                                Text("切换至「柔滑仿真」以启用自定义")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(palette.accent.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 16)
+    }
+
+    private func matches(_ lhs: PageTurnTuning, _ rhs: PageTurnTuning) -> Bool {
+        abs(lhs.clampedSpeed - rhs.clampedSpeed) < 0.02
+            && abs(lhs.clampedResponsiveness - rhs.clampedResponsiveness) < 0.02
+            && abs(lhs.clampedIntensity - rhs.clampedIntensity) < 0.02
+    }
+
+    private func tuningSlider<Control: View>(
+        title: String,
+        valueText: String,
+        footnote: String,
+        disabled: Bool,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(disabled ? palette.inkMuted : palette.inkPrimary)
+                Spacer()
+                Text(valueText)
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(disabled ? palette.inkMuted : palette.inkSecondary)
+            }
+            control()
+                .opacity(disabled ? 0.45 : 1.0)
+            Text(footnote)
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
         }
     }
 }

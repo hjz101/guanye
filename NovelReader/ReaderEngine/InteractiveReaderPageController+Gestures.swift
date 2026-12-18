@@ -48,11 +48,12 @@ enum ReaderPageTurnPhysics {
     static func shouldCompleteDrag(
         progress: CGFloat,
         forwardVelocity: CGFloat,
-        wasCancelled: Bool
+        wasCancelled: Bool,
+        tuning: PageTurnTuning = .default
     ) -> Bool {
         if wasCancelled { return false }
-        if forwardVelocity < -260 { return false }
-        return progress > 0.16 || forwardVelocity > 240
+        if forwardVelocity < -tuning.reverseCancelVelocityThreshold { return false }
+        return progress > tuning.commitDistanceThreshold || forwardVelocity > tuning.commitVelocityThreshold
     }
 
     /// Computes a velocity-responsive settle duration so quick flicks finish crisply while
@@ -61,19 +62,19 @@ enum ReaderPageTurnPhysics {
         remainingProgress: CGFloat,
         axisLength: CGFloat,
         directedVelocity: CGFloat,
-        baseDuration: CFTimeInterval
+        baseDuration: CFTimeInterval,
+        tuning: PageTurnTuning = .default
     ) -> CFTimeInterval {
         let clampedRemaining = min(max(Double(remainingProgress), 0), 1)
-        let baseline = max(0.08, min(baseDuration, baseDuration * (0.28 + 0.72 * clampedRemaining)))
+        let baseline = max(0.06, min(baseDuration, baseDuration * (0.28 + 0.72 * clampedRemaining)))
         let effectiveSpeed = Double(directedVelocity)
         guard effectiveSpeed > 120, axisLength > 1 else {
             return baseline
         }
-        // Map release velocity directly onto a snappy ease-out settle window so quick flicks
-        // (~1000–2500 pt/s) finish crisply (~0.10–0.17s) while gentle releases use the baseline.
+        // Map release velocity directly onto a snappy ease-out settle window scaled by user responsiveness.
         let remainingPoints = clampedRemaining * Double(axisLength)
-        let physicsDuration = (remainingPoints / effectiveSpeed) * 0.55 + 0.03
-        return max(0.08, min(baseline, physicsDuration))
+        let physicsDuration = (remainingPoints / effectiveSpeed) * tuning.velocitySettleFactor + 0.025
+        return max(0.06, min(baseline, physicsDuration))
     }
 }
 
@@ -218,6 +219,8 @@ extension InteractiveReaderPageContainerController {
     @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
         guard let state else { return }
         let mode = state.pageTurnMode
+        let tuning = state.pageTurnTuning
+        let activationThreshold = tuning.dragActivationThreshold
         let translation = gesture.translation(in: view)
         let velocity = gesture.velocity(in: view)
         let isVertical = mode.isVerticalPaged
@@ -238,10 +241,10 @@ extension InteractiveReaderPageContainerController {
             }
             let freshTranslation = gesture.translation(in: view)
             let freshDelta = isVertical ? freshTranslation.y : freshTranslation.x
-            if abs(freshDelta) > 0.5 || abs(axisVelocity) > 12 {
+            if abs(freshDelta) > activationThreshold || abs(axisVelocity) > 12 {
                 let dir: TurnDirection = (freshDelta != 0 ? freshDelta < 0 : axisVelocity < 0) ? .forward : .reverse
                 if beginInteractiveTransition(direction: dir, mode: mode),
-                   abs(freshDelta) > 0.5,
+                   abs(freshDelta) > activationThreshold,
                    mode != .none,
                    mode != .eInkFlash,
                    var transition = activeTransition {
@@ -258,7 +261,7 @@ extension InteractiveReaderPageContainerController {
                 finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
             }
             if activeTransition == nil {
-                guard abs(axisDelta) > 0.5 else { return }
+                guard abs(axisDelta) > activationThreshold else { return }
                 let dir: TurnDirection = axisDelta < 0 ? .forward : .reverse
                 if !beginInteractiveTransition(direction: dir, mode: mode) {
                     if dir == .forward && -axisDelta >= 48 {
@@ -293,10 +296,10 @@ extension InteractiveReaderPageContainerController {
             activeTransition = transition
 
             // For zero-latency / e-ink modes without continuous drag displacement, commit immediately
-            // once the drag crosses a crisp 28pt threshold so swiping feels responsive rather than dead.
+            // once the drag crosses the responsiveness-scaled threshold.
             if mode == .none || mode == .eInkFlash {
                 let directedDrag = transition.direction == .forward ? -axisDelta : axisDelta
-                if directedDrag >= 28 {
+                if directedDrag >= tuning.instantSwipeThreshold {
                     didCommitInstantPanTurn = true
                     if mode == .none {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
@@ -320,7 +323,7 @@ extension InteractiveReaderPageContainerController {
                 return
             }
             guard let transition = activeTransition, !transition.isAnimatingToEnd else {
-                if gesture.state == .ended && (-axisDelta > 28 || -axisVelocity > 240) {
+                if gesture.state == .ended && (-axisDelta > 28 || -axisVelocity > tuning.commitVelocityThreshold) {
                     notifyBookEndFromPanIfNeeded(state: state)
                 }
                 return
@@ -329,7 +332,8 @@ extension InteractiveReaderPageContainerController {
             let shouldComplete = ReaderPageTurnPhysics.shouldCompleteDrag(
                 progress: transition.progress,
                 forwardVelocity: forwardVelocity,
-                wasCancelled: gesture.state == .cancelled || gesture.state == .failed
+                wasCancelled: gesture.state == .cancelled || gesture.state == .failed,
+                tuning: tuning
             )
 
             if mode == .none {
@@ -347,7 +351,8 @@ extension InteractiveReaderPageContainerController {
                     remainingProgress: remaining,
                     axisLength: axisLength,
                     directedVelocity: directedVelocity,
-                    baseDuration: defaultDuration(for: mode)
+                    baseDuration: defaultDuration(for: mode),
+                    tuning: tuning
                 )
                 animateActiveTransition(to: shouldComplete ? 1.0 : 0.0, duration: duration, completeOnEnd: shouldComplete)
             }

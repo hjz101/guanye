@@ -628,6 +628,7 @@ struct ReaderView: View {
                                 nextChapterFirstPage: vm.nextChapterFirstPage,
                                 tapPagingLayout: settings.tapPagingLayout,
                                 tapZones: settings.tapZones,
+                                pageTurnTuning: settings.pageTurnTuning,
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),

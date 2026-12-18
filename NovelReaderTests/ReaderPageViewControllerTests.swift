@@ -144,7 +144,8 @@ final class ReaderPageViewControllerTests: XCTestCase {
 
     func testAllTenNewInteractivePageTurnModesTransitionCleanlyForwardAndBack() async throws {
         let customModes = PageTurnMode.allCases.filter(\.usesCustomInteractiveContainer)
-        XCTAssertEqual(customModes.count, 11)
+        XCTAssertEqual(customModes.count, 12)
+        XCTAssertTrue(PageTurnMode.slide.usesCustomInteractiveContainer)
         XCTAssertEqual(PageTurnMode.allCases.count, 14)
         XCTAssertEqual(Set(PageTurnMode.allCases.filter(\.isVerticalPaged)), [.verticalSlide, .verticalCover])
 

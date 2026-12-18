@@ -170,6 +170,9 @@ final class ReaderSettingsStore {
         static let keepScreenAwake = "reader.keepScreenAwake"
         static let brightnessGesture = "reader.brightnessGesture"
         static let autoPageInterval = "reader.autoPageInterval"
+        static let pageTurnSpeedScale = "reader.pageTurnSpeedScale"
+        static let pageTurnResponsiveness = "reader.pageTurnResponsiveness"
+        static let pageTurnAnimationIntensity = "reader.pageTurnAnimationIntensity"
         static let appLockEnabled = "security.appLockEnabled"
         static let showInlineComments = "reader.showInlineComments"
         static let tapPagingLayout = "reader.tapPagingLayout"
@@ -393,6 +396,29 @@ final class ReaderSettingsStore {
     var autoPageIntervalSeconds: Double {
         didSet { defaults.set(autoPageIntervalSeconds, forKey: Keys.autoPageInterval) }
     }
+    var pageTurnSpeedScale: Double {
+        didSet { defaults.set(pageTurnSpeedScale, forKey: Keys.pageTurnSpeedScale) }
+    }
+    var pageTurnResponsiveness: Double {
+        didSet { defaults.set(pageTurnResponsiveness, forKey: Keys.pageTurnResponsiveness) }
+    }
+    var pageTurnAnimationIntensity: Double {
+        didSet { defaults.set(pageTurnAnimationIntensity, forKey: Keys.pageTurnAnimationIntensity) }
+    }
+    var pageTurnTuning: PageTurnTuning {
+        get {
+            PageTurnTuning(
+                speedScale: pageTurnSpeedScale,
+                responsiveness: pageTurnResponsiveness,
+                animationIntensity: pageTurnAnimationIntensity
+            )
+        }
+        set {
+            pageTurnSpeedScale = newValue.clampedSpeed
+            pageTurnResponsiveness = newValue.clampedResponsiveness
+            pageTurnAnimationIntensity = newValue.clampedIntensity
+        }
+    }
     var appLockEnabled: Bool {
         didSet { defaults.set(appLockEnabled, forKey: Keys.appLockEnabled) }
     }
@@ -531,6 +557,17 @@ final class ReaderSettingsStore {
         self.brightnessGestureEnabled = defaults.object(forKey: Keys.brightnessGesture) as? Bool ?? true
         let storedAuto = defaults.double(forKey: Keys.autoPageInterval)
         self.autoPageIntervalSeconds = storedAuto > 0 ? storedAuto : 8
+        let storedSpeed = defaults.object(forKey: Keys.pageTurnSpeedScale) as? Double
+        let storedResp = defaults.object(forKey: Keys.pageTurnResponsiveness) as? Double
+        let storedIntensity = defaults.object(forKey: Keys.pageTurnAnimationIntensity) as? Double
+        let loadedTuning = PageTurnTuning(
+            speedScale: storedSpeed ?? PageTurnTuning.default.speedScale,
+            responsiveness: storedResp ?? PageTurnTuning.default.responsiveness,
+            animationIntensity: storedIntensity ?? PageTurnTuning.default.animationIntensity
+        )
+        self.pageTurnSpeedScale = loadedTuning.speedScale
+        self.pageTurnResponsiveness = loadedTuning.responsiveness
+        self.pageTurnAnimationIntensity = loadedTuning.animationIntensity
         self.appLockEnabled = defaults.object(forKey: Keys.appLockEnabled) as? Bool ?? false
         self.showInlineComments = defaults.object(forKey: Keys.showInlineComments) as? Bool ?? true
         self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
@@ -610,6 +647,14 @@ final class ReaderSettingsStore {
         ) ?? .glassRing
         if shelfProgressStyle != nextProgressStyle {
             shelfProgressStyle = nextProgressStyle
+        }
+        let nextTuning = PageTurnTuning(
+            speedScale: (defaults.object(forKey: Keys.pageTurnSpeedScale) as? Double) ?? PageTurnTuning.default.speedScale,
+            responsiveness: (defaults.object(forKey: Keys.pageTurnResponsiveness) as? Double) ?? PageTurnTuning.default.responsiveness,
+            animationIntensity: (defaults.object(forKey: Keys.pageTurnAnimationIntensity) as? Double) ?? PageTurnTuning.default.animationIntensity
+        )
+        if pageTurnTuning != nextTuning {
+            pageTurnTuning = nextTuning
         }
         if let profileData = defaults.data(forKey: Keys.bookProfiles),
            let decodedProfiles = try? JSONDecoder().decode([String: BookReadingProfile].self, from: profileData),

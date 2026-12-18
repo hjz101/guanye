@@ -283,6 +283,7 @@ final class InkSpreadTransitionView: UIView {
     private let seed: Float
     private let inkTint: UIColor
     private let inkColorVec: SIMD4<Float>
+    private let intensity: CGFloat
 
     // Metal path
     private var metalLayer: CAMetalLayer?
@@ -299,11 +300,13 @@ final class InkSpreadTransitionView: UIView {
         oldView: UIView,
         newView: UIView,
         origin: CGPoint,
-        inkTint: UIColor = InkSpreadGeometry.resolvedInkTint(isDark: false, accentHex: nil)
+        inkTint: UIColor = InkSpreadGeometry.resolvedInkTint(isDark: false, accentHex: nil),
+        intensity: CGFloat = 1.0
     ) {
         self.origin = origin
         self.seed = Float.random(in: 0.0...40.0)
         self.inkTint = inkTint
+        self.intensity = min(max(intensity, 0.3), 1.6)
 
         var r: CGFloat = 0.12, g: CGFloat = 0.15, b: CGFloat = 0.20, a: CGFloat = 1.0
         inkTint.getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -400,14 +403,15 @@ final class InkSpreadTransitionView: UIView {
         encoder.setFragmentSamplerState(sampler, index: 0)
 
         let aspect = Float(max(0.1, bounds.width / max(1, bounds.height)))
+        let amp = Float(intensity)
         var uniforms = InkSpreadUniforms(
             origin: SIMD2<Float>(Float(origin.x), Float(origin.y)),
             progress: progress,
             aspect: aspect,
-            feather: 0.068,
-            noiseAmp: 0.135,
+            feather: 0.068 * (0.65 + 0.35 * amp),
+            noiseAmp: 0.135 * (0.55 + 0.45 * amp),
             seed: seed,
-            rimStrength: 0.62,
+            rimStrength: min(1.0, 0.62 * amp),
             inkColor: inkColorVec
         )
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<InkSpreadUniforms>.stride, index: 0)
@@ -464,7 +468,7 @@ final class InkSpreadTransitionView: UIView {
         let h = max(1, bounds.height)
         let aspect = w / h
         let maxDist = InkSpreadGeometry.maxCornerDistance(from: origin, aspect: aspect)
-        let feather: CGFloat = 0.12
+        let feather: CGFloat = 0.12 * (0.65 + 0.35 * intensity)
         let radius = -feather + (maxDist + feather * 2) * p
         let rx = max(0.001, radius / aspect)
         let ry = max(0.001, radius)
@@ -489,7 +493,7 @@ final class InkSpreadTransitionView: UIView {
                 NSNumber(value: Double(ringOuter)),
                 1.0
             ]
-            halo.opacity = Float(sin(p * .pi))
+            halo.opacity = Float(min(1.0, sin(p * .pi) * intensity))
         }
         CATransaction.commit()
     }

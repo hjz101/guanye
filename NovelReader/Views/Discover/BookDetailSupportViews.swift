@@ -392,6 +392,17 @@ struct BookDetailCustomizeSheet: View {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    BookDetailTemplateLibraryCard(
+                        palette: palette,
+                        activeConfig: currentDraftConfig(),
+                        onApplyTemplate: { template in
+                            applyTemplateImmediately(template)
+                        },
+                        onResetToNativeDefault: {
+                            applyConfigImmediately(.default, noticeName: "原生默认")
+                        },
+                        onBuildCurrentConfig: { currentDraftConfig() }
+                    )
                     layoutPickerCard
                     dataAndModuleTogglesCard
                     cssEditorCard
@@ -633,13 +644,30 @@ struct BookDetailCustomizeSheet: View {
         .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
-    private func saveToActiveTheme() {
+    private func currentDraftConfig() -> BookDetailThemeConfig {
         var finalConfig = draft
         let cleanCSS = cssText.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanHTML = htmlText.trimmingCharacters(in: .whitespacesAndNewlines)
         finalConfig.customCSS = cleanCSS.isEmpty ? nil : cleanCSS
         finalConfig.htmlTemplate = cleanHTML.isEmpty ? nil : cleanHTML
+        return finalConfig
+    }
 
+    private func applyTemplateImmediately(_ template: BookDetailTemplate) {
+        applyConfigImmediately(template.config, noticeName: template.name)
+    }
+
+    private func applyConfigImmediately(_ config: BookDetailThemeConfig, noticeName: String) {
+        draft = config
+        cssText = config.customCSS ?? ""
+        htmlText = config.htmlTemplate ?? ""
+        if persistConfigToActiveTheme(config) {
+            saveNotice = "已选用「\(noticeName)」并写入当前主题"
+        }
+    }
+
+    @discardableResult
+    private func persistConfigToActiveTheme(_ finalConfig: BookDetailThemeConfig) -> Bool {
         var targetPack = themeManager.activePack
         if targetPack.isBuiltIn {
             do {
@@ -650,14 +678,317 @@ struct BookDetailCustomizeSheet: View {
                 )
             } catch {
                 saveNotice = "创建主题副本失败：\(error.localizedDescription)"
-                return
+                return false
             }
         }
         targetPack.bookDetail = finalConfig
         if themeManager.updatePack(targetPack, pruneOrphans: false) {
-            dismiss()
+            return true
         } else {
             saveNotice = "保存主题配置失败"
+            return false
+        }
+    }
+
+    private func saveToActiveTheme() {
+        if persistConfigToActiveTheme(currentDraftConfig()) {
+            dismiss()
+        }
+    }
+}
+
+// MARK: - Book Detail Template Library Card (Built-in 4 + User Saved + Paste/Export JSON)
+
+private struct BookDetailTemplateLibraryCard: View {
+    let palette: AppSkinPalette
+    let activeConfig: BookDetailThemeConfig
+    let onApplyTemplate: (BookDetailTemplate) -> Void
+    let onResetToNativeDefault: () -> Void
+    let onBuildCurrentConfig: () -> BookDetailThemeConfig
+
+    @State private var showSaveAlert = false
+    @State private var newTemplateName = ""
+    @State private var renameTarget: BookDetailTemplate?
+    @State private var renameText = ""
+    @State private var showPasteImport = false
+    @State private var pasteText = ""
+    @State private var statusBanner: String?
+
+    private var store: BookDetailTemplateStore { BookDetailTemplateStore.shared }
+
+    var body: some View {
+        let templates = store.allTemplates
+        let matchedID = store.matchingTemplateID(for: activeConfig)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("详情页模板库")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Button {
+                    pasteText = ""
+                    showPasteImport = true
+                } label: {
+                    Label("粘贴 JSON", systemImage: "doc.on.clipboard")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    newTemplateName = ""
+                    showSaveAlert = true
+                } label: {
+                    Label("另存当前", systemImage: "plus.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("点选即写入当前主题；长按卡片可复制、重命名、复制 JSON 或删除。也支持直接从文件/微信分享 `.guanyedetail.json` 导入。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(templates) { item in
+                        let isSelected = matchedID == item.id
+                        Button {
+                            onApplyTemplate(item)
+                            statusBanner = nil
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 5) {
+                                    Text(item.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                }
+
+                                Text(item.tagline)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                                    .lineLimit(1)
+
+                                HStack(spacing: 5) {
+                                    Text(item.isBuiltIn ? "内置" : "我的")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(item.isBuiltIn ? palette.inkSecondary : palette.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            (item.isBuiltIn ? palette.inkMuted : palette.accent).opacity(0.14),
+                                            in: Capsule()
+                                        )
+                                    Text(item.badgeLabel)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(palette.inkPrimary.opacity(0.06), in: Capsule())
+                                }
+                            }
+                            .padding(11)
+                            .frame(width: 158, alignment: .leading)
+                            .background(
+                                isSelected ? palette.accent.opacity(0.13) : palette.cardElevated,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(isSelected ? palette.accent : palette.cardBorder, lineWidth: isSelected ? 1.4 : 0.7)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                onApplyTemplate(item)
+                            } label: {
+                                Label("应用到当前主题", systemImage: "checkmark.circle")
+                            }
+                            Button {
+                                let dup = store.duplicateTemplate(item)
+                                onApplyTemplate(dup)
+                                statusBanner = "已复制为「\(dup.name)」"
+                            } label: {
+                                Label("复制为新模板", systemImage: "doc.on.doc")
+                            }
+                            Button {
+                                if let data = try? store.exportJSONData(for: item),
+                                   let json = String(data: data, encoding: .utf8) {
+                                    UIPasteboard.general.string = json
+                                    statusBanner = "已复制「\(item.name)」的模板 JSON"
+                                }
+                            } label: {
+                                Label("复制模板 JSON", systemImage: "square.and.arrow.up")
+                            }
+                            if !item.isBuiltIn {
+                                Button {
+                                    renameText = item.name
+                                    renameTarget = item
+                                } label: {
+                                    Label("重命名", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    store.deleteTemplate(id: item.id)
+                                    statusBanner = "已删除「\(item.name)」"
+                                } label: {
+                                    Label("删除模板", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        onResetToNativeDefault()
+                        statusBanner = nil
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.uturn.backward.circle")
+                                    .font(.caption.weight(.semibold))
+                                Text("原生默认")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(palette.inkSecondary)
+                            Text("清空自定义 CSS/HTML")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                            Text("恢复出厂")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.inkPrimary.opacity(0.06), in: Capsule())
+                        }
+                        .padding(11)
+                        .frame(width: 132, alignment: .leading)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(palette.cardBorder, style: StrokeStyle(lineWidth: 0.8, dash: [4, 3]))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.vertical, 2)
+            }
+
+            if let statusBanner {
+                Text(statusBanner)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+        .alert("另存为详情页模板", isPresented: $showSaveAlert) {
+            TextField("输入模板名称（如：古风书签）", text: $newTemplateName)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                let saved = store.saveNewTemplate(name: newTemplateName, config: onBuildCurrentConfig())
+                statusBanner = "已保存「\(saved.name)」到模板库"
+            }
+        } message: {
+            Text("将当前骨架、开关、CSS 与 HTML 打包保存，后续可一键切换复用。")
+        }
+        .alert("重命名模板", isPresented: Binding(
+            get: { renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("新的模板名称", text: $renameText)
+            Button("取消", role: .cancel) { renameTarget = nil }
+            Button("确定") {
+                if let target = renameTarget {
+                    store.renameTemplate(id: target.id, newName: renameText)
+                    statusBanner = "已重命名为「\(renameText.trimmingCharacters(in: .whitespacesAndNewlines))」"
+                }
+                renameTarget = nil
+            }
+        }
+        .sheet(isPresented: $showPasteImport) {
+            NavigationStack {
+                ZStack {
+                    StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("支持直接粘贴单个或多个书籍详情页模板 JSON（自动剥离 Markdown 代码块），导入后自动选中第一套并写入当前主题。")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+
+                        HStack {
+                            Button {
+                                if let clip = UIPasteboard.general.string {
+                                    pasteText = clip
+                                }
+                            } label: {
+                                Label("从剪贴板粘贴", systemImage: "doc.on.clipboard.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                            Spacer()
+                            if !pasteText.isEmpty {
+                                Button("清空") { pasteText = "" }
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+
+                        TextEditor(text: $pasteText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(palette.inkPrimary)
+                            .scrollContentBackground(.hidden)
+                            .padding(10)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.7))
+
+                        if let statusBanner {
+                            Text(statusBanner)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .padding(16)
+                }
+                .navigationTitle("粘贴导入详情页模板")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("取消") { showPasteImport = false }
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("导入并启用") {
+                            do {
+                                let imported = try store.importTemplates(from: pasteText)
+                                if let first = imported.first {
+                                    onApplyTemplate(first)
+                                }
+                                statusBanner = imported.count == 1
+                                    ? "已导入并启用「\(imported[0].name)」"
+                                    : "已批量导入 \(imported.count) 套模板并启用「\(imported[0].name)」"
+                                showPasteImport = false
+                            } catch {
+                                statusBanner = error.localizedDescription
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

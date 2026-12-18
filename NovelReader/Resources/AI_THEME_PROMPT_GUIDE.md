@@ -643,6 +643,30 @@
 - 内置安全片段：`{{progressRingSVG}}`、`{{weekSparklineSVG}}`、`{{miniHeatmapHTML}}`
 - 注入 CSS 变量：`--accent`、`--ink`、`--ink-secondary`、`--border`、`--ring-track`、`--bar-muted`
 
+### 6.5 独立书籍详情页模板（`.guanyedetail.json` / AI 一键粘贴批量入库）
+
+除写入 `theme.json` 的 `bookDetail` 字段外，也可单独生成 **1 套或多套** 书籍详情页模板 JSON，直接在「自定义书籍详情页 → 详情页模板库 → **粘贴 JSON**」或通过系统文件/微信分享 `.guanyedetail.json` 一次性导入并点选生效：
+
+```json
+[
+  {
+    "format": "guanye.bookDetailTemplate.v1",
+    "name": "松墨藏书票",
+    "tagline": "东方宣纸 · 朱砂篆印",
+    "config": {
+      "layoutStyle": "centered",
+      "introLineLimit": 4,
+      "tocPreviewCount": 3,
+      "htmlHeight": 268,
+      "customCSS": ".bd-page { --layout: centered; --html-height: 268px; } .bd-hero { display: none; } .bd-custom-card { order: 1; } .bd-metrics { order: 2; } .dark .bd-card { border: 1px solid rgba(255,255,255,0.16); }",
+      "htmlTemplate": "<div class=\"poster\">...</div>"
+    }
+  }
+]
+```
+
+> **编码避坑**：`customCSS` 同时服务原生布局解析器与离线 HTML 卡片，深色样式统一写扁平选择器 `.dark .xxx { ... }`（**不要**在 `customCSS` 中使用嵌套 `@media` / `@keyframes` 大括号块）；`htmlTemplate` 严禁 `<script>` 与外链，空封面用 `img[src=""] { display: none; }` 兜底。
+
 ---
 
 ## 七、`.qtheme` 一体包结构、自动化打包清单与排错自检

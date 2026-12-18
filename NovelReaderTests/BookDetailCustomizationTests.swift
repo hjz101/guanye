@@ -197,4 +197,71 @@ final class BookDetailCustomizationTests: XCTestCase {
         XCTAssertFalse(cacheB.isFreshBooks(forKey: key, interval: .hour1))
         XCTAssertTrue(cacheB.isFreshBooks(forKey: key, interval: .hours6))
     }
+
+    @MainActor
+    func testBookDetailTemplateStoreBuiltInsPersistenceAndMultiShapeImport() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("detail-templates-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("templates.json")
+
+        let storeA = BookDetailTemplateStore(storageURL: fileURL)
+        XCTAssertEqual(storeA.allTemplates.count, 4)
+        XCTAssertEqual(storeA.allTemplates.filter(\.isBuiltIn).count, 4)
+
+        // All 4 built-ins resolve cleanly in light & dark mode and never contain unsafe markup.
+        for tpl in storeA.allTemplates {
+            let light = BookDetailCSSResolver.resolve(config: tpl.config, isDark: false)
+            let dark = BookDetailCSSResolver.resolve(config: tpl.config, isDark: true)
+            XCTAssertFalse(light.orderedVisibleModules.isEmpty)
+            XCTAssertFalse(dark.orderedVisibleModules.isEmpty)
+            if let html = tpl.config.htmlTemplate {
+                XCTAssertFalse(html.contains("<script"))
+            }
+        }
+
+        // Batch Markdown-fenced JSON array import (2 templates in one paste).
+        let aiOutput = """
+        ```json
+        [
+          {
+            "format": "guanye.bookDetailTemplate.v1",
+            "name": "暗夜霓虹",
+            "tagline": "赛博双栏卡片",
+            "config": {
+              "layoutStyle": "bento",
+              "tocPreviewCount": 2,
+              "customCSS": ".bd-card { border-radius: 14px; }"
+            }
+          },
+          {
+            "name": "极简平铺",
+            "layoutStyle": "centered",
+            "introLineLimit": 6,
+            "customCSS": ".bd-page { --layout: centered; }"
+          }
+        ]
+        ```
+        """
+        let imported = try storeA.importTemplates(from: aiOutput)
+        XCTAssertEqual(imported.count, 2)
+        XCTAssertEqual(storeA.userTemplates.count, 2)
+        XCTAssertEqual(storeA.matchingTemplateID(for: imported[0].config), imported[0].id)
+
+        // Rename + delete protection for built-ins + disk persistence round-trip.
+        storeA.renameTemplate(id: imported[0].id, newName: "霓虹看板")
+        storeA.deleteTemplate(id: BookDetailTemplateStore.builtInTemplates[0].id)
+        XCTAssertEqual(storeA.allTemplates.filter(\.isBuiltIn).count, 4)
+
+        let storeB = BookDetailTemplateStore(storageURL: fileURL)
+        XCTAssertEqual(storeB.userTemplates.count, 2)
+        XCTAssertTrue(storeB.userTemplates.contains(where: { $0.name == "霓虹看板" }))
+
+        // Export envelope round-trip + ThemePack rejection (no false-positive routing in AppFileImport).
+        let exportedData = try storeB.exportJSONData(for: imported[1])
+        let exportedObj = try JSONSerialization.jsonObject(with: exportedData)
+        XCTAssertTrue(BookDetailTemplateImportParser.looksLikeBookDetailTemplateJSON(exportedObj))
+
+        let fullThemePackObj: [String: Any] = ["name": "测试主题", "baseSkin": "pureGlass", "chrome": [:]]
+        XCTAssertFalse(BookDetailTemplateImportParser.looksLikeBookDetailTemplateJSON(fullThemePackObj))
+    }
 }

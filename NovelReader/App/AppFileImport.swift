@@ -358,7 +358,7 @@ struct PreparedExternalImport: Sendable {
 enum AppFileImport {
     private static let zipAuxiliaryExtensions: Set<String> = [
         "qtheme", "qthemeset", "red", "qitheme", "qipreset", "styles", "css", "svg",
-        "json", "guanyesplash", "guanyeloader", "guanyewidget", "ttf", "otf", "ttc"
+        "json", "guanyesplash", "guanyeloader", "guanyewidget", "guanyedetail", "ttf", "otf", "ttc"
     ]
     private static let zipDocumentBookExtensions: Set<String> = [
         "txt", "epub", "pdf", "cbz"
@@ -871,6 +871,19 @@ enum AppFileImport {
             return (category, customPkgMsg)
         }
 
+        // 2.5 Book Detail Template JSON (.guanyedetail.json or pasted/shared template bundle)
+        if BookDetailTemplateImportParser.looksLikeBookDetailTemplateJSON(parsedAny),
+           let imported = try? BookDetailTemplateStore.shared.importTemplates(
+               from: data,
+               defaultName: URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+           ),
+           !imported.isEmpty {
+            let msg = imported.count == 1
+                ? "已导入书籍详情页模板「\(imported[0].name)」至模板库"
+                : "已导入 \(imported.count) 套书籍详情页模板至模板库"
+            return (.styleAsset, msg)
+        }
+
         // 3. Book Source 3.0 (single object or array)
         if let sources = try? LegadoBookSource.decodeSources(from: data), !sources.isEmpty {
             let msg = try WiFiTransferView.importBookSources(sources, into: modelContext)
@@ -1009,6 +1022,21 @@ enum AppFileImport {
             let data = try Data(contentsOf: localURL)
             let widget = try JournalWidgetStore.shared.importWidget(from: data, addToBoard: true)
             return (.widget, "已导入手帐小组件「\(widget.name)」")
+
+        case "guanyedetail":
+            let data = try Data(contentsOf: localURL)
+            let fallbackName = URL(fileURLWithPath: displayFileName)
+                .deletingPathExtension()
+                .deletingPathExtension()
+                .lastPathComponent
+            let imported = try BookDetailTemplateStore.shared.importTemplates(
+                from: data,
+                defaultName: fallbackName.isEmpty ? "导入的详情页" : fallbackName
+            )
+            let msg = imported.count == 1
+                ? "已导入书籍详情页模板「\(imported[0].name)」至模板库"
+                : "已导入 \(imported.count) 套书籍详情页模板至模板库"
+            return (.styleAsset, msg)
 
         case "ttf", "otf", "ttc":
             let font = try CustomFontManager.importFont(from: localURL)
@@ -1308,6 +1336,7 @@ enum AppFileImport {
             if lower.hasSuffix(".guanyewidget.json") { return "guanyewidget" }
             if lower.hasSuffix(".guanyesplash.json") { return "guanyesplash" }
             if lower.hasSuffix(".guanyeloader.json") { return "guanyeloader" }
+            if lower.hasSuffix(".guanyedetail.json") { return "guanyedetail" }
             if lower.hasSuffix(".qthemeset.zip") { return "qthemeset" }
             if lower.hasSuffix(".qtheme.zip") { return "qtheme" }
             if lower.hasSuffix(".qitheme.zip") { return "qitheme" }

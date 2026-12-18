@@ -418,6 +418,7 @@
 | `settingsCard.ornamentCSS` | 裸声明、`.card-ornament`、`.ornament`（也兼容素材库 CSS 作用域） | **优先于 `decorationSVG`**；位置跟随 `decorationPosition`，**支持透明 PNG 贴纸**（角花 `8–88pt`，顶边条高 `4–36pt`） |
 | `settingsCard.iconBadgeCSS` | 裸声明、`.icon-badge`、`.card-icon`（也兼容素材库 CSS 作用域） | **优先于 `iconBadgeStyle`**；支持渐变/描边或透明 PNG 底座框，`color` 控制符号前景色 |
 | `settingsCard.customCSS` | 裸声明、`.card`、`.settings-card`；可选内嵌 `.card-ornament`/`.ornament`、`.icon-badge`/`.card-icon` | 卡片整体盒模型覆盖（圆角限幅 `4`–`32pt`，线宽上限 `3pt`） |
+| `bookDetail.customCSS` & `bookDetail.htmlTemplate` | `.bd-page`（`--layout: bento\|centered`、`--intro-lines`、`--toc-preview-count`）、`.bd-hero`/`.bd-metrics`/`.bd-tags`/`.bd-toc`/`.bd-comments`/`.bd-intro`/`.bd-characters`/`.bd-sources`/`.bd-custom-card`（`order`、`display: none`）、`.bd-metric-words\|chapters\|sources\|status`、`.bd-card`、`.bd-rank-badge`、`.dark` | 跟随当前 `ThemePack` 导出分享；`htmlTemplate` 为可选离线无 JS 沙盒卡片（支持 `{{title}}`/`{{author}}`/`{{wordCount}}`/`{{status}}`/`{{chapterCount}}`/`{{latestChapter}}`/`{{sourceName}}`/`{{sourceCount}}`/`{{rankBadge}}`/`{{tagsHtml}}`/`{{intro}}`/`{{coverDataURL}}`），留空则 100% 纯原生渲染 |
 | `commentStyle.chapterBar.customCSS` | 裸声明、`.card`、`.settings-card`、`.god-comment` | 章末热评栏外框与角落贴纸覆盖 |
 | **通用深色覆盖（全字段）** | `.dark { ... }`、`.dark .xxx { ... }` 或 `@media (prefers-color-scheme: dark) { ... }` | 浅色先应用、深色后覆盖（可在 `.dark` 中替换深色版 PNG 贴纸） |
 
@@ -641,6 +642,30 @@
 - 数值与文案：`{{todayMinutes}}`、`{{goalMinutes}}`、`{{goalProgress}}`（百分比数字）、`{{streakDays}}`、`{{longestStreakDays}}`、`{{totalMinutes}}`、`{{totalHours}}`、`{{weekTotalMinutes}}`、`{{booksCount}}`、`{{notesCount}}`、`{{recentBookTitle}}`、`{{latestQuote}}`、`{{topMediaLabel}}`、`{{topMediaPercent}}`、`{{todayDate}}`、`{{monthLabel}}`
 - 内置安全片段：`{{progressRingSVG}}`、`{{weekSparklineSVG}}`、`{{miniHeatmapHTML}}`
 - 注入 CSS 变量：`--accent`、`--ink`、`--ink-secondary`、`--border`、`--ring-track`、`--bar-muted`
+
+### 6.5 独立书籍详情页模板（`.guanyedetail.json` / AI 一键粘贴批量入库）
+
+除写入 `theme.json` 的 `bookDetail` 字段外，也可单独生成 **1 套或多套** 书籍详情页模板 JSON，直接在「自定义书籍详情页 → 详情页模板库 → **粘贴 JSON**」或通过系统文件/微信分享 `.guanyedetail.json` 一次性导入并点选生效：
+
+```json
+[
+  {
+    "format": "guanye.bookDetailTemplate.v1",
+    "name": "松墨藏书票",
+    "tagline": "东方宣纸 · 朱砂篆印",
+    "config": {
+      "layoutStyle": "centered",
+      "introLineLimit": 4,
+      "tocPreviewCount": 3,
+      "htmlHeight": 268,
+      "customCSS": ".bd-page { --layout: centered; --html-height: 268px; } .bd-hero { display: none; } .bd-custom-card { order: 1; } .bd-metrics { order: 2; } .dark .bd-card { border: 1px solid rgba(255,255,255,0.16); }",
+      "htmlTemplate": "<div class=\"poster\">...</div>"
+    }
+  }
+]
+```
+
+> **编码避坑**：`customCSS` 同时服务原生布局解析器与离线 HTML 卡片，深色样式统一写扁平选择器 `.dark .xxx { ... }`（**不要**在 `customCSS` 中使用嵌套 `@media` / `@keyframes` 大括号块）；`htmlTemplate` 严禁 `<script>` 与外链，空封面用 `img[src=""] { display: none; }` 兜底。
 
 ---
 

@@ -224,6 +224,8 @@ extension NSAttributedString.Key {
     static let novelImmersiveBlockKind = NSAttributedString.Key("novelImmersiveBlockKind")
     /// Marks custom HighlightRule Liquid Glass capsule tint color (`UIColor`).
     static let novelRuleHighlightGlassPillColor = NSAttributedString.Key("novelRuleHighlightGlassPillColor")
+    /// Marks custom HighlightRule lower-half translucent highlighter stroke color (`UIColor`).
+    static let novelRuleHighlightStrokeColor = NSAttributedString.Key("novelRuleHighlightStrokeColor")
     /// Marks normalized hot-comment heat intensity (`CGFloat` in `0.25...1.0`) for leading glow bar.
     static let novelHotCommentIntensity = NSAttributedString.Key("novelHotCommentIntensity")
 }
@@ -1630,6 +1632,16 @@ enum TextPaginator {
                     ], range: hit.range)
                 case .liquidGlassPill:
                     attributed.addAttribute(.novelRuleHighlightGlassPillColor, value: color, range: hit.range)
+                case .highlighterStroke:
+                    attributed.addAttribute(.novelRuleHighlightStrokeColor, value: color, range: hit.range)
+                case .boldEmphasis:
+                    attributed.addAttribute(.foregroundColor, value: color, range: hit.range)
+                    if let currentFont = attributed.attribute(.font, at: hit.range.location, effectiveRange: nil) as? UIFont,
+                       let boldDesc = currentFont.fontDescriptor.withSymbolicTraits(currentFont.fontDescriptor.symbolicTraits.union(.traitBold)) {
+                        attributed.addAttribute(.font, value: UIFont(descriptor: boldDesc, size: currentFont.pointSize), range: hit.range)
+                    } else if let currentFont = attributed.attribute(.font, at: hit.range.location, effectiveRange: nil) as? UIFont {
+                        attributed.addAttribute(.font, value: UIFont.systemFont(ofSize: currentFont.pointSize, weight: .semibold), range: hit.range)
+                    }
                 }
             }
         }

@@ -6,6 +6,8 @@ enum HighlightRuleStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case backgroundTint
     case underline
     case liquidGlassPill
+    case highlighterStroke
+    case boldEmphasis
 
     var id: String { rawValue }
 
@@ -15,6 +17,8 @@ enum HighlightRuleStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .backgroundTint: return "柔光底块"
         case .underline: return "彩色下划线"
         case .liquidGlassPill: return "液态微胶囊"
+        case .highlighterStroke: return "荧光划痕"
+        case .boldEmphasis: return "加粗着重"
         }
     }
 
@@ -24,6 +28,8 @@ enum HighlightRuleStyle: String, CaseIterable, Identifiable, Codable, Sendable {
         case .backgroundTint: return "highlighter"
         case .underline: return "underline"
         case .liquidGlassPill: return "capsule.inset.filled"
+        case .highlighterStroke: return "scribble.variable"
+        case .boldEmphasis: return "bold"
         }
     }
 }
@@ -138,6 +144,86 @@ struct HighlightRule: Identifiable, Codable, Hashable, Sendable {
             isRegex: false,
             colorHex: HighlightInkColor.amber.hex,
             style: .underline,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "书名/功法《》",
+            pattern: #"《[^》\n]+》"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.cinnabar.hex,
+            style: .underline,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "技能/面板［］[]",
+            pattern: #"[\[［][^\]］\n]+[\]］]"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.celadon.hex,
+            style: .liquidGlassPill,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "数值/属性增减",
+            pattern: #"[+＋\-－]\s*\d+(?:\.\d+)?[%％点级层阶万亿]?"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.amber.hex,
+            style: .liquidGlassPill,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "修仙/境界等级",
+            pattern: #"(?:炼气|筑基|金丹|元婴|化神|炼虚|合体|大乘|渡劫|飞升|先天|宗师|大宗师|半圣|圣人|天仙|金仙|大罗|准圣)(?:[一二三四五六七八九十\d]+[层重阶品境]|初期|中期|后期|巅峰|圆满)?"#,
+            isRegex: true,
+            colorHex: "#7A4E9D",
+            style: .highlighterStroke,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "时间/纪年节点",
+            pattern: #"(?:次日|翌日|三日后|数日后|半月后|数月后|一年后|三年后|十年后|子时|丑时|寅时|卯时|辰时|巳时|午时|未时|申时|酉时|戌时|亥时|黎明|破晓|黄昏|深夜|子夜|午夜|公元前?\d+年)"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.indigo.hex,
+            style: .underline,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "金钱/灵石/货币",
+            pattern: #"\d+(?:[.,]\d+)?\s*(?:亿|千万|百万|万|千|百)?(?:元|块钱|美元|英镑|金币|银币|铜板|两白银|两黄金|两银子|贯|文钱|下品灵石|中品灵石|上品灵石|极品灵石|仙玉|灵石|贡献点|积分)"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.amber.hex,
+            style: .textColor,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "拟声/动作特效",
+            pattern: #"(?:轰隆隆?|咔嚓|砰的一声|哐当|嗡的一声|叮咚|嘀嗒|哗啦啦?|刷的一声|唰的一声|嗤的一声|轰然|铮的一声)"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.cinnabar.hex,
+            style: .boldEmphasis,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "强情绪惊叹句",
+            pattern: #"[^。！？!?\n“”「」]{2,24}[！!][？?！!]+"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.cinnabar.hex,
+            style: .boldEmphasis,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "英文/代码专名",
+            pattern: #"\b[A-Z][A-Za-z0-9\-']{2,}(?:\s+[A-Z][A-Za-z0-9\-']{2,})*\b"#,
+            isRegex: true,
+            colorHex: HighlightInkColor.indigo.hex,
+            style: .underline,
+            isEnabled: true
+        ),
+        HighlightRule(
+            name: "古籍/特殊标记〈〉〔〕",
+            pattern: #"[〈〔][^〉〕\n]+[〉〕]"#,
+            isRegex: true,
+            colorHex: "#8A6343",
+            style: .backgroundTint,
             isEnabled: true
         )
     ]

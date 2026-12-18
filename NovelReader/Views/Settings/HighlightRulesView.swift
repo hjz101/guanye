@@ -83,19 +83,30 @@ struct HighlightRulesView: View {
     private var contentBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // 1. Starter Templates Quick Strip
+                // 1. Starter Templates Quick Strip (2-row horizontal gallery)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("常用高亮模板（一键添加）")
-                        .font(.bookSerif(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.inkSecondary)
-                        .padding(.leading, 4)
+                    HStack {
+                        Text("常用高亮模板（一键添加）")
+                            .font(.bookSerif(size: 15, weight: .semibold))
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Text("共 \(HighlightRule.starterTemplates.count) 套")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 4)
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        LazyHGrid(
+                            rows: [GridItem(.fixed(36), spacing: 8), GridItem(.fixed(36), spacing: 8)],
+                            spacing: 8
+                        ) {
                             ForEach(HighlightRule.starterTemplates) { tpl in
                                 let dotColor = UIColor(hexString: tpl.colorHex).map { Color(uiColor: $0) } ?? palette.accent
+                                let alreadyAdded = store.rules.contains(where: { $0.pattern == tpl.pattern && $0.style == tpl.style })
                                 Button {
-                                    var copy = HighlightRule(
+                                    guard !alreadyAdded else { return }
+                                    let copy = HighlightRule(
                                         name: tpl.name,
                                         pattern: tpl.pattern,
                                         isRegex: tpl.isRegex,
@@ -104,9 +115,7 @@ struct HighlightRulesView: View {
                                         isEnabled: true,
                                         scope: ""
                                     )
-                                    // Avoid exact duplicate pattern+name
-                                    if !store.rules.contains(where: { $0.pattern == copy.pattern && $0.style == copy.style }) {
-                                        copy.isEnabled = true
+                                    withAnimation(.easeInOut(duration: 0.18)) {
                                         store.add(copy)
                                     }
                                 } label: {
@@ -116,18 +125,20 @@ struct HighlightRulesView: View {
                                             .frame(width: 8, height: 8)
                                         Text(tpl.name)
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(palette.inkPrimary)
-                                        Image(systemName: "plus.circle")
+                                            .foregroundStyle(alreadyAdded ? palette.inkMuted : palette.inkPrimary)
+                                        Image(systemName: alreadyAdded ? "checkmark.circle.fill" : "plus.circle")
                                             .font(.caption2)
-                                            .foregroundStyle(palette.accent)
+                                            .foregroundStyle(alreadyAdded ? palette.inkMuted : palette.accent)
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .studyCard(palette, cornerRadius: 999)
+                                    .opacity(alreadyAdded ? 0.72 : 1.0)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
+                        .padding(.vertical, 2)
                     }
                 }
 
@@ -486,7 +497,7 @@ private struct HighlightRuleEditorSheet: View {
     }
 
     private var previewAttributedSample: AttributedString {
-        let sample = "沈清秋微微一笑：“长安夜雨来了。”（他握紧了铜鱼符）【系统提示：发现隐藏线索】"
+        let sample = "次日破晓，沈清秋翻开《太虚剑典》笑道：“筑基圆满，灵力+500点，怎会如此？！”轰然间［瞬步］发动（握紧铜鱼符），【系统提示：获得1000上品灵石】〈SCP-07〉"
         var attr = AttributedString(sample)
         var previewRule = draft
         previewRule.isEnabled = true
@@ -506,6 +517,11 @@ private struct HighlightRuleEditorSheet: View {
                 case .liquidGlassPill:
                     attr[s..<e].backgroundColor = swatchColor.opacity(0.18)
                     attr[s..<e].foregroundColor = swatchColor
+                case .highlighterStroke:
+                    attr[s..<e].backgroundColor = swatchColor.opacity(0.32)
+                case .boldEmphasis:
+                    attr[s..<e].foregroundColor = swatchColor
+                    attr[s..<e].font = .bookSerif(size: 15, weight: .semibold)
                 }
             }
         }

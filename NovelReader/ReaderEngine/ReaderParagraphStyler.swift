@@ -169,6 +169,11 @@ final class ReaderParagraphStyler {
                     case .liquidGlassPill:
                         attr[start..<end].backgroundColor = Color(uiColor: color).opacity(config.resolvedIsDark ? 0.24 : 0.16)
                         attr[start..<end].foregroundColor = Color(uiColor: color)
+                    case .highlighterStroke:
+                        attr[start..<end].backgroundColor = Color(uiColor: color).opacity(config.resolvedIsDark ? 0.30 : 0.34)
+                    case .boldEmphasis:
+                        attr[start..<end].foregroundColor = Color(uiColor: color)
+                        attr[start..<end].font = Font(boldUIFont)
                     }
                 }
             }

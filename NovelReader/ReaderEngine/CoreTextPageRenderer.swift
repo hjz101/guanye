@@ -373,7 +373,7 @@ enum CoreTextPageRenderer {
                 }
             }
 
-            // 1. Custom HighlightRule soft rounded tint & Liquid Glass micro-pill runs
+            // 1. Custom HighlightRule soft rounded tint, highlighter stroke & Liquid Glass micro-pill runs
             if !config.highlightRules.isEmpty {
                 let runs = CTLineGetGlyphRuns(line) as NSArray
                 for r in 0..<runs.count {
@@ -381,7 +381,8 @@ enum CoreTextPageRenderer {
                     let attrs = CTRunGetAttributes(run) as NSDictionary
                     let bgColor = attrs[NSAttributedString.Key.novelRuleHighlightBackgroundColor] as? UIColor
                     let glassPillColor = attrs[NSAttributedString.Key.novelRuleHighlightGlassPillColor] as? UIColor
-                    guard bgColor != nil || glassPillColor != nil else { continue }
+                    let strokeColor = attrs[NSAttributedString.Key.novelRuleHighlightStrokeColor] as? UIColor
+                    guard bgColor != nil || glassPillColor != nil || strokeColor != nil else { continue }
                     let runRange = CTRunGetStringRange(run)
                     guard runRange.length > 0 else { continue }
                     let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
@@ -428,6 +429,17 @@ enum CoreTextPageRenderer {
                         ctx.addPath(pillPath)
                         ctx.strokePath()
                         ctx.restoreGState()
+                    } else if let hiStroke = strokeColor {
+                        let bandHeight = max(6, (rAscent + rDescent) * 0.54)
+                        let bandRect = CGRect(
+                            x: startX - 1.5,
+                            y: origin.y - rDescent - 1.0,
+                            width: max(4, (endX - startX) + 3.0),
+                            height: bandHeight
+                        )
+                        ctx.setFillColor(hiStroke.withAlphaComponent(config.resolvedIsDark ? 0.30 : 0.34).cgColor)
+                        ctx.addPath(UIBezierPath(roundedRect: bandRect, cornerRadius: 3.0).cgPath)
+                        ctx.fillPath()
                     } else if let hiColor = bgColor {
                         let pill = CGRect(
                             x: startX - 1.5,

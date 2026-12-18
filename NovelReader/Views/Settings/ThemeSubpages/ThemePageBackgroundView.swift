@@ -30,6 +30,23 @@ struct ThemePageBackgroundView: View {
     @State private var lightPhotoItem: PhotosPickerItem?
     @State private var darkPhotoItem: PhotosPickerItem?
     @State private var notice: String?
+    // Local drag drafts drive the top preview card with 120Hz GPU blur without broadcasting
+    // `ThemeManager` invalidations or full-res `CIGaussianBlur` jobs on every slider tick.
+    @State private var dragGlow: Double?
+    @State private var dragBlur: Double?
+    @State private var dragOverlay: Double?
+
+    private var effectiveGlow: Double {
+        dragGlow ?? activePack.chrome.canvasGlowIntensity
+    }
+
+    private var effectiveBlur: Double {
+        dragBlur ?? currentBlur
+    }
+
+    private var effectiveOverlay: Double {
+        dragOverlay ?? currentOverlay
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -88,7 +105,13 @@ struct ThemePageBackgroundView: View {
         .navigationTitle("页面壁纸与混色光晕")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
-        .onDisappear { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+        .onChange(of: scope) { _, _ in
+            commitDragDraftsIfNeeded()
+        }
+        .onDisappear {
+            commitDragDraftsIfNeeded()
+            ThemeSubpagePackMutator.flush(themeManager: themeManager)
+        }
         .onChange(of: lightPhotoItem) { _, item in importPhoto(item, isDark: false) }
         .onChange(of: darkPhotoItem) { _, item in importPhoto(item, isDark: true) }
     }
@@ -101,10 +124,10 @@ struct ThemePageBackgroundView: View {
         return ZStack(alignment: .bottomLeading) {
             palette.canvasTop
 
-            if activePack.chrome.canvasGlowIntensity > 0.01 {
+            if effectiveGlow > 0.01 {
                 RadialGradient(
                     colors: [
-                        palette.accent.opacity(activePack.chrome.canvasGlowIntensity * (colorScheme == .dark ? 0.34 : 0.28)),
+                        palette.accent.opacity(effectiveGlow * (colorScheme == .dark ? 0.34 : 0.28)),
                         Color.clear
                     ],
                     center: .topTrailing,
@@ -116,10 +139,11 @@ struct ThemePageBackgroundView: View {
             if let resolvedFile, !resolvedFile.isEmpty {
                 ThemeBlurredBackdropView(
                     filename: resolvedFile,
-                    blurRadius: currentBlur,
-                    assetStore: themeManager.assetStore
+                    blurRadius: effectiveBlur,
+                    assetStore: themeManager.assetStore,
+                    liveGPUBlur: true
                 )
-                palette.canvasTop.opacity(currentOverlay)
+                palette.canvasTop.opacity(effectiveOverlay)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -203,52 +227,16 @@ struct ThemePageBackgroundView: View {
 
     private var slidersCard: some View {
         let glowBinding = Binding<Double>(
-            get: { activePack.chrome.canvasGlowIntensity },
-            set: { newVal in
-                ThemeSubpagePackMutator.mutateEffectivePack(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    deferDiskWrite: true
-                ) { pack in
-                    pack.chrome.canvasGlowIntensity = newVal
-                }
-            }
+            get: { effectiveGlow },
+            set: { dragGlow = $0 }
         )
         let blurBinding = Binding<Double>(
-            get: { currentBlur },
-            set: { newVal in
-                ThemeSubpagePackMutator.mutateEffectivePack(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    deferDiskWrite: true
-                ) { pack in
-                    if scope == .global {
-                        pack.chrome.backgroundBlur = newVal
-                    } else {
-                        var ov = pack.chrome.tabWallpaperOverrides[scope.rawValue] ?? TabWallpaperOverride()
-                        ov.blur = newVal
-                        pack.chrome.tabWallpaperOverrides[scope.rawValue] = ov
-                    }
-                }
-            }
+            get: { effectiveBlur },
+            set: { dragBlur = $0 }
         )
         let overlayBinding = Binding<Double>(
-            get: { currentOverlay },
-            set: { newVal in
-                ThemeSubpagePackMutator.mutateEffectivePack(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    deferDiskWrite: true
-                ) { pack in
-                    if scope == .global {
-                        pack.chrome.backgroundOverlayOpacity = newVal
-                    } else {
-                        var ov = pack.chrome.tabWallpaperOverrides[scope.rawValue] ?? TabWallpaperOverride()
-                        ov.overlayOpacity = newVal
-                        pack.chrome.tabWallpaperOverrides[scope.rawValue] = ov
-                    }
-                }
-            }
+            get: { effectiveOverlay },
+            set: { dragOverlay = $0 }
         )
 
         return ThemeBackdropBlurAndOverlaySection(
@@ -257,11 +245,34 @@ struct ThemePageBackgroundView: View {
             blur: blurBinding,
             overlayOpacity: overlayBinding,
             onEditingChanged: { editing in
-                if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                if !editing { commitDragDraftsIfNeeded() }
             }
         )
         .padding(14)
         .groupedStudyCard(palette)
+    }
+
+    private func commitDragDraftsIfNeeded() {
+        guard dragGlow != nil || dragBlur != nil || dragOverlay != nil else { return }
+        let glow = dragGlow
+        let blur = dragBlur
+        let overlay = dragOverlay
+        let activeScope = scope
+        dragGlow = nil
+        dragBlur = nil
+        dragOverlay = nil
+        ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+            if let glow { pack.chrome.canvasGlowIntensity = glow }
+            if activeScope == .global {
+                if let blur { pack.chrome.backgroundBlur = blur }
+                if let overlay { pack.chrome.backgroundOverlayOpacity = overlay }
+            } else {
+                var ov = pack.chrome.tabWallpaperOverrides[activeScope.rawValue] ?? TabWallpaperOverride()
+                if let blur { ov.blur = blur }
+                if let overlay { ov.overlayOpacity = overlay }
+                pack.chrome.tabWallpaperOverrides[activeScope.rawValue] = ov
+            }
+        }
     }
 
     private func importPhoto(_ item: PhotosPickerItem?, isDark: Bool) {

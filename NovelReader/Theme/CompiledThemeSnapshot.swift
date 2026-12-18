@@ -99,7 +99,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
             isDark: isDarkAppearance
         )
         let cssBorderRadius = cssBlock?.borderRadius.map { CGFloat(min(max($0, 4), 32)) }
-        let effectiveOpacity = min(max(cardOpacity * sc.cardOpacity, 0.15), 1.0)
+        let effectiveOpacity = min(max(cardOpacity * sc.cardOpacity, 0.0), 1.0)
 
         let trait = UITraitCollection(userInterfaceStyle: isDarkAppearance ? .dark : .light)
         let resolvedAccentUI = UIColor(accent).resolvedColor(with: trait)

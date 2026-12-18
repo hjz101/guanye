@@ -318,7 +318,7 @@ struct AppSkinPalette {
 
         let surfaceTokens = pack.resolvedSurfaceTokens
         let finalAccent = resolvedAccent ?? base.accent
-        let finalCardOpacity = min(max(pack.chrome.cardOpacity, 0.45), 1.0)
+        let finalCardOpacity = min(max(pack.chrome.cardOpacity, 0.0), 1.0)
         let compiledCard = CompiledCardSurfaceStyle.compile(
             settingsCard: pack.chrome.settingsCard,
             isDarkAppearance: isDark,

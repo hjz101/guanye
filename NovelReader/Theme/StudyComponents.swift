@@ -118,12 +118,19 @@ struct ThemeBlurredBackdropView: View {
     let blurRadius: Double
     let assetStore: ThemeAssetStore
     var tiled: Bool = false
+    /// When true (during live slider drag preview), renders the cached base image with zero-latency
+    /// GPU `.blur(radius:)` instead of queuing a full-res `CIGaussianBlur` on every drag tick.
+    var liveGPUBlur: Bool = false
 
     @State private var loadedImage: UIImage?
 
+    private var effectiveFetchRadius: Double {
+        liveGPUBlur ? 0 : blurRadius
+    }
+
     private var displayImage: UIImage? {
         if let loadedImage { return loadedImage }
-        return assetStore.cachedBlurredImage(named: filename, radius: blurRadius)
+        return assetStore.cachedBlurredImage(named: filename, radius: effectiveFetchRadius)
     }
 
     var body: some View {
@@ -140,21 +147,22 @@ struct ThemeBlurredBackdropView: View {
                                 .scaledToFill()
                         }
                     }
+                    .blur(radius: liveGPUBlur && blurRadius > 0.2 ? blurRadius * 0.65 : 0)
                     .clipped()
             }
         }
-        .task(id: "\(filename ?? "")_b\(Int(blurRadius.rounded()))") {
+        .task(id: "\(filename ?? "")_b\(Int(effectiveFetchRadius.rounded()))") {
             guard let filename, !filename.isEmpty else {
                 loadedImage = nil
                 return
             }
-            if let hit = assetStore.cachedBlurredImage(named: filename, radius: blurRadius) {
+            if let hit = assetStore.cachedBlurredImage(named: filename, radius: effectiveFetchRadius) {
                 loadedImage = hit
                 return
             }
             let img = await ThemeAssetImagePipeline.shared.blurredBackdrop(
                 named: filename,
-                radius: blurRadius,
+                radius: effectiveFetchRadius,
                 from: assetStore
             )
             if !Task.isCancelled {
@@ -293,29 +301,17 @@ extension View {
         Group {
             if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
                 let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
-                let normalizedOpacity = min(max((compiled.effectiveOpacity - 0.45) / 0.55, 0.0), 1.0)
-                let glassBackingAlpha: Double = {
-                    switch palette.glassMaterialStyle {
-                    case .clear: return normalizedOpacity * 0.62
-                    case .regular: return normalizedOpacity * 0.78
-                    case .frosted: return 0.14 + normalizedOpacity * 0.74
-                    case .solid: return compiled.effectiveOpacity
-                    }
-                }()
-                let glassTintOverride: Color? = {
-                    if let custom = compiled.customTintColor {
-                        return custom.opacity(min(max(compiled.effectiveOpacity * 0.55, 0.10), 0.60))
-                    }
-                    if palette.glassMaterialStyle == .frosted {
-                        return surfaceBase.opacity(glassBackingAlpha)
-                    }
-                    return nil
-                }()
-                self
-                    .background {
+                let clampedOpacity = min(max(compiled.effectiveOpacity, 0.0), 1.0)
+                // In `.clear` mode below 45%, skip Apple's `.glassEffect(.clear)` blur/refraction
+                // pass completely so sliding down to 0% produces a truly crystal-clear, unblurred card.
+                let useCrystalClearNoBlur = (palette.glassMaterialStyle == .clear && clampedOpacity < 0.45)
+
+                if useCrystalClearNoBlur {
+                    let crystalBackingAlpha: Double = clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
+                    self.background {
                         ZStack {
-                            if palette.glassMaterialStyle != .frosted && glassBackingAlpha > 0.005 {
-                                shape.fill(surfaceBase.opacity(glassBackingAlpha))
+                            if crystalBackingAlpha > 0.004 {
+                                shape.fill(surfaceBase.opacity(crystalBackingAlpha))
                             }
                             if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
                                 CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
@@ -335,12 +331,56 @@ extension View {
                             }
                         }
                     }
-                    .liquidGlassSurface(
-                        palette,
-                        in: shape,
-                        interactive: false,
-                        tintOverride: glassTintOverride
-                    )
+                } else {
+                    let normalizedOpacity = min(max((clampedOpacity - 0.45) / 0.55, 0.0), 1.0)
+                    let glassBackingAlpha: Double = {
+                        switch palette.glassMaterialStyle {
+                        case .clear: return normalizedOpacity * 0.56
+                        case .regular: return clampedOpacity * 0.72
+                        case .frosted: return 0.08 + clampedOpacity * 0.76
+                        case .solid: return clampedOpacity
+                        }
+                    }()
+                    let glassTintOverride: Color? = {
+                        if let custom = compiled.customTintColor {
+                            return custom.opacity(min(max(clampedOpacity * 0.55, 0.08), 0.60))
+                        }
+                        if palette.glassMaterialStyle == .frosted {
+                            return surfaceBase.opacity(glassBackingAlpha)
+                        }
+                        return nil
+                    }()
+                    self
+                        .background {
+                            ZStack {
+                                if palette.glassMaterialStyle != .frosted && glassBackingAlpha > 0.005 {
+                                    shape.fill(surfaceBase.opacity(glassBackingAlpha))
+                                }
+                                if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                                    CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                        .clipShape(shape)
+                                        .allowsHitTesting(false)
+                                } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                                    ThemeAssetThumbnailView(
+                                        filename: bgName,
+                                        assetStore: ThemeAssetStore.shared,
+                                        maxPixelSize: 540,
+                                        contentMode: .fill,
+                                        placeholderColor: .clear
+                                    )
+                                    .opacity(compiled.backgroundImageOpacity)
+                                    .clipShape(shape)
+                                    .allowsHitTesting(false)
+                                }
+                            }
+                        }
+                        .liquidGlassSurface(
+                            palette,
+                            in: shape,
+                            interactive: false,
+                            tintOverride: glassTintOverride
+                        )
+                }
             } else {
                 self.background {
                     ZStack {

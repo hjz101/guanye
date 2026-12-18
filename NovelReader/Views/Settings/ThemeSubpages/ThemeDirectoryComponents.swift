@@ -143,6 +143,8 @@ struct ThemeSubpageSliderRow: View {
                 Text(valueText)
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(palette.accent)
+                    .contentTransition(.numericText())
+                    .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.9), value: valueText)
             }
             if let step {
                 Slider(value: sliderBinding, in: range, step: step) { editing in
@@ -157,6 +159,10 @@ struct ThemeSubpageSliderRow: View {
                 }
                 .tint(palette.accent)
             }
+        }
+        .transaction { txn in
+            // Prevent parent implicit animations from fighting direct 120Hz slider thumb tracking.
+            if isEditing { txn.animation = nil }
         }
         .onChange(of: value) { _, newValue in
             guard !isEditing else { return }
@@ -425,7 +431,7 @@ struct ThemeCardGeometryControls: View {
     var onEditingChanged: ((Bool) -> Void)? = nil
 
     static let cornerRadiusRange: ClosedRange<Double> = 8...30
-    static let opacityRange: ClosedRange<Double> = 0.45...1.0
+    static let opacityRange: ClosedRange<Double> = 0.0...1.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

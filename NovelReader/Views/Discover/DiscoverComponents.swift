@@ -1,17 +1,40 @@
 import SwiftUI
 
-/// Lightweight in-memory session cache so returning to Discover or toggling between
-/// "全部聚合" and individual sources renders instantaneously (0ms) without re-running heavy JS.
+/// Persistent in-memory + disk session cache so returning to Discover or cold-launching the app
+/// renders instantaneously (0ms) and respects the user's configured `DiscoverRefreshInterval`.
 @Observable
 @MainActor
 final class DiscoverExploreCache {
     static let shared = DiscoverExploreCache()
 
+    private struct DiskSnapshot: Codable {
+        var kindsBySource: [String: [LegadoExploreKind]]
+        var kindsUpdatedAt: [String: Date]
+        var booksByKey: [String: [SearchBookResult]]
+        var booksUpdatedAt: [String: Date]
+    }
+
     var kindsBySource: [String: [LegadoExploreKind]] = [:]
     var booksByKey: [String: [SearchBookResult]] = [:]
+    var kindsUpdatedAt: [String: Date] = [:]
+    var booksUpdatedAt: [String: Date] = [:]
     var revision: Int = 0
 
     @ObservationIgnored private var sourceSignatures: [String: BookSourceRuleSignature] = [:]
+    @ObservationIgnored private let storageURL: URL?
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
+
+    init(storageURL: URL? = DiscoverExploreCache.defaultStorageURL()) {
+        self.storageURL = storageURL
+        loadFromDiskIfAvailable()
+    }
+
+    private static func defaultStorageURL() -> URL? {
+        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return base.appendingPathComponent("NovelReader/DiscoverCache/explore_snapshot_v1.json")
+    }
 
     /// Invalidate URL-keyed results when the exact rules change, including invalid JSON.
     @discardableResult
@@ -19,6 +42,11 @@ final class DiscoverExploreCache {
         var next: [String: BookSourceRuleSignature] = [:]
         for signature in signatures where next[signature.sourceURL] == nil {
             next[signature.sourceURL] = signature
+        }
+        // Only invalidate sources whose rules actually mutated after the initial baseline sync.
+        if sourceSignatures.isEmpty {
+            sourceSignatures = next
+            return []
         }
         let changed = Set(sourceSignatures.keys).union(next.keys).filter { sourceSignatures[$0] != next[$0] }
         for url in changed { invalidate(sourceURL: url, notify: false) }
@@ -30,15 +58,66 @@ final class DiscoverExploreCache {
         "\(sourceURL)::\(kindID)"
     }
 
+    func storeKinds(_ kinds: [LegadoExploreKind], for sourceURL: String, at now: Date = .now) {
+        kindsBySource[sourceURL] = kinds
+        kindsUpdatedAt[sourceURL] = now
+        scheduleDiskPersist()
+    }
+
+    func storeBooks(_ books: [SearchBookResult], forKey key: String, at now: Date = .now) {
+        guard !books.isEmpty else { return }
+        booksByKey[key] = books
+        booksUpdatedAt[key] = now
+        scheduleDiskPersist()
+    }
+
+    func isFreshKinds(for sourceURL: String, interval: DiscoverRefreshInterval, now: Date = .now) -> Bool {
+        guard let list = kindsBySource[sourceURL], !list.isEmpty else { return false }
+        return Self.isTimestampFresh(kindsUpdatedAt[sourceURL], interval: interval, now: now)
+    }
+
+    func isFreshBooks(forKey key: String, interval: DiscoverRefreshInterval, now: Date = .now) -> Bool {
+        guard let list = booksByKey[key], !list.isEmpty else { return false }
+        return Self.isTimestampFresh(booksUpdatedAt[key], interval: interval, now: now)
+    }
+
+    static func isTimestampFresh(_ updatedAt: Date?, interval: DiscoverRefreshInterval, now: Date = .now) -> Bool {
+        guard let seconds = interval.intervalSeconds else {
+            // `.manualOnly`: any existing cached payload stays fresh until explicitly refreshed.
+            return true
+        }
+        guard let updatedAt else { return false }
+        return now.timeIntervalSince(updatedAt) < seconds
+    }
+
+    var latestUpdatedAt: Date? {
+        let all = Array(booksUpdatedAt.values) + Array(kindsUpdatedAt.values)
+        return all.max()
+    }
+
+    var lastUpdatedSummaryText: String {
+        guard let latest = latestUpdatedAt else { return "尚未缓存" }
+        let elapsed = max(0, Int(Date().timeIntervalSince(latest)))
+        if elapsed < 60 { return "刚刚更新" }
+        if elapsed < 3600 { return "\(elapsed / 60) 分钟前更新" }
+        if elapsed < 86400 { return "\(elapsed / 3600) 小时前更新" }
+        return "\(elapsed / 86400) 天前更新"
+    }
+
     func invalidate(sourceURL: String? = nil, notify: Bool = true) {
         if let sourceURL {
             kindsBySource.removeValue(forKey: sourceURL)
+            kindsUpdatedAt.removeValue(forKey: sourceURL)
             let prefix = "\(sourceURL)::"
             booksByKey = booksByKey.filter { !$0.key.hasPrefix(prefix) }
+            booksUpdatedAt = booksUpdatedAt.filter { !$0.key.hasPrefix(prefix) }
         } else {
             kindsBySource.removeAll()
+            kindsUpdatedAt.removeAll()
             booksByKey.removeAll()
+            booksUpdatedAt.removeAll()
         }
+        scheduleDiskPersist()
         if notify {
             revision &+= 1
         }
@@ -49,6 +128,8 @@ final class DiscoverExploreCache {
     func invalidateBooks(sourceURL: String) {
         let prefix = "\(sourceURL)::"
         booksByKey = booksByKey.filter { !$0.key.hasPrefix(prefix) }
+        booksUpdatedAt = booksUpdatedAt.filter { !$0.key.hasPrefix(prefix) }
+        scheduleDiskPersist()
     }
 
     /// Optimistically reflects a user's selected filter option in cached kinds for 0ms UI feedback.
@@ -68,6 +149,65 @@ final class DiscoverExploreCache {
             flexBasisPercent: old.flexBasisPercent
         )
         kindsBySource[sourceURL] = list
+        kindsUpdatedAt[sourceURL] = .now
+        scheduleDiskPersist()
+    }
+
+    private func loadFromDiskIfAvailable() {
+        guard let url = storageURL,
+              let data = try? Data(contentsOf: url),
+              let snap = try? JSONDecoder().decode(DiskSnapshot.self, from: data) else { return }
+        kindsBySource = snap.kindsBySource
+        kindsUpdatedAt = snap.kindsUpdatedAt
+        booksByKey = snap.booksByKey
+        booksUpdatedAt = snap.booksUpdatedAt
+    }
+
+    func flushDiskPersistenceNow() {
+        persistTask?.cancel()
+        persistTask = nil
+        writeSnapshotToDisk(synchronously: true)
+    }
+
+    private func scheduleDiskPersist() {
+        guard storageURL != nil else { return }
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            self.persistTask = nil
+            self.writeSnapshotToDisk(synchronously: false)
+        }
+    }
+
+    private func writeSnapshotToDisk(synchronously: Bool) {
+        guard let url = storageURL else { return }
+        // Cap persisted book lists to the 80 most recently updated shelves to keep cold-start decode fast.
+        let recentKeys = booksUpdatedAt.sorted { $0.value > $1.value }.prefix(80).map(\.key)
+        let allowedKeys = Set(recentKeys)
+        let trimmedBooks = booksByKey.filter { allowedKeys.isEmpty || allowedKeys.contains($0.key) }
+        let trimmedBooksDates = booksUpdatedAt.filter { allowedKeys.isEmpty || allowedKeys.contains($0.key) }
+        let snap = DiskSnapshot(
+            kindsBySource: kindsBySource,
+            kindsUpdatedAt: kindsUpdatedAt,
+            booksByKey: trimmedBooks,
+            booksUpdatedAt: trimmedBooksDates
+        )
+        let writeBlock: @Sendable () -> Void = {
+            do {
+                let dir = url.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let data = try JSONEncoder().encode(snap)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                // Best-effort cache write; safe to ignore on storage pressure.
+            }
+        }
+        if synchronously {
+            writeBlock()
+        } else {
+            Task.detached(priority: .utility, operation: writeBlock)
+        }
     }
 }
 

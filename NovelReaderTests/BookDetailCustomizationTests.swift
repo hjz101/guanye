@@ -142,4 +142,59 @@ final class BookDetailCustomizationTests: XCTestCase {
         XCTAssertEqual(parsed?.highlights.count, 2)
         XCTAssertNil(BookDetailAICharacterParser.parse("not json at all"))
     }
+
+    func testClearGlassAllowsZeroOpacityAndWebNovelFormatterCleansNewRules() {
+        var pack = ThemePack(name: "清透测试")
+        pack.chrome.glassStyle = .clear
+        pack.chrome.cardOpacity = 0.0
+        let palette = AppSkinPalette.palette(for: pack, colorScheme: .light)
+        XCTAssertEqual(palette.cardOpacity, 0.0, accuracy: 0.0001)
+
+        let raw = """
+        &nbsp;&nbsp;\u{200B}"你真的要去青云山?"少年说道:"那里可是禁地...""怕什么,走吧--天塌下来我顶着!"
+        本章未完，请点击下一页继续阅读，请记住本书首发域名 www.example.com
+        PS：求月票求推荐票！
+        """
+        let formatted = WebNovelSmartFormatter.format(raw, config: WebNovelSmartFormatConfig(isEnabled: true))
+        XCTAssertFalse(formatted.contains("&nbsp;"))
+        XCTAssertFalse(formatted.contains("\u{200B}"))
+        XCTAssertFalse(formatted.contains("本章未完"))
+        XCTAssertFalse(formatted.contains("PS："))
+        XCTAssertTrue(formatted.contains("“你真的要去青云山？”"))
+        XCTAssertTrue(formatted.contains("……"))
+        XCTAssertTrue(formatted.contains("——"))
+        // Adjacent cramped dialogues are split into separate lines.
+        XCTAssertEqual(formatted.components(separatedBy: "\n").count, 2)
+    }
+
+    @MainActor
+    func testDiscoverCachePersistsToDiskAndHonorsRefreshIntervals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("discover-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("snapshot.json")
+
+        let cacheA = DiscoverExploreCache(storageURL: fileURL)
+        let sampleKind = LegadoExploreKind(id: "k1", title: "玄幻", url: "https://example.test/xuanhuan", isHeader: false)
+        let sampleBook = SearchBookResult(
+            id: "b1", title: "测试书", author: "作者", intro: "简介", coverURL: nil,
+            bookURL: "https://example.test/b1", tocURL: "https://example.test/b1",
+            latestChapter: "第10章", sourceName: "测试源", sourceIdentifier: "https://example.test",
+            sourceType: .legadoSource, wordCount: "50万字", kind: "玄幻\n连载"
+        )
+        let twoHoursAgo = Date().addingTimeInterval(-7200)
+        cacheA.storeKinds([sampleKind], for: "https://example.test", at: twoHoursAgo)
+        let key = cacheA.cacheKey(sourceURL: "https://example.test", kindID: "k1")
+        cacheA.storeBooks([sampleBook], forKey: key, at: twoHoursAgo)
+        cacheA.flushDiskPersistenceNow()
+
+        // Reload into a fresh cache instance to verify disk persistence + metadata round-trip.
+        let cacheB = DiscoverExploreCache(storageURL: fileURL)
+        XCTAssertEqual(cacheB.kindsBySource["https://example.test"]?.first?.title, "玄幻")
+        XCTAssertEqual(cacheB.booksByKey[key]?.first?.wordCount, "50万字")
+
+        // Verify TTL freshness logic across intervals.
+        XCTAssertTrue(cacheB.isFreshBooks(forKey: key, interval: .manualOnly))
+        XCTAssertFalse(cacheB.isFreshBooks(forKey: key, interval: .hour1))
+        XCTAssertTrue(cacheB.isFreshBooks(forKey: key, interval: .hours6))
+    }
 }

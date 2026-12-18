@@ -38,12 +38,12 @@ extension DiscoverView {
                 if let kind = focusedKind {
                     // Refresh classifications too: JS filters can change both URLs and options.
                     var activeKind = kind
-                    if DiscoverExploreCache.shared.kindsBySource[source.bookSourceUrl] == nil {
+                    if forceRefresh || !DiscoverExploreCache.shared.isFreshKinds(for: source.bookSourceUrl, interval: settings.discoverRefreshInterval) {
                         do {
                             let kinds = try await LegadoProvider(source: source).fetchExploreKinds()
                             guard !Task.isCancelled else { return }
                             singleSourceKinds = kinds
-                            DiscoverExploreCache.shared.kindsBySource[source.bookSourceUrl] = kinds
+                            DiscoverExploreCache.shared.storeKinds(kinds, for: source.bookSourceUrl)
                             guard let refreshed = kinds.first(where: { $0.id == kind.id || $0.title == kind.title }) else {
                                 focusedKind = nil
                                 await loadSingleSourceStorefront(for: source, forceRefresh: forceRefresh)
@@ -158,14 +158,17 @@ extension DiscoverView {
         forceRefresh: Bool
     ) async {
         let cache = DiscoverExploreCache.shared
+        let refreshInterval = settings.discoverRefreshInterval
         do {
             let kinds: [LegadoExploreKind]
-            if !forceRefresh, let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
+            if !forceRefresh,
+               cache.isFreshKinds(for: source.bookSourceUrl, interval: refreshInterval),
+               let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
                 kinds = cached
             } else {
                 kinds = try await LegadoProvider(source: source).fetchExploreKinds()
                 guard !Task.isCancelled, loadGeneration == generation else { return }
-                cache.kindsBySource[source.bookSourceUrl] = kinds
+                cache.storeKinds(kinds, for: source.bookSourceUrl)
             }
 
             guard loadGeneration == generation else { return }
@@ -179,13 +182,15 @@ extension DiscoverView {
 
             let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: targetKind.id)
             let fetchedBooks: [SearchBookResult]
-            if !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+            if !forceRefresh,
+               cache.isFreshBooks(forKey: key, interval: refreshInterval),
+               let cached = cache.booksByKey[key], !cached.isEmpty {
                 fetchedBooks = cached
             } else {
                 fetchedBooks = try await LegadoProvider(source: source).explore(urlSpec: targetKind.url, page: 1)
                 guard !Task.isCancelled, loadGeneration == generation else { return }
                 if !fetchedBooks.isEmpty {
-                    cache.booksByKey[key] = fetchedBooks
+                    cache.storeBooks(fetchedBooks, forKey: key)
                 }
             }
 
@@ -253,10 +258,13 @@ extension DiscoverView {
         let gen = UUID()
         loadGeneration = gen
         let cache = DiscoverExploreCache.shared
+        let refreshInterval = settings.discoverRefreshInterval
         singleKindsError = nil
 
         let loadedKinds: [LegadoExploreKind]
-        if !forceRefresh, let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
+        if !forceRefresh,
+           cache.isFreshKinds(for: source.bookSourceUrl, interval: refreshInterval),
+           let cached = cache.kindsBySource[source.bookSourceUrl], !cached.isEmpty {
             loadedKinds = cached
             singleSourceKinds = cached
         } else {
@@ -264,7 +272,7 @@ extension DiscoverView {
             do {
                 loadedKinds = try await LegadoProvider(source: source).fetchExploreKinds()
                 guard !Task.isCancelled, loadGeneration == gen else { return }
-                cache.kindsBySource[source.bookSourceUrl] = loadedKinds
+                cache.storeKinds(loadedKinds, for: source.bookSourceUrl)
                 singleSourceKinds = loadedKinds
                 isLoadingSingleKinds = false
             } catch where Self.isCancellationError(error) {
@@ -363,9 +371,12 @@ extension DiscoverView {
         forceRefresh: Bool
     ) async {
         let cache = DiscoverExploreCache.shared
+        let refreshInterval = settings.discoverRefreshInterval
         let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
 
-        if !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+        if !forceRefresh,
+           cache.isFreshBooks(forKey: key, interval: refreshInterval),
+           let cached = cache.booksByKey[key], !cached.isEmpty {
             updateSingleStoreShelf(id: kind.id) {
                 $0.books = cached
                 $0.isLoading = false
@@ -379,7 +390,7 @@ extension DiscoverView {
             let fetched = try await LegadoProvider(source: source).explore(urlSpec: kind.url, page: 1)
             guard !Task.isCancelled, loadGeneration == generation else { return }
             if !fetched.isEmpty {
-                cache.booksByKey[key] = fetched
+                cache.storeBooks(fetched, forKey: key)
             }
             updateSingleStoreShelf(id: kind.id) {
                 $0.books = fetched
@@ -440,7 +451,9 @@ extension DiscoverView {
         let focusedGen = append ? focusedLoadGeneration : UUID()
         if !append { focusedLoadGeneration = focusedGen }
 
-        if !append && !forceRefresh, let cached = cache.booksByKey[key], !cached.isEmpty {
+        if !append && !forceRefresh,
+           cache.isFreshBooks(forKey: key, interval: settings.discoverRefreshInterval),
+           let cached = cache.booksByKey[key], !cached.isEmpty {
             focusedBooks = cached
             focusedError = nil
             isLoadingFocused = false
@@ -467,7 +480,7 @@ extension DiscoverView {
                 focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
             } else {
                 focusedBooks = fetched
-                if !fetched.isEmpty { cache.booksByKey[key] = fetched }
+                if !fetched.isEmpty { cache.storeBooks(fetched, forKey: key) }
             }
         } catch where Self.isCancellationError(error) {
             return

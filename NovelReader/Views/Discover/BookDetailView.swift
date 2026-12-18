@@ -16,6 +16,7 @@ struct BookDetailView: View {
     let alternateSources: [SearchBookResult]
 
     @State private var activeResult: SearchBookResult
+    @State private var discoveredSources: [SearchBookResult]
     @State private var detailWordCount: String?
     @State private var detailStatus: String?
     @State private var detailRankBadge: String?
@@ -30,6 +31,7 @@ struct BookDetailView: View {
     @State private var showAudioPlayer = false
     @State private var isStartingTTS = false
     @State private var showSourceLogin = false
+    @State private var showSourcePicker = false
     @State private var showFullTOC = false
     @State private var showCustomizer = false
     @State private var introExpanded = false
@@ -50,6 +52,12 @@ struct BookDetailView: View {
         }()
         self.alternateSources = merged
         self._activeResult = State(initialValue: result)
+        self._discoveredSources = State(initialValue: merged)
+        let seedMeta = LegadoBookInfoMetadata(kind: result.kind, wordCount: result.wordCount)
+        self._detailWordCount = State(initialValue: result.wordCount)
+        self._detailStatus = State(initialValue: seedMeta.parsedStatus)
+        self._detailRankBadge = State(initialValue: seedMeta.parsedRankBadge)
+        self._detailKindTags = State(initialValue: seedMeta.displayTags)
     }
 
     private var palette: AppSkinPalette {
@@ -123,6 +131,13 @@ struct BookDetailView: View {
         return activeResult.sourceType
     }
 
+    private var expectedMediaCategory: BookMediaCategory {
+        if isAudioTarget { return .audio }
+        if isMangaTarget { return .manga }
+        if isVideoTarget { return .video }
+        return .novel
+    }
+
     private var mediaKindLabel: String {
         if isAudioTarget { return "有声" }
         if isMangaTarget { return "漫画" }
@@ -178,7 +193,7 @@ struct BookDetailView: View {
             chapterCount: chapters.isEmpty ? "" : "\(chapters.count)章",
             latestChapter: latestChapterDisplay,
             sourceName: activeResult.sourceName,
-            sourceCount: "\(alternateSources.count)个书源",
+            sourceCount: "\(discoveredSources.count)个书源",
             rankBadge: detailRankBadge ?? "",
             tags: detailKindTags,
             intro: activeResult.intro,
@@ -211,7 +226,7 @@ struct BookDetailView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 108)
+                    .padding(.bottom, 32)
                 }
                 .animation(AppMotion.snappy, value: shelfFeedback)
             }
@@ -278,6 +293,21 @@ struct BookDetailView: View {
                     initialConfig: detailConfig,
                     palette: palette
                 )
+            }
+            .sheet(isPresented: $showSourcePicker) {
+                BookDetailSourcePickerSheet(
+                    currentResult: activeResult,
+                    initialCandidates: discoveredSources,
+                    expectedCategory: expectedMediaCategory,
+                    palette: palette
+                ) { selected, allDiscovered in
+                    discoveredSources = allDiscovered
+                    if selected.sourceIdentifier != activeResult.sourceIdentifier || selected.bookURL != activeResult.bookURL {
+                        switchSource(to: selected)
+                    }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showSourceLogin) {
                 if let src = matchingLegadoSource {
@@ -387,7 +417,7 @@ struct BookDetailView: View {
             aiCharactersModuleCard
 
         case .sources:
-            if alternateSources.count > 1 {
+            if discoveredSources.count > 1 {
                 alternateSourcesCard
             }
         }
@@ -444,17 +474,7 @@ struct BookDetailView: View {
                                 .frame(width: 0.7, height: 14)
                                 .padding(.horizontal, 10)
                         }
-                        HStack(spacing: 3) {
-                            Text(item.primary)
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(palette.inkPrimary)
-                            if let sub = item.inlineNote {
-                                Text(sub)
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.inkMuted)
-                            }
-                        }
-                        .lineLimit(1)
+                        metricItemView(item, centered: true)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -506,7 +526,12 @@ struct BookDetailView: View {
 
                     HStack(spacing: 6) {
                         if detailRankBadge != nil {
-                            compactChip(activeResult.sourceName, highlighted: false)
+                            Button {
+                                showSourcePicker = true
+                            } label: {
+                                compactChip(activeResult.sourceName, highlighted: false)
+                            }
+                            .buttonStyle(.plain)
                         }
                         if let words = detailWordCount, style.isMetricVisible(.words) {
                             compactChip(words, highlighted: false)
@@ -533,22 +558,79 @@ struct BookDetailView: View {
                                     .fill(palette.cardBorder.opacity(0.65))
                                     .frame(width: 0.6, height: 26)
                             }
-                            VStack(spacing: 3) {
-                                Text(item.primary)
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                Text(item.secondary)
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.inkMuted)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
+                            metricItemView(item, centered: false)
+                                .frame(maxWidth: .infinity)
                         }
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func metricItemView(_ item: MetricDisplayItem, centered: Bool) -> some View {
+        let label = Group {
+            if centered {
+                HStack(spacing: 3) {
+                    Text(item.primary)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(item.id == .sources ? palette.accent : palette.inkPrimary)
+                    if let sub = item.inlineNote {
+                        Text(sub)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    if item.id == .sources {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(palette.accent.opacity(0.8))
+                    }
+                }
+                .lineLimit(1)
+            } else {
+                VStack(spacing: 3) {
+                    HStack(spacing: 2) {
+                        Text(item.primary)
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .foregroundStyle(item.id == .sources ? palette.accent : palette.inkPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if item.id == .sources {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(palette.accent.opacity(0.8))
+                        }
+                    }
+                    Text(item.secondary)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+        }
+
+        switch item.id {
+        case .sources:
+            Button {
+                showSourcePicker = true
+            } label: {
+                label.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("切换备选书源")
+        case .chapters:
+            Button {
+                if chapters.isEmpty && !isLoadingChapters {
+                    triggerManualTOCReload()
+                } else if !chapters.isEmpty {
+                    showFullTOC = true
+                }
+            } label: {
+                label.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        default:
+            label
         }
     }
 
@@ -890,12 +972,21 @@ struct BookDetailView: View {
     private var alternateSourcesCard: some View {
         styledCardContainer(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("切换书源（已聚合 \(alternateSources.count) 个）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkSecondary)
+                HStack {
+                    Text("切换书源（已聚合 \(discoveredSources.count) 个）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Button("全网找源 ›") {
+                        showSourcePicker = true
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(alternateSources) { candidate in
+                        ForEach(discoveredSources) { candidate in
                             let isSelected = candidate.sourceIdentifier == activeResult.sourceIdentifier
                                 && candidate.bookURL == activeResult.bookURL
                             Button {
@@ -1092,7 +1183,7 @@ struct BookDetailView: View {
             } else {
                 content()
                     .padding(padding)
-                    .studyCard(palette, cornerRadius: cardRadius)
+                    .studyCard(palette, cornerRadius: cardRadius, showOrnament: false)
                     .overlay {
                         if let customBorder {
                             RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
@@ -1105,6 +1196,7 @@ struct BookDetailView: View {
     }
 
     private struct MetricDisplayItem {
+        let id: BookDetailMetricID
         let primary: String
         let secondary: String
         let inlineNote: String?
@@ -1113,21 +1205,21 @@ struct BookDetailView: View {
     private func metricDisplayItems(style: ResolvedBookDetailStyle) -> [MetricDisplayItem] {
         var items: [MetricDisplayItem] = []
         if style.isMetricVisible(.words), let words = detailWordCount, !words.isEmpty {
-            items.append(MetricDisplayItem(primary: words, secondary: detailStatus ?? "字数", inlineNote: detailStatus))
+            items.append(MetricDisplayItem(id: .words, primary: words, secondary: detailStatus ?? "字数", inlineNote: detailStatus))
         }
         if style.isMetricVisible(.chapters) {
             let countText = chapters.isEmpty ? (isLoadingChapters ? "…" : "--") : "\(chapters.count)章"
-            items.append(MetricDisplayItem(primary: countText, secondary: "全部目录", inlineNote: nil))
+            items.append(MetricDisplayItem(id: .chapters, primary: countText, secondary: "全部目录", inlineNote: nil))
         }
         if style.isMetricVisible(.sources) {
-            let srcPrimary = alternateSources.count > 1 ? "\(alternateSources.count)个书源" : activeResult.sourceName
-            items.append(MetricDisplayItem(primary: srcPrimary, secondary: alternateSources.count > 1 ? "可换源" : "来源", inlineNote: nil))
+            let srcPrimary = discoveredSources.count > 1 ? "\(discoveredSources.count)个书源" : activeResult.sourceName
+            items.append(MetricDisplayItem(id: .sources, primary: srcPrimary, secondary: "点击换源", inlineNote: nil))
         }
         if style.isMetricVisible(.status) {
             if let book = existingBook, book.currentChapterIndex > 0 {
-                items.append(MetricDisplayItem(primary: "第\(book.currentChapterIndex + 1)章", secondary: "阅读进度", inlineNote: nil))
+                items.append(MetricDisplayItem(id: .status, primary: "第\(book.currentChapterIndex + 1)章", secondary: "阅读进度", inlineNote: nil))
             } else {
-                items.append(MetricDisplayItem(primary: detailStatus ?? mediaKindLabel, secondary: existingBook == nil ? "未入架" : "已在书架", inlineNote: nil))
+                items.append(MetricDisplayItem(id: .status, primary: detailStatus ?? mediaKindLabel, secondary: existingBook == nil ? "未入架" : "已在书架", inlineNote: nil))
             }
         }
         return items
@@ -1192,10 +1284,11 @@ struct BookDetailView: View {
         tocLoadTask?.cancel()
         tocLoadGeneration = UUID()
         activeResult = candidate
-        detailWordCount = nil
-        detailStatus = nil
-        detailRankBadge = nil
-        detailKindTags = []
+        let seedMeta = LegadoBookInfoMetadata(kind: candidate.kind, wordCount: candidate.wordCount)
+        detailWordCount = candidate.wordCount
+        detailStatus = seedMeta.parsedStatus
+        detailRankBadge = seedMeta.parsedRankBadge
+        detailKindTags = seedMeta.displayTags
         chapters = []
         errorMessage = nil
         shelfFeedback = nil
@@ -1436,10 +1529,18 @@ struct BookDetailView: View {
                     sourceIdentifier: activeResult.sourceIdentifier,
                     sourceType: activeResult.sourceType
                 )
-                detailWordCount = info.wordCount
-                detailStatus = info.parsedStatus
-                detailRankBadge = info.parsedRankBadge
-                detailKindTags = info.displayTags
+                if let words = info.wordCount, !words.isEmpty {
+                    detailWordCount = words
+                }
+                if let status = info.parsedStatus {
+                    detailStatus = status
+                }
+                if let badge = info.parsedRankBadge {
+                    detailRankBadge = badge
+                }
+                if !info.displayTags.isEmpty {
+                    detailKindTags = info.displayTags
+                }
             }
 
             if let existing = existingBook ?? existingPreviewBook {

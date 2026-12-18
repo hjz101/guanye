@@ -95,6 +95,37 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
     }
 }
 
+enum DiscoverRefreshInterval: String, CaseIterable, Identifiable, Codable, Sendable {
+    case manualOnly = "manual"
+    case minutes15 = "15m"
+    case hour1 = "1h"
+    case hours6 = "6h"
+    case hours24 = "24h"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .manualOnly: return "仅手动刷新"
+        case .minutes15: return "每 15 分钟"
+        case .hour1: return "每 1 小时"
+        case .hours6: return "每 6 小时"
+        case .hours24: return "每 24 小时"
+        }
+    }
+
+    /// `nil` means cached results never expire automatically (only pull-to-refresh or manual button reloads).
+    var intervalSeconds: TimeInterval? {
+        switch self {
+        case .manualOnly: return nil
+        case .minutes15: return 15 * 60
+        case .hour1: return 60 * 60
+        case .hours6: return 6 * 60 * 60
+        case .hours24: return 24 * 60 * 60
+        }
+    }
+}
+
 enum ShelfSortOrder: String, CaseIterable, Identifiable, Sendable {
     case recentRead = "recentRead"
     case recentUpdate = "recentUpdate"
@@ -186,6 +217,7 @@ final class ReaderSettingsStore {
         static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
         static let chapterPreloadCount = "reader.chapterPreloadCount"
         static let discoverSourceOrder = "discover.sourceOrder.v1"
+        static let discoverRefreshInterval = "discover.refreshInterval.v1"
         static let bookProfiles = "reader.bookProfiles.v1"
         static let landscapeDualColumn = "reader.landscapeDualColumn"
     }
@@ -492,6 +524,9 @@ final class ReaderSettingsStore {
             defaults.set(deduplicated, forKey: Keys.discoverSourceOrder)
         }
     }
+    var discoverRefreshInterval: DiscoverRefreshInterval {
+        didSet { defaults.set(discoverRefreshInterval.rawValue, forKey: Keys.discoverRefreshInterval) }
+    }
 
     var importedFonts: [ImportedFont] = []
 
@@ -606,6 +641,9 @@ final class ReaderSettingsStore {
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
         self.discoverSourceOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])
+        self.discoverRefreshInterval = DiscoverRefreshInterval(
+            rawValue: defaults.string(forKey: Keys.discoverRefreshInterval) ?? ""
+        ) ?? .hour1
         self.importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
         externalSyncObserver = NotificationCenter.default.addObserver(
             forName: Self.didRestoreExternalPreferences,

@@ -9,7 +9,7 @@ struct LegadoDebugStep: Identifiable, Sendable {
     let durationMs: Int
 }
 
-struct LegadoExploreKind: Identifiable, Sendable, Hashable {
+struct LegadoExploreKind: Identifiable, Codable, Sendable, Hashable {
     let id: String
     let title: String
     let url: String

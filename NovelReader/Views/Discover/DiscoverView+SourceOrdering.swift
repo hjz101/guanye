@@ -22,6 +22,7 @@ extension DiscoverView {
     }
 
     var discoverSourceOrderSheet: some View {
+        @Bindable var bindableSettings = settings
         let sources = exploreSources
         let hasCustomOrder = !settings.discoverSourceOrder.isEmpty
 
@@ -30,6 +31,43 @@ extension DiscoverView {
                 StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 List {
+                    Section {
+                        Picker("自动刷新间隔", selection: $bindableSettings.discoverRefreshInterval) {
+                            ForEach(DiscoverRefreshInterval.allCases) { option in
+                                Text(option.displayName).tag(option)
+                            }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkPrimary)
+                        .tint(palette.accent)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("本地发现缓存")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(exploreCache.lastUpdatedSummaryText)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            Spacer()
+                            Button("立即刷新") {
+                                showSourceOrderSheet = false
+                                launchBackgroundReload(forceRefresh: true)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 32)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text("发现页缓存与刷新策略")
+                    } footer: {
+                        Text("榜单内容会自动缓存到本地，切页或重启 App 均直接秒开；超过间隔后才会自动刷新，下拉页面可随时手动更新。")
+                    }
+
                     Section {
                         ForEach(Array(sources.enumerated()), id: \.element.bookSourceUrl) { idx, source in
                             HStack(spacing: 12) {

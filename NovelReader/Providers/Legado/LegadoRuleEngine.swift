@@ -632,6 +632,8 @@ struct LegadoRuleEngine: Sendable {
                 let intro = (try? evalField(rule.intro, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)) ?? ""
                 let cover = try? evalField(rule.coverUrl, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: true)
                 let latest = try? evalField(rule.lastChapter, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
+                let wordCount = try? evalField(rule.wordCount, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
+                let kind = try? evalField(rule.kind, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
                 let isAudio = sourceInAudioMode || LegadoProvider.isAudioBookURL(bookUrl)
                 let resolvedType: BookSourceType = {
                     if isAudio { return .legadoAudio }
@@ -659,7 +661,9 @@ struct LegadoRuleEngine: Sendable {
                     latestChapter: (latest?.isEmpty == false) ? latest : nil,
                     sourceName: sourceName,
                     sourceIdentifier: sourceIdentifier,
-                    sourceType: resolvedType
+                    sourceType: resolvedType,
+                    wordCount: (wordCount?.isEmpty == false) ? wordCount : nil,
+                    kind: (kind?.isEmpty == false) ? kind : nil
                 ))
             }
 

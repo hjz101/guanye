@@ -27,9 +27,37 @@ struct ThemeCardAppearanceView: View {
     @State private var cssEditorTarget: CSSEditorTarget?
     @State private var libraryPickerTarget: LibraryPickerTarget?
     @State private var notice: String?
+    // Local drag drafts keep slider tracking at locked 120Hz by previewing locally without
+    // invalidating global `ThemeManager` on every drag tick; committed once on release.
+    @State private var dragCornerRadius: Double?
+    @State private var dragCardOpacity: Double?
+    @State private var dragTextureOpacity: Double?
 
     private var displayedBackgroundMode: SettingsCardThemeConfig.VisualBackgroundMode {
         selectedMode ?? cardConfig.visualBackgroundMode
+    }
+
+    private var effectiveCornerRadius: Double {
+        dragCornerRadius ?? activePack.chrome.cardCornerRadius
+    }
+
+    private var effectiveCardOpacity: Double {
+        dragCardOpacity ?? activePack.chrome.cardOpacity
+    }
+
+    private var effectiveTextureOpacity: Double {
+        dragTextureOpacity ?? cardConfig.backgroundImageOpacity
+    }
+
+    private var previewPalette: AppSkinPalette {
+        guard dragCornerRadius != nil || dragCardOpacity != nil || dragTextureOpacity != nil else {
+            return palette
+        }
+        var draftPack = activePack
+        draftPack.chrome.cardCornerRadius = effectiveCornerRadius
+        draftPack.chrome.cardOpacity = effectiveCardOpacity
+        draftPack.chrome.settingsCard.backgroundImageOpacity = effectiveTextureOpacity
+        return AppSkinPalette.palette(for: draftPack, colorScheme: colorScheme)
     }
 
     private var palette: AppSkinPalette {
@@ -71,8 +99,16 @@ struct ThemeCardAppearanceView: View {
         .navigationTitle("卡片背景与九宫格")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
-        .onChange(of: activePack.id) { _, _ in selectedMode = nil }
-        .onDisappear { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+        .onChange(of: activePack.id) { _, _ in
+            selectedMode = nil
+            dragCornerRadius = nil
+            dragCardOpacity = nil
+            dragTextureOpacity = nil
+        }
+        .onDisappear {
+            commitDragDraftsIfNeeded()
+            ThemeSubpagePackMutator.flush(themeManager: themeManager)
+        }
         .onChange(of: texturePhotoItem) { _, item in importTexture(item) }
         .sheet(isPresented: $showNineSliceEditor) {
             let binding = Binding<CardNineSliceConfig>(
@@ -137,14 +173,15 @@ struct ThemeCardAppearanceView: View {
     }
 
     private var liveCardPreview: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let livePalette = previewPalette
+        return VStack(alignment: .leading, spacing: 8) {
             Text("实时卡片预览")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
 
             VStack(spacing: 0) {
                 SettingsCompactRow(
-                    palette: palette,
+                    palette: livePalette,
                     slot: .settingsTheme,
                     title: "外观与自定义主题",
                     badge: displayedBackgroundMode.displayName,
@@ -152,13 +189,13 @@ struct ThemeCardAppearanceView: View {
                 )
                 Divider().opacity(0.28).padding(.leading, 44)
                 SettingsCompactRow(
-                    palette: palette,
+                    palette: livePalette,
                     slot: .settingsSources,
                     title: "开源书源 3.0",
                     badge: "预览样式"
                 )
             }
-            .groupedStudyCard(palette)
+            .groupedStudyCard(livePalette)
         }
     }
 
@@ -250,22 +287,14 @@ struct ThemeCardAppearanceView: View {
                 ThemeSubpageSliderRow(
                     palette: palette,
                     title: "底纹不透明度",
-                    valueText: "\(Int((cardConfig.backgroundImageOpacity * 100).rounded()))%",
+                    valueText: "\(Int((effectiveTextureOpacity * 100).rounded()))%",
                     value: Binding(
-                        get: { cardConfig.backgroundImageOpacity },
-                        set: { val in
-                            ThemeSubpagePackMutator.mutateEffectivePack(
-                                themeManager: themeManager,
-                                colorScheme: colorScheme,
-                                deferDiskWrite: true
-                            ) { pack in
-                                pack.chrome.settingsCard.backgroundImageOpacity = val
-                            }
-                        }
+                        get: { effectiveTextureOpacity },
+                        set: { dragTextureOpacity = $0 }
                     ),
                     range: 0.05...0.75,
                     onEditingChanged: { editing in
-                        if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                        if !editing { commitDragDraftsIfNeeded() }
                     }
                 )
 
@@ -303,28 +332,12 @@ struct ThemeCardAppearanceView: View {
             }
         )
         let radiusBinding = Binding<Double>(
-            get: { activePack.chrome.cardCornerRadius },
-            set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    deferDiskWrite: true
-                ) { pack in
-                    pack.chrome.cardCornerRadius = val
-                }
-            }
+            get: { effectiveCornerRadius },
+            set: { dragCornerRadius = $0 }
         )
         let opacityBinding = Binding<Double>(
-            get: { activePack.chrome.cardOpacity },
-            set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    deferDiskWrite: true
-                ) { pack in
-                    pack.chrome.cardOpacity = val
-                }
-            }
+            get: { effectiveCardOpacity },
+            set: { dragCardOpacity = $0 }
         )
 
         return VStack(alignment: .leading, spacing: 14) {
@@ -338,12 +351,27 @@ struct ThemeCardAppearanceView: View {
                 cardCornerRadius: radiusBinding,
                 cardOpacity: opacityBinding,
                 onEditingChanged: { editing in
-                    if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
+                    if !editing { commitDragDraftsIfNeeded() }
                 }
             )
         }
         .padding(14)
         .groupedStudyCard(palette)
+    }
+
+    private func commitDragDraftsIfNeeded() {
+        guard dragCornerRadius != nil || dragCardOpacity != nil || dragTextureOpacity != nil else { return }
+        let radius = dragCornerRadius
+        let opacity = dragCardOpacity
+        let texOpacity = dragTextureOpacity
+        dragCornerRadius = nil
+        dragCardOpacity = nil
+        dragTextureOpacity = nil
+        ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+            if let radius { pack.chrome.cardCornerRadius = radius }
+            if let opacity { pack.chrome.cardOpacity = opacity }
+            if let texOpacity { pack.chrome.settingsCard.backgroundImageOpacity = texOpacity }
+        }
     }
 
     private var ornamentAndBadgeCard: some View {

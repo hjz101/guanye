@@ -18,7 +18,7 @@ struct ChapterMeta: Codable, Sendable, Hashable {
 }
 
 /// Value-type search result returned by online providers (Custom API / Legado 3.0).
-struct SearchBookResult: Identifiable, Sendable, Hashable {
+struct SearchBookResult: Identifiable, Codable, Sendable, Hashable {
     let id: String
     let title: String
     let author: String
@@ -30,6 +30,8 @@ struct SearchBookResult: Identifiable, Sendable, Hashable {
     let sourceName: String
     let sourceIdentifier: String
     let sourceType: BookSourceType
+    var wordCount: String? = nil
+    var kind: String? = nil
 }
 
 /// Unified descriptor passed to providers so providers stay decoupled from SwiftData ModelContext.

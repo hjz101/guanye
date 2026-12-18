@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import UIKit
 import WebKit
@@ -482,7 +483,7 @@ struct BookDetailCustomizeSheet: View {
             }
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private var dataAndModuleTogglesCard: some View {
@@ -492,15 +493,15 @@ struct BookDetailCustomizeSheet: View {
                 .foregroundStyle(palette.inkPrimary)
 
             Group {
-                Toggle("字数指标（书源 wordCount）", isOn: $draft.showWordCount)
+                Toggle("字数指标（书源提供时显示）", isOn: $draft.showWordCount)
                 Toggle("总章数指标", isOn: $draft.showChapterCount)
-                Toggle("多源切换指标", isOn: $draft.showSourceCount)
+                Toggle("多源切换指标（点击可换源）", isOn: $draft.showSourceCount)
                 Toggle("连载状态 / 媒体类型", isOn: $draft.showStatus)
                 Divider().opacity(0.35)
                 Toggle("横滑榜单与分类标签", isOn: $draft.showTags)
                 Toggle("作品简介卡片", isOn: $draft.showIntro)
                 Toggle("目录模块", isOn: $draft.showTOC)
-                Toggle("书评与源站扩展", isOn: $draft.showComments)
+                Toggle("书评与源站扩展（书源支持时显示）", isOn: $draft.showComments)
                 Toggle("多书源快捷切换条", isOn: $draft.showSources)
                 Divider().opacity(0.35)
                 Toggle("AI 人物与看点（手动点击触发）", isOn: $draft.enableAICharacters)
@@ -520,7 +521,7 @@ struct BookDetailCustomizeSheet: View {
                 .foregroundStyle(palette.inkPrimary)
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private var cssEditorCard: some View {
@@ -553,7 +554,7 @@ struct BookDetailCustomizeSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.7))
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private var htmlTemplateCard: some View {
@@ -629,7 +630,7 @@ struct BookDetailCustomizeSheet: View {
             }
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private func saveToActiveTheme() {
@@ -657,6 +658,228 @@ struct BookDetailCustomizeSheet: View {
             dismiss()
         } else {
             saveNotice = "保存主题配置失败"
+        }
+    }
+}
+
+// MARK: - Book Detail Streaming Source Switcher Sheet (Tap Source Pill to Switch Sources)
+
+struct BookDetailSourcePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(CustomAPIConfigStore.self) private var apiConfig
+    @Query(filter: #Predicate<BookSourceRecord> { $0.enabled })
+    private var enabledSources: [BookSourceRecord]
+
+    let currentResult: SearchBookResult
+    let initialCandidates: [SearchBookResult]
+    let expectedCategory: BookMediaCategory
+    let palette: AppSkinPalette
+    let onSelectSource: (SearchBookResult, [SearchBookResult]) -> Void
+
+    @State private var ranked: [SourceSwitchRanker.RankedEntry] = []
+    @State private var isSearching = false
+    @State private var completedCount = 0
+    @State private var totalCount = 0
+    @State private var searchTask: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+                VStack(spacing: 0) {
+                    if isSearching {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在并发搜索备选书源（\(completedCount)/\(max(totalCount, 1))）…")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    }
+
+                    List {
+                        ForEach(ranked, id: \.item.id) { entry in
+                            let candidate = entry.item
+                            let isCurrent = candidate.sourceIdentifier == currentResult.sourceIdentifier
+                                && candidate.bookURL == currentResult.bookURL
+                            Button {
+                                let allItems = ranked.map(\.item)
+                                dismiss()
+                                onSelectSource(candidate, allItems)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(candidate.sourceName)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
+                                            if isCurrent {
+                                                Text("当前源")
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundStyle(palette.accent)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(palette.accent.opacity(0.14), in: Capsule())
+                                            }
+                                            if entry.latencyMs > 0 {
+                                                Text("\(entry.latencyMs)ms")
+                                                    .font(.system(size: 10, design: .monospaced))
+                                                    .foregroundStyle(palette.inkMuted)
+                                            }
+                                        }
+                                        if let latest = candidate.latestChapter, !latest.isEmpty {
+                                            Text("最新：\(latest)")
+                                                .font(.caption)
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .lineLimit(1)
+                                        } else {
+                                            Text(candidate.author.isEmpty ? "佚名" : candidate.author)
+                                                .font(.caption)
+                                                .foregroundStyle(palette.inkMuted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 6)
+                                    Image(systemName: isCurrent ? "checkmark.circle.fill" : "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .navigationTitle("切换书源（\(ranked.count)）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        startSourceSearch()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .foregroundStyle(palette.accent)
+                    }
+                    .disabled(isSearching)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                        .foregroundStyle(palette.accent)
+                }
+            }
+        }
+        .onAppear {
+            if ranked.isEmpty {
+                let seed = initialCandidates.map { (item: $0, latencyMs: 0) }
+                ranked = SourceSwitchRanker.rank(
+                    candidates: seed,
+                    targetTitle: currentResult.title,
+                    targetAuthor: currentResult.author,
+                    currentSourceURL: currentResult.sourceIdentifier,
+                    currentBookURL: currentResult.bookURL,
+                    prioritizeAlternatives: false
+                )
+            }
+            startSourceSearch()
+        }
+        .onDisappear {
+            searchTask?.cancel()
+            searchTask = nil
+        }
+    }
+
+    private func startSourceSearch() {
+        searchTask?.cancel()
+        let title = currentResult.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+
+        let parsedSources = enabledSources.compactMap(\.parsedSource)
+            .filter { ($0.searchUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }
+        let includeCustomAPI = apiConfig.isEnabled
+            && !apiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let apiSnapshot = apiConfig.snapshot
+        let category = expectedCategory
+
+        isSearching = true
+        completedCount = 0
+        totalCount = parsedSources.count + (includeCustomAPI ? 1 : 0)
+
+        searchTask = Task {
+            var collected: [(item: SearchBookResult, latencyMs: Int)] = initialCandidates.map { ($0, 0) }
+            var seenKeys: Set<String> = Set(initialCandidates.map { "\($0.sourceIdentifier)|\($0.bookURL)" })
+
+            await withTaskGroup(of: [(item: SearchBookResult, latencyMs: Int)].self) { group in
+                let maxConcurrent = 6
+                var nextIdx = 0
+
+                func addNext() {
+                    guard nextIdx < parsedSources.count else { return }
+                    let src = parsedSources[nextIdx]
+                    nextIdx += 1
+                    group.addTask {
+                        let start = ContinuousClock.now
+                        let items = (try? await LegadoProvider(source: src).search(keyword: title, page: 1)) ?? []
+                        let elapsed = start.duration(to: .now)
+                        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+                        let filtered = items.filter { candidate in
+                            SourceSwitchPolicy.targetType(
+                                expectedCategory: category,
+                                candidate: candidate,
+                                sourceInAudioMode: LegadoProvider.isSourceInAudioMode(sourceURL: candidate.sourceIdentifier),
+                                sourceInMangaMode: LegadoProvider.isSourceInMangaMode(sourceURL: candidate.sourceIdentifier),
+                                sourceInVideoMode: LegadoProvider.isSourceInVideoMode(sourceURL: candidate.sourceIdentifier)
+                            ) != nil && (candidate.title == title || candidate.title.localizedCaseInsensitiveContains(title) || title.localizedCaseInsensitiveContains(candidate.title))
+                        }
+                        return filtered.prefix(2).map { ($0, max(1, ms)) }
+                    }
+                }
+
+                if includeCustomAPI && category == .novel {
+                    group.addTask {
+                        let start = ContinuousClock.now
+                        let items = (try? await CustomAPIProvider(config: apiSnapshot).search(keyword: title)) ?? []
+                        let elapsed = start.duration(to: .now)
+                        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+                        return items.filter { $0.title.localizedCaseInsensitiveContains(title) }.prefix(2).map { ($0, max(1, ms)) }
+                    }
+                }
+
+                for _ in 0..<min(maxConcurrent, parsedSources.count) { addNext() }
+
+                for await batch in group {
+                    if Task.isCancelled { break }
+                    completedCount += 1
+                    var changed = false
+                    for pair in batch {
+                        let k = "\(pair.item.sourceIdentifier)|\(pair.item.bookURL)"
+                        if seenKeys.insert(k).inserted {
+                            collected.append(pair)
+                            changed = true
+                        }
+                    }
+                    if changed {
+                        ranked = SourceSwitchRanker.rank(
+                            candidates: collected,
+                            targetTitle: currentResult.title,
+                            targetAuthor: currentResult.author,
+                            currentSourceURL: currentResult.sourceIdentifier,
+                            currentBookURL: currentResult.bookURL,
+                            prioritizeAlternatives: false
+                        )
+                    }
+                    addNext()
+                }
+            }
+            if !Task.isCancelled {
+                isSearching = false
+            }
         }
     }
 }

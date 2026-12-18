@@ -40,6 +40,7 @@ struct LegadoBookInfoMetadata: Sendable, Equatable {
     let lastChapter: String?
     let coverURL: String?
     let tocURL: String?
+    let wordCount: String?
 
     init(
         author: String? = nil,
@@ -47,7 +48,8 @@ struct LegadoBookInfoMetadata: Sendable, Equatable {
         kind: String? = nil,
         lastChapter: String? = nil,
         coverURL: String? = nil,
-        tocURL: String? = nil
+        tocURL: String? = nil,
+        wordCount: String? = nil
     ) {
         self.author = author
         self.intro = intro
@@ -55,14 +57,53 @@ struct LegadoBookInfoMetadata: Sendable, Equatable {
         self.lastChapter = lastChapter
         self.coverURL = coverURL
         self.tocURL = tocURL
+        self.wordCount = wordCount
     }
 
+    /// Splits Legado `kind` strings by both punctuation and newlines (Qidian/Tomato sources emit newline-delimited tags).
     var kindTags: [String] {
         guard let kind, !kind.isEmpty else { return [] }
-        return kind
-            .components(separatedBy: CharacterSet(charactersIn: ",，/|·"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        let separators = CharacterSet(charactersIn: ",，/|·").union(.newlines)
+        var seen: Set<String> = []
+        var ordered: [String] = []
+        for raw in kind.components(separatedBy: separators) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            ordered.append(trimmed)
+        }
+        return ordered
+    }
+
+    /// Extracts serialization status (e.g. `连载中` / `已完结`) when embedded inside `kindTags`.
+    var parsedStatus: String? {
+        for tag in kindTags {
+            let clean = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean == "连载" || clean == "连载中" || clean == "更新中" { return "连载中" }
+            if clean == "完结" || clean == "已完结" || clean == "完本" || clean == "已完本" { return "已完结" }
+        }
+        return nil
+    }
+
+    /// Highlights the first ranking / honor badge tag (e.g. `男生月票榜 No.1`) if present.
+    var parsedRankBadge: String? {
+        kindTags.first { tag in
+            let lower = tag.lowercased()
+            return tag.contains("榜") || lower.contains("no.") || lower.contains("top")
+                || tag.contains("精选") || tag.contains("强推") || tag.contains("荣耀")
+        }
+    }
+
+    /// Deduplicated display tags excluding pure serialization status words (which belong in the metrics strip).
+    var displayTags: [String] {
+        let statusSet: Set<String> = ["连载", "连载中", "更新中", "完结", "已完结", "完本", "已完本"]
+        let filtered = kindTags.filter { !statusSet.contains($0) }
+        guard let badge = parsedRankBadge, let idx = filtered.firstIndex(of: badge), idx > 0 else {
+            return filtered
+        }
+        var reordered = filtered
+        reordered.remove(at: idx)
+        reordered.insert(badge, at: 0)
+        return reordered
     }
 }
 
@@ -447,7 +488,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
                             kind: existing?.kind,
                             lastChapter: existing?.lastChapter,
                             coverURL: existing?.coverURL,
-                            tocURL: extractedTocURL
+                            tocURL: extractedTocURL,
+                            wordCount: existing?.wordCount
                         )
                     }
                 } else {
@@ -632,7 +674,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
         let kind = await evalOptional(ruleInfo.kind)
         let lastChapter = await evalOptional(ruleInfo.lastChapter)
         let coverURL = await evalOptional(ruleInfo.coverUrl, isURL: true)
-        guard author != nil || intro != nil || kind != nil || lastChapter != nil || coverURL != nil else {
+        let wordCount = await evalOptional(ruleInfo.wordCount)
+        guard author != nil || intro != nil || kind != nil || lastChapter != nil || coverURL != nil || wordCount != nil else {
             return nil
         }
         return LegadoBookInfoMetadata(
@@ -640,7 +683,8 @@ struct LegadoProvider: BookContentProvider, Sendable {
             intro: intro,
             kind: kind,
             lastChapter: lastChapter,
-            coverURL: coverURL
+            coverURL: coverURL,
+            wordCount: wordCount
         )
     }
 

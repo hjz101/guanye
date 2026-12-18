@@ -1,0 +1,662 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+// MARK: - AI Characters & Highlights (On-Demand Only)
+
+struct BookDetailCharacterItem: Identifiable, Codable, Hashable, Sendable {
+    var id: String { "\(name)|\(role)" }
+    let name: String
+    let role: String
+    let trait: String
+}
+
+struct BookDetailAIAnalysis: Codable, Hashable, Sendable {
+    let characters: [BookDetailCharacterItem]
+    let highlights: [String]
+}
+
+enum BookDetailAICharacterParser {
+    /// Parses JSON returned by the AI model (tolerating markdown code fences and trailing prose).
+    static func parse(_ rawText: String) -> BookDetailAIAnalysis? {
+        let stripped = rawText
+            .replacingOccurrences(of: #"```(?:json)?"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let jsonSlice: String
+        if let first = stripped.firstIndex(of: "{"), let last = stripped.lastIndex(of: "}"), first < last {
+            jsonSlice = String(stripped[first...last])
+        } else {
+            jsonSlice = stripped
+        }
+
+        guard let data = jsonSlice.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        var characters: [BookDetailCharacterItem] = []
+        if let rawChars = obj["characters"] as? [[String: Any]] {
+            for item in rawChars.prefix(6) {
+                let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let role = (item["role"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "角色"
+                let trait = (item["trait"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !name.isEmpty else { continue }
+                characters.append(BookDetailCharacterItem(
+                    name: String(name.prefix(12)),
+                    role: String(role.prefix(10)),
+                    trait: String(trait.prefix(32))
+                ))
+            }
+        }
+
+        var highlights: [String] = []
+        if let rawHighlights = obj["highlights"] as? [String] {
+            for line in rawHighlights.prefix(4) {
+                let clean = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    highlights.append(String(clean.prefix(48)))
+                }
+            }
+        }
+
+        guard !characters.isEmpty || !highlights.isEmpty else { return nil }
+        return BookDetailAIAnalysis(characters: characters, highlights: highlights)
+    }
+}
+
+@MainActor
+final class BookDetailAICharacterService {
+    static let shared = BookDetailAICharacterService()
+
+    private var cache: [String: BookDetailAIAnalysis] = [:]
+    private var order: [String] = []
+
+    func cached(for key: String) -> BookDetailAIAnalysis? {
+        cache[key]
+    }
+
+    func analyze(
+        cacheKey: String,
+        title: String,
+        author: String,
+        intro: String,
+        tags: [String],
+        chapterTitles: [String]
+    ) async throws -> BookDetailAIAnalysis {
+        if let hit = cache[cacheKey] { return hit }
+
+        let systemPrompt = """
+        你是中文网文编辑助手。请严格只根据用户提供的书名、简介、标签和章节标题，提炼主要角色与核心看点，严禁凭空编造未出现的角色。
+        只输出合法 JSON（不要 Markdown 围栏，不要额外解释），格式：
+        {"characters":[{"name":"姓名(2-6字)","role":"定位(如男主/女主/配角)","trait":"15字以内人设"}],"highlights":["20字以内核心看点1","看点2"]}
+        若简介未出现明确角色名，characters 返回空数组 []，重点给出 2-3 条 highlights。
+        """
+
+        let tagLine = tags.prefix(8).joined(separator: "、")
+        let chapterSample = chapterTitles.prefix(12).joined(separator: " / ")
+        let userPrompt = """
+        书名：\(title)
+        作者：\(author.isEmpty ? "佚名" : author)
+        标签：\(tagLine.isEmpty ? "无" : tagLine)
+        简介：\(intro.isEmpty ? "暂无简介" : String(intro.prefix(650)))
+        部分章节名：\(chapterSample.isEmpty ? "暂无" : chapterSample)
+        """
+
+        let reply = try await AIReadingCompanionStore.shared.askWithPrompt(
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            maxTokens: 480
+        )
+
+        guard let parsed = BookDetailAICharacterParser.parse(reply) else {
+            throw NSError(
+                domain: "BookDetailAI",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "AI 返回格式无法解析，请稍后重试"]
+            )
+        }
+        store(parsed, for: cacheKey)
+        return parsed
+    }
+
+    private func store(_ value: BookDetailAIAnalysis, for key: String) {
+        if cache[key] == nil {
+            order.append(key)
+            if order.count > 40, let oldest = order.first {
+                order.removeFirst()
+                cache.removeValue(forKey: oldest)
+            }
+        }
+        cache[key] = value
+    }
+}
+
+// MARK: - Route-B Sandboxed HTML/CSS Card (Zero JS, Offline CSP, Data-URL Cover Bridge)
+
+struct BookDetailSandboxedHTMLCard: View {
+    let htmlTemplate: String
+    let css: String
+    let values: BookDetailTemplateValues
+    let coverURL: String?
+    let referer: String?
+    let height: CGFloat
+    let palette: AppSkinPalette
+    let isDark: Bool
+
+    @State private var coverDataURL: String = ""
+
+    var body: some View {
+        let resolvedValues = BookDetailTemplateValues(
+            title: values.title,
+            author: values.author,
+            wordCount: values.wordCount,
+            status: values.status,
+            chapterCount: values.chapterCount,
+            latestChapter: values.latestChapter,
+            sourceName: values.sourceName,
+            sourceCount: values.sourceCount,
+            rankBadge: values.rankBadge,
+            tags: values.tags,
+            intro: values.intro,
+            coverDataURL: coverDataURL
+        )
+        let document = BookDetailHTMLTemplateRenderer.buildSandboxedDocument(
+            htmlTemplate: htmlTemplate,
+            css: css,
+            values: resolvedValues,
+            isDark: isDark,
+            accentHex: Self.hexString(from: palette.accent, fallback: "#A65242"),
+            inkHex: Self.hexString(from: palette.inkPrimary, fallback: isDark ? "#ECECEC" : "#1D1D1F"),
+            inkSecondaryHex: Self.hexString(from: palette.inkSecondary, fallback: isDark ? "#A8A8AD" : "#5F5F66"),
+            cardBgHex: Self.hexString(from: palette.cardSurface, fallback: isDark ? "#1C1C1E" : "#FFFFFF"),
+            borderHex: Self.hexString(from: palette.cardBorder, fallback: isDark ? "#2C2C2E" : "#E5E2DA")
+        )
+
+        BookDetailOfflineWebView(htmlDocument: document)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .task(id: "\(coverURL ?? "")|\(referer ?? "")") {
+                guard let coverURL, !coverURL.isEmpty else {
+                    coverDataURL = ""
+                    return
+                }
+                if let img = await CoverImageCache.shared.loadImage(for: coverURL, referer: referer),
+                   let jpeg = img.jpegData(compressionQuality: 0.78) {
+                    coverDataURL = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+                } else {
+                    coverDataURL = ""
+                }
+            }
+    }
+
+    private static func hexString(from color: Color, fallback: String) -> String {
+        let ui = UIColor(color)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return fallback }
+        return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+    }
+}
+
+private struct BookDetailOfflineWebView: UIViewRepresentable {
+    let htmlDocument: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        let prefs = WKWebpagePreferences()
+        prefs.allowsContentJavaScript = false
+        config.defaultWebpagePreferences = prefs
+        config.websiteDataStore = .nonPersistent()
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.isUserInteractionEnabled = false
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        guard context.coordinator.lastLoadedHTML != htmlDocument else { return }
+        context.coordinator.lastLoadedHTML = htmlDocument
+        uiView.loadHTMLString(htmlDocument, baseURL: nil)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastLoadedHTML: String = ""
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            let url = navigationAction.request.url
+            if url == nil || url?.scheme?.lowercased() == "about" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+    }
+}
+
+// MARK: - Full Searchable TOC Sheet (All Chapters, No 80-Chapter Cap)
+
+struct BookDetailFullTOCSheet: View {
+    let bookTitle: String
+    let chapters: [ChapterMeta]
+    let currentChapterIndex: Int?
+    let palette: AppSkinPalette
+    let onSelectChapter: (Int) -> Void
+    let onReload: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var isReversed = false
+
+    private var entries: [(position: Int, chapter: ChapterMeta)] {
+        let indexed = chapters.enumerated().map { (position: $0.offset, chapter: $0.element) }
+        let ordered = isReversed ? Array(indexed.reversed()) : indexed
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ordered }
+        return ordered.filter { $0.chapter.title.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkMuted)
+                        TextField("搜索章节标题…", text: $query)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkPrimary)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 40)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+
+                    List {
+                        ForEach(entries, id: \.position) { entry in
+                            let isCurrent = currentChapterIndex == entry.position
+                            Button {
+                                dismiss()
+                                onSelectChapter(entry.position)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(String(format: "%03d", entry.position + 1))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                        .frame(minWidth: 30, alignment: .leading)
+                                    Text(entry.chapter.title)
+                                        .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                                        .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    if isCurrent {
+                                        Text("当前")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.inkMuted.opacity(0.6))
+                                }
+                                .frame(minHeight: 36)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .navigationTitle("目录（共 \(chapters.count) 章）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { isReversed.toggle() }
+                    } label: {
+                        Label(isReversed ? "倒序" : "正序", systemImage: "arrow.up.arrow.down")
+                            .font(.subheadline)
+                            .foregroundStyle(isReversed ? palette.accent : palette.inkPrimary)
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        onReload()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .foregroundStyle(palette.accent)
+                    }
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(palette.accent)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Visual + CSS / HTML Book Detail Customizer (Saved into Active ThemePack)
+
+struct BookDetailCustomizeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeManager.self) private var themeManager
+
+    let palette: AppSkinPalette
+    var embeddedInNavigationStack: Bool = true
+
+    @State private var draft: BookDetailThemeConfig
+    @State private var cssText: String
+    @State private var htmlText: String
+    @State private var saveNotice: String?
+
+    init(initialConfig: BookDetailThemeConfig, palette: AppSkinPalette, embeddedInNavigationStack: Bool = true) {
+        self.palette = palette
+        self.embeddedInNavigationStack = embeddedInNavigationStack
+        self._draft = State(initialValue: initialConfig)
+        self._cssText = State(initialValue: initialConfig.customCSS ?? "")
+        self._htmlText = State(initialValue: initialConfig.htmlTemplate ?? "")
+    }
+
+    var body: some View {
+        let editorBody = ZStack {
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    layoutPickerCard
+                    dataAndModuleTogglesCard
+                    cssEditorCard
+                    htmlTemplateCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+        }
+        .navigationTitle("自定义书籍详情页")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if embeddedInNavigationStack {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("保存") { saveToActiveTheme() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+            }
+        }
+
+        if embeddedInNavigationStack {
+            NavigationStack { editorBody }
+        } else {
+            editorBody
+        }
+    }
+
+    private var layoutPickerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("基础骨架预设")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("跟随当前主题包")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            HStack(spacing: 10) {
+                ForEach(BookDetailLayoutStyle.allCases) { style in
+                    let selected = draft.layoutStyle == style
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { draft.layoutStyle = style }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(systemName: style.systemIcon)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                                Text(style.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
+                            }
+                            Text(style.shortDescription)
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(2)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                        .background(
+                            selected ? palette.accent.opacity(0.14) : palette.cardElevated,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(selected ? palette.accent : palette.cardBorder, lineWidth: selected ? 1.4 : 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if themeManager.activePack.isBuiltIn {
+                Text("当前使用内置主题「\(themeManager.activePack.name)」，点击保存将自动克隆为可编辑自定义主题并立即启用。")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+            if let saveNotice {
+                Text(saveNotice)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private var dataAndModuleTogglesCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("拿取与显示内容")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            Group {
+                Toggle("字数指标（书源 wordCount）", isOn: $draft.showWordCount)
+                Toggle("总章数指标", isOn: $draft.showChapterCount)
+                Toggle("多源切换指标", isOn: $draft.showSourceCount)
+                Toggle("连载状态 / 媒体类型", isOn: $draft.showStatus)
+                Divider().opacity(0.35)
+                Toggle("横滑榜单与分类标签", isOn: $draft.showTags)
+                Toggle("作品简介卡片", isOn: $draft.showIntro)
+                Toggle("目录模块", isOn: $draft.showTOC)
+                Toggle("书评与源站扩展", isOn: $draft.showComments)
+                Toggle("多书源快捷切换条", isOn: $draft.showSources)
+                Divider().opacity(0.35)
+                Toggle("AI 人物与看点（手动点击触发）", isOn: $draft.enableAICharacters)
+                Toggle("进入详情页自动后台预拉目录", isOn: $draft.autoPreloadTOC)
+            }
+            .font(.subheadline)
+            .foregroundStyle(palette.inkPrimary)
+            .tint(palette.accent)
+
+            Divider().opacity(0.35)
+
+            Stepper("简介默认折叠行数：\(draft.introLineLimit) 行", value: $draft.introLineLimit, in: 2...12)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+            Stepper("目录快捷预览条数：\(draft.tocPreviewCount) 条", value: $draft.tocPreviewCount, in: 0...8)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private var cssEditorCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("自定义 CSS（显隐 / 排序 / 样式）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Button("填入示例") { cssText = BookDetailThemeConfig.starterCSSExample }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                if !cssText.isEmpty {
+                    Button("清空") { cssText = "" }
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+            Text("支持 `.bd-page`（`--layout` / `--intro-lines` / `--toc-preview-count`）、`.bd-hero/.bd-metrics/.bd-tags/.bd-toc/.bd-comments/.bd-intro/.bd-characters/.bd-sources/.bd-custom-card`（`order` / `display: none`）、`.bd-metric-*`、`.bd-card`、`.bd-rank-badge` 与 `.dark`。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+
+            TextEditor(text: $cssText)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(palette.inkPrimary)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 120)
+                .padding(8)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.7))
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private var htmlTemplateCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("路线 B · 沙盒 HTML 卡片（可选）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Button("海报示例") {
+                    htmlText = BookDetailThemeConfig.starterHTMLPosterTemplate
+                    if cssText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        cssText = BookDetailThemeConfig.starterHTMLPosterCSS
+                    } else if !cssText.contains(".poster") {
+                        cssText += "\n" + BookDetailThemeConfig.starterHTMLPosterCSS
+                    }
+                    draft.htmlHeight = 148
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                if !htmlText.isEmpty {
+                    Button("清空") { htmlText = "" }
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            Text("留空时保持 100% 纯原生零开销；填写后将在禁用 JS 的离线沙盒中渲染自定义卡片，并与上面 CSS 共用样式。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(BookDetailHTMLTemplateRenderer.availableTokens, id: \.token) { item in
+                        Button {
+                            htmlText += item.token
+                        } label: {
+                            Text("\(item.label) \(item.token)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            TextEditor(text: $htmlText)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(palette.inkPrimary)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 110)
+                .padding(8)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 0.7))
+
+            if !htmlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("HTML 卡片高度")
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Text("\(Int(draft.htmlHeight)) pt")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    Slider(value: $draft.htmlHeight, in: 96...420, step: 8)
+                        .tint(palette.accent)
+                }
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 18)
+    }
+
+    private func saveToActiveTheme() {
+        var finalConfig = draft
+        let cleanCSS = cssText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanHTML = htmlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        finalConfig.customCSS = cleanCSS.isEmpty ? nil : cleanCSS
+        finalConfig.htmlTemplate = cleanHTML.isEmpty ? nil : cleanHTML
+
+        var targetPack = themeManager.activePack
+        if targetPack.isBuiltIn {
+            do {
+                targetPack = try themeManager.duplicatePack(
+                    targetPack,
+                    name: "\(targetPack.name)·详情定制",
+                    activateGlobal: true
+                )
+            } catch {
+                saveNotice = "创建主题副本失败：\(error.localizedDescription)"
+                return
+            }
+        }
+        targetPack.bookDetail = finalConfig
+        if themeManager.updatePack(targetPack, pruneOrphans: false) {
+            dismiss()
+        } else {
+            saveNotice = "保存主题配置失败"
+        }
+    }
+}

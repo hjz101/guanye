@@ -418,6 +418,7 @@
 | `settingsCard.ornamentCSS` | 裸声明、`.card-ornament`、`.ornament`（也兼容素材库 CSS 作用域） | **优先于 `decorationSVG`**；位置跟随 `decorationPosition`，**支持透明 PNG 贴纸**（角花 `8–88pt`，顶边条高 `4–36pt`） |
 | `settingsCard.iconBadgeCSS` | 裸声明、`.icon-badge`、`.card-icon`（也兼容素材库 CSS 作用域） | **优先于 `iconBadgeStyle`**；支持渐变/描边或透明 PNG 底座框，`color` 控制符号前景色 |
 | `settingsCard.customCSS` | 裸声明、`.card`、`.settings-card`；可选内嵌 `.card-ornament`/`.ornament`、`.icon-badge`/`.card-icon` | 卡片整体盒模型覆盖（圆角限幅 `4`–`32pt`，线宽上限 `3pt`） |
+| `bookDetail.customCSS` & `bookDetail.htmlTemplate` | `.bd-page`（`--layout: bento\|centered`、`--intro-lines`、`--toc-preview-count`）、`.bd-hero`/`.bd-metrics`/`.bd-tags`/`.bd-toc`/`.bd-comments`/`.bd-intro`/`.bd-characters`/`.bd-sources`/`.bd-custom-card`（`order`、`display: none`）、`.bd-metric-words\|chapters\|sources\|status`、`.bd-card`、`.bd-rank-badge`、`.dark` | 跟随当前 `ThemePack` 导出分享；`htmlTemplate` 为可选离线无 JS 沙盒卡片（支持 `{{title}}`/`{{author}}`/`{{wordCount}}`/`{{status}}`/`{{chapterCount}}`/`{{latestChapter}}`/`{{sourceName}}`/`{{sourceCount}}`/`{{rankBadge}}`/`{{tagsHtml}}`/`{{intro}}`/`{{coverDataURL}}`），留空则 100% 纯原生渲染 |
 | `commentStyle.chapterBar.customCSS` | 裸声明、`.card`、`.settings-card`、`.god-comment` | 章末热评栏外框与角落贴纸覆盖 |
 | **通用深色覆盖（全字段）** | `.dark { ... }`、`.dark .xxx { ... }` 或 `@media (prefers-color-scheme: dark) { ... }` | 浅色先应用、深色后覆盖（可在 `.dark` 中替换深色版 PNG 贴纸） |
 

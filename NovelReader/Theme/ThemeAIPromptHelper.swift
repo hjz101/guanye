@@ -88,7 +88,16 @@ enum ThemeAIPromptHelper {
   },
   "chapterTitleCSS": ".chapter-kicker { font-size: 12px; letter-spacing: 2.2px; color: var(--accent); text-align: center; margin-bottom: 6px; }\\n.chapter-title { font-family: kaiti; font-size: 23px; font-weight: 700; text-align: center; color: var(--ink); padding: 6px 14px 44px 14px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 40'><path d='M72 30h36a8 8 0 0 0 1-15.8A11 11 0 0 0 88 8a9 9 0 0 0-16 22Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2' stroke-linejoin='round'/><path d='M90 15l1.8 3.6 3.8 1.6-3.8 1.6-1.8 3.6-1.8-3.6-3.8-1.6 3.8-1.6Z' fill='%23FFD966'/></svg>\\"); background-size: 168px 36px; background-position: bottom center; background-repeat: no-repeat; }",
   "commentBubbleCSS": ".comment-bubble { color: #1B3A57; font-size: 10px; font-weight: 700; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 40'><path d='M12 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 21 10a10 10 0 0 0-9 23Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2.4' stroke-linejoin='round'/></svg>\\"); background-size: 100% 100%; background-repeat: no-repeat; }\\n.dark .comment-bubble { color: #E8F4FF; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 40'><path d='M12 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 21 10a10 10 0 0 0-9 23Z' fill='%23203A59' stroke='%236CC0FF' stroke-width='2.2' stroke-linejoin='round'/></svg>\\"); }",
-  "godCommentCSS": ".god-comment { background: linear-gradient(135deg, rgba(235, 246, 255, 0.94), rgba(255, 255, 255, 0.96)); border: 0.8px solid rgba(43, 138, 232, 0.24); border-radius: 18px; padding: 12px 44px 12px 14px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'><path d='M22 6l4 9 9 4-9 4-4 9-4-9-9-4 9-4Z' fill='%23FFD966' stroke='%236B5648' stroke-width='1.8' stroke-linejoin='round'/></svg>\\"); background-size: 30px 30px; background-position: right bottom; background-repeat: no-repeat; }\\n.dark .god-comment { background: linear-gradient(135deg, rgba(22, 41, 64, 0.94), rgba(15, 29, 46, 0.95)); border: 0.8px solid rgba(108, 192, 255, 0.26); }"
+  "godCommentCSS": ".god-comment { background: linear-gradient(135deg, rgba(235, 246, 255, 0.94), rgba(255, 255, 255, 0.96)); border: 0.8px solid rgba(43, 138, 232, 0.24); border-radius: 18px; padding: 12px 44px 12px 14px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'><path d='M22 6l4 9 9 4-9 4-4 9-4-9-9-4 9-4Z' fill='%23FFD966' stroke='%236B5648' stroke-width='1.8' stroke-linejoin='round'/></svg>\\"); background-size: 30px 30px; background-position: right bottom; background-repeat: no-repeat; }\\n.dark .god-comment { background: linear-gradient(135deg, rgba(22, 41, 64, 0.94), rgba(15, 29, 46, 0.95)); border: 0.8px solid rgba(108, 192, 255, 0.26); }",
+  "bookDetail": {
+    "layoutStyle": "bento",
+    "introLineLimit": 4,
+    "tocPreviewCount": 3,
+    "enableAICharacters": true,
+    "customCSS": ".bd-page { --layout: bento; --intro-lines: 4; --toc-preview-count: 3; }\\n.bd-card { border-radius: 20px; }\\n.bd-rank-badge { background: rgba(43, 138, 232, 0.14); color: #2B8AE8; }\\n.dark .bd-rank-badge { background: rgba(108, 192, 255, 0.20); color: #6CC0FF; }",
+    "htmlTemplate": null,
+    "htmlHeight": 220
+  }
 }
 ```
 （如生成 `.qtheme` 主题包，请把上述 CSS 中的示例 SVG 全部替换为同画风**透明底 PNG 主题贴纸** `data:image/png;base64,...`！）

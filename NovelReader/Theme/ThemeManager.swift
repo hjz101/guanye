@@ -562,7 +562,8 @@ final class ThemeManager {
             chapterTitleCSS: remapped.chapterTitleCSS,
             commentBubbleCSS: remapped.commentBubbleCSS,
             godCommentCSS: remapped.godCommentCSS,
-            surfaceTokens: remapped.surfaceTokens
+            surfaceTokens: remapped.surfaceTokens,
+            bookDetail: remapped.bookDetail
         )
         guard persistCustomPacks([copy] + customPacks) else {
             for filename in copiedMap.values { assetStore.deleteImage(named: filename) }

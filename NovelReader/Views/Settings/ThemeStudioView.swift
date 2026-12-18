@@ -375,6 +375,29 @@ struct ThemeStudioView: View {
                 Divider().opacity(0.28).padding(.leading, 56)
 
                 NavigationLink {
+                    BookDetailCustomizeSheet(
+                        initialConfig: pack.resolvedBookDetail,
+                        palette: palette,
+                        embeddedInNavigationStack: false
+                    )
+                } label: {
+                    let bd = pack.resolvedBookDetail
+                    let bdSummary = bd.hasHTMLTemplate
+                        ? "\(bd.layoutStyle.displayName) · HTML+CSS"
+                        : (bd.hasCustomCSS ? "\(bd.layoutStyle.displayName) · CSS" : bd.layoutStyle.displayName)
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeCardAppearance,
+                        title: "书籍详情页布局与 CSS",
+                        summary: bdSummary,
+                        accentSummary: bd.hasCustomCSS || bd.hasHTMLTemplate
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
                     ThemeVibeBundleView()
                 } label: {
                     ThemeDirectoryNavRow(

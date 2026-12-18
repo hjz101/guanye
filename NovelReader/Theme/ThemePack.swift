@@ -25,6 +25,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     var godCommentCSS: String?
     /// Optional Schema v5 semantic surface tokens (backward-compatible with v4 JSON/`.qtheme`).
     var surfaceTokens: ThemeSurfaceTokens?
+    /// Optional per-theme Book Detail layout, CSS rules, and sandboxed HTML template.
+    var bookDetail: BookDetailThemeConfig?
 
     init(
         id: String = UUID().uuidString,
@@ -43,7 +45,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         chapterTitleCSS: String? = nil,
         commentBubbleCSS: String? = nil,
         godCommentCSS: String? = nil,
-        surfaceTokens: ThemeSurfaceTokens? = nil
+        surfaceTokens: ThemeSurfaceTokens? = nil,
+        bookDetail: BookDetailThemeConfig? = nil
     ) {
         self.id = id
         self.version = version
@@ -62,12 +65,13 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         self.commentBubbleCSS = commentBubbleCSS
         self.godCommentCSS = godCommentCSS
         self.surfaceTokens = surfaceTokens
+        self.bookDetail = bookDetail
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let identifying: [CodingKeys] = [.baseSkin, .chrome, .readerPaper, .chapterTitle, .commentStyle, .headerFooter,
-                                         .typographyPreset, .iconOverrides, .chapterTitleCSS, .commentBubbleCSS, .godCommentCSS, .surfaceTokens]
+                                         .typographyPreset, .iconOverrides, .chapterTitleCSS, .commentBubbleCSS, .godCommentCSS, .surfaceTokens, .bookDetail]
         guard identifying.contains(where: { c.contains($0) }) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "JSON 不含任何主题包字段"))
         }
@@ -88,6 +92,11 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         commentBubbleCSS = try c.decodeIfPresent(String.self, forKey: .commentBubbleCSS)
         godCommentCSS = try c.decodeIfPresent(String.self, forKey: .godCommentCSS)
         surfaceTokens = try? c.decodeIfPresent(ThemeSurfaceTokens.self, forKey: .surfaceTokens)
+        bookDetail = try? c.decodeIfPresent(BookDetailThemeConfig.self, forKey: .bookDetail)
+    }
+
+    var resolvedBookDetail: BookDetailThemeConfig {
+        bookDetail ?? .default
     }
 
     var resolvedSurfaceTokens: ThemeSurfaceTokens {

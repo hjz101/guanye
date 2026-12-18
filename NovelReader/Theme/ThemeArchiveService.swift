@@ -623,7 +623,8 @@ enum ThemeArchiveService {
             chapterTitleCSS: remapped.chapterTitleCSS,
             commentBubbleCSS: remapped.commentBubbleCSS,
             godCommentCSS: remapped.godCommentCSS,
-            surfaceTokens: remapped.surfaceTokens
+            surfaceTokens: remapped.surfaceTokens,
+            bookDetail: remapped.bookDetail
         )
     }
 

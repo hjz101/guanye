@@ -267,7 +267,8 @@ enum ThemePackagePipeline {
             chapterTitleCSS: stripped.chapterTitleCSS,
             commentBubbleCSS: stripped.commentBubbleCSS,
             godCommentCSS: stripped.godCommentCSS,
-            surfaceTokens: stripped.surfaceTokens
+            surfaceTokens: stripped.surfaceTokens,
+            bookDetail: stripped.bookDetail
         )
     }
 }

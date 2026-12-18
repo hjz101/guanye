@@ -58,7 +58,7 @@ final class ReaderPageRenderCache {
     private var memoryObservers: [NSObjectProtocol] = []
 
     private init() {
-        cache.countLimit = 14
+        cache.countLimit = 18
         cache.totalCostLimit = 144 * 1024 * 1024
         let memObs = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -229,8 +229,10 @@ final class ReaderPageRenderCache {
         let highlightsSnapshot = paragraphHighlights
         let highlightsSignature = Self.paragraphHighlightsSignature(highlightsSnapshot)
 
-        var pendingTargets: [(idx: Int, key: String)] = []
-        pendingTargets.reserveCapacity(candidateIndices.count)
+        var immediateTargets: [(idx: Int, key: String)] = []
+        var deferredTargets: [(idx: Int, key: String)] = []
+        immediateTargets.reserveCapacity(2)
+        deferredTargets.reserveCapacity(2)
         for idx in candidateIndices {
             guard let key = Self.cacheKey(
                 renderToken: renderToken,
@@ -250,20 +252,22 @@ final class ReaderPageRenderCache {
                 continue
             }
             guard NSMaxRange(slices[idx].range) <= fullAttributedText.length else { continue }
-            pendingTargets.append((idx, key))
+            if idx == currentPage + 1 || idx == currentPage - 1 {
+                immediateTargets.append((idx, key))
+            } else {
+                deferredTargets.append((idx, key))
+            }
         }
-        guard !pendingTargets.isEmpty else { return }
+        guard !immediateTargets.isEmpty || !deferredTargets.isEmpty else { return }
 
-        // Defer substring slicing & backdrop lookup past the turn-settling frame and coalesce rapid taps.
-        prewarmWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+        let enqueueTargets: ([(idx: Int, key: String)]) -> Void = { [weak self] targets in
+            guard let self, !targets.isEmpty else { return }
             let backdrop = ReaderPageBackdropCache.shared.backdropImage(
                 for: config,
                 size: size,
                 scale: min(scale, 2.0)
             )
-            for target in pendingTargets {
+            for target in targets {
                 if self.cache.object(forKey: target.key as NSString) != nil || self.inFlightKeys.contains(target.key) {
                     continue
                 }
@@ -297,8 +301,26 @@ final class ReaderPageRenderCache {
                 }
             }
         }
-        prewarmWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: work)
+
+        // Dispatch immediate neighbors (+1 / -1) right away on the next runloop turn without
+        // the 35ms debounce so consecutive rapid page turns never cancel away their own prewarm.
+        if !immediateTargets.isEmpty {
+            DispatchQueue.main.async {
+                enqueueTargets(immediateTargets)
+            }
+        }
+
+        // Keep deeper lookahead (+2 / +3) debounced to avoid unnecessary work during rapid scrubbing.
+        prewarmWorkItem?.cancel()
+        if !deferredTargets.isEmpty {
+            let work = DispatchWorkItem {
+                enqueueTargets(deferredTargets)
+            }
+            prewarmWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: work)
+        } else {
+            prewarmWorkItem = nil
+        }
     }
 
     /// Pre-rasterizes an adjacent chapter's boundary page (first page of next chapter or last page of previous chapter)

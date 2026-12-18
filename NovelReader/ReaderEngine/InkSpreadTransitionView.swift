@@ -83,9 +83,20 @@ private struct InkSpreadUniforms {
 }
 
 /// Lazily compiled, shared Metal pipeline for 120Hz organic ink-bleed page turns.
-@MainActor
-private final class InkSpreadMetalContext {
+private final class InkSpreadMetalContext: @unchecked Sendable {
     static let shared = InkSpreadMetalContext()
+    private static let prewarmQueue = DispatchQueue(label: "com.novelreader.ink-metal-prewarm", qos: .utility)
+
+    @MainActor private static var didSchedulePrewarm = false
+
+    @MainActor
+    static func prewarmInBackground() {
+        guard !didSchedulePrewarm else { return }
+        didSchedulePrewarm = true
+        prewarmQueue.async {
+            _ = InkSpreadMetalContext.shared.isAvailable
+        }
+    }
 
     let device: MTLDevice?
     let commandQueue: MTLCommandQueue?
@@ -262,6 +273,12 @@ private final class InkSpreadMetalContext {
 /// GPU-composited organic ink-spread transition overlay with automatic Core Animation radial fallback.
 @MainActor
 final class InkSpreadTransitionView: UIView {
+    /// Compiles the Metal ink-spread pipeline off the Main Thread when the mode becomes active
+    /// so the very first page turn never stalls on runtime MSL compilation.
+    static func prewarmMetalPipelineIfNeeded() {
+        InkSpreadMetalContext.prewarmInBackground()
+    }
+
     private let origin: CGPoint
     private let seed: Float
     private let inkTint: UIColor
@@ -297,9 +314,12 @@ final class InkSpreadTransitionView: UIView {
         backgroundColor = .clear
         clipsToBounds = true
 
-        let scale = oldView.window?.screen.scale
+        let screenScale = oldView.window?.screen.scale
             ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
             ?? 2.0
+        // Cap transition snapshot capture at 2x (matching ReaderPageBackdropCache) to cut
+        // Frame-1 CPU layer-render + texture upload work by ~56% on 3x ProMotion displays.
+        let scale = min(screenScale, 2.0)
 
         let ctx = InkSpreadMetalContext.shared
         if ctx.isAvailable,

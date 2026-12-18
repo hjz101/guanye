@@ -372,6 +372,12 @@ extension InteractiveReaderPageContainerController {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
+
+        // Use the animation flight window (~200–300ms) to prewarm the destination's neighbors
+        // off the main thread so rapid consecutive page turns hit memory immediately.
+        if completeOnEnd, transition.targetVC.boundaryRole == .current {
+            schedulePrewarmNextPage(around: transition.targetVC.pageIndex)
+        }
     }
 
     func teardownActiveTransitions() {
@@ -400,22 +406,18 @@ extension InteractiveReaderPageContainerController {
             return
         }
         if transition.animStartTime == 0 {
-            transition.animStartTime = link.timestamp
+            // Advance by one vsync interval on the first tick so frame 1 visibly moves immediately
+            // instead of spending an entire refresh cycle at progress 0.
+            let frameStep = min(max(link.targetTimestamp - link.timestamp, 1.0 / 120.0), 1.0 / 60.0)
+            transition.animStartTime = link.timestamp - frameStep
             activeTransition = transition
         }
         let elapsed = max(0, link.timestamp - transition.animStartTime)
         let t = min(max(elapsed / transition.animDuration, 0), 1)
-        // 手势拖拽松手时页面已有初速度，采用三次 ease-out 自然减速滑停；
-        // 点击触发的整页翻页（animStartProgress ≈ 0）保持 ease-in-out 平滑起止。
-        let eased: Double
-        if transition.animStartProgress > 0.01 {
-            let inv = 1.0 - t
-            eased = 1.0 - inv * inv * inv
-        } else {
-            eased = t < 0.5
-                ? 4 * t * t * t
-                : 1 - pow(-2 * t + 2, 3) / 2
-        }
+        // Responsive cubic ease-out for both tap turns and drag releases: immediate launch on
+        // frame 1 with smooth physical deceleration to rest (no sluggish ease-in start lag).
+        let inv = 1.0 - t
+        let eased = 1.0 - inv * inv * inv
         let currentP = transition.animStartProgress + (transition.animTargetProgress - transition.animStartProgress) * CGFloat(eased)
         transition.progress = currentP
         activeTransition = transition
@@ -448,7 +450,7 @@ extension InteractiveReaderPageContainerController {
         view.bringSubviewToFront(overlay)
 
         let epoch = transitionEpoch
-        UIView.animate(withDuration: 0.055, delay: 0, options: [.curveEaseIn]) {
+        UIView.animate(withDuration: 0.045, delay: 0, options: [.curveEaseIn]) {
             overlay.alpha = 1.0
         } completion: { [weak self] _ in
             guard let self else { return }
@@ -459,7 +461,7 @@ extension InteractiveReaderPageContainerController {
             self.finalizeTransition(completed: true, notifyCallback: notifyCallback)
             overlay.alpha = 1.0
             self.view.bringSubviewToFront(overlay)
-            UIView.animate(withDuration: 0.065, delay: 0.01, options: [.curveEaseOut]) {
+            UIView.animate(withDuration: 0.050, delay: 0.008, options: [.curveEaseOut]) {
                 overlay.alpha = 0
             }
         }
@@ -575,15 +577,15 @@ extension InteractiveReaderPageContainerController {
 
     func defaultDuration(for mode: PageTurnMode) -> CFTimeInterval {
         switch mode {
-        case .fade: return 0.30
-        case .wipe: return 0.36
-        case .inkSpread: return 0.56
-        case .customCurl: return 0.42
-        case .flip3D: return 0.44
-        case .cover, .depth, .verticalCover, .verticalSlide: return 0.34
-        case .eInkFlash: return 0.12
+        case .fade: return 0.20
+        case .wipe: return 0.24
+        case .inkSpread: return 0.36
+        case .customCurl: return 0.28
+        case .flip3D: return 0.30
+        case .cover, .depth, .verticalCover, .verticalSlide: return 0.23
+        case .eInkFlash: return 0.10
         case .none: return 0.0
-        case .curl, .slide, .vertical: return 0.34
+        case .curl, .slide, .vertical: return 0.23
         }
     }
 

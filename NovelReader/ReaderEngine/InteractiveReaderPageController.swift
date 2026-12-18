@@ -209,6 +209,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     func apply(state newState: InteractiveReaderPageRepresentable, animatedIfSameChapter: Bool) {
         let previousState = self.state
         self.state = newState
+        if newState.pageTurnMode == .inkSpread {
+            InkSpreadTransitionView.prewarmMetalPipelineIfNeeded()
+        }
         if previousState?.config.leftMargin != newState.config.leftMargin
             || previousState?.config.rightMargin != newState.config.rightMargin {
             reportAvailableSizeIfNeeded()
@@ -447,17 +450,18 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         }
     }
 
-    func schedulePrewarmNextPage() {
+    func schedulePrewarmNextPage(around explicitPage: Int? = nil) {
         guard let state,
-              activeTransition == nil,
+              (explicitPage != nil || activeTransition == nil),
               view.bounds.width > 10,
               view.bounds.height > 10 else { return }
+        let targetPage = explicitPage ?? lastDisplayedPage
         let scale = view.window?.screen.scale
             ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
             ?? 2.0
         let sa = view.safeAreaInsets
         ReaderPageRenderCache.shared.prewarmPages(
-            around: lastDisplayedPage,
+            around: targetPage,
             renderToken: state.renderToken,
             fullAttributedText: state.fullAttributedText,
             slices: state.slices,
@@ -470,7 +474,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             safeRight: sa.right,
             paragraphHighlights: state.paragraphHighlights
         )
-        if lastDisplayedPage >= max(0, state.slices.count - 2), let nextPreview = state.nextChapterFirstPage {
+        if targetPage >= max(0, state.slices.count - 2), let nextPreview = state.nextChapterFirstPage {
             ReaderPageRenderCache.shared.prewarmBoundaryPage(
                 preview: nextPreview,
                 role: .nextChapter,
@@ -484,7 +488,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 safeRight: sa.right
             )
         }
-        if lastDisplayedPage <= 1, let prevPreview = state.previousChapterLastPage {
+        if targetPage <= 1, let prevPreview = state.previousChapterLastPage {
             ReaderPageRenderCache.shared.prewarmBoundaryPage(
                 preview: prevPreview,
                 role: .previousChapter,

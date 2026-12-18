@@ -41,6 +41,42 @@ enum ReaderTapZoneHelper {
     }
 }
 
+/// Pure physics helpers for interactive drag commit and velocity-aware settle timing (unit-testable).
+enum ReaderPageTurnPhysics {
+    /// Determines whether releasing a drag should complete the page turn or spring back.
+    /// Allows a deliberate reverse flick to cancel even after crossing the distance threshold.
+    static func shouldCompleteDrag(
+        progress: CGFloat,
+        forwardVelocity: CGFloat,
+        wasCancelled: Bool
+    ) -> Bool {
+        if wasCancelled { return false }
+        if forwardVelocity < -260 { return false }
+        return progress > 0.16 || forwardVelocity > 240
+    }
+
+    /// Computes a velocity-responsive settle duration so quick flicks finish crisply while
+    /// gentle releases coast smoothly to rest.
+    static func settleDuration(
+        remainingProgress: CGFloat,
+        axisLength: CGFloat,
+        directedVelocity: CGFloat,
+        baseDuration: CFTimeInterval
+    ) -> CFTimeInterval {
+        let clampedRemaining = min(max(Double(remainingProgress), 0), 1)
+        let baseline = max(0.08, min(baseDuration, baseDuration * (0.28 + 0.72 * clampedRemaining)))
+        let effectiveSpeed = Double(directedVelocity)
+        guard effectiveSpeed > 120, axisLength > 1 else {
+            return baseline
+        }
+        // Map release velocity directly onto a snappy ease-out settle window so quick flicks
+        // (~1000–2500 pt/s) finish crisply (~0.10–0.17s) while gentle releases use the baseline.
+        let remainingPoints = clampedRemaining * Double(axisLength)
+        let physicsDuration = (remainingPoints / effectiveSpeed) * 0.55 + 0.03
+        return max(0.08, min(baseline, physicsDuration))
+    }
+}
+
 extension InteractiveReaderPageContainerController {
     // MARK: - Gesture Recognizers
 
@@ -63,10 +99,20 @@ extension InteractiveReaderPageContainerController {
               let state else { return true }
         if state.hasActiveTextSelection { return false }
         let velocity = pan.velocity(in: view)
+        let translation = pan.translation(in: view)
+        let vx = abs(velocity.x)
+        let vy = abs(velocity.y)
+        let dx = abs(translation.x)
+        let dy = abs(translation.y)
+        // Never swallow very slow thumb starts; let `.changed` resolve direction cleanly.
+        if vx < 8 && vy < 8 && dx < 2 && dy < 2 {
+            return true
+        }
+        // Tolerate natural single-hand thumb arc (~15% cross-axis bias).
         if state.pageTurnMode.isVerticalPaged {
-            return abs(velocity.y) > abs(velocity.x)
+            return (vy * 1.15 >= vx) || (dy > 2 && dy * 1.15 >= dx)
         } else {
-            return abs(velocity.x) >= abs(velocity.y)
+            return (vx * 1.15 >= vy) || (dx > 2 && dx * 1.15 >= dy)
         }
     }
 
@@ -188,10 +234,22 @@ extension InteractiveReaderPageContainerController {
                 // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
                 pendingPageIndex = nil
                 finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
+                gesture.setTranslation(.zero, in: view)
             }
-            if abs(axisDelta) > 2 || abs(axisVelocity) > 20 {
-                let dir: TurnDirection = (axisDelta != 0 ? axisDelta < 0 : axisVelocity < 0) ? .forward : .reverse
-                beginInteractiveTransition(direction: dir, mode: mode)
+            let freshTranslation = gesture.translation(in: view)
+            let freshDelta = isVertical ? freshTranslation.y : freshTranslation.x
+            if abs(freshDelta) > 0.5 || abs(axisVelocity) > 12 {
+                let dir: TurnDirection = (freshDelta != 0 ? freshDelta < 0 : axisVelocity < 0) ? .forward : .reverse
+                if beginInteractiveTransition(direction: dir, mode: mode),
+                   abs(freshDelta) > 0.5,
+                   mode != .none,
+                   mode != .eInkFlash,
+                   var transition = activeTransition {
+                    let initialProgress = min(max(dir == .forward ? (-freshDelta / axisLength) : (freshDelta / axisLength), 0), 1)
+                    transition.progress = initialProgress
+                    activeTransition = transition
+                    applyVisualProgress(initialProgress, for: transition)
+                }
             }
 
         case .changed:
@@ -200,7 +258,7 @@ extension InteractiveReaderPageContainerController {
                 finalizeTransition(completed: active.shouldCompleteOnEnd, notifyCallback: notifyOnCompletion)
             }
             if activeTransition == nil {
-                guard abs(axisDelta) > 4 else { return }
+                guard abs(axisDelta) > 0.5 else { return }
                 let dir: TurnDirection = axisDelta < 0 ? .forward : .reverse
                 if !beginInteractiveTransition(direction: dir, mode: mode) {
                     if dir == .forward && -axisDelta >= 48 {
@@ -210,18 +268,35 @@ extension InteractiveReaderPageContainerController {
                 }
             }
             guard var transition = activeTransition, !transition.isAnimatingToEnd else { return }
-            let rawProgress: CGFloat = transition.direction == .forward
+            var rawProgress: CGFloat = transition.direction == .forward
                 ? (-axisDelta / axisLength)
                 : (axisDelta / axisLength)
+
+            // Support seamless reverse-across-origin dragging so pulling back past the start point
+            // immediately transitions in the opposite direction instead of stalling at progress 0.
+            if rawProgress < -0.005, mode != .none, mode != .eInkFlash {
+                let opposite: TurnDirection = transition.direction == .forward ? .reverse : .forward
+                finalizeTransition(completed: false, notifyCallback: false)
+                guard beginInteractiveTransition(direction: opposite, mode: mode),
+                      let flipped = activeTransition else {
+                    if opposite == .forward && -axisDelta >= 48 {
+                        notifyBookEndFromPanIfNeeded(state: state)
+                    }
+                    return
+                }
+                transition = flipped
+                rawProgress = opposite == .forward ? (-axisDelta / axisLength) : (axisDelta / axisLength)
+            }
+
             let clamped = min(max(rawProgress, 0), 1)
             transition.progress = clamped
             activeTransition = transition
 
             // For zero-latency / e-ink modes without continuous drag displacement, commit immediately
-            // once the drag crosses a crisp 36pt threshold so swiping feels responsive rather than dead.
+            // once the drag crosses a crisp 28pt threshold so swiping feels responsive rather than dead.
             if mode == .none || mode == .eInkFlash {
                 let directedDrag = transition.direction == .forward ? -axisDelta : axisDelta
-                if directedDrag >= 36 {
+                if directedDrag >= 28 {
                     didCommitInstantPanTurn = true
                     if mode == .none {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
@@ -245,18 +320,17 @@ extension InteractiveReaderPageContainerController {
                 return
             }
             guard let transition = activeTransition, !transition.isAnimatingToEnd else {
-                if gesture.state == .ended && (-axisDelta > 28 || -axisVelocity > 300) {
+                if gesture.state == .ended && (-axisDelta > 28 || -axisVelocity > 240) {
                     notifyBookEndFromPanIfNeeded(state: state)
                 }
                 return
             }
             let forwardVelocity = transition.direction == .forward ? -axisVelocity : axisVelocity
-            let shouldComplete: Bool
-            if gesture.state == .cancelled || gesture.state == .failed {
-                shouldComplete = false
-            } else {
-                shouldComplete = transition.progress > 0.24 || forwardVelocity > 360
-            }
+            let shouldComplete = ReaderPageTurnPhysics.shouldCompleteDrag(
+                progress: transition.progress,
+                forwardVelocity: forwardVelocity,
+                wasCancelled: gesture.state == .cancelled || gesture.state == .failed
+            )
 
             if mode == .none {
                 finalizeTransition(completed: shouldComplete, notifyCallback: true)
@@ -268,8 +342,13 @@ extension InteractiveReaderPageContainerController {
                 }
             } else {
                 let remaining = shouldComplete ? (1.0 - transition.progress) : transition.progress
-                let baseDuration = defaultDuration(for: mode)
-                let duration = max(0.08, min(baseDuration, baseDuration * Double(remaining) + 0.06))
+                let directedVelocity = shouldComplete ? forwardVelocity : -forwardVelocity
+                let duration = ReaderPageTurnPhysics.settleDuration(
+                    remainingProgress: remaining,
+                    axisLength: axisLength,
+                    directedVelocity: directedVelocity,
+                    baseDuration: defaultDuration(for: mode)
+                )
                 animateActiveTransition(to: shouldComplete ? 1.0 : 0.0, duration: duration, completeOnEnd: shouldComplete)
             }
 

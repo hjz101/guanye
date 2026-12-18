@@ -83,4 +83,26 @@ final class PageTurnModesAuditFixesTests: XCTestCase {
             )
         }
     }
+
+    func testPageTurnPhysicsCommitAndVelocityAwareSettleDuration() {
+        // Gentle thumb drag past 16% or quick flick commits cleanly.
+        XCTAssertTrue(ReaderPageTurnPhysics.shouldCompleteDrag(progress: 0.18, forwardVelocity: 0, wasCancelled: false))
+        XCTAssertTrue(ReaderPageTurnPhysics.shouldCompleteDrag(progress: 0.06, forwardVelocity: 260, wasCancelled: false))
+        XCTAssertFalse(ReaderPageTurnPhysics.shouldCompleteDrag(progress: 0.10, forwardVelocity: 120, wasCancelled: false))
+
+        // Deliberate reverse flick cancels even past the distance threshold.
+        XCTAssertFalse(ReaderPageTurnPhysics.shouldCompleteDrag(progress: 0.35, forwardVelocity: -320, wasCancelled: false))
+        XCTAssertFalse(ReaderPageTurnPhysics.shouldCompleteDrag(progress: 0.80, forwardVelocity: 500, wasCancelled: true))
+
+        // Faster flick finishes noticeably quicker than a zero-velocity release.
+        let slowDuration = ReaderPageTurnPhysics.settleDuration(
+            remainingProgress: 0.8, axisLength: 390, directedVelocity: 0, baseDuration: 0.23
+        )
+        let fastDuration = ReaderPageTurnPhysics.settleDuration(
+            remainingProgress: 0.8, axisLength: 390, directedVelocity: 2200, baseDuration: 0.23
+        )
+        XCTAssertLessThan(fastDuration, slowDuration)
+        XCTAssertGreaterThanOrEqual(fastDuration, 0.08)
+        XCTAssertLessThanOrEqual(slowDuration, 0.23)
+    }
 }

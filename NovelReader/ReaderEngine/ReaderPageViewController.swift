@@ -77,6 +77,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         if transitionStyle == .scroll {
             for subview in pvc.view.subviews {
                 if let scrollView = subview as? UIScrollView {
+                    scrollView.decelerationRate = .fast
                     scrollView.panGestureRecognizer.addTarget(
                         context.coordinator,
                         action: #selector(Coordinator.handleScrollModePan(_:))
@@ -799,6 +800,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 isTransitioning = true
                 transitionGeneration &+= 1
                 let gen = transitionGeneration
+                // Prewarm the destination's neighbors during the animation flight window.
+                prewarmAdjacentPages(around: lastDisplayedPage)
                 pvc.setViewControllers(controllers, direction: direction, animated: true) { [weak self] _ in
                     guard let self, self.transitionGeneration == gen else { return }
                     self.isTransitioning = false

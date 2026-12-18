@@ -163,6 +163,15 @@ enum TTSHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
 enum DialogueHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case textColor
     case liquidGlassBubbles
+    case bookQuoteBar
+    case highlighterBand
+    case lightNovelBox
+    case stageScript
+    case magazineInterview
+    case cinemaSubtitle
+    case xuanPaperSeal
+    case mangaWireframe
+    case speakerColorRail
 
     var id: String { rawValue }
 
@@ -170,6 +179,52 @@ enum DialogueHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendab
         switch self {
         case .textColor: return "文字染色"
         case .liquidGlassBubbles: return "微信液态气泡"
+        case .bookQuoteBar: return "书卷引文条"
+        case .highlighterBand: return "手账荧光划亮"
+        case .lightNovelBox: return "轻小说台词框"
+        case .stageScript: return "舞台剧本式"
+        case .magazineInterview: return "杂志访谈式"
+        case .cinemaSubtitle: return "电影字幕风"
+        case .xuanPaperSeal: return "宣纸朱印风"
+        case .mangaWireframe: return "轻漫分镜框"
+        case .speakerColorRail: return "极简色道轨"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .textColor: return "保留正文流 · 仅对话文字染色"
+        case .liquidGlassBubbles: return "左右错落 · 液态玻璃聊天气泡"
+        case .bookQuoteBar: return "左侧细竖线 · 暖纸淡底零出戏"
+        case .highlighterBand: return "下半字荧光笔刷 · 原位零重排"
+        case .lightNovelBox: return "通栏轻玻璃框 · 悬浮角色胶囊"
+        case .stageScript: return "左栏角色名 · 「」台词缩进"
+        case .magazineInterview: return "细描边轻错落 · 极简刊物留白"
+        case .cinemaSubtitle: return "居中暖光晕 · 电影台词呼吸感"
+        case .xuanPaperSeal: return "行首朱砂小圆印 · 古籍宣纸韵"
+        case .mangaWireframe: return "细线漫框尖角 · 轻漫分镜节奏"
+        case .speakerColorRail: return "页边角色色点轨 · 纯书版不移位"
+        }
+    }
+
+    /// Whether this style promotes dialogue paragraphs into dedicated visual containers/blocks
+    /// via `ReaderImmersiveBlockClassifier` (all styles except inline `.textColor` & `.highlighterBand`).
+    var usesBlockContainer: Bool {
+        switch self {
+        case .textColor, .highlighterBand:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// Whether stripping outer quotation marks (`“”`) makes sense for this style.
+    var supportsStripQuotes: Bool {
+        switch self {
+        case .liquidGlassBubbles, .lightNovelBox, .stageScript, .magazineInterview, .cinemaSubtitle, .mangaWireframe:
+            return true
+        case .textColor, .bookQuoteBar, .highlighterBand, .xuanPaperSeal, .speakerColorRail:
+            return false
         }
     }
 }
@@ -181,19 +236,22 @@ struct ImmersiveReadingEffectsConfig: Codable, Hashable, Sendable {
     var poetryCardsEnabled: Bool
     var sceneTransitionDividersEnabled: Bool
     var hotParagraphGlowBarEnabled: Bool
+    var emotionVolumeEnabled: Bool
 
     init(
         thoughtBubblesEnabled: Bool = false,
         systemAndLetterCardsEnabled: Bool = false,
         poetryCardsEnabled: Bool = false,
         sceneTransitionDividersEnabled: Bool = false,
-        hotParagraphGlowBarEnabled: Bool = false
+        hotParagraphGlowBarEnabled: Bool = false,
+        emotionVolumeEnabled: Bool = false
     ) {
         self.thoughtBubblesEnabled = thoughtBubblesEnabled
         self.systemAndLetterCardsEnabled = systemAndLetterCardsEnabled
         self.poetryCardsEnabled = poetryCardsEnabled
         self.sceneTransitionDividersEnabled = sceneTransitionDividersEnabled
         self.hotParagraphGlowBarEnabled = hotParagraphGlowBarEnabled
+        self.emotionVolumeEnabled = emotionVolumeEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -203,16 +261,17 @@ struct ImmersiveReadingEffectsConfig: Codable, Hashable, Sendable {
         poetryCardsEnabled = try c.decodeIfPresent(Bool.self, forKey: .poetryCardsEnabled) ?? false
         sceneTransitionDividersEnabled = try c.decodeIfPresent(Bool.self, forKey: .sceneTransitionDividersEnabled) ?? false
         hotParagraphGlowBarEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotParagraphGlowBarEnabled) ?? false
+        emotionVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .emotionVolumeEnabled) ?? false
     }
 
     var anyEnabled: Bool {
         thoughtBubblesEnabled || systemAndLetterCardsEnabled || poetryCardsEnabled
-            || sceneTransitionDividersEnabled || hotParagraphGlowBarEnabled
+            || sceneTransitionDividersEnabled || hotParagraphGlowBarEnabled || emotionVolumeEnabled
     }
 
     var allEnabled: Bool {
         thoughtBubblesEnabled && systemAndLetterCardsEnabled && poetryCardsEnabled
-            && sceneTransitionDividersEnabled && hotParagraphGlowBarEnabled
+            && sceneTransitionDividersEnabled && hotParagraphGlowBarEnabled && emotionVolumeEnabled
     }
 
     static let `default` = ImmersiveReadingEffectsConfig()
@@ -221,7 +280,8 @@ struct ImmersiveReadingEffectsConfig: Codable, Hashable, Sendable {
         systemAndLetterCardsEnabled: true,
         poetryCardsEnabled: true,
         sceneTransitionDividersEnabled: true,
-        hotParagraphGlowBarEnabled: true
+        hotParagraphGlowBarEnabled: true,
+        emotionVolumeEnabled: true
     )
 }
 

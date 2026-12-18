@@ -174,13 +174,17 @@ extension ThemeEditorView {
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
                                 if !compact {
-                                    if session.draft.readerPaper.dialogueHighlightStyle == .liquidGlassBubbles {
-                                        let strip = session.draft.readerPaper.dialogueBubbleStripQuotes
+                                    let activeStyle = session.draft.readerPaper.dialogueHighlightStyle
+                                    if activeStyle.usesBlockContainer {
+                                        let strip = activeStyle.supportsStripQuotes && session.draft.readerPaper.dialogueBubbleStripQuotes
                                         let rightQuote = strip ? "灯笼亮了，今夜朱雀街怕是要起风。" : "“灯笼亮了，今夜朱雀街怕是要起风。”"
                                         let leftQuote = strip ? "无妨，铜鱼符还在袖中，我们静观其变。" : "“无妨，铜鱼符还在袖中，我们静观其变。”"
                                         ReaderDialogueGlassBubbleView(
+                                            style: activeStyle,
                                             side: .right,
+                                            speaker: "沈清辞",
                                             tintHex: session.draft.readerPaper.dialogueColorHex,
+                                            accentColor: defaultAccent,
                                             isDark: previewIsDark,
                                             compact: true
                                         ) {
@@ -191,8 +195,11 @@ extension ThemeEditorView {
                                                 .foregroundStyle(paperTextColor)
                                         }
                                         ReaderDialogueGlassBubbleView(
+                                            style: activeStyle,
                                             side: .left,
+                                            speaker: "顾言",
                                             tintHex: session.draft.readerPaper.dialogueColorHex,
+                                            accentColor: defaultAccent,
                                             isDark: previewIsDark,
                                             compact: true
                                         ) {

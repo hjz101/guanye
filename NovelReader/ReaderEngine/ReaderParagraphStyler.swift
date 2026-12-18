@@ -67,7 +67,7 @@ final class ReaderParagraphStyler {
 
         var dialogueBubbleSide: DialogueBubbleSide? {
             switch immersiveBlock {
-            case .dialogueBubble(let side, _), .mixedDialogue(let side, _):
+            case .dialogueBubble(let side, _, _), .mixedDialogue(let side, _, _):
                 return side
             default:
                 return nil
@@ -94,6 +94,14 @@ final class ReaderParagraphStyler {
             return (rule, color, expression)
         }
         let dialogueColor = config.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let highlighterColor: Color = dialogueColor
+            ?? (config.resolvedIsDark
+                ? Color(red: 0.90, green: 0.68, blue: 0.30)
+                : Color(red: 0.96, green: 0.84, blue: 0.48))
+        let emotionEnabled = config.immersiveEffects.emotionVolumeEnabled
+        let boldUIFont = config.resolvedUIFont(size: config.fontSize, weight: .semibold)
+        let whisperTextColor = Color(uiColor: config.resolvedTextUIColor).opacity(config.resolvedIsDark ? 0.64 : 0.62)
+
         let sourceParagraphs = ChapterBodyText.paragraphs(in: text)
         let classifications = ReaderImmersiveBlockClassifier.classify(
             paragraphs: sourceParagraphs.map(\.text),
@@ -102,13 +110,46 @@ final class ReaderParagraphStyler {
             effects: config.immersiveEffects
         )
 
-        func makeStyledString(_ display: String, applyDialogueColor: Bool, applyDropCap: Bool) -> AttributedString {
+        func applyEmotionStyling(
+            to attr: inout AttributedString,
+            sliceText: String,
+            range: Range<AttributedString.Index>
+        ) {
+            guard emotionEnabled else { return }
+            switch ReaderImmersiveBlockClassifier.detectEmotionVolume(in: sliceText) {
+            case .intense:
+                attr[range].font = Font(boldUIFont)
+            case .whisper:
+                attr[range].foregroundColor = whisperTextColor
+                attr[range].kern = config.letterSpacing + 0.85
+            case .normal:
+                break
+            }
+        }
+
+        func makeStyledString(
+            _ display: String,
+            applyDialogueColor: Bool,
+            applyDropCap: Bool,
+            isWholeDialogueBlock: Bool = false
+        ) -> AttributedString {
             var attr = AttributedString(display)
-            if applyDialogueColor, let dialogueColor {
-                for range in TextPaginator.dialogueRanges(in: display) {
+            if isWholeDialogueBlock {
+                if let dialogueColor, config.dialogueHighlightStyle == .bookQuoteBar || config.dialogueHighlightStyle == .xuanPaperSeal {
+                    attr.foregroundColor = dialogueColor
+                }
+                applyEmotionStyling(to: &attr, sliceText: display, range: attr.startIndex..<attr.endIndex)
+            } else if applyDialogueColor {
+                let ranges = TextPaginator.dialogueRanges(in: display)
+                for range in ranges {
                     if let start = AttributedString.Index(range.lowerBound, within: attr),
                        let end = AttributedString.Index(range.upperBound, within: attr) {
-                        attr[start..<end].foregroundColor = dialogueColor
+                        if config.dialogueHighlightStyle == .highlighterBand {
+                            attr[start..<end].backgroundColor = highlighterColor.opacity(config.resolvedIsDark ? 0.28 : 0.34)
+                        } else if let dialogueColor {
+                            attr[start..<end].foregroundColor = dialogueColor
+                        }
+                        applyEmotionStyling(to: &attr, sliceText: String(display[range]), range: start..<end)
                     }
                 }
             }
@@ -147,7 +188,7 @@ final class ReaderParagraphStyler {
 
         paragraphs = sourceParagraphs.enumerated().map { index, source in
             let block = classifications[index]
-            if case .mixedDialogue(_, let segments) = block {
+            if case .mixedDialogue(_, _, let segments) = block {
                 let styledSegs: [StyledSegment] = segments.enumerated().map { segIdx, seg in
                     let segDisplay: String
                     if seg.isDialogueBubble {
@@ -158,7 +199,8 @@ final class ReaderParagraphStyler {
                     let styled = makeStyledString(
                         segDisplay,
                         applyDialogueColor: false,
-                        applyDropCap: false
+                        applyDropCap: false,
+                        isWholeDialogueBlock: seg.isDialogueBubble
                     )
                     return StyledSegment(id: segIdx, styledText: styled, isDialogueBubble: seg.isDialogueBubble)
                 }
@@ -173,13 +215,24 @@ final class ReaderParagraphStyler {
             }
 
             let dropCap = index == 0 && config.chapterTitleStyle.dropCapEnabled && block == nil
+            let isWholeDialogue: Bool
+            if case .dialogueBubble = block {
+                isWholeDialogue = true
+            } else {
+                isWholeDialogue = false
+            }
             let display: String
             if let block {
                 display = block.displayText
             } else {
                 display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
             }
-            let attr = makeStyledString(display, applyDialogueColor: block == nil, applyDropCap: dropCap)
+            let attr = makeStyledString(
+                display,
+                applyDialogueColor: block == nil,
+                applyDropCap: dropCap,
+                isWholeDialogueBlock: isWholeDialogue
+            )
             return Paragraph(id: index, rawText: source.text, styledText: attr, immersiveBlock: block, styledSegments: [])
         }
     }

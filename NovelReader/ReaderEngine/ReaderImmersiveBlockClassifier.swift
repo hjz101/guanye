@@ -1,5 +1,14 @@
 import Foundation
 
+/// Emotion-based micro-typography intensity detected from dialogue punctuation (`？！`, `……`).
+enum DialogueEmotionVolume: Int, Equatable, Sendable {
+    case normal = 0
+    /// Exclamation / tense rhetorical questions (`？！`, `!?`, `!!`, `！` at end).
+    case intense = 1
+    /// Ellipsis / whispered trailing lines (`……`, `...`).
+    case whisper = -1
+}
+
 /// A single visual sub-segment produced when a paragraph mixes narration and spoken dialogue.
 struct DialogueParagraphSegment: Equatable, Sendable {
     let text: String
@@ -9,10 +18,10 @@ struct DialogueParagraphSegment: Equatable, Sendable {
 /// Semantic presentation block assigned to a chapter paragraph when Liquid Glass
 /// immersive contextual typesetting is active.
 enum ReaderImmersiveBlockKind: Equatable, Sendable {
-    /// WeChat-style alternating Liquid Glass dialogue bubble (pure dialogue paragraph).
-    case dialogueBubble(side: DialogueBubbleSide, displayText: String)
-    /// Mixed narration + WeChat-style Liquid Glass dialogue bubble segments within one paragraph.
-    case mixedDialogue(side: DialogueBubbleSide, segments: [DialogueParagraphSegment])
+    /// Styled dialogue block (pure dialogue paragraph).
+    case dialogueBubble(side: DialogueBubbleSide, speaker: String? = nil, displayText: String)
+    /// Mixed narration + styled dialogue segments within one paragraph.
+    case mixedDialogue(side: DialogueBubbleSide, speaker: String? = nil, segments: [DialogueParagraphSegment])
     /// Frosted dashed-rim inner monologue / telepathy bubble (`（…）`, `‘…’`, `〈…〉`).
     case thoughtBubble(displayText: String)
     /// System prompt / HUD status card (`【…】`, `[…]`).
@@ -35,15 +44,24 @@ enum ReaderImmersiveBlockKind: Equatable, Sendable {
         }
     }
 
+    var dialogueSpeaker: String? {
+        switch self {
+        case .dialogueBubble(_, let speaker, _), .mixedDialogue(_, let speaker, _):
+            return speaker
+        default:
+            return nil
+        }
+    }
+
     var displayText: String {
         switch self {
-        case .dialogueBubble(_, let text),
+        case .dialogueBubble(_, _, let text),
              .thoughtBubble(let text),
              .systemHUDCard(let text),
              .letterCard(let text),
              .poetryCard(let text):
             return text
-        case .mixedDialogue(_, let segments):
+        case .mixedDialogue(_, _, let segments):
             return segments.map(\.text).joined(separator: "\n")
         case .sceneTransition(let label):
             return label ?? "✦"
@@ -83,20 +101,36 @@ enum ReaderImmersiveBlockClassifier {
         "【成就", "【通知", "【世界公告", "[系统", "[叮", "[任务", "[属性", "[提示"
     ]
 
+    static func detectEmotionVolume(in text: String) -> DialogueEmotionVolume {
+        let trimmed = text.trimmingCharacters(in: trimSet)
+        guard !trimmed.isEmpty else { return .normal }
+        if trimmed.contains("？！") || trimmed.contains("！？") || trimmed.contains("?!") || trimmed.contains("!?")
+            || trimmed.contains("！！") || trimmed.contains("!!")
+            || trimmed.hasSuffix("！") || trimmed.hasSuffix("！”") || trimmed.hasSuffix("！」") {
+            return .intense
+        }
+        if trimmed.contains("……") || trimmed.contains("...") || trimmed.hasSuffix("…") || trimmed.hasSuffix("…”") {
+            return .whisper
+        }
+        return .normal
+    }
+
     static func classify(
         paragraphs: [String],
         dialogueStyle: DialogueHighlightStyle,
         stripDialogueQuotes: Bool,
         effects: ImmersiveReadingEffectsConfig
     ) -> [ReaderImmersiveBlockKind?] {
-        let useDialogue = (dialogueStyle == .liquidGlassBubbles)
+        let useDialogue = dialogueStyle.usesBlockContainer
         guard useDialogue || effects.anyEnabled else {
             return Array(repeating: nil, count: paragraphs.count)
         }
 
+        let effectiveStripQuotes = dialogueStyle.supportsStripQuotes && stripDialogueQuotes
         var result: [ReaderImmersiveBlockKind?] = []
         result.reserveCapacity(paragraphs.count)
         var speakerTracker = DialogueSpeakerTracker()
+        var pendingSpeakerFromPrevLine: String?
 
         for raw in paragraphs {
             let trimmed = raw.trimmingCharacters(in: trimSet)
@@ -108,29 +142,39 @@ enum ReaderImmersiveBlockClassifier {
             // 1. Cinematic Scene / Time Transition Divider
             if effects.sceneTransitionDividersEnabled, let transition = matchSceneTransition(trimmed) {
                 speakerTracker.resetScene()
+                pendingSpeakerFromPrevLine = nil
                 result.append(transition)
                 continue
             }
 
-            // 2. WeChat-style Speaker-Aware Liquid Glass Dialogue Bubble (standalone or mixed narration+dialogue)
+            // 2. Speaker-Aware Styled Dialogue Block (standalone or mixed narration+dialogue)
             if useDialogue {
-                if let dialogue = TextPaginator.standaloneDialogueText(from: trimmed, stripQuotes: stripDialogueQuotes) {
-                    let side = speakerTracker.assignSide(forSpeaker: nil)
-                    result.append(.dialogueBubble(side: side, displayText: dialogue))
+                if let dialogue = TextPaginator.standaloneDialogueText(from: trimmed, stripQuotes: effectiveStripQuotes) {
+                    let speaker = pendingSpeakerFromPrevLine
+                    pendingSpeakerFromPrevLine = nil
+                    let side = speakerTracker.assignSide(forSpeaker: speaker)
+                    result.append(.dialogueBubble(side: side, speaker: speaker, displayText: dialogue))
                     continue
                 }
-                if let segments = extractMixedDialogueSegments(from: trimmed, stripQuotes: stripDialogueQuotes) {
-                    let speaker = extractExplicitSpeaker(from: segments)
+                if let segments = extractMixedDialogueSegments(from: trimmed, stripQuotes: effectiveStripQuotes) {
+                    let speaker = extractExplicitSpeaker(from: segments) ?? pendingSpeakerFromPrevLine
+                    pendingSpeakerFromPrevLine = nil
                     let side = speakerTracker.assignSide(forSpeaker: speaker)
                     if segments.count == 1, segments[0].isDialogueBubble {
-                        result.append(.dialogueBubble(side: side, displayText: segments[0].text))
+                        result.append(.dialogueBubble(side: side, speaker: speaker, displayText: segments[0].text))
                     } else {
-                        result.append(.mixedDialogue(side: side, segments: segments))
+                        result.append(.mixedDialogue(side: side, speaker: speaker, segments: segments))
                     }
                     continue
                 }
             }
 
+            // Capture speaker hint if a narration line ends with a speech colon (`沈清辞轻声道：`)
+            if trimmed.hasSuffix("：") || trimmed.hasSuffix(":") {
+                pendingSpeakerFromPrevLine = extractExplicitSpeaker(fromText: trimmed)
+            } else {
+                pendingSpeakerFromPrevLine = nil
+            }
             speakerTracker.noteNonDialogueParagraph()
 
             // 3. Soft Frosted Thought / Telepathy Bubble
@@ -420,15 +464,22 @@ enum ReaderImmersiveBlockClassifier {
 
     private static func extractExplicitSpeaker(from segments: [DialogueParagraphSegment]) -> String? {
         for seg in segments where !seg.isDialogueBubble {
-            let cleaned = seg.text.trimmingCharacters(in: trimSet)
-            guard cleaned.count >= 3 else { continue }
-            let range = NSRange(location: 0, length: cleaned.utf16.count)
-            if let match = leadingSpeakerRegex?.firstMatch(in: cleaned, range: range),
-               let nameRange = Range(match.range(at: 1), in: cleaned) {
-                let candidate = String(cleaned[nameRange])
-                if !invalidSpeakerTokens.contains(candidate) {
-                    return candidate
-                }
+            if let found = extractExplicitSpeaker(fromText: seg.text) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    static func extractExplicitSpeaker(fromText text: String) -> String? {
+        let cleaned = text.trimmingCharacters(in: trimSet)
+        guard cleaned.count >= 3 else { return nil }
+        let range = NSRange(location: 0, length: cleaned.utf16.count)
+        if let match = leadingSpeakerRegex?.firstMatch(in: cleaned, range: range),
+           let nameRange = Range(match.range(at: 1), in: cleaned) {
+            let candidate = String(cleaned[nameRange])
+            if !invalidSpeakerTokens.contains(candidate) {
+                return candidate
             }
         }
         return nil

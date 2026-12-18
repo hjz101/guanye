@@ -639,19 +639,26 @@ extension ThemeEditorView {
     }
 
     var dialogueAndTTSCard: some View {
-        let isGlassBubbles = (session.draft.readerPaper.dialogueHighlightStyle == .liquidGlassBubbles)
+        let activeStyle = session.draft.readerPaper.dialogueHighlightStyle
+        let isGlassBubbles = (activeStyle == .liquidGlassBubbles)
         return VStack(alignment: .leading, spacing: 12) {
             Text("正文对话与听书跟读高亮")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(editorChromePalette.inkPrimary)
 
-            Text("对话高亮方式")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(editorChromePalette.inkSecondary)
+            HStack {
+                Text("对话排版风格")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(editorChromePalette.inkSecondary)
+                Spacer()
+                Text("共 \(DialogueHighlightStyle.allCases.count) 种")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(editorChromePalette.inkMuted)
+            }
 
-            HStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(DialogueHighlightStyle.allCases) { style in
-                    let selected = (session.draft.readerPaper.dialogueHighlightStyle == style)
+                    let selected = (activeStyle == style)
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             session.draft.readerPaper.dialogueHighlightStyle = style
@@ -660,8 +667,10 @@ extension ThemeEditorView {
                         Text(style.displayName)
                             .font(.caption.weight(selected ? .semibold : .regular))
                             .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)
+                            .padding(.horizontal, 6)
                             .background(
                                 selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -675,19 +684,19 @@ extension ThemeEditorView {
                 }
             }
 
-            if isGlassBubbles {
-                Toggle("气泡内隐藏首尾引号", isOn: $session.draft.readerPaper.dialogueBubbleStripQuotes)
+            Text(activeStyle.subtitle)
+                .font(.caption2)
+                .foregroundStyle(editorChromePalette.inkMuted)
+
+            if activeStyle.supportsStripQuotes {
+                Toggle("对话块内隐藏首尾引号", isOn: $session.draft.readerPaper.dialogueBubbleStripQuotes)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(editorChromePalette.inkPrimary)
                     .tint(editorChromePalette.accent)
-
-                Text("独立对话段将自动按微信左右交替形式渲染为液态玻璃气泡，旁白段落保持全宽正文。")
-                    .font(.caption2)
-                    .foregroundStyle(editorChromePalette.inkMuted)
             }
 
             optionalColorPickerRow(
-                title: isGlassBubbles ? "右侧气泡玻璃染色（留空默认微信绿）" : "对话引号独立染色",
+                title: isGlassBubbles ? "右侧气泡玻璃染色（留空默认微信绿）" : "对话高亮 / 装饰强调色",
                 hex: $session.draft.readerPaper.dialogueColorHex,
                 fallbackColor: isGlassBubbles ? Color(red: 0.32, green: 0.84, blue: 0.38) : editorChromePalette.accent
             )
@@ -788,6 +797,11 @@ extension ThemeEditorView {
                 .tint(editorChromePalette.accent)
 
             Toggle("名场面热评段落侧边流光条", isOn: $session.draft.readerPaper.immersiveEffects.hotParagraphGlowBarEnabled)
+                .font(.caption)
+                .foregroundStyle(editorChromePalette.inkPrimary)
+                .tint(editorChromePalette.accent)
+
+            Toggle("情绪音量微调（？！加粗 · ……柔化）", isOn: $session.draft.readerPaper.immersiveEffects.emotionVolumeEnabled)
                 .font(.caption)
                 .foregroundStyle(editorChromePalette.inkPrimary)
                 .tint(editorChromePalette.accent)

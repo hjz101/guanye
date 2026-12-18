@@ -1,9 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Dedicated standalone section for 「语境排版」 (Contextual Typesetting) — redesigned per Scheme 3F:
-/// Live mini-book preview with Day/Night switcher + native segmented tabs ("对话样式" | "段落与热评"),
-/// visual dual-card dialogue style selector with curated ink color swatches, and clean paragraph toggles.
+/// Dedicated standalone section for 「语境排版」 (Contextual Typesetting) — Scheme 3F:
+/// Live mini-book preview with Day/Night switcher + segmented tabs ("对话样式" | "段落与热评"),
+/// 2-column visual style gallery covering all 11 dialogue styles, curated ink swatches, and
+/// contextual paragraph / emotion-volume toggles.
 struct ContextualTypesettingView: View {
     private enum EditorTab: String, CaseIterable, Identifiable {
         case dialogue = "对话样式"
@@ -75,6 +76,10 @@ struct ContextualTypesettingView: View {
         return settings.effectiveTextColor
     }
 
+    private var activeTintColor: Color {
+        effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent
+    }
+
     private let curatedSwatches: [(name: String, hex: String)] = [
         ("陶土", "#A84A1E"),
         ("墨褐", "#4A3A2E"),
@@ -137,6 +142,14 @@ struct ContextualTypesettingView: View {
         let paperColor = previewPaperColor
         let inkColor = previewInkColor
         let fx = effectiveEffects
+        let style = effectiveDialogueStyle
+        let strip = style.supportsStripQuotes && effectiveStripQuotes
+        let line1 = strip
+            ? (fx.emotionVolumeEnabled ? "此事关乎大局，你真要孤身犯险？！" : "此事关乎大局，还望三思。")
+            : (fx.emotionVolumeEnabled ? "“此事关乎大局，你真要孤身犯险？！”" : "“此事关乎大局，还望三思。”")
+        let line2 = strip
+            ? (fx.emotionVolumeEnabled ? "心意已决……不必再劝了。" : "心意已决，不必多言。")
+            : (fx.emotionVolumeEnabled ? "“心意已决……不必再劝了。”" : "“心意已决，不必多言。”")
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -144,7 +157,7 @@ struct ContextualTypesettingView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkSecondary)
 
-                Text(store.statusBadgeText(themePaper: activeThemePaper))
+                Text(style.displayName)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.accent)
                     .padding(.horizontal, 8)
@@ -153,7 +166,6 @@ struct ContextualTypesettingView: View {
 
                 Spacer()
 
-                // Compact Day / Night preview switcher
                 HStack(spacing: 2) {
                     previewModeChip(label: "日", active: !isDark) {
                         withAnimation(AppMotion.snappy) { previewDarkOverride = false }
@@ -176,33 +188,66 @@ struct ContextualTypesettingView: View {
                     )
                 }
 
-                if effectiveDialogueStyle == .liquidGlassBubbles {
+                if style.usesBlockContainer {
                     ReaderDialogueGlassBubbleView(
+                        style: style,
                         side: .right,
+                        speaker: "沈清辞",
                         tintHex: effectiveDialogueColorHex,
+                        accentColor: palette.accent,
                         isDark: isDark,
                         compact: true
                     ) {
-                        Text(effectiveStripQuotes ? "此事关乎大局，还望三思。" : "“此事关乎大局，还望三思。”")
-                            .font(.bookSerif(size: 13))
-                            .foregroundStyle(inkColor)
+                        Text(line1)
+                            .font(.bookSerif(size: 13, weight: fx.emotionVolumeEnabled ? .semibold : .regular))
+                            .foregroundStyle(
+                                (style == .bookQuoteBar || style == .xuanPaperSeal) && effectiveDialogueColorHex != nil
+                                    ? activeTintColor
+                                    : inkColor
+                            )
                     }
                     ReaderDialogueGlassBubbleView(
+                        style: style,
                         side: .left,
+                        speaker: "顾言",
                         tintHex: effectiveDialogueColorHex,
+                        accentColor: palette.accent,
                         isDark: isDark,
                         compact: true
                     ) {
-                        Text(effectiveStripQuotes ? "心意已决，不必多言。" : "“心意已决，不必多言。”")
+                        Text(line2)
+                            .font(.bookSerif(size: 13))
+                            .tracking(fx.emotionVolumeEnabled ? 0.9 : 0)
+                            .foregroundStyle(
+                                fx.emotionVolumeEnabled
+                                    ? inkColor.opacity(0.64)
+                                    : ((style == .bookQuoteBar || style == .xuanPaperSeal) && effectiveDialogueColorHex != nil
+                                        ? activeTintColor
+                                        : inkColor)
+                            )
+                    }
+                } else if style == .highlighterBand {
+                    let hiColor = effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:))
+                        ?? (isDark ? Color(red: 0.90, green: 0.68, blue: 0.30) : Color(red: 0.96, green: 0.84, blue: 0.48))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("　　他合上折扇，轻声道：")
                             .font(.bookSerif(size: 13))
                             .foregroundStyle(inkColor)
+                        Text(line1)
+                            .font(.bookSerif(size: 13.5, weight: fx.emotionVolumeEnabled ? .semibold : .regular))
+                            .foregroundStyle(inkColor)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(alignment: .bottom) {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(hiColor.opacity(isDark ? 0.30 : 0.38))
+                                    .frame(height: 10)
+                            }
                     }
                 } else {
-                    Text("“此事关乎大局，还望三思。”")
-                        .font(.bookSerif(size: 13.5))
-                        .foregroundStyle(
-                            effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent
-                        )
+                    Text(line1)
+                        .font(.bookSerif(size: 13.5, weight: fx.emotionVolumeEnabled ? .semibold : .regular))
+                        .foregroundStyle(activeTintColor)
                 }
 
                 if fx.thoughtBubblesEnabled {
@@ -292,13 +337,23 @@ struct ContextualTypesettingView: View {
         .studyCard(palette, cornerRadius: 16, showOrnament: false)
     }
 
-    // MARK: - Tab 1: Visual Dual-Card Dialogue Picker + Ink Swatches
+    // MARK: - Tab 1: 2-Column Visual Style Gallery (All 11 Styles) + Ink Swatches
 
     private var dialogueVisualPickerCard: some View {
-        let isGlassBubbles = (effectiveDialogueStyle == .liquidGlassBubbles)
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack {
+                Text("选择对话视觉风格")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("共 \(DialogueHighlightStyle.allCases.count) 种")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(DialogueHighlightStyle.allCases) { style in
                     let selected = (effectiveDialogueStyle == style)
                     Button {
@@ -307,38 +362,39 @@ struct ContextualTypesettingView: View {
                             store.dialogueHighlightStyle = style
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            // Miniature visual schematic
+                        VStack(alignment: .leading, spacing: 8) {
                             dialogueStyleThumbnail(style: style)
-                                .frame(height: 68)
+                                .frame(height: 60)
                                 .frame(maxWidth: .infinity)
-                                .padding(10)
-                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .padding(8)
+                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack {
+                                HStack(spacing: 4) {
                                     Text(style.displayName)
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.caption.weight(.semibold))
                                         .foregroundStyle(selected ? palette.accent : palette.inkPrimary)
-                                    Spacer()
+                                        .lineLimit(1)
+                                    Spacer(minLength: 2)
                                     if selected {
                                         Image(systemName: "checkmark.circle.fill")
-                                            .font(.caption)
+                                            .font(.caption2)
                                             .foregroundStyle(palette.accent)
                                     }
                                 }
-                                Text(style == .liquidGlassBubbles ? "左右气泡 · 剧场对话" : "高亮着色 · 沉浸纯读")
-                                    .font(.caption2)
+                                Text(style.subtitle)
+                                    .font(.system(size: 10))
                                     .foregroundStyle(palette.inkMuted)
+                                    .lineLimit(1)
                             }
                         }
-                        .padding(12)
+                        .padding(10)
                         .background(
                             selected ? palette.accent.opacity(0.08) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
                                 .strokeBorder(selected ? palette.accent : palette.cardBorder, lineWidth: selected ? 1.5 : 0.8)
                         )
                     }
@@ -346,9 +402,9 @@ struct ContextualTypesettingView: View {
                 }
             }
 
-            if isGlassBubbles {
+            if effectiveDialogueStyle.supportsStripQuotes {
                 Divider().opacity(0.25)
-                Toggle("气泡内隐藏首尾引号", isOn: Binding(
+                Toggle("对话块内隐藏首尾引号", isOn: Binding(
                     get: { effectiveStripQuotes },
                     set: { newVal in
                         store.beginOverrideIfNeeded(from: activeThemePaper)
@@ -366,43 +422,196 @@ struct ContextualTypesettingView: View {
 
     @ViewBuilder
     private func dialogueStyleThumbnail(style: DialogueHighlightStyle) -> some View {
-        let tint = effectiveDialogueColorHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? palette.accent
-        if style == .liquidGlassBubbles {
-            VStack(spacing: 7) {
+        let tint = activeTintColor
+        let muted = palette.inkMuted
+        let secondary = Color(red: 0.30, green: 0.50, blue: 0.60)
+        let vermilion = Color(red: 0.74, green: 0.23, blue: 0.16)
+
+        switch style {
+        case .textColor:
+            VStack(alignment: .leading, spacing: 6) {
+                Capsule().fill(tint.opacity(0.88)).frame(width: 78, height: 6)
+                Capsule().fill(muted.opacity(0.30)).frame(maxWidth: .infinity).frame(height: 5.5)
+                Capsule().fill(tint.opacity(0.65)).frame(width: 64, height: 6)
+                Capsule().fill(muted.opacity(0.22)).frame(width: 86, height: 5.5)
+            }
+
+        case .liquidGlassBubbles:
+            VStack(spacing: 6) {
                 HStack {
-                    Spacer(minLength: 20)
-                    Capsule()
-                        .fill(tint.opacity(0.85))
-                        .frame(height: 15)
+                    Spacer(minLength: 18)
+                    Capsule().fill(tint.opacity(0.82)).frame(height: 12)
                 }
                 HStack {
-                    Capsule()
-                        .fill(palette.inkMuted.opacity(0.28))
-                        .frame(height: 15)
-                    Spacer(minLength: 24)
+                    Capsule().fill(muted.opacity(0.28)).frame(height: 12)
+                    Spacer(minLength: 22)
                 }
                 HStack {
-                    Spacer(minLength: 30)
-                    Capsule()
-                        .fill(tint.opacity(0.65))
-                        .frame(height: 15)
+                    Spacer(minLength: 26)
+                    Capsule().fill(tint.opacity(0.60)).frame(height: 12)
                 }
             }
-        } else {
+
+        case .bookQuoteBar:
+            VStack(alignment: .leading, spacing: 5) {
+                Capsule().fill(muted.opacity(0.26)).frame(width: 74, height: 5)
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(tint.opacity(0.85)).frame(width: 2.5, height: 22)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Capsule().fill(tint.opacity(0.75)).frame(width: 74, height: 5.5)
+                        Capsule().fill(tint.opacity(0.45)).frame(width: 52, height: 5.5)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            }
+
+        case .highlighterBand:
             VStack(alignment: .leading, spacing: 7) {
+                Capsule().fill(muted.opacity(0.28)).frame(width: 82, height: 5.5)
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(Color(red: 0.96, green: 0.80, blue: 0.36).opacity(0.55))
+                        .frame(width: 88, height: 7)
+                    Capsule().fill(palette.inkPrimary.opacity(0.65)).frame(width: 82, height: 5).offset(y: -2)
+                }
+                Capsule().fill(muted.opacity(0.24)).frame(width: 66, height: 5.5)
+            }
+
+        case .lightNovelBox:
+            ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Capsule().fill(palette.inkPrimary.opacity(0.55)).frame(width: 78, height: 5)
+                    Capsule().fill(muted.opacity(0.35)).frame(width: 58, height: 5)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.top, 11)
+                .padding(.bottom, 7)
+                .background(palette.cardSurface.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.35), lineWidth: 0.9))
+                .padding(.top, 5)
+
                 Capsule()
-                    .fill(tint.opacity(0.88))
-                    .frame(width: 96, height: 8)
-                Capsule()
-                    .fill(palette.inkMuted.opacity(0.32))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 7)
-                Capsule()
-                    .fill(tint.opacity(0.65))
-                    .frame(width: 78, height: 8)
-                Capsule()
-                    .fill(palette.inkMuted.opacity(0.24))
-                    .frame(width: 110, height: 7)
+                    .fill(tint.opacity(0.85))
+                    .frame(width: 30, height: 10)
+                    .padding(.leading, 8)
+            }
+
+        case .stageScript:
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Capsule().fill(tint.opacity(0.85)).frame(width: 22, height: 5.5)
+                    Rectangle().fill(tint.opacity(0.35)).frame(width: 1, height: 14)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Capsule().fill(palette.inkPrimary.opacity(0.55)).frame(width: 58, height: 5)
+                        Capsule().fill(muted.opacity(0.30)).frame(width: 42, height: 4.5)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Capsule().fill(secondary.opacity(0.85)).frame(width: 22, height: 5.5)
+                    Rectangle().fill(secondary.opacity(0.35)).frame(width: 1, height: 12)
+                    Capsule().fill(palette.inkPrimary.opacity(0.45)).frame(width: 50, height: 5)
+                }
+            }
+
+        case .magazineInterview:
+            VStack(spacing: 6) {
+                HStack {
+                    Spacer(minLength: 14)
+                    HStack(spacing: 4) {
+                        Text("“").font(.system(size: 10, weight: .bold, design: .serif)).foregroundStyle(tint.opacity(0.6))
+                        Capsule().fill(palette.inkPrimary.opacity(0.5)).frame(width: 56, height: 5)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.40), lineWidth: 0.8))
+                }
+                HStack {
+                    HStack(spacing: 4) {
+                        Text("“").font(.system(size: 10, weight: .bold, design: .serif)).foregroundStyle(muted.opacity(0.6))
+                        Capsule().fill(muted.opacity(0.45)).frame(width: 52, height: 5)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(muted.opacity(0.32), lineWidth: 0.8))
+                    Spacer(minLength: 14)
+                }
+            }
+
+        case .cinemaSubtitle:
+            VStack(spacing: 5) {
+                Capsule().fill(muted.opacity(0.24)).frame(width: 68, height: 4.5)
+                VStack(spacing: 3) {
+                    Capsule().fill(palette.inkPrimary.opacity(0.65)).frame(width: 62, height: 5.5)
+                    Capsule().fill(tint.opacity(0.45)).frame(width: 30, height: 1.5)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(
+                    LinearGradient(
+                        colors: [.clear, tint.opacity(0.16), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                Capsule().fill(muted.opacity(0.24)).frame(width: 58, height: 4.5)
+            }
+
+        case .xuanPaperSeal:
+            HStack(alignment: .top, spacing: 6) {
+                Circle()
+                    .fill(vermilion.opacity(0.88))
+                    .frame(width: 11, height: 11)
+                    .overlay(Text("言").font(.system(size: 6, weight: .bold)).foregroundStyle(.white))
+                VStack(alignment: .leading, spacing: 4) {
+                    Capsule().fill(palette.inkPrimary.opacity(0.60)).frame(width: 72, height: 5.5)
+                    Capsule().fill(muted.opacity(0.36)).frame(width: 54, height: 5)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(Color(red: 0.90, green: 0.83, blue: 0.70).opacity(0.32), in: RoundedRectangle(cornerRadius: 6))
+
+        case .mangaWireframe:
+            VStack(spacing: 6) {
+                HStack {
+                    Spacer(minLength: 16)
+                    Capsule()
+                        .fill(palette.cardSurface)
+                        .frame(height: 15)
+                        .overlay(Capsule().strokeBorder(palette.inkPrimary.opacity(0.55), lineWidth: 1.1))
+                }
+                HStack {
+                    Capsule()
+                        .fill(palette.cardSurface)
+                        .frame(height: 15)
+                        .overlay(Capsule().strokeBorder(palette.inkPrimary.opacity(0.45), lineWidth: 1.1))
+                    Spacer(minLength: 20)
+                }
+            }
+
+        case .speakerColorRail:
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(spacing: 2) {
+                        Circle().fill(tint.opacity(0.9)).frame(width: 4.5, height: 4.5)
+                        Capsule().fill(tint.opacity(0.45)).frame(width: 1.8, height: 10)
+                    }
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        Capsule().fill(palette.inkPrimary.opacity(0.58)).frame(width: 78, height: 5)
+                        Capsule().fill(muted.opacity(0.32)).frame(width: 56, height: 4.5)
+                    }
+                }
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(spacing: 2) {
+                        Circle().fill(secondary.opacity(0.9)).frame(width: 4.5, height: 4.5)
+                        Capsule().fill(secondary.opacity(0.45)).frame(width: 1.8, height: 8)
+                    }
+                    Capsule().fill(palette.inkPrimary.opacity(0.45)).frame(width: 64, height: 5)
+                }
             }
         }
     }
@@ -424,7 +633,7 @@ struct ContextualTypesettingView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(isGlassBubbles ? "右侧气泡玻璃染色" : "对话高亮颜色")
+                Text(isGlassBubbles ? "右侧气泡玻璃染色" : "对话主色 / 点缀染色")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.inkPrimary)
                 Spacer()
@@ -487,27 +696,42 @@ struct ContextualTypesettingView: View {
                 presetPill(title: "一键全开", icon: "sparkles", accent: true) {
                     applyPreset(dialogue: .liquidGlassBubbles, effects: .allOn)
                 }
-                presetPill(title: "对话剧场", icon: "bubble.left.and.bubble.right") {
+                presetPill(title: "书卷雅读", icon: "book.pages") {
                     applyPreset(
-                        dialogue: .liquidGlassBubbles,
+                        dialogue: .bookQuoteBar,
                         effects: ImmersiveReadingEffectsConfig(
                             thoughtBubblesEnabled: true,
-                            systemAndLetterCardsEnabled: false,
-                            poetryCardsEnabled: false,
+                            systemAndLetterCardsEnabled: true,
+                            poetryCardsEnabled: true,
                             sceneTransitionDividersEnabled: true,
-                            hotParagraphGlowBarEnabled: true
+                            hotParagraphGlowBarEnabled: false,
+                            emotionVolumeEnabled: true
                         )
                     )
                 }
-                presetPill(title: "古典雅读", icon: "scroll") {
+                presetPill(title: "轻小说剧场", icon: "rectangle.text.magnifyingglass") {
                     applyPreset(
-                        dialogue: .textColor,
+                        dialogue: .lightNovelBox,
+                        effects: ImmersiveReadingEffectsConfig(
+                            thoughtBubblesEnabled: true,
+                            systemAndLetterCardsEnabled: true,
+                            poetryCardsEnabled: false,
+                            sceneTransitionDividersEnabled: true,
+                            hotParagraphGlowBarEnabled: true,
+                            emotionVolumeEnabled: true
+                        )
+                    )
+                }
+                presetPill(title: "宣纸古籍", icon: "scroll") {
+                    applyPreset(
+                        dialogue: .xuanPaperSeal,
                         effects: ImmersiveReadingEffectsConfig(
                             thoughtBubblesEnabled: false,
                             systemAndLetterCardsEnabled: true,
                             poetryCardsEnabled: true,
                             sceneTransitionDividersEnabled: true,
-                            hotParagraphGlowBarEnabled: false
+                            hotParagraphGlowBarEnabled: false,
+                            emotionVolumeEnabled: false
                         )
                     )
                 }
@@ -552,9 +776,18 @@ struct ContextualTypesettingView: View {
 
     private var contextualBlocksCard: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("段落文体与热评视觉")
+            Text("段落文体与情绪视觉")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.inkPrimary)
+
+            effectToggleRow(
+                icon: "waveform",
+                title: "情绪音量微调",
+                subtitle: "识别 ？！ 激烈台词微加粗，…… 轻声低语柔化加字距",
+                isOn: effectBinding(\.emotionVolumeEnabled)
+            )
+
+            Divider().opacity(0.22).padding(.leading, 42)
 
             effectToggleRow(
                 icon: "cloud",

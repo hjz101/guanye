@@ -413,17 +413,23 @@ struct ThemeFullscreenReaderPreview: View {
                         .padding(.bottom, max(6, css.chapterTitle.margin.bottom - paraSpace))
 
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { idx, para in
-                            let bubbleText: String? = (pack.readerPaper.dialogueHighlightStyle == .liquidGlassBubbles)
-                                ? TextPaginator.standaloneDialogueText(from: para, stripQuotes: pack.readerPaper.dialogueBubbleStripQuotes)
+                            let activeStyle = pack.readerPaper.dialogueHighlightStyle
+                            let effectiveStrip = activeStyle.supportsStripQuotes && pack.readerPaper.dialogueBubbleStripQuotes
+                            let bubbleText: String? = activeStyle.usesBlockContainer
+                                ? TextPaginator.standaloneDialogueText(from: para, stripQuotes: effectiveStrip)
                                 : nil
                             if let bubbleText {
                                 let priorBubbles = paragraphs.prefix(idx).filter {
                                     TextPaginator.standaloneDialogueText(from: $0, stripQuotes: true) != nil
                                 }.count
                                 let side: DialogueBubbleSide = (priorBubbles % 2 == 0) ? .right : .left
+                                let sampleSpeaker = (side == .right) ? "沈清辞" : "顾言"
                                 ReaderDialogueGlassBubbleView(
+                                    style: activeStyle,
                                     side: side,
+                                    speaker: sampleSpeaker,
                                     tintHex: pack.readerPaper.dialogueColorHex,
+                                    accentColor: accent,
                                     isDark: isDark
                                 ) {
                                     Text(bubbleText)

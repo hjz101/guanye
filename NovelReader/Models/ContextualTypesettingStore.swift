@@ -101,19 +101,20 @@ final class ContextualTypesettingStore {
         let style = resolvedDialogueStyle(themePaper: themePaper)
         let fx = resolvedImmersiveEffects(themePaper: themePaper)
         var count = 0
-        if style == .liquidGlassBubbles { count += 1 }
+        if style != .textColor { count += 1 }
         if fx.thoughtBubblesEnabled { count += 1 }
         if fx.systemAndLetterCardsEnabled { count += 1 }
         if fx.poetryCardsEnabled { count += 1 }
         if fx.sceneTransitionDividersEnabled { count += 1 }
         if fx.hotParagraphGlowBarEnabled { count += 1 }
+        if fx.emotionVolumeEnabled { count += 1 }
         return count
     }
 
     func statusBadgeText(themePaper: ReaderPaperThemeConfig) -> String {
         let count = enabledFeatureCount(themePaper: themePaper)
         if count == 0 { return "未开启" }
-        if count == 6 { return "全部开启" }
+        if count == 7 { return "全部开启" }
         return "\(count) 项开启"
     }
 }

@@ -391,14 +391,17 @@ extension ReaderView {
         VStack(alignment: .leading, spacing: 6) {
             Group {
                 switch paragraph.immersiveBlock {
-                case .dialogueBubble(let bubbleSide, _):
+                case .dialogueBubble(let bubbleSide, let speaker, _):
                     HStack(alignment: .bottom, spacing: 6) {
                         if bubbleSide == .right, let activeInlineAnchor {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                         ReaderDialogueGlassBubbleView(
+                            style: cfg.dialogueHighlightStyle,
                             side: bubbleSide,
+                            speaker: speaker,
                             tintHex: cfg.dialogueColorHex,
+                            accentColor: palette.accent,
                             isDark: settings.effectiveIsDark
                         ) {
                             styledVerticalParagraphText(
@@ -420,7 +423,7 @@ extension ReaderView {
                             verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                         }
                     }
-                case .mixedDialogue(let bubbleSide, _):
+                case .mixedDialogue(let bubbleSide, let speaker, _):
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(paragraph.styledSegments) { seg in
                             let isLastSeg = (seg.id == paragraph.styledSegments.last?.id)
@@ -435,8 +438,11 @@ extension ReaderView {
                                         verticalCommentBubbleButton(anchor: activeInlineAnchor, segmentIndex: segment.chapterIndex, vm: vm, css: css, baseUIFont: baseUIFont, cfg: cfg)
                                     }
                                     ReaderDialogueGlassBubbleView(
+                                        style: cfg.dialogueHighlightStyle,
                                         side: bubbleSide,
+                                        speaker: speaker,
                                         tintHex: cfg.dialogueColorHex,
+                                        accentColor: palette.accent,
                                         isDark: settings.effectiveIsDark
                                     ) {
                                         segText

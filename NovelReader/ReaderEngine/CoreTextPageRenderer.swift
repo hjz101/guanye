@@ -147,6 +147,7 @@ enum CoreTextPageRenderer {
             if let bubbleSide = lineDialogueBubbleSide(line) {
                 let targetParaIdx = lineParagraphIndexStatic(line)
                 let targetSegID = lineDialogueBubbleSegmentID(line)
+                let speakerName = lineAttributeString(line, key: .novelDialogueSpeakerName)
                 let startIdx = idx
                 var endIdx = idx
                 while endIdx + 1 < lineCount {
@@ -170,30 +171,19 @@ enum CoreTextPageRenderer {
                     maxLineRight = max(maxLineRight, origins[k].x + kWidth)
                 }
 
-                let padH: CGFloat = 13
-                let padV: CGFloat = 8.5
-                let boxMinY = origins[endIdx].y - botDescent - padV
-                let boxMaxY = origins[startIdx].y + topAscent + padV
-                let minOppositeGap: CGFloat = min(44, drawWidth * 0.16)
-                let boxLeft: CGFloat
-                let boxRight: CGFloat
-                if bubbleSide == .right {
-                    boxLeft = max(minOppositeGap, min(drawWidth - 44, minLineX - padH))
-                    boxRight = drawWidth
-                } else {
-                    boxLeft = 0
-                    boxRight = min(drawWidth - minOppositeGap, max(44, maxLineRight + padH))
-                }
-                let bubbleRect = CGRect(
-                    x: boxLeft,
-                    y: boxMinY,
-                    width: max(36, boxRight - boxLeft),
-                    height: max(28, boxMaxY - boxMinY)
-                )
-                drawDialogueLiquidGlassBubble(
+                let textMinY = origins[endIdx].y - botDescent
+                let textMaxY = origins[startIdx].y + topAscent
+                drawStyledDialogueBlock(
                     in: ctx,
-                    rect: bubbleRect,
+                    style: config.dialogueHighlightStyle,
                     side: bubbleSide,
+                    speaker: speakerName,
+                    textMinY: textMinY,
+                    textMaxY: textMaxY,
+                    firstLineBaselineY: origins[startIdx].y,
+                    minLineX: minLineX,
+                    maxLineRight: maxLineRight,
+                    drawWidth: drawWidth,
                     config: config
                 )
                 idx = endIdx + 1
@@ -355,6 +345,32 @@ enum CoreTextPageRenderer {
                 ctx.setFillColor(defaultAccent.withAlphaComponent(config.resolvedIsDark ? 0.24 : 0.14).cgColor)
                 ctx.addPath(hiPath.cgPath)
                 ctx.fillPath()
+            }
+
+            // 0d. Highlighter-band dialogue brushstroke (lower-half translucent wash, zero reflow)
+            if config.dialogueHighlightStyle == .highlighterBand {
+                let hiRuns = CTLineGetGlyphRuns(line) as NSArray
+                for r in 0..<hiRuns.count {
+                    let run = hiRuns[r] as! CTRun
+                    let attrs = CTRunGetAttributes(run) as NSDictionary
+                    guard let hiColor = attrs[NSAttributedString.Key.novelDialogueHighlighterColor] as? UIColor else { continue }
+                    let runRange = CTRunGetStringRange(run)
+                    guard runRange.length > 0 else { continue }
+                    let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
+                    let endX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location + runRange.length, nil)
+                    var rAscent: CGFloat = 0, rDescent: CGFloat = 0, rLeading: CGFloat = 0
+                    _ = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), &rAscent, &rDescent, &rLeading)
+                    let bandHeight = max(6, (rAscent + rDescent) * 0.56)
+                    let bandRect = CGRect(
+                        x: startX - 1.5,
+                        y: origin.y - rDescent - 1.0,
+                        width: max(4, (endX - startX) + 3.0),
+                        height: bandHeight
+                    )
+                    ctx.setFillColor(hiColor.withAlphaComponent(config.resolvedIsDark ? 0.28 : 0.34).cgColor)
+                    ctx.addPath(UIBezierPath(roundedRect: bandRect, cornerRadius: 3.0).cgPath)
+                    ctx.fillPath()
+                }
             }
 
             // 1. Custom HighlightRule soft rounded tint & Liquid Glass micro-pill runs
@@ -725,6 +741,261 @@ enum CoreTextPageRenderer {
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: botLeftR)
         path.closeSubpath()
         return path
+    }
+
+    private static func drawStyledDialogueBlock(
+        in ctx: CGContext,
+        style: DialogueHighlightStyle,
+        side: DialogueBubbleSide,
+        speaker: String?,
+        textMinY: CGFloat,
+        textMaxY: CGFloat,
+        firstLineBaselineY: CGFloat,
+        minLineX: CGFloat,
+        maxLineRight: CGFloat,
+        drawWidth: CGFloat,
+        config: ReaderTypographyConfig
+    ) {
+        let isDark = config.resolvedIsDark
+        let ink = config.resolvedTextUIColor
+        let accent = config.dialogueColorHex.flatMap { UIColor(hexString: $0) } ?? config.resolvedAccentUIColor
+        let secondarySpeaker = isDark
+            ? UIColor(red: 0.44, green: 0.66, blue: 0.78, alpha: 1)
+            : UIColor(red: 0.28, green: 0.48, blue: 0.58, alpha: 1)
+        let vermilion = isDark
+            ? UIColor(red: 0.84, green: 0.33, blue: 0.25, alpha: 1)
+            : UIColor(red: 0.72, green: 0.22, blue: 0.16, alpha: 1)
+
+        switch style {
+        case .liquidGlassBubbles:
+            let padH: CGFloat = 13
+            let padV: CGFloat = 8.5
+            let boxMinY = textMinY - padV
+            let boxMaxY = textMaxY + padV
+            let minOppositeGap: CGFloat = min(44, drawWidth * 0.16)
+            let boxLeft: CGFloat = (side == .right)
+                ? max(minOppositeGap, min(drawWidth - 44, minLineX - padH))
+                : 0
+            let boxRight: CGFloat = (side == .right)
+                ? drawWidth
+                : min(drawWidth - minOppositeGap, max(44, maxLineRight + padH))
+            let bubbleRect = CGRect(x: boxLeft, y: boxMinY, width: max(36, boxRight - boxLeft), height: max(28, boxMaxY - boxMinY))
+            drawDialogueLiquidGlassBubble(in: ctx, rect: bubbleRect, side: side, config: config)
+
+        case .bookQuoteBar:
+            let padV: CGFloat = 6.5
+            let rect = CGRect(x: 0, y: textMinY - padV, width: drawWidth, height: max(24, (textMaxY - textMinY) + padV * 2))
+            ctx.saveGState()
+            ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: 7).cgPath)
+            ctx.setFillColor(accent.withAlphaComponent(isDark ? 0.09 : 0.055).cgColor)
+            ctx.fillPath()
+            let barRect = CGRect(x: 1, y: rect.minY + 3.5, width: 2.8, height: max(10, rect.height - 7))
+            ctx.addPath(UIBezierPath(roundedRect: barRect, cornerRadius: 1.4).cgPath)
+            let barColor = (side == .right ? accent : accent.withAlphaComponent(0.62))
+            ctx.setFillColor(barColor.withAlphaComponent(isDark ? 0.84 : 0.78).cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+        case .lightNovelBox:
+            let padV: CGFloat = 9.5
+            let hasSpeaker = !(speaker ?? "").isEmpty
+            let topPad: CGFloat = hasSpeaker ? 12.5 : padV
+            let rect = CGRect(x: 0, y: textMinY - padV, width: drawWidth, height: max(28, (textMaxY - textMinY) + padV + topPad))
+            let tint = (side == .right ? accent : secondarySpeaker)
+            let cardPath = UIBezierPath(roundedRect: rect, cornerRadius: 14).cgPath
+            ctx.saveGState()
+            ctx.addPath(cardPath)
+            ctx.setFillColor((isDark ? UIColor(white: 0.16, alpha: 0.56) : UIColor.white.withAlphaComponent(0.66)).cgColor)
+            ctx.fillPath()
+            ctx.addPath(cardPath)
+            ctx.setFillColor(tint.withAlphaComponent(isDark ? 0.12 : 0.045).cgColor)
+            ctx.fillPath()
+            ctx.setStrokeColor(tint.withAlphaComponent(isDark ? 0.36 : 0.28).cgColor)
+            ctx.setLineWidth(0.9)
+            ctx.addPath(cardPath)
+            ctx.strokePath()
+            if let speaker, !speaker.isEmpty {
+                let badgeFont = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+                let badgeText = NSAttributedString(string: speaker, attributes: [
+                    .font: badgeFont,
+                    .foregroundColor: isDark ? UIColor.white.withAlphaComponent(0.94) : tint
+                ])
+                let badgeLine = CTLineCreateWithAttributedString(badgeText)
+                var bAsc: CGFloat = 0, bDesc: CGFloat = 0, bLead: CGFloat = 0
+                let bW = CGFloat(CTLineGetTypographicBounds(badgeLine, &bAsc, &bDesc, &bLead))
+                let pillW = bW + 16
+                let pillH = max(17, bAsc + bDesc + 6)
+                let pillRect = CGRect(x: rect.minX + 12, y: rect.maxY - pillH * 0.48, width: pillW, height: pillH)
+                let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH * 0.5).cgPath
+                ctx.addPath(pillPath)
+                ctx.setFillColor((isDark ? UIColor(white: 0.18, alpha: 0.92) : UIColor.white.withAlphaComponent(0.92)).cgColor)
+                ctx.fillPath()
+                ctx.addPath(pillPath)
+                ctx.setFillColor(tint.withAlphaComponent(isDark ? 0.32 : 0.14).cgColor)
+                ctx.fillPath()
+                ctx.setStrokeColor(tint.withAlphaComponent(isDark ? 0.48 : 0.34).cgColor)
+                ctx.setLineWidth(0.75)
+                ctx.addPath(pillPath)
+                ctx.strokePath()
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(x: pillRect.minX + 8, y: pillRect.midY - (bAsc - bDesc) * 0.5)
+                CTLineDraw(badgeLine, ctx)
+            }
+            ctx.restoreGState()
+
+        case .stageScript:
+            let roleColor = (side == .right ? accent : secondarySpeaker)
+            let hasSpeaker = !(speaker ?? "").isEmpty
+            let dividerX: CGFloat = hasSpeaker ? 50 : 18
+            ctx.saveGState()
+            ctx.setStrokeColor(roleColor.withAlphaComponent(isDark ? 0.34 : 0.24).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.move(to: CGPoint(x: dividerX, y: textMinY))
+            ctx.addLine(to: CGPoint(x: dividerX, y: textMaxY))
+            ctx.strokePath()
+            let labelStr = (hasSpeaker ? speaker! : "「")
+            let labelFont = UIFont.systemFont(ofSize: hasSpeaker ? 11.5 : 13.5, weight: .semibold)
+            let labelAttr = NSAttributedString(string: labelStr, attributes: [
+                .font: labelFont,
+                .foregroundColor: roleColor.withAlphaComponent(hasSpeaker ? 1.0 : 0.78)
+            ])
+            let labelLine = CTLineCreateWithAttributedString(labelAttr)
+            let labelW = CGFloat(CTLineGetTypographicBounds(labelLine, nil, nil, nil))
+            ctx.textMatrix = .identity
+            ctx.textPosition = CGPoint(x: max(0, dividerX - 6 - labelW), y: firstLineBaselineY)
+            CTLineDraw(labelLine, ctx)
+            ctx.restoreGState()
+
+        case .magazineInterview:
+            let padV: CGFloat = 7.5
+            let leftX: CGFloat = (side == .right) ? 14 : 2
+            let rightX: CGFloat = (side == .right) ? (drawWidth - 2) : (drawWidth - 14)
+            let rect = CGRect(x: leftX, y: textMinY - padV, width: max(40, rightX - leftX), height: max(26, (textMaxY - textMinY) + padV * 2))
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 13).cgPath
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.setFillColor((isDark ? UIColor.white.withAlphaComponent(0.03) : UIColor.white.withAlphaComponent(0.32)).cgColor)
+            ctx.fillPath()
+            let strokeCol = (side == .right ? accent : ink).withAlphaComponent(isDark ? 0.30 : 0.20)
+            ctx.setStrokeColor(strokeCol.cgColor)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(path)
+            ctx.strokePath()
+            let quoteAttr = NSAttributedString(string: "“", attributes: [
+                .font: UIFont(name: "Songti SC", size: 20) ?? UIFont.boldSystemFont(ofSize: 20),
+                .foregroundColor: accent.withAlphaComponent(isDark ? 0.42 : 0.32)
+            ])
+            let quoteLine = CTLineCreateWithAttributedString(quoteAttr)
+            ctx.textMatrix = .identity
+            ctx.textPosition = CGPoint(x: rect.minX + 5, y: rect.maxY - 18)
+            CTLineDraw(quoteLine, ctx)
+            ctx.restoreGState()
+
+        case .cinemaSubtitle:
+            let padV: CGFloat = 9.0
+            let rect = CGRect(x: 4, y: textMinY - padV, width: max(40, drawWidth - 8), height: max(28, (textMaxY - textMinY) + padV * 2))
+            let glow = accent.withAlphaComponent(isDark ? 0.18 : 0.11).cgColor
+            let clear = UIColor.clear.cgColor
+            ctx.saveGState()
+            ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: 12).cgPath)
+            ctx.clip()
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [clear, glow, glow, clear] as CFArray, locations: [0.0, 0.22, 0.78, 1.0]) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: rect.minX, y: rect.midY), end: CGPoint(x: rect.maxX, y: rect.midY), options: [])
+            }
+            ctx.restoreGState()
+            let lineW = min(64, rect.width * 0.35)
+            let lineRect = CGRect(x: rect.midX - lineW * 0.5, y: rect.minY - 3, width: lineW, height: 1.2)
+            ctx.saveGState()
+            ctx.setFillColor(accent.withAlphaComponent(isDark ? 0.34 : 0.24).cgColor)
+            ctx.addPath(UIBezierPath(roundedRect: lineRect, cornerRadius: 0.6).cgPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+        case .xuanPaperSeal:
+            let padV: CGFloat = 6.5
+            let rect = CGRect(x: 0, y: textMinY - padV, width: drawWidth, height: max(24, (textMaxY - textMinY) + padV * 2))
+            ctx.saveGState()
+            let wash = isDark
+                ? UIColor(red: 0.42, green: 0.33, blue: 0.22, alpha: 0.14)
+                : UIColor(red: 0.92, green: 0.86, blue: 0.74, alpha: 0.28)
+            ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: 7).cgPath)
+            ctx.setFillColor(wash.cgColor)
+            ctx.fillPath()
+            let sealSize: CGFloat = 15
+            let sealRect = CGRect(x: 6, y: textMaxY - sealSize - 1, width: sealSize, height: sealSize)
+            ctx.setFillColor(vermilion.withAlphaComponent(0.86).cgColor)
+            ctx.fillEllipse(in: sealRect)
+            let charAttr = NSAttributedString(string: "言", attributes: [
+                .font: UIFont(name: "Songti SC", size: 8.5) ?? UIFont.boldSystemFont(ofSize: 8.5),
+                .foregroundColor: UIColor(red: 0.99, green: 0.96, blue: 0.91, alpha: 1)
+            ])
+            let charLine = CTLineCreateWithAttributedString(charAttr)
+            var cAsc: CGFloat = 0, cDesc: CGFloat = 0, cLead: CGFloat = 0
+            let cW = CGFloat(CTLineGetTypographicBounds(charLine, &cAsc, &cDesc, &cLead))
+            ctx.textMatrix = .identity
+            ctx.textPosition = CGPoint(x: sealRect.midX - cW * 0.5, y: sealRect.midY - (cAsc - cDesc) * 0.5)
+            CTLineDraw(charLine, ctx)
+            ctx.restoreGState()
+
+        case .mangaWireframe:
+            let padH: CGFloat = 13
+            let padV: CGFloat = 8.0
+            let tail: CGFloat = 6.5
+            let minOppositeGap: CGFloat = min(38, drawWidth * 0.14)
+            let boxLeft: CGFloat = (side == .right)
+                ? max(minOppositeGap, min(drawWidth - 48, minLineX - padH))
+                : tail
+            let boxRight: CGFloat = (side == .right)
+                ? (drawWidth - tail)
+                : min(drawWidth - minOppositeGap, max(48, maxLineRight + padH))
+            let rect = CGRect(x: boxLeft, y: textMinY - padV, width: max(36, boxRight - boxLeft), height: max(26, (textMaxY - textMinY) + padV * 2))
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 13).cgPath
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.setFillColor((isDark ? UIColor(white: 0.14, alpha: 0.78) : UIColor.white.withAlphaComponent(0.86)).cgColor)
+            ctx.fillPath()
+            let strokeCol = isDark ? UIColor.white.withAlphaComponent(0.46) : ink.withAlphaComponent(0.56)
+            ctx.setStrokeColor(strokeCol.cgColor)
+            ctx.setLineWidth(1.1)
+            ctx.addPath(path)
+            ctx.strokePath()
+            let tailY = min(rect.maxY - 12, max(rect.minY + 12, rect.maxY - 14))
+            let tailPath = CGMutablePath()
+            if side == .right {
+                tailPath.move(to: CGPoint(x: rect.maxX - 1, y: tailY + 3.5))
+                tailPath.addLine(to: CGPoint(x: rect.maxX + tail, y: tailY))
+                tailPath.addLine(to: CGPoint(x: rect.maxX - 1, y: tailY - 4.0))
+            } else {
+                tailPath.move(to: CGPoint(x: rect.minX + 1, y: tailY + 3.5))
+                tailPath.addLine(to: CGPoint(x: rect.minX - tail, y: tailY))
+                tailPath.addLine(to: CGPoint(x: rect.minX + 1, y: tailY - 4.0))
+            }
+            ctx.setFillColor((isDark ? UIColor(white: 0.14, alpha: 0.92) : UIColor.white.withAlphaComponent(0.95)).cgColor)
+            ctx.addPath(tailPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(strokeCol.cgColor)
+            ctx.addPath(tailPath)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+        case .speakerColorRail:
+            let railColor = (side == .right ? accent : secondarySpeaker)
+            ctx.saveGState()
+            let dotSize: CGFloat = 5.0
+            let dotRect = CGRect(x: 3.5, y: textMaxY - dotSize - 2, width: dotSize, height: dotSize)
+            ctx.setFillColor(railColor.withAlphaComponent(isDark ? 0.90 : 0.86).cgColor)
+            ctx.fillEllipse(in: dotRect)
+            let railTop = dotRect.minY - 3
+            let railH = max(6, railTop - textMinY)
+            let railRect = CGRect(x: 5.0, y: textMinY, width: 2.0, height: railH)
+            ctx.addPath(UIBezierPath(roundedRect: railRect, cornerRadius: 1.0).cgPath)
+            ctx.setFillColor(railColor.withAlphaComponent(isDark ? 0.42 : 0.34).cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+        case .textColor, .highlighterBand:
+            break
+        }
     }
 
     private static func drawDialogueLiquidGlassBubble(

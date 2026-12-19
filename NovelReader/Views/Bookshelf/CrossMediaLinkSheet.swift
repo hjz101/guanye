@@ -46,6 +46,11 @@ struct CrossMediaLinkSheet: View {
                     } else {
                         candidatePickerCard
                         offsetCard
+                        CrossMediaSentenceSyncCard(
+                            sourceBook: sourceBook,
+                            partnerBook: currentPartner,
+                            palette: palette
+                        )
                         actionButtons
                     }
                 }

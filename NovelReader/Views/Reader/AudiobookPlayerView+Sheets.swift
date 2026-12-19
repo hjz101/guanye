@@ -93,6 +93,94 @@ extension AudiobookPlayerView {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
+                // Bilingual Shadowing Mode Card
+                VStack(alignment: .leading, spacing: 10) {
+                    let shadowStore = TTSShadowingStore.shared
+                    HStack {
+                        Text("双语「影子跟读」磨耳朵")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        if shadowStore.isWaitingForRepeatPause {
+                            Text("跟读留白中")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(palette.accent, in: Capsule())
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach(TTSShadowingMode.allCases) { mode in
+                            let selected = shadowStore.mode == mode
+                            Button {
+                                shadowStore.mode = mode
+                            } label: {
+                                Text(mode.displayName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(
+                                        selected ? palette.primaryButtonBg : palette.cardElevated,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Text(shadowStore.mode.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+
+                    if shadowStore.mode != .off {
+                        Divider().opacity(0.35)
+                        HStack {
+                            Text("每段复读遍数")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            Stepper(
+                                "\(shadowStore.repeatCount) 遍",
+                                value: Binding(
+                                    get: { shadowStore.repeatCount },
+                                    set: { shadowStore.repeatCount = $0 }
+                                ),
+                                in: 1...3
+                            )
+                            .labelsHidden()
+                            Text("\(shadowStore.repeatCount) 遍")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                    }
+
+                    if shadowStore.mode == .pauseForRepeat {
+                        HStack {
+                            Text("跟读留白倍率")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            Text(String(format: "%.1fx", shadowStore.pauseFactor))
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { shadowStore.pauseFactor },
+                                set: { shadowStore.pauseFactor = $0 }
+                            ),
+                            in: 0.6...2.0,
+                            step: 0.1
+                        )
+                        .tint(palette.accent)
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
                 // Smart Speed Silence Compression Card
                 VStack(alignment: .leading, spacing: 10) {
                     let smartStore = AudiobookSkipAndSpeedStore.shared

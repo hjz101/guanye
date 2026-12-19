@@ -393,6 +393,13 @@ extension TTSPlayer {
     private func segments(ofParagraphAt index: Int, snapshot: TTSEngineConfigSnapshot) -> [TTSDialogueSegment]? {
         guard paragraphs.indices.contains(index) else { return nil }
         let text = paragraphs[index]
+        if TTSShadowingStore.shared.mode == .bilingualEcho, let bookID = activeBook?.id {
+            let chapterBody = paragraphs.dropFirst(currentChapterTitle.isEmpty ? 0 : 1).joined(separator: "\n")
+            let bodyIdx = index - (currentChapterTitle.isEmpty ? 0 : 1)
+            let translation = bodyIdx >= 0 ? ChapterBilingualStore.shared.translations(for: bookID, chapterText: chapterBody)[bodyIdx] : nil
+            let echoed = TTSShadowingPlanner.buildShadowingSegments(originalText: text, translation: translation, mode: .bilingualEcho)
+            if echoed.count > 1 { return echoed }
+        }
         if TTSMultiCharacterCastStore.shared.isEnabled {
             let known = activeBook.map { book in
                 TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(
@@ -455,9 +462,48 @@ extension TTSPlayer {
 
     private func handleCurrentParagraphFinished() {
         guard isActive, wantsPlayback, previewToken == nil else { return }
+        let shadowing = TTSShadowingStore.shared
+        if shadowing.shouldReplayParagraph(currentParagraphIndex) {
+            let replayIdx = currentParagraphIndex
+            if shadowing.mode == .pauseForRepeat {
+                let pause = TTSShadowingPlanner.estimateRepeatPauseSeconds(
+                    text: paragraphs[replayIdx],
+                    rateMultiplier: rateMultiplier,
+                    factor: shadowing.pauseFactor
+                )
+                let epoch = playbackEpoch
+                shadowing.setWaitingForRepeatPause(true)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                    TTSShadowingStore.shared.setWaitingForRepeatPause(false)
+                    guard let self, !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                    self.speakParagraph(at: replayIdx)
+                }
+            } else {
+                speakParagraph(at: replayIdx)
+            }
+            return
+        }
         let nextIndex = currentParagraphIndex + 1
         if paragraphs.indices.contains(nextIndex) {
-            speakParagraph(at: nextIndex)
+            if shadowing.mode == .pauseForRepeat {
+                let finishedText = paragraphs.indices.contains(currentParagraphIndex) ? paragraphs[currentParagraphIndex] : ""
+                let pause = TTSShadowingPlanner.estimateRepeatPauseSeconds(
+                    text: finishedText,
+                    rateMultiplier: rateMultiplier,
+                    factor: shadowing.pauseFactor
+                )
+                let epoch = playbackEpoch
+                shadowing.setWaitingForRepeatPause(true)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                    TTSShadowingStore.shared.setWaitingForRepeatPause(false)
+                    guard let self, !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                    self.speakParagraph(at: nextIndex)
+                }
+            } else {
+                speakParagraph(at: nextIndex)
+            }
         } else {
             if consumeChapterSleepTimerOnEnd() {
                 stop()

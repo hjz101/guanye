@@ -7,6 +7,8 @@ import SwiftUI
 struct ReaderSplitCompanionSidebar: View {
     enum Tab: String, CaseIterable, Identifiable {
         case notes = "笔记"
+        case studyMarkdown = "研读"
+        case secondBook = "双书"
         case clues = "伏笔"
         case characters = "人物"
         case vocab = "生词"
@@ -16,6 +18,8 @@ struct ReaderSplitCompanionSidebar: View {
         var systemImage: String {
             switch self {
             case .notes: return "note.text"
+            case .studyMarkdown: return "doc.text"
+            case .secondBook: return "book.pages"
             case .clues: return "sparkle.magnifyingglass"
             case .characters: return "person.2"
             case .vocab: return "character.book.closed"
@@ -51,6 +55,19 @@ struct ReaderSplitCompanionSidebar: View {
                     switch activeTab {
                     case .notes:
                         notesPanel
+                    case .studyMarkdown:
+                        SplitStudyNoteEditorPane(
+                            bookID: book.id,
+                            bookTitle: book.title,
+                            chapterIndex: vm.currentChapterIndex,
+                            chapterTitle: vm.currentChapterTitle,
+                            palette: palette
+                        )
+                    case .secondBook:
+                        SplitSecondBookReaderView(
+                            primaryBookID: book.id,
+                            palette: palette
+                        )
                     case .clues:
                         cluesPanel
                     case .characters:

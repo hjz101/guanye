@@ -658,6 +658,7 @@ struct ReaderView: View {
                                 tapPagingLayout: settings.tapPagingLayout,
                                 tapZones: settings.effectiveTapZones,
                                 pageTurnTuning: settings.pageTurnTuning,
+                                reverseHorizontalPaging: settings.verticalWritingEnabled && !settings.verticalWritingStandardTapDirection,
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),

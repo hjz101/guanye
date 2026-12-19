@@ -72,5 +72,10 @@ struct CrossMediaSentenceSyncTests {
 
         let tsForThird = SentenceTextMatcher.timestamp(forCharOffset: aligned[2].charOffset, in: aligned)
         #expect(tsForThird == 22.5)
+
+        let multiPara = "第一段开篇。\n\n第二段风起云涌。\n第三段落幕。"
+        let hitSecond = SentenceTextMatcher.matchOffset(for: "第二段风起云涌", in: multiPara, minConfidence: 0.65)
+        #expect(hitSecond != nil)
+        #expect(SentenceTextMatcher.paragraphIndex(forCharOffset: hitSecond!.charOffset, in: multiPara) == 1)
     }
 }

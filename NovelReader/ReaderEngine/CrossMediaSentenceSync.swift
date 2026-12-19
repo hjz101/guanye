@@ -1,7 +1,9 @@
 import AVFoundation
+import AVFoundation
 import Foundation
 import Observation
 import Speech
+import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -271,6 +273,24 @@ enum SentenceTextMatcher {
         }
         return closest.startTime
     }
+
+    /// Maps a UTF-16 `charOffset` within `chapterText` to its 0-based non-empty paragraph index.
+    nonisolated static func paragraphIndex(forCharOffset charOffset: Int, in chapterText: String) -> Int? {
+        guard charOffset >= 0, !chapterText.isEmpty else { return nil }
+        let paragraphs = ChapterBodyText.paragraphs(in: chapterText)
+        guard !paragraphs.isEmpty else { return nil }
+        for (idx, para) in paragraphs.enumerated() {
+            let start = para.range.location
+            let end = start + para.range.length
+            if charOffset >= start && charOffset <= end {
+                return idx
+            }
+            if charOffset < start {
+                return idx
+            }
+        }
+        return paragraphs.count - 1
+    }
 }
 
 // MARK: - On-Demand Offline Speech Recognition Locator (SFSpeechRecognizer)
@@ -289,6 +309,43 @@ enum OnDeviceAudioSentenceLocator {
             case .onDeviceUnsupported: return "当前设备未下载离线中文语音识别模型。"
             case .noMatchFound: return "未在当前章正文中匹配到置信度足够高的句子。"
             }
+        }
+    }
+
+    /// Exports a short audio clip centered around `centerSeconds` (default 15s window) so on-device
+    /// `SFSpeechRecognizer` stays fast and accurate on long audiobook episodes.
+    static func exportWindowClip(
+        from audioFileURL: URL,
+        aroundSeconds centerSeconds: Double,
+        windowSeconds: Double = 15.0
+    ) async -> (url: URL, isTemporary: Bool) {
+        let asset = AVURLAsset(url: audioFileURL)
+        guard let duration = try? await asset.load(.duration) else {
+            return (audioFileURL, false)
+        }
+        let total = CMTimeGetSeconds(duration)
+        guard total.isFinite, total > windowSeconds + 3 else {
+            return (audioFileURL, false)
+        }
+        let half = windowSeconds / 2.0
+        let startSec = max(0, min(centerSeconds - half, total - windowSeconds))
+        let endSec = min(total, startSec + windowSeconds)
+        guard endSec > startSec + 1.0,
+              let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            return (audioFileURL, false)
+        }
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("guanye_speech_clip_\(UUID().uuidString).m4a")
+        exporter.timeRange = CMTimeRange(
+            start: CMTime(seconds: startSec, preferredTimescale: 600),
+            duration: CMTime(seconds: endSec - startSec, preferredTimescale: 600)
+        )
+        do {
+            try await exporter.export(to: tempURL, as: .m4a)
+            return (tempURL, true)
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            return (audioFileURL, false)
         }
     }
 
@@ -405,15 +462,23 @@ final class CrossMediaSentenceSyncStore {
 // MARK: - Standalone Sentence Sync Card for CrossMediaLinkSheet
 
 struct CrossMediaSentenceSyncCard: View {
+    @Environment(\.modelContext) private var modelContext
+
     let sourceBook: Book
     let partnerBook: Book?
     let palette: AppSkinPalette
 
     @State private var syncStore = CrossMediaSentenceSyncStore.shared
     @State private var statusMessage: String?
+    @State private var isLocatingSpeech = false
 
     private var textBook: Book {
         sourceBook.isAudioBook ? (partnerBook ?? sourceBook) : sourceBook
+    }
+
+    private var audioBook: Book? {
+        if sourceBook.isAudioBook { return sourceBook }
+        return partnerBook?.isAudioBook == true ? partnerBook : nil
     }
 
     private var existingCues: [AudioTextSyncCue] {
@@ -430,6 +495,28 @@ struct CrossMediaSentenceSyncCard: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkSecondary)
                 Spacer()
+                if let audio = audioBook, audio.sourceType == .localAudio {
+                    Button {
+                        locateViaOnDeviceSpeech(audioBook: audio)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isLocatingSpeech {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "waveform.and.magnifyingglass")
+                            }
+                            Text(isLocatingSpeech ? "定位中…" : "语音定位")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLocatingSpeech)
+                }
+
                 if !existingCues.isEmpty {
                     let matched = existingCues.filter { $0.charOffset >= 0 }.count
                     Text("已对齐 \(matched)/\(existingCues.count) 句")
@@ -456,6 +543,28 @@ struct CrossMediaSentenceSyncCard: View {
                         .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
                 .buttonStyle(.plain)
+
+                if let audio = audioBook, audio.sourceType == .localAudio {
+                    Button {
+                        locateViaOnDeviceSpeech(audioBook: audio)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isLocatingSpeech {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "waveform.and.magnifyingglass")
+                            }
+                            Text(isLocatingSpeech ? "定位中…" : "语音定位")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLocatingSpeech)
+                }
 
                 if !existingCues.isEmpty {
                     Button {
@@ -504,5 +613,57 @@ struct CrossMediaSentenceSyncCard: View {
         statusMessage = aligned.isEmpty
             ? "未识别到有效的 LRC/SRT/VTT 时间轴条目"
             : "已导入 \(aligned.count) 条时间轴，成功对齐 \(matched) 句正文"
+    }
+
+    private func locateViaOnDeviceSpeech(audioBook: Book) {
+        guard !isLocatingSpeech else { return }
+        let sortedAudio = audioBook.sortedChapters
+        guard sortedAudio.indices.contains(audioBook.currentChapterIndex) else {
+            statusMessage = "未找到当前有声书分集文件"
+            return
+        }
+        let track = sortedAudio[audioBook.currentChapterIndex]
+        let audioURL = LocalAudioProvider.audioFileURL(for: audioBook.id, relativePath: track.url)
+        guard FileManager.default.fileExists(atPath: audioURL.path) else {
+            statusMessage = "当前分集本地音频文件不存在"
+            return
+        }
+        let chapterText = textBook.chapters
+            .first(where: { $0.index == textBook.currentChapterIndex })?
+            .cachedContent ?? ""
+        guard !chapterText.isEmpty else {
+            statusMessage = "请先打开文字书加载当前章正文后再定位"
+            return
+        }
+
+        let centerSec = Double(audioBook.audioResumeSeconds)
+        isLocatingSpeech = true
+        statusMessage = "正在离线截取 ±7.5 秒音频并匹配正文…"
+        Task {
+            let clip = await OnDeviceAudioSentenceLocator.exportWindowClip(
+                from: audioURL,
+                aroundSeconds: centerSec
+            )
+            defer {
+                if clip.isTemporary { try? FileManager.default.removeItem(at: clip.url) }
+            }
+            do {
+                let match = try await OnDeviceAudioSentenceLocator.locateSentence(
+                    audioFileURL: clip.url,
+                    in: chapterText
+                )
+                await MainActor.run {
+                    textBook.currentCharOffset = match.charOffset
+                    try? modelContext.save()
+                    isLocatingSpeech = false
+                    statusMessage = "已离线定位至第 \(match.charOffset) 字（匹配度 \(Int(match.confidence * 100))%）"
+                }
+            } catch {
+                await MainActor.run {
+                    isLocatingSpeech = false
+                    statusMessage = error.localizedDescription
+                }
+            }
+        }
     }
 }

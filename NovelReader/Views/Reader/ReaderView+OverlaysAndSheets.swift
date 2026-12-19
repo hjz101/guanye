@@ -4,6 +4,7 @@ extension ReaderView {
     @ViewBuilder
     func readerOverlayStack(vm: ReaderViewModel) -> some View {
         ZStack {
+                ChapterOfflineTranslationBridgeView()
 
                 if ReadingEnhancementStore.shared.readingRulerEnabled && !settings.verticalWritingEnabled && !showHUD && !showSettings && !PanicScreenStore.shared.isActive {
                     ReadingRulerOverlayView(store: ReadingEnhancementStore.shared, palette: palette)

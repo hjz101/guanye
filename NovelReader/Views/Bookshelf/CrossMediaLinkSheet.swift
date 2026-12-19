@@ -181,10 +181,27 @@ struct CrossMediaLinkSheet: View {
         VStack(spacing: 10) {
             Button {
                 guard let partner = currentPartner else { return }
-                let textID = sourceBook.isAudioBook ? partner.id : sourceBook.id
-                let audioID = sourceBook.isAudioBook ? sourceBook.id : partner.id
-                store.bind(textBookID: textID, audioBookID: audioID, chapterOffset: chapterOffset)
+                let textBook = sourceBook.isAudioBook ? partner : sourceBook
+                let audioBook = sourceBook.isAudioBook ? sourceBook : partner
+                store.bind(textBookID: textBook.id, audioBookID: audioBook.id, chapterOffset: chapterOffset)
                 store.syncProgress(from: sourceBook, to: partner, in: modelContext)
+                // Apply sentence-level cue offset / timestamp when subtitle alignment exists for the target chapter.
+                let cues = CrossMediaSentenceSyncStore.shared.cues(
+                    for: textBook.id,
+                    chapterIndex: textBook.currentChapterIndex
+                )
+                if !cues.isEmpty {
+                    if sourceBook.isAudioBook {
+                        if let cue = SentenceTextMatcher.cue(at: TimeInterval(audioBook.audioResumeSeconds), in: cues),
+                           cue.charOffset >= 0 {
+                            textBook.currentCharOffset = cue.charOffset
+                            try? modelContext.save()
+                        }
+                    } else if let ts = SentenceTextMatcher.timestamp(forCharOffset: textBook.currentCharOffset, in: cues) {
+                        audioBook.audioResumeSeconds = max(0, Int(ts.rounded()))
+                        try? modelContext.save()
+                    }
+                }
                 dismiss()
                 onRelayOpen(partner)
             } label: {

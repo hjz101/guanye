@@ -224,8 +224,9 @@ extension InteractiveReaderPageContainerController {
         let translation = gesture.translation(in: view)
         let velocity = gesture.velocity(in: view)
         let isVertical = mode.isVerticalPaged
-        let axisDelta = isVertical ? translation.y : translation.x
-        let axisVelocity = isVertical ? velocity.y : velocity.x
+        let horizontalSign: CGFloat = (!isVertical && state.reverseHorizontalPaging) ? -1 : 1
+        let axisDelta = isVertical ? translation.y : (translation.x * horizontalSign)
+        let axisVelocity = isVertical ? velocity.y : (velocity.x * horizontalSign)
         let axisLength = max(1, isVertical ? view.bounds.height : view.bounds.width)
 
         switch gesture.state {
@@ -240,7 +241,7 @@ extension InteractiveReaderPageContainerController {
                 gesture.setTranslation(.zero, in: view)
             }
             let freshTranslation = gesture.translation(in: view)
-            let freshDelta = isVertical ? freshTranslation.y : freshTranslation.x
+            let freshDelta = isVertical ? freshTranslation.y : (freshTranslation.x * horizontalSign)
             if abs(freshDelta) > activationThreshold || abs(axisVelocity) > 12 {
                 let dir: TurnDirection = (freshDelta != 0 ? freshDelta < 0 : axisVelocity < 0) ? .forward : .reverse
                 if beginInteractiveTransition(direction: dir, mode: mode),

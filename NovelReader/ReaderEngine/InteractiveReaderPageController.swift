@@ -22,6 +22,8 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var tapPagingLayout: TapPagingLayout = .standard
     var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
     var pageTurnTuning: PageTurnTuning = .default
+    /// True in classical RTL vertical writing mode when horizontal swipe & transition mirror right-to-left.
+    var reverseHorizontalPaging: Bool = false
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil

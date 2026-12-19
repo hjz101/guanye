@@ -347,6 +347,13 @@ extension ReaderView {
         let renderToken = segment.renderToken
         let para = paragraph.rawText
         let isCurrentChapter = (segment.chapterIndex == vm.currentChapterIndex)
+        let bilingualMode = ChapterBilingualStore.shared.mode
+        let bilingualTranslation: String? = {
+            guard isCurrentChapter, bilingualMode != .off else { return nil }
+            let raw = ChapterBilingualStore.shared.translations(for: book.id, chapterText: vm.currentChapterText)[idx]
+            let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }()
         let isTTSSpoken = isCurrentChapter && (activeTTSSpokenParagraphIndex(for: vm) == idx)
         let userHiColor: Color? = segment.highlights[idx]
             .flatMap { UIColor(hexString: $0) }
@@ -627,6 +634,16 @@ extension ReaderView {
             }
             .modifier(ReaderHotParagraphGlowBarModifier(intensity: hotGlowIntensity, accent: palette.accent, isDark: settings.effectiveIsDark))
 
+            if bilingualMode == .bilingual, let bilingualTranslation {
+                Text(bilingualTranslation)
+                    .font(Font(cfg.resolvedUIFont(size: max(11, cfg.fontSize * 0.86), weight: .regular)))
+                    .tracking(cfg.letterSpacing * 0.7)
+                    .lineSpacing(max(2, settings.lineSpacing * 0.72))
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.top, 2)
+                    .padding(.bottom, 2)
+            }
+
             if !gods.isEmpty {
                 ForEach(gods) { god in
                     Button {
@@ -680,11 +697,24 @@ extension ReaderView {
             showTTSUnderline: showTTSUnderline,
             userHiColor: userHiColor
         ) {
-            Text(paragraph.styledText)
-                .font(bodyFont)
-                .tracking(cfg.letterSpacing)
-                .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
-                .foregroundStyle(settings.effectiveTextColor)
+            let bilingualMode = ChapterBilingualStore.shared.mode
+            let translatedOnlyText: String? = {
+                guard segment.chapterIndex == vm.currentChapterIndex, bilingualMode == .translatedOnly else { return nil }
+                let raw = ChapterBilingualStore.shared.translations(for: book.id, chapterText: vm.currentChapterText)[paragraph.id]
+                let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return trimmed.isEmpty ? nil : trimmed
+            }()
+            Group {
+                if let translatedOnlyText {
+                    Text(translatedOnlyText)
+                } else {
+                    Text(paragraph.styledText)
+                }
+            }
+            .font(bodyFont)
+            .tracking(cfg.letterSpacing)
+            .lineSpacing(paragraph.immersiveBlock != nil ? max(2, settings.lineSpacing * 0.85) : settings.lineSpacing)
+            .foregroundStyle(settings.effectiveTextColor)
         }
     }
 

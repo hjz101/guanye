@@ -40,14 +40,28 @@ extension ReaderView {
     }
 
     func activeTTSSpokenParagraphIndex(for vm: ReaderViewModel) -> Int? {
-        guard ttsPlayer.isActive,
-              !ttsPlayer.isAudioStreamMode,
-              ttsPlayer.activeBook?.id == book.id,
-              ttsPlayer.currentChapterIndex == vm.currentChapterIndex else {
-            return nil
+        guard ttsPlayer.isActive else { return nil }
+
+        // 1. Standard synthesized TTS for the currently open text book
+        if !ttsPlayer.isAudioStreamMode,
+           ttsPlayer.activeBook?.id == book.id,
+           ttsPlayer.currentChapterIndex == vm.currentChapterIndex {
+            let bodyIdx = ttsPlayer.currentParagraphIndex - (vm.currentChapterTitle.isEmpty ? 0 : 1)
+            return bodyIdx >= 0 ? bodyIdx : nil
         }
-        let bodyIdx = ttsPlayer.currentParagraphIndex - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-        return bodyIdx >= 0 ? bodyIdx : nil
+
+        // 2. Live sentence-level follow highlight when a linked companion audiobook is playing
+        if ttsPlayer.isAudioStreamMode,
+           let playingAudioID = ttsPlayer.activeBook?.id,
+           let partner = CrossMediaLinkStore.shared.partnerInfo(for: book.id),
+           partner.partnerID == playingAudioID {
+            let cues = CrossMediaSentenceSyncStore.shared.cues(for: book.id, chapterIndex: vm.currentChapterIndex)
+            if let cue = SentenceTextMatcher.cue(at: ttsPlayer.audioCurrentTime, in: cues),
+               cue.charOffset >= 0 {
+                return SentenceTextMatcher.paragraphIndex(forCharOffset: cue.charOffset, in: vm.currentChapterText)
+            }
+        }
+        return nil
     }
 
     func bindTTSChapterSync(vm: ReaderViewModel) {

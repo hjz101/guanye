@@ -239,30 +239,33 @@ extension InteractiveReaderPageContainerController {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
+        let rtl = state?.reverseHorizontalPaging == true
+        let hSign: CGFloat = rtl ? -1 : 1
+
         switch transition.mode {
         case .cover:
             let edgeX: CGFloat
             if transition.direction == .forward {
-                currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
+                currentView.transform = CGAffineTransform(translationX: -w * p * hSign, y: 0)
                 targetView.transform = .identity
-                edgeX = w * (1 - p)
+                edgeX = rtl ? (w * p) : (w * (1 - p))
             } else {
                 currentView.transform = .identity
-                targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
-                edgeX = w * p
+                targetView.transform = CGAffineTransform(translationX: -w * (1 - p) * hSign, y: 0)
+                edgeX = rtl ? (w * (1 - p)) : (w * p)
             }
             updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi), thickness: shadowWidth)
 
         case .slide:
             let seamX: CGFloat
             if transition.direction == .forward {
-                currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
-                targetView.transform = CGAffineTransform(translationX: w * (1 - p), y: 0)
-                seamX = w * (1 - p)
+                currentView.transform = CGAffineTransform(translationX: -w * p * hSign, y: 0)
+                targetView.transform = CGAffineTransform(translationX: w * (1 - p) * hSign, y: 0)
+                seamX = rtl ? (w * p) : (w * (1 - p))
             } else {
-                currentView.transform = CGAffineTransform(translationX: w * p, y: 0)
-                targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
-                seamX = w * p
+                currentView.transform = CGAffineTransform(translationX: w * p * hSign, y: 0)
+                targetView.transform = CGAffineTransform(translationX: -w * (1 - p) * hSign, y: 0)
+                seamX = rtl ? (w * (1 - p)) : (w * p)
             }
             updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: seamX, bounds: bounds, intensity: sin(p * .pi) * 0.72, thickness: shadowWidth * 0.85)
 
@@ -270,17 +273,17 @@ extension InteractiveReaderPageContainerController {
             let edgeX: CGFloat
             let scaleDelta = min(0.14, max(0.025, 0.08 * amp))
             if transition.direction == .forward {
-                currentView.transform = CGAffineTransform(translationX: -w * p, y: 0)
+                currentView.transform = CGAffineTransform(translationX: -w * p * hSign, y: 0)
                 let scale = (1.0 - scaleDelta) + scaleDelta * p
                 targetView.transform = CGAffineTransform(scaleX: scale, y: scale)
                 transition.dimView?.alpha = 1 - p
-                edgeX = w * (1 - p)
+                edgeX = rtl ? (w * p) : (w * (1 - p))
             } else {
-                targetView.transform = CGAffineTransform(translationX: -w * (1 - p), y: 0)
+                targetView.transform = CGAffineTransform(translationX: -w * (1 - p) * hSign, y: 0)
                 let scale = 1.0 - scaleDelta * p
                 currentView.transform = CGAffineTransform(scaleX: scale, y: scale)
                 transition.dimView?.alpha = p
-                edgeX = w * p
+                edgeX = rtl ? (w * (1 - p)) : (w * p)
             }
             updateEdgeShadow(transition.shadowLayer, vertical: false, edgePos: edgeX, bounds: bounds, intensity: sin(p * .pi), thickness: shadowWidth)
 

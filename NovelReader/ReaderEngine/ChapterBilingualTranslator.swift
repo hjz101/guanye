@@ -1,6 +1,10 @@
 import CryptoKit
 import Foundation
 import Observation
+import SwiftUI
+#if canImport(Translation)
+import Translation
+#endif
 
 // MARK: - Bilingual Mode & Target Language
 
@@ -48,6 +52,14 @@ enum ChapterBilingualTargetLanguage: String, Codable, CaseIterable, Identifiable
         case .simplifiedChinese: return "Simplified Chinese (简体中文)"
         case .english: return "natural idiomatic English"
         case .japanese: return "natural Japanese (日本語)"
+        }
+    }
+
+    var localeLanguage: Locale.Language {
+        switch self {
+        case .simplifiedChinese: return Locale.Language(identifier: "zh-Hans")
+        case .english: return Locale.Language(identifier: "en")
+        case .japanese: return Locale.Language(identifier: "ja")
         }
     }
 }
@@ -278,6 +290,16 @@ final class ChapterBilingualStore {
     private enum Keys {
         static let mode = "reader.bilingual.mode.v1"
         static let targetLang = "reader.bilingual.targetLang.v1"
+        static let preferOffline = "reader.bilingual.preferOffline.v1"
+    }
+
+    struct OfflineTranslationRequest: Equatable, Sendable {
+        let id: UUID
+        let cacheKey: String
+        let bookID: UUID
+        let chapterText: String
+        let targetLanguage: ChapterBilingualTargetLanguage
+        let paragraphs: [Int: String]
     }
 
     private let defaults: UserDefaults
@@ -295,18 +317,25 @@ final class ChapterBilingualStore {
         }
     }
 
+    var preferOfflineSystemTranslation: Bool {
+        didSet { defaults.set(preferOfflineSystemTranslation, forKey: Keys.preferOffline) }
+    }
+
     private(set) var isTranslating = false
     private(set) var progressFraction: Double = 0
     private(set) var lastErrorMessage: String? = nil
+    private(set) var pendingOfflineRequest: OfflineTranslationRequest? = nil
     private var activeCacheKey: String? = nil
     private var activeTranslations: [Int: String] = [:]
     private var activeTask: Task<Void, Never>? = nil
+    private var offlineOnUpdated: (@MainActor () -> Void)? = nil
 
     init(defaults: UserDefaults = .standard, cacheDirectory: URL? = nil) {
         self.defaults = defaults
         self.cacheDirectory = cacheDirectory
         self.mode = ChapterBilingualMode(rawValue: defaults.string(forKey: Keys.mode) ?? "") ?? .off
         self.targetLanguage = ChapterBilingualTargetLanguage(rawValue: defaults.string(forKey: Keys.targetLang) ?? "") ?? .simplifiedChinese
+        self.preferOfflineSystemTranslation = defaults.object(forKey: Keys.preferOffline) as? Bool ?? true
     }
 
     func cycleMode() -> ChapterBilingualMode {
@@ -340,6 +369,8 @@ final class ChapterBilingualStore {
     func cancelActiveTranslation() {
         activeTask?.cancel()
         activeTask = nil
+        pendingOfflineRequest = nil
+        offlineOnUpdated = nil
         isTranslating = false
         progressFraction = 0
     }
@@ -392,6 +423,30 @@ final class ChapterBilingualStore {
         let aiBaseURL = AIReadingCompanionStore.shared.baseURL
         let aiKey = AIReadingCompanionStore.shared.apiKey
         let aiModel = AIReadingCompanionStore.shared.modelName
+
+        #if canImport(Translation)
+        if batchTranslator == nil, #available(iOS 18.0, *) {
+            let aiReady = !aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !aiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if preferOfflineSystemTranslation || !aiReady {
+                var indexed: [Int: String] = [:]
+                for (idx, text) in paragraphs.enumerated() {
+                    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty { indexed[idx] = clean }
+                }
+                offlineOnUpdated = onUpdated
+                pendingOfflineRequest = OfflineTranslationRequest(
+                    id: UUID(),
+                    cacheKey: key,
+                    bookID: bookID,
+                    chapterText: chapterText,
+                    targetLanguage: targetLang,
+                    paragraphs: indexed
+                )
+                return
+            }
+        }
+        #endif
 
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -451,5 +506,108 @@ final class ChapterBilingualStore {
                 self.progressFraction = 1.0
             }
         }
+    }
+
+    func applyOfflineTranslations(
+        _ translated: [Int: String],
+        for request: OfflineTranslationRequest
+    ) {
+        guard activeCacheKey == request.cacheKey else { return }
+        pendingOfflineRequest = nil
+        activeTranslations = translated
+        isTranslating = false
+        progressFraction = 1.0
+        lastErrorMessage = nil
+        ChapterBilingualDiskCache.save(
+            translated,
+            bookID: request.bookID,
+            chapterText: request.chapterText,
+            targetLanguage: request.targetLanguage,
+            baseDirectory: cacheDirectory
+        )
+        let callback = offlineOnUpdated
+        offlineOnUpdated = nil
+        callback?()
+    }
+
+    func handleOfflineTranslationFailure(
+        _ message: String,
+        for request: OfflineTranslationRequest
+    ) {
+        guard activeCacheKey == request.cacheKey else { return }
+        pendingOfflineRequest = nil
+        let aiReady = !AIReadingCompanionStore.shared.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !AIReadingCompanionStore.shared.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if aiReady, let callback = offlineOnUpdated {
+            offlineOnUpdated = nil
+            let prevPrefer = preferOfflineSystemTranslation
+            preferOfflineSystemTranslation = false
+            ensureTranslations(for: request.bookID, chapterText: request.chapterText, onUpdated: callback)
+            preferOfflineSystemTranslation = prevPrefer
+            return
+        }
+        lastErrorMessage = message
+        isTranslating = false
+        offlineOnUpdated = nil
+    }
+}
+
+/// Zero-size SwiftUI bridge executing iOS 18+ offline `TranslationSession` batch translation
+/// without inflating `ReaderView`'s struct body size.
+struct ChapterOfflineTranslationBridgeView: View {
+    @State private var store = ChapterBilingualStore.shared
+    #if canImport(Translation)
+    @State private var sessionConfig: TranslationSession.Configuration?
+    @State private var activeRequest: ChapterBilingualStore.OfflineTranslationRequest?
+    #endif
+
+    var body: some View {
+        #if canImport(Translation)
+        if #available(iOS 18.0, *) {
+            let currentReq = activeRequest
+            Color.clear
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .onChange(of: store.pendingOfflineRequest) { _, next in
+                    guard let next else { return }
+                    activeRequest = next
+                    if sessionConfig == nil {
+                        sessionConfig = TranslationSession.Configuration(
+                            source: nil,
+                            target: next.targetLanguage.localeLanguage
+                        )
+                    } else {
+                        sessionConfig?.target = next.targetLanguage.localeLanguage
+                        sessionConfig?.invalidate()
+                    }
+                }
+                .translationTask(sessionConfig) { @Sendable session in
+                    guard let req = currentReq else { return }
+                    let sorted = req.paragraphs.sorted { $0.key < $1.key }
+                    var merged: [Int: String] = [:]
+                    do {
+                        for (idx, text) in sorted {
+                            if Task.isCancelled { return }
+                            let resp = try await session.translate(text)
+                            let translated = resp.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !translated.isEmpty { merged[idx] = translated }
+                        }
+                        let finalMerged = merged
+                        await MainActor.run {
+                            ChapterBilingualStore.shared.applyOfflineTranslations(finalMerged, for: req)
+                        }
+                    } catch {
+                        let errText = error.localizedDescription
+                        await MainActor.run {
+                            ChapterBilingualStore.shared.handleOfflineTranslationFailure("系统离线翻译失败：\(errText)", for: req)
+                        }
+                    }
+                }
+        } else {
+            EmptyView()
+        }
+        #else
+        EmptyView()
+        #endif
     }
 }

@@ -83,4 +83,36 @@ struct ChapterBilingualTranslatorTests {
         #expect(!onlyAttr.string.contains("山雨欲来风满楼"))
         #expect(onlyAttr.string.contains("coming storm"))
     }
+
+    @Test("Offline TranslationSession request queues and persists to disk cache on completion")
+    @MainActor
+    func offlineTranslationRequestAppliesAndCaches() {
+        let suiteName = "test.bilingual.offline.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("bilingual-off-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: cacheDir)
+        }
+
+        let store = ChapterBilingualStore(defaults: defaults, cacheDirectory: cacheDir)
+        store.mode = .bilingual
+        store.targetLanguage = .english
+        store.preferOfflineSystemTranslation = true
+
+        let bookID = UUID()
+        let text = "春风得意马蹄疾。\n一日看尽长安花。"
+        var didUpdate = false
+        store.ensureTranslations(for: bookID, chapterText: text) { didUpdate = true }
+
+        guard let req = store.pendingOfflineRequest else {
+            Issue.record("Expected pendingOfflineRequest when offline translation is preferred")
+            return
+        }
+        #expect(req.paragraphs.count == 2)
+        store.applyOfflineTranslations([0: "Riding fast in the spring breeze.", 1: "Seeing all Chang'an flowers in one day."], for: req)
+        #expect(didUpdate)
+        #expect(store.pendingOfflineRequest == nil)
+        #expect(store.translations(for: bookID, chapterText: text)[1]?.contains("Chang'an") == true)
+    }
 }

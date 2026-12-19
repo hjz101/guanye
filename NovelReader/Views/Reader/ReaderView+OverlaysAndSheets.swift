@@ -6,6 +6,14 @@ extension ReaderView {
         ZStack {
                 ChapterOfflineTranslationBridgeView()
 
+                ReadingRecapFloatingHostView(
+                    book: book,
+                    chapters: vm.chapters,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    palette: palette,
+                    hidden: showHUD || showSettings || PanicScreenStore.shared.isActive
+                )
+
                 if ReadingEnhancementStore.shared.readingRulerEnabled && !settings.verticalWritingEnabled && !showHUD && !showSettings && !PanicScreenStore.shared.isActive {
                     ReadingRulerOverlayView(store: ReadingEnhancementStore.shared, palette: palette)
                 }

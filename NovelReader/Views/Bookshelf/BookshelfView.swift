@@ -116,15 +116,23 @@ struct BookshelfView: View {
         var hasFattening = false
         var hasWantToRead = false
         var hasFinished = false
+        var hasMasterpiece = false
+        var hasDropped = false
+        var hasHiatus = false
         var customGroups = Set<String>()
+        let reviewStore = BookReviewMetaStore.shared
+        let now = Date()
 
         for book in shelfBooks {
             if book.isPinned { hasPinned = true }
             if book.isFattenGoalReached { hasFattenGoalReached = true }
+            if reviewStore.isHiatus(book: book, now: now) { hasHiatus = true }
             switch book.readingStatus {
             case .fattening: hasFattening = true
             case .wantToRead: hasWantToRead = true
             case .finished: hasFinished = true
+            case .masterpiece: hasMasterpiece = true
+            case .dropped: hasDropped = true
             case .reading: break
             }
             let trimmedGroup = book.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -135,10 +143,13 @@ struct BookshelfView: View {
 
         var groups = ["全部"]
         if hasPinned { groups.append("已置顶") }
+        if hasMasterpiece { groups.append("封神") }
         if hasFattenGoalReached { groups.append("已肥可宰") }
         if hasFattening { groups.append("养肥池") }
+        if hasHiatus { groups.append("断更预警") }
         if hasWantToRead { groups.append("想读") }
         if hasFinished { groups.append("已读完") }
+        if hasDropped { groups.append("弃坑") }
         if !customGroups.isEmpty {
             groups.append(contentsOf: customGroups.sorted())
         }
@@ -157,10 +168,13 @@ struct BookshelfView: View {
             switch effectiveGroup {
             case "全部": inGroup = true
             case "已置顶": inGroup = book.isPinned
+            case "封神": inGroup = (book.readingStatus == .masterpiece)
             case "已肥可宰": inGroup = book.isFattenGoalReached
             case "养肥池": inGroup = (book.readingStatus == .fattening)
+            case "断更预警": inGroup = reviewStore.isHiatus(book: book, now: now)
             case "想读": inGroup = (book.readingStatus == .wantToRead)
             case "已读完": inGroup = (book.readingStatus == .finished)
+            case "弃坑": inGroup = (book.readingStatus == .dropped)
             default:
                 inGroup = (book.shelfGroup.trimmingCharacters(in: .whitespacesAndNewlines) == effectiveGroup)
             }

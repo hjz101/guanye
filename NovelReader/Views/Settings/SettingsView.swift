@@ -453,6 +453,20 @@ struct SettingsView: View {
             Divider().opacity(0.28).padding(.leading, 44)
 
             NavigationLink {
+                LocalBackupTimeMachineView()
+            } label: {
+                SettingsCompactRow(
+                    palette: palette,
+                    systemImage: "clock.arrow.circlepath",
+                    title: "本地时光机快照",
+                    badge: ".guanyebackup"
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
+            NavigationLink {
                 WiFiTransferView()
             } label: {
                 SettingsCompactRow(

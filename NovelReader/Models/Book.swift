@@ -102,6 +102,8 @@ enum BookReadingStatus: String, CaseIterable, Identifiable, Codable, Sendable {
     case fattening
     case wantToRead
     case finished
+    case masterpiece
+    case dropped
 
     var id: String { rawValue }
 
@@ -111,6 +113,8 @@ enum BookReadingStatus: String, CaseIterable, Identifiable, Codable, Sendable {
         case .fattening: return "养肥中"
         case .wantToRead: return "想读"
         case .finished: return "已读完"
+        case .masterpiece: return "封神"
+        case .dropped: return "弃坑"
         }
     }
 
@@ -120,6 +124,8 @@ enum BookReadingStatus: String, CaseIterable, Identifiable, Codable, Sendable {
         case .fattening: return "hourglass"
         case .wantToRead: return "bookmark.fill"
         case .finished: return "checkmark.seal.fill"
+        case .masterpiece: return "crown.fill"
+        case .dropped: return "xmark.bin.fill"
         }
     }
 }

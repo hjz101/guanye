@@ -319,6 +319,15 @@ struct BookCardView: View {
                         .padding(.vertical, 2)
                         .liquidGlassSurface(palette, in: Capsule(), interactive: false)
                         .fixedSize()
+                } else if let hiatusLabel = BookReviewMetaStore.shared.hiatusBadgeText(for: book) {
+                    Text(hiatusLabel)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(palette.inkMuted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(palette.cardElevated.opacity(0.92), in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.5))
+                        .fixedSize()
                 }
             }
 

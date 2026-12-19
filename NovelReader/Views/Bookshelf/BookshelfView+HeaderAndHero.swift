@@ -681,8 +681,46 @@ extension BookshelfView {
                 } label: {
                     Label("标记为已读完", systemImage: book.readingStatus == .finished ? "checkmark" : "checkmark.seal.fill")
                 }
+                Button {
+                    book.readingStatus = .masterpiece
+                    try? modelContext.save()
+                } label: {
+                    Label("标记为封神", systemImage: book.readingStatus == .masterpiece ? "checkmark" : "crown.fill")
+                }
+                Button {
+                    book.readingStatus = .dropped
+                    try? modelContext.save()
+                } label: {
+                    Label("标记为弃坑", systemImage: book.readingStatus == .dropped ? "checkmark" : "xmark.bin.fill")
+                }
             } label: {
                 Label("阅读状态（\(book.readingStatus.displayName)）", systemImage: book.readingStatus.systemImage)
+            }
+
+            Menu {
+                let currentRating = BookReviewMetaStore.shared.meta(for: book.id).starRating
+                ForEach((1...5).reversed(), id: \.self) { stars in
+                    Button {
+                        BookReviewMetaStore.shared.setRating(stars, for: book.id)
+                    } label: {
+                        Label(
+                            String(repeating: "★", count: stars) + "（\(stars) 星）",
+                            systemImage: currentRating == stars ? "checkmark" : "star.fill"
+                        )
+                    }
+                }
+                if currentRating > 0 {
+                    Divider()
+                    Button("清除评分") {
+                        BookReviewMetaStore.shared.setRating(0, for: book.id)
+                    }
+                }
+            } label: {
+                let currentRating = BookReviewMetaStore.shared.meta(for: book.id).starRating
+                Label(
+                    currentRating > 0 ? "本书评分（\(currentRating) 星）" : "为本书打星",
+                    systemImage: "star.leadinghalf.filled"
+                )
             }
 
             Button {

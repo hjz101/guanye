@@ -49,6 +49,7 @@
 				<string>com.novelreader.splash</string>
 				<string>com.novelreader.loader</string>
 				<string>com.novelreader.widget</string>
+				<string>com.novelreader.guanyebackup</string>
 			</array>
 		</dict>
 		<dict>
@@ -178,6 +179,24 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>guanyewidget</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.novelreader.guanyebackup</string>
+			<key>UTTypeDescription</key>
+			<string>观页时光机备份快照</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>guanyebackup</string>
 				</array>
 			</dict>
 		</dict>

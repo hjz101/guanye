@@ -19,6 +19,7 @@ enum ExternalImportCategory: String, Sendable, Equatable {
     case launchAnimation
     case loadingAnimation
     case font
+    case backup
     case mixed
 
     var badgeTitle: String {
@@ -35,6 +36,7 @@ enum ExternalImportCategory: String, Sendable, Equatable {
         case .launchAnimation: return "启动动画"
         case .loadingAnimation: return "加载动画"
         case .font: return "自定义字体"
+        case .backup: return "时光机快照"
         case .mixed: return "批量导入"
         }
     }
@@ -53,6 +55,7 @@ enum ExternalImportCategory: String, Sendable, Equatable {
         case .launchAnimation: return "sparkles.tv.fill"
         case .loadingAnimation: return "sparkles"
         case .font: return "textformat"
+        case .backup: return "clock.arrow.circlepath"
         case .mixed: return "archivebox.fill"
         }
     }
@@ -358,7 +361,7 @@ struct PreparedExternalImport: Sendable {
 enum AppFileImport {
     private static let zipAuxiliaryExtensions: Set<String> = [
         "qtheme", "qthemeset", "red", "qitheme", "qipreset", "styles", "css", "svg",
-        "json", "guanyesplash", "guanyeloader", "guanyewidget", "guanyedetail", "ttf", "otf", "ttc"
+        "json", "guanyesplash", "guanyeloader", "guanyewidget", "guanyedetail", "guanyebackup", "ttf", "otf", "ttc"
     ]
     private static let zipDocumentBookExtensions: Set<String> = [
         "txt", "epub", "pdf", "cbz"
@@ -1038,6 +1041,10 @@ enum AppFileImport {
                 : "已导入 \(imported.count) 套书籍详情页模板至模板库"
             return (.styleAsset, msg)
 
+        case "guanyebackup":
+            let savedURL = try LocalBackupSnapshotService.shared.importExternalBackupFile(from: localURL)
+            return (.backup, "已收录时光机快照「\(savedURL.lastPathComponent)」，请前往 设置 → 本地时光机快照 预览差异并确认恢复")
+
         case "ttf", "otf", "ttc":
             let font = try CustomFontManager.importFont(from: localURL)
             settings.refreshImportedFonts()
@@ -1337,6 +1344,7 @@ enum AppFileImport {
             if lower.hasSuffix(".guanyesplash.json") { return "guanyesplash" }
             if lower.hasSuffix(".guanyeloader.json") { return "guanyeloader" }
             if lower.hasSuffix(".guanyedetail.json") { return "guanyedetail" }
+            if lower.hasSuffix(".guanyebackup.zip") { return "guanyebackup" }
             if lower.hasSuffix(".qthemeset.zip") { return "qthemeset" }
             if lower.hasSuffix(".qtheme.zip") { return "qtheme" }
             if lower.hasSuffix(".qitheme.zip") { return "qitheme" }

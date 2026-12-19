@@ -81,6 +81,7 @@ struct SourceSearchView: View {
     @State private var localService = LocalLibrarySearchService()
     @State private var localHits: [LocalLibraryHit] = []
     @State private var cachedSourceFilter: (signature: String, sources: [LegadoBookSource])?
+    @State private var comparingGroup: AggregatedSearchBook?
     @FocusState private var isSearchFieldFocused: Bool
 
     private var palette: AppSkinPalette {
@@ -203,7 +204,11 @@ struct SourceSearchView: View {
                                         NavigationLink {
                                             BookDetailView(result: group.primary, alternateSources: group.sources)
                                         } label: {
-                                            AggregatedSearchRow(group: group, palette: palette)
+                                            AggregatedSearchRow(
+                                                group: group,
+                                                palette: palette,
+                                                onOpenCompare: group.sourceCount > 1 ? { comparingGroup = group } : nil
+                                            )
                                         }
                                         .buttonStyle(StudyCardPressStyle())
                                     }
@@ -268,6 +273,11 @@ struct SourceSearchView: View {
             }
             .onChange(of: focusToken) { _, _ in
                 isSearchFieldFocused = true
+            }
+            .sheet(item: $comparingGroup) { group in
+                AggregatedSourceCompareSheet(group: group) { preferred in
+                    promotePreferredSource(preferred, in: group)
+                }
             }
         }
     }
@@ -753,31 +763,43 @@ struct SourceSearchView: View {
         var nextJobIndex = 0
         var lastAggregateCommitUptime: TimeInterval = 0
         var hasUnflushedResults = false
+        var metricsBySourceID: [String: AggregatedSourceMetrics] = [:]
+        let healthSnapshot = BookSourceHealthStore.shared.records
 
-        await withTaskGroup(of: (String, BookMediaCategory?, Result<[SearchBookResult], Error>).self) { group in
+        await withTaskGroup(of: (String, String, BookMediaCategory?, Int, Bool, Result<[SearchBookResult], Error>).self) { group in
             func enqueueNextJob() {
                 guard nextJobIndex < jobs.count else { return }
                 let job = jobs[nextJobIndex]
                 nextJobIndex += 1
                 group.addTask {
+                    let startUptime = ProcessInfo.processInfo.systemUptime
                     switch job {
                     case .customAPI:
                         do {
                             let items = try await Self.runWithSourceTimeout(seconds: perSourceTimeoutSeconds) {
                                 try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
                             }
-                            return ("自有 API", nil, .success(items))
+                            let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
+                            return ("自有 API", apiSnapshot.baseURL, nil, elapsedMs, false, .success(items))
                         } catch {
-                            return ("自有 API", nil, .failure(error))
+                            let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
+                            return ("自有 API", apiSnapshot.baseURL, nil, elapsedMs, false, .failure(error))
                         }
                     case .legado(let source, let sourceCategory):
+                        let supportsComments = SourceComparisonRanker.inferSupportsComments(
+                            sourceName: source.bookSourceName,
+                            group: source.bookSourceGroup,
+                            comment: source.bookSourceComment
+                        )
                         do {
                             let items = try await Self.runWithSourceTimeout(seconds: perSourceTimeoutSeconds) {
                                 try await LegadoProvider(source: source).search(keyword: trimmedKey)
                             }
-                            return (source.bookSourceName, sourceCategory, .success(items))
+                            let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
+                            return (source.bookSourceName, source.bookSourceUrl, sourceCategory, elapsedMs, supportsComments, .success(items))
                         } catch {
-                            return (source.bookSourceName, sourceCategory, .failure(error))
+                            let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
+                            return (source.bookSourceName, source.bookSourceUrl, sourceCategory, elapsedMs, supportsComments, .failure(error))
                         }
                     }
                 }
@@ -787,7 +809,7 @@ struct SourceSearchView: View {
                 enqueueNextJob()
             }
 
-            for await (name, sourceCategory, outcome) in group {
+            for await (name, sourceID, sourceCategory, elapsedMs, supportsComments, outcome) in group {
                 if Task.isCancelled || searchGeneration != generation {
                     group.cancelAll()
                     break
@@ -796,6 +818,13 @@ struct SourceSearchView: View {
                 enqueueNextJob()
                 switch outcome {
                 case .success(let items):
+                    let historicalScore = healthSnapshot[sourceID]?.healthScore ?? (elapsedMs < 900 ? 92 : elapsedMs < 2500 ? 75 : 52)
+                    metricsBySourceID[sourceID] = AggregatedSourceMetrics(
+                        responseLatencyMs: elapsedMs,
+                        updatedHint: nil,
+                        supportsComments: supportsComments,
+                        healthScore: historicalScore
+                    )
                     let matching = items.filter {
                         SourceSearchMediaFilter.matches($0, category: activeCategory)
                             || ($0.sourceType == .legadoSource && sourceCategory != nil && sourceCategory == activeCategory)
@@ -808,7 +837,11 @@ struct SourceSearchView: View {
                             lastAggregateCommitUptime = now
                             hasUnflushedResults = false
                             rawResults = collected
-                            aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
+                            aggregatedResults = AggregatedSearchBook.aggregate(
+                                collected,
+                                keyword: trimmedKey,
+                                metricsBySourceID: metricsBySourceID
+                            )
                         }
                     }
                 case .failure(let err):
@@ -820,7 +853,11 @@ struct SourceSearchView: View {
         guard !Task.isCancelled, searchGeneration == generation else { return }
         if hasUnflushedResults {
             rawResults = collected
-            aggregatedResults = AggregatedSearchBook.aggregate(collected, keyword: trimmedKey)
+            aggregatedResults = AggregatedSearchBook.aggregate(
+                collected,
+                keyword: trimmedKey,
+                metricsBySourceID: metricsBySourceID
+            )
         }
         if !aggregatedResults.isEmpty {
             SourceSearchResultCache.shared.store(
@@ -853,6 +890,26 @@ struct SourceSearchView: View {
             }
             return first
         }
+    }
+
+    private func promotePreferredSource(_ preferred: SearchBookResult, in group: AggregatedSearchBook) {
+        guard let idx = aggregatedResults.firstIndex(where: { $0.id == group.id }) else { return }
+        let existing = aggregatedResults[idx]
+        let reorderedSources = [preferred] + existing.sources.filter {
+            !($0.sourceIdentifier == preferred.sourceIdentifier && $0.bookURL == preferred.bookURL)
+        }
+        let reorderedEntries = existing.sourceEntries.sorted { lhs, rhs in
+            let lMatch = lhs.result.sourceIdentifier == preferred.sourceIdentifier && lhs.result.bookURL == preferred.bookURL
+            let rMatch = rhs.result.sourceIdentifier == preferred.sourceIdentifier && rhs.result.bookURL == preferred.bookURL
+            if lMatch != rMatch { return lMatch }
+            return false
+        }
+        aggregatedResults[idx] = AggregatedSearchBook(
+            id: existing.id,
+            primary: preferred,
+            sources: reorderedSources,
+            sourceEntries: reorderedEntries
+        )
     }
 
     private func loadRecentQueries() {

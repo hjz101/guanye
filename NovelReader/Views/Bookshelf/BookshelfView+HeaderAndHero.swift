@@ -15,6 +15,7 @@ extension BookshelfView {
                         .font(.bookSerif(size: 18, weight: .semibold))
                 }
                 Spacer(minLength: 8)
+                DailyDigestRadarTriggerPill(books: books, palette: palette)
                 Button("追更日历") {
                     showUpdateCalendar = true
                 }

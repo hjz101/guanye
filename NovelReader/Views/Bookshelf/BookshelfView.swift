@@ -18,7 +18,11 @@ struct BookshelfView: View {
     @Query var bookSources: [BookSourceRecord]
 
     var books: [Book] {
-        allStoredBooks.filter(\.isInBookshelf)
+        allStoredBooks.filter { $0.isInBookshelf && !privateShelfStore.isPrivate($0.id) }
+    }
+
+    var privateBooks: [Book] {
+        allStoredBooks.filter { $0.isInBookshelf && privateShelfStore.isPrivate($0.id) }
     }
 
     @Namespace var shelfNamespace
@@ -46,6 +50,8 @@ struct BookshelfView: View {
     @State var showBlindBox = false
     @State var showFattenGoalManager = false
     @State var showGlobalFullTextSearch = false
+    @State var privateShelfStore = PrivateBookshelfStore.shared
+    @State var showPrivateBookshelf = false
     @State var jumpToChapterForActiveBook: Int? = nil
     @State var groupInputText = ""
     @State var updateBanner: String?
@@ -104,7 +110,7 @@ struct BookshelfView: View {
     }
 
     func makeShelfDerivedSnapshot() -> ShelfDerivedSnapshot {
-        let shelfBooks = allStoredBooks.filter(\.isInBookshelf)
+        let shelfBooks = allStoredBooks.filter { $0.isInBookshelf && !privateShelfStore.isPrivate($0.id) }
         var hasPinned = false
         var hasFattenGoalReached = false
         var hasFattening = false
@@ -375,6 +381,20 @@ struct BookshelfView: View {
                 WebArticleImportSheet { importedBook in
                     activeBook = importedBook
                 }
+            }
+            .sheet(isPresented: $showPrivateBookshelf) {
+                PrivateBookshelfSheet(
+                    privateBooks: privateBooks,
+                    onOpenBook: { book in
+                        openBook(book, zoomSourceID: "private-\(book.id)")
+                    },
+                    onRestoreBook: { book in
+                        privateShelfStore.unhide(book.id)
+                    },
+                    onDeleteBook: { book in
+                        deleteBook(book)
+                    }
+                )
             }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {

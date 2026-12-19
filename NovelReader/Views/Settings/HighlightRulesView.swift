@@ -7,11 +7,16 @@ struct HighlightRulesView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     var currentBookTitle: String = ""
+    var sampleTextForScan: String = ""
     var isSheet: Bool = false
 
     @State private var store = HighlightRuleStore.shared
     @State private var editingRule: HighlightRule?
     @State private var showNewRuleSheet = false
+    @State private var showCharacterScanner = false
+    @State private var showImportAlert = false
+    @State private var importCodeInput = ""
+    @State private var bannerMessage: String?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -78,11 +83,192 @@ struct HighlightRulesView: View {
                 store.update(saved)
             }
         }
+        .sheet(isPresented: $showCharacterScanner) {
+            CharacterNameScannerSheet(
+                initialText: sampleTextForScan,
+                currentBookTitle: currentBookTitle
+            ) { newRules in
+                var added = 0
+                for rule in newRules {
+                    if !store.rules.contains(where: { $0.pattern == rule.pattern && $0.scope == rule.scope }) {
+                        store.add(rule)
+                        added += 1
+                    }
+                }
+                showBanner(added > 0 ? "已生成 \(added) 条人物高亮规则" : "所选人物规则已存在")
+            }
+        }
+        .alert("导入高亮规则口令 / JSON", isPresented: $showImportAlert) {
+            TextField("粘贴 guanye-hl://... 或 JSON", text: $importCodeInput)
+            Button("取消", role: .cancel) { importCodeInput = "" }
+            Button("导入") {
+                importFromRawString(importCodeInput)
+                importCodeInput = ""
+            }
+        } message: {
+            Text("支持导入他人分享的高亮规则口令或 JSON，重复规则会自动去重。")
+        }
+    }
+
+    private func showBanner(_ text: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            bannerMessage = text
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            await MainActor.run {
+                if bannerMessage == text {
+                    withAnimation(.easeInOut(duration: 0.2)) { bannerMessage = nil }
+                }
+            }
+        }
+    }
+
+    private func applyGenrePack(_ pack: HighlightRulePack) {
+        var added = 0
+        for tpl in pack.rules {
+            if !store.rules.contains(where: { $0.pattern == tpl.pattern && $0.style == tpl.style }) {
+                let copy = HighlightRule(
+                    name: tpl.name,
+                    pattern: tpl.pattern,
+                    isRegex: tpl.isRegex,
+                    colorHex: tpl.colorHex,
+                    style: tpl.style,
+                    isEnabled: true,
+                    scope: ""
+                )
+                store.add(copy)
+                added += 1
+            }
+        }
+        showBanner(added > 0 ? "已套用「\(pack.name)」（新增 \(added) 条）" : "「\(pack.name)」规则均已存在")
+    }
+
+    private func exportRulesToClipboard() {
+        guard let code = HighlightRulePack.exportShareCode(from: store.rules) else {
+            showBanner("暂无可导出的高亮规则")
+            return
+        }
+        UIPasteboard.general.string = code
+        showBanner("已复制 \(store.rules.count) 条高亮规则分享口令")
+    }
+
+    private func importFromRawString(_ raw: String) {
+        guard let imported = HighlightRulePack.importRules(from: raw) else {
+            showBanner("未识别到有效的高亮规则口令或 JSON")
+            return
+        }
+        var added = 0
+        for rule in imported {
+            if !store.rules.contains(where: { $0.pattern == rule.pattern && $0.style == rule.style && $0.scope == rule.scope }) {
+                store.add(rule)
+                added += 1
+            }
+        }
+        showBanner(added > 0 ? "已导入 \(added) 条高亮规则" : "规则均已存在，未重复添加")
     }
 
     private var contentBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if let bannerMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                        Text(bannerMessage)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .studyCard(palette, cornerRadius: 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                // 0. Quick Toolbox: Offline Character Scanner + Share/Import
+                HStack(spacing: 8) {
+                    Button {
+                        showCharacterScanner = true
+                    } label: {
+                        Label("扫描高频人名", systemImage: "person.crop.rectangle.stack")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        exportRulesToClipboard()
+                    } label: {
+                        Label("分享口令", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .studyCard(palette, cornerRadius: 12)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if let clip = UIPasteboard.general.string, clip.hasPrefix(HighlightRulePack.sharePrefix) {
+                            importFromRawString(clip)
+                        } else {
+                            importCodeInput = UIPasteboard.general.string ?? ""
+                            showImportAlert = true
+                        }
+                    } label: {
+                        Label("导入", systemImage: "square.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .studyCard(palette, cornerRadius: 12)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // 0b. Curated Genre Rule Packs
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("流派规则套装（一键配齐）")
+                        .font(.bookSerif(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.leading, 4)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(HighlightRulePack.curatedGenrePacks) { pack in
+                                let packColor = UIColor(hexString: pack.accentHex).map { Color(uiColor: $0) } ?? palette.accent
+                                Button {
+                                    applyGenrePack(pack)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: pack.systemImage)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(packColor)
+                                            Text(pack.name)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(palette.inkPrimary)
+                                        }
+                                        Text(pack.subtitle)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .studyCard(palette, cornerRadius: 14)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
                 // 1. Starter Templates Quick Strip (2-row horizontal gallery)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {

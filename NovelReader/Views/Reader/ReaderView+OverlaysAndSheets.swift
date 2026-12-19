@@ -17,6 +17,7 @@ extension ReaderView {
 
                 if let lookup = characterLookupRequest {
                     ReaderCharacterQuickLookupCard(
+                        bookID: book.id,
                         bookTitle: book.title,
                         currentChapterIndex: vm.currentChapterIndex,
                         entries: lookup.entries,
@@ -29,6 +30,10 @@ extension ReaderView {
                         onOpenSpoilerFreeRecall: { query in
                             characterLookupRequest = nil
                             spoilerFreeRecallTerm = query
+                        },
+                        onHighlightRuleAdded: { addedName in
+                            vm.applyTypographyChange()
+                            showQuickToast("已将「\(addedName)」加入本书人名微胶囊")
                         },
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -425,9 +430,13 @@ extension ReaderView {
         .sheet(isPresented: $showHighlightRules, onDismiss: {
             viewModel?.applyTypographyChange()
         }) {
-            HighlightRulesView(currentBookTitle: book.title, isSheet: true)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            HighlightRulesView(
+                currentBookTitle: book.title,
+                sampleTextForScan: viewModel?.aiReadContextText ?? "",
+                isSheet: true
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showContextualTypesetting, onDismiss: {
             viewModel?.applyTypographyChange()

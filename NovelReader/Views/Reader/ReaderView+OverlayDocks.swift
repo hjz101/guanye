@@ -381,7 +381,28 @@ extension ReaderView {
                     paragraphActionPill(title: "人物", icon: "person.text.rectangle", accent: true) {
                         openCharacterQuickLookup(for: selection.text, vm: vm)
                     }
-                    paragraphActionPill(title: "译/生词", icon: "character.book.closed") {
+                    paragraphActionPill(title: "加高亮", icon: "capsule.inset.filled") {
+                        let term = selection.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !term.isEmpty {
+                            let rule = HighlightRule(
+                                name: "高亮 · \(String(term.prefix(10)))",
+                                pattern: term,
+                                isRegex: false,
+                                colorHex: HighlightInkColor.indigo.hex,
+                                style: .liquidGlassPill,
+                                isEnabled: true,
+                                scope: book.title
+                            )
+                            HighlightRuleStore.shared.add(rule)
+                            vm.applyTypographyChange()
+                            showQuickToast("已将「\(term)」加入本书高亮")
+                        }
+                        selectedText = nil
+                    }
+                    paragraphActionPill(title: "词典", icon: "book.closed") {
+                        dictionaryTerm = selection.text
+                    }
+                    paragraphActionPill(title: "生词", icon: "character.book.closed") {
                         vocabularySeedTerm = selection.text
                         vocabularySeedContext = ReaderTextSelectionResolver.context(
                             in: selection.pageText, around: selection.range

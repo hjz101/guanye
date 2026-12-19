@@ -323,6 +323,7 @@ struct ReaderHotParagraphGlowBarModifier: ViewModifier {
 // MARK: - 6. Spoiler-Safe Floating Liquid Glass Character Quick-Lookup Card
 
 struct ReaderCharacterQuickLookupCard: View {
+    let bookID: UUID
     let bookTitle: String
     let currentChapterIndex: Int
     let entries: [BookCharacterEntry]
@@ -330,13 +331,33 @@ struct ReaderCharacterQuickLookupCard: View {
     let palette: AppSkinPalette
     let onOpenFullGraph: () -> Void
     let onOpenSpoilerFreeRecall: (String) -> Void
+    var onHighlightRuleAdded: ((String) -> Void)? = nil
     let onDismiss: () -> Void
 
     @State private var selectedIndex: Int = 0
+    @State private var highlightStore = HighlightRuleStore.shared
+    @State private var foreshadowingStore = ForeshadowingStore.shared
 
     private var activeEntry: BookCharacterEntry? {
         guard !entries.isEmpty else { return nil }
         return entries[min(max(0, selectedIndex), entries.count - 1)]
+    }
+
+    private var relatedClues: [ForeshadowingClue] {
+        guard let name = activeEntry?.name ?? fallbackQuery, !name.isEmpty else { return [] }
+        let searchTerms = [name] + (activeEntry?.aliasList ?? [])
+        return foreshadowingStore.clues(for: bookID).filter { clue in
+            clue.chapterIndex <= currentChapterIndex && searchTerms.contains { term in
+                term.count >= 2 && (clue.excerpt.contains(term) || clue.note.contains(term))
+            }
+        }
+    }
+
+    private var isActiveNameHighlighted: Bool {
+        guard let name = activeEntry?.name ?? fallbackQuery, !name.isEmpty else { return false }
+        return highlightStore.rules.contains { rule in
+            rule.isEnabled && rule.pattern.contains(name)
+        }
     }
 
     var body: some View {
@@ -432,9 +453,39 @@ struct ReaderCharacterQuickLookupCard: View {
                         .lineSpacing(3)
                 }
 
+                if !relatedClues.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkle.magnifyingglass")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            Text("关联伏笔线索（\(relatedClues.count)）")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        ForEach(relatedClues.prefix(2)) { clue in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(clue.status.displayName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(clue.status == .resolved ? .green : palette.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background((clue.status == .resolved ? Color.green : palette.accent).opacity(0.12), in: Capsule())
+                                Text("第\(clue.chapterIndex + 1)章 · \(clue.note.isEmpty ? clue.excerpt : clue.note)")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.cardElevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
                 HStack(spacing: 8) {
                     Button(action: onOpenFullGraph) {
-                        Label("打开人物关系图谱", systemImage: "point.3.connected.trianglepath.dotted")
+                        Label("人物图谱", systemImage: "point.3.connected.trianglepath.dotted")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.primaryButtonFg)
                             .frame(maxWidth: .infinity)
@@ -443,14 +494,37 @@ struct ReaderCharacterQuickLookupCard: View {
                     }
                     .buttonStyle(.plain)
 
-                    if let query = activeEntry?.name ?? fallbackQuery, !query.isEmpty {
+                    if let targetName = activeEntry?.name ?? fallbackQuery, !targetName.isEmpty {
                         Button {
-                            onOpenSpoilerFreeRecall(query)
+                            guard !isActiveNameHighlighted else { return }
+                            let rule = HighlightRule(
+                                name: "人物 · \(targetName)",
+                                pattern: targetName,
+                                isRegex: false,
+                                colorHex: HighlightInkColor.indigo.hex,
+                                style: .liquidGlassPill,
+                                isEnabled: true,
+                                scope: bookTitle
+                            )
+                            highlightStore.add(rule)
+                            onHighlightRuleAdded?(targetName)
                         } label: {
-                            Label("前文溯源", systemImage: "clock.arrow.circlepath")
+                            Label(isActiveNameHighlighted ? "已高亮" : "加胶囊", systemImage: isActiveNameHighlighted ? "checkmark" : "capsule.inset.filled")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(isActiveNameHighlighted ? palette.inkMuted : palette.accent)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(palette.accent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            onOpenSpoilerFreeRecall(targetName)
+                        } label: {
+                            Label("溯源", systemImage: "clock.arrow.circlepath")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.accent)
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
                                 .background(palette.accent.opacity(0.12), in: Capsule())
                         }

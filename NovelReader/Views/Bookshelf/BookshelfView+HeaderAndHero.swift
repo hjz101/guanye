@@ -361,6 +361,21 @@ extension BookshelfView {
                         Label(isBatchEditing ? "完成批量管理" : "批量整理书籍", systemImage: "checklist")
                     }
 
+                    Button {
+                        Task {
+                            let ok = await privateShelfStore.authenticate()
+                            if ok {
+                                showPrivateBookshelf = true
+                            }
+                        }
+                    } label: {
+                        let hiddenCount = privateBooks.count
+                        Label(
+                            hiddenCount > 0 ? "藏书暗格（\(hiddenCount)）" : "藏书暗格（私密书架）",
+                            systemImage: "lock.shield"
+                        )
+                    }
+
                     Divider()
 
                     Button {
@@ -690,6 +705,15 @@ extension BookshelfView {
             } label: {
                 Label("导出离线书籍", systemImage: "square.and.arrow.up")
             }
+        }
+
+        Button {
+            withAnimation(AppMotion.snappy) {
+                privateShelfStore.hide(book.id)
+            }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
+        } label: {
+            Label("移入藏书暗格（私密隐藏）", systemImage: "lock.shield")
         }
 
         Button(role: .destructive) {

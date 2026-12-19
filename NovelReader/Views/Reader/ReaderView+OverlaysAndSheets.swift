@@ -685,7 +685,12 @@ extension ReaderView {
                 CharacterRelationGraphSheet(
                     book: book,
                     currentChapterIndex: vm.currentChapterIndex
-                )
+                ) { targetChapterIdx, charOffset in
+                    showHUD = false
+                    Task {
+                        _ = await vm.loadChapter(at: targetChapterIdx, targetCharOffset: charOffset, jumpToLastPage: false)
+                    }
+                }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }

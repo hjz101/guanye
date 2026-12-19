@@ -11,8 +11,10 @@ struct CharacterRelationGraphSheet: View {
 
     let book: Book
     let currentChapterIndex: Int
+    var onJumpToChapter: ((Int, Int) -> Void)? = nil
 
     @State private var entries: [BookCharacterEntry] = []
+    @State private var arcTimelineTarget: BookCharacterEntry? = nil
     @State private var selectedID: UUID? = nil
     @State private var searchText: String = ""
     @State private var zoomScale: CGFloat = 1.0
@@ -159,6 +161,19 @@ struct CharacterRelationGraphSheet: View {
                         .padding(.top, 8)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
+            }
+            .sheet(item: $arcTimelineTarget) { target in
+                CharacterArcTimelineSheet(
+                    book: book,
+                    entityName: target.name,
+                    aliases: target.aliasList,
+                    currentChapterIndex: currentChapterIndex
+                ) { chIdx, offset in
+                    dismiss()
+                    onJumpToChapter?(chIdx, offset)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
             .onAppear {
                 entries = BookCharacterStore.entries(
@@ -410,6 +425,18 @@ struct CharacterRelationGraphSheet: View {
             }
 
             HStack(spacing: 10) {
+                Button {
+                    arcTimelineTarget = entry
+                } label: {
+                    Label("只看此人脉络", systemImage: "timeline.selection")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
                 Button {
                     TTSMultiCharacterCastStore.shared.isEnabled = true
                     let current = TTSMultiCharacterCastStore.shared.castEntries(for: book.id)

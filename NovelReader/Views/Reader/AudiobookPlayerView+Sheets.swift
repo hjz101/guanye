@@ -93,7 +93,53 @@ extension AudiobookPlayerView {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
-                // Skip Intro / Outro Card (per book)
+                // Smart Speed Silence Compression Card
+                VStack(alignment: .leading, spacing: 10) {
+                    let smartStore = AudiobookSkipAndSpeedStore.shared
+                    Toggle(isOn: Binding(
+                        get: { smartStore.smartSpeedEnabled },
+                        set: { smartStore.smartSpeedEnabled = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("Smart Speed 静音压缩")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(palette.inkPrimary)
+                                if smartStore.isCompressingSilence {
+                                    Text("加速中")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.primaryButtonFg)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(palette.accent, in: Capsule())
+                                }
+                            }
+                            Text("自动缩短人声停顿（-38 dBFS / 220ms），保持原音高")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+
+                    HStack {
+                        Label(smartStore.formattedSavedTime, systemImage: "timer")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                        Spacer()
+                        if smartStore.savedSecondsTotal >= 1 {
+                            Button("清零统计") {
+                                smartStore.resetSavedStats()
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.inkMuted)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
+                // Skip Intro / Outro Card (per book, 0...180s)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("自动跳过片头")
@@ -109,7 +155,7 @@ extension AudiobookPlayerView {
                             get: { Double(player.currentBookSkipIntro) },
                             set: { player.currentBookSkipIntro = Int($0.rounded()) }
                         ),
-                        in: 0...90,
+                        in: 0...180,
                         step: 5
                     )
                     .tint(palette.accent)
@@ -130,12 +176,12 @@ extension AudiobookPlayerView {
                             get: { Double(player.currentBookSkipOutro) },
                             set: { player.currentBookSkipOutro = Int($0.rounded()) }
                         ),
-                        in: 0...90,
+                        in: 0...180,
                         step: 5
                     )
                     .tint(palette.accent)
 
-                    Text("按每本书独立记忆，切集时自动生效。")
+                    Text("按每本书独立记忆（最高 180 秒），短剧集自动跳过保护防止越界。")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                 }

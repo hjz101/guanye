@@ -120,10 +120,10 @@ final class TTSPlayer: NSObject {
     var audioDuration: Double = 0
     var isCurrentEpisodeCached: Bool = false
 
-    /// Per-book intro/outro skip seconds (`0...90`).
+    /// Per-book intro/outro skip seconds (`0...180`).
     var currentBookSkipIntro: Int = 0 {
         didSet {
-            let clamped = min(max(0, currentBookSkipIntro), 90)
+            let clamped = min(max(0, currentBookSkipIntro), AudioSmartSpeedAnalyzer.maxSkipSeconds)
             if clamped != currentBookSkipIntro { currentBookSkipIntro = clamped; return }
             if let id = activeBook?.id {
                 defaults.set(clamped, forKey: Keys.skipIntro(id))
@@ -133,7 +133,7 @@ final class TTSPlayer: NSObject {
 
     var currentBookSkipOutro: Int = 0 {
         didSet {
-            let clamped = min(max(0, currentBookSkipOutro), 90)
+            let clamped = min(max(0, currentBookSkipOutro), AudioSmartSpeedAnalyzer.maxSkipSeconds)
             if clamped != currentBookSkipOutro { currentBookSkipOutro = clamped; return }
             if let id = activeBook?.id {
                 defaults.set(clamped, forKey: Keys.skipOutro(id))

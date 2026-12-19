@@ -273,13 +273,13 @@ extension TTSPlayer {
                 self.streamEndObserver = Self.observePlayerItemDidPlayToEnd(item: item, player: self)
                 self.streamTimeObserver = Self.observePeriodicTime(on: sp, player: self)
 
-                // Respect skip-intro only when duration is unknown or clearly longer than intro+5s
-                let safeIntroStart: Double = {
-                    if self.audioDuration > 0 && effectiveStartSec >= self.audioDuration - 5 {
-                        return 0
-                    }
-                    return max(0, effectiveStartSec)
-                }()
+                // Respect skip-intro with short-episode protection (10s safety margin)
+                let safeIntroStart: Double = resumeSeconds > 0
+                    ? max(0, resumeSeconds)
+                    : AudioSmartSpeedAnalyzer.safeSkipIntro(
+                        configuredSeconds: self.currentBookSkipIntro,
+                        episodeDuration: self.audioDuration
+                    )
                 let initialAbsolute = self.currentChapterBaseOffset + safeIntroStart
                 if initialAbsolute > 0.5 {
                     await sp.seek(to: CMTime(seconds: initialAbsolute, preferredTimescale: 600))
@@ -374,6 +374,7 @@ extension TTSPlayer {
         streamStatusObservation = nil
         streamPlaybackObservation?.invalidate()
         streamPlaybackObservation = nil
+        AudiobookSkipAndSpeedStore.shared.resetLiveState(baseRate: Float(rateMultiplier))
         streamPlayer?.pause()
         streamPlayer?.replaceCurrentItem(with: nil)
         streamPlayer = nil
@@ -720,9 +721,13 @@ extension TTSPlayer {
         }
 
         // Skip Outro: advance cleanly before episode end when episode is long enough
-        if wantsPlayback, isPlaying, currentBookSkipOutro > 0,
-           audioDuration > Double(currentBookSkipIntro + currentBookSkipOutro + 8),
-           audioDuration - relativeSec <= Double(currentBookSkipOutro) {
+        if wantsPlayback, isPlaying,
+           AudioSmartSpeedAnalyzer.shouldTriggerSkipOutro(
+            currentTime: relativeSec,
+            episodeDuration: audioDuration,
+            skipIntro: currentBookSkipIntro,
+            skipOutro: currentBookSkipOutro
+           ) {
             handleAudioEpisodeFinished()
             return
         }

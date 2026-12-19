@@ -248,10 +248,16 @@ struct ReaderView: View {
                     .onChange(of: viewModel?.currentChapterText) { _, newText in
                         guard let newText, !newText.isEmpty, !appPrivacyLocked else {
                             chapterQualityIssue = nil
+                            ChapterBilingualStore.shared.cancelActiveTranslation()
                             return
                         }
                         ReadingEnhancementStore.shared.applyDynamicSceneAmbienceIfNeeded(for: newText)
                         chapterQualityIssue = ChapterQualityInspector.inspect(chapterText: newText)
+                        if ChapterBilingualStore.shared.mode != .off {
+                            ChapterBilingualStore.shared.ensureTranslations(for: book.id, chapterText: newText) {
+                                viewModel?.applyTypographyChange()
+                            }
+                        }
                     }
             }
         }

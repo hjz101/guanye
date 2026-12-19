@@ -86,10 +86,16 @@ final class ReaderParagraphStyler {
     @ObservationIgnored private var lastText: String?
     @ObservationIgnored private var lastStyle: StyleInput?
 
-    func update(text: String, config: ReaderTypographyConfig, accent: Color) {
+    func update(
+        text: String,
+        config: ReaderTypographyConfig,
+        accent: Color,
+        bilingualMode: ChapterBilingualMode = .off,
+        bilingualTranslations: [Int: String] = [:]
+    ) {
         let style = StyleInput(config: config, accent: accent)
-        if let lastText, lastText.utf16.elementsEqual(text.utf16), lastStyle == style { return }
-        lastText = text
+        if bilingualMode == .off, let lastText, lastText.utf16.elementsEqual(text.utf16), lastStyle == style { return }
+        lastText = bilingualMode == .off ? text : nil
         lastStyle = style
         buildCount += 1
         let compiled = config.highlightRules.compactMap { rule -> (HighlightRule, UIColor, NSRegularExpression)? in
@@ -240,17 +246,28 @@ final class ReaderParagraphStyler {
                 isWholeDialogue = false
             }
             let display: String
-            if let block {
+            let translation = (bilingualMode != .off) ? bilingualTranslations[index] : nil
+            if bilingualMode == .translatedOnly, let translation, !translation.isEmpty {
+                display = (config.firstLineIndentEnabled ? "　　" : "") + translation
+            } else if let block {
                 display = block.displayText
             } else {
                 display = (config.firstLineIndentEnabled && !dropCap ? "　　" : "") + source.text
             }
-            let attr = makeStyledString(
+            var attr = makeStyledString(
                 display,
-                applyDialogueColor: block == nil,
-                applyDropCap: dropCap,
-                isWholeDialogueBlock: isWholeDialogue
+                applyDialogueColor: block == nil && bilingualMode != .translatedOnly,
+                applyDropCap: dropCap && bilingualMode != .translatedOnly,
+                isWholeDialogueBlock: isWholeDialogue && bilingualMode != .translatedOnly
             )
+            if bilingualMode == .bilingual, let translation, !translation.isEmpty {
+                let indent = config.firstLineIndentEnabled ? "　　" : ""
+                var transAttr = AttributedString("\n" + indent + translation)
+                let transUIFont = config.resolvedUIFont(size: max(11, config.fontSize * 0.86), weight: .regular)
+                transAttr.font = Font(transUIFont)
+                transAttr.foregroundColor = Color(uiColor: config.resolvedSecondaryUIColor)
+                attr.append(transAttr)
+            }
             return Paragraph(id: index, rawText: source.text, styledText: attr, immersiveBlock: block, styledSegments: [])
         }
     }

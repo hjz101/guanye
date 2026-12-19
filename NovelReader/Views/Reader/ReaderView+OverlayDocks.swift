@@ -252,11 +252,14 @@ extension ReaderView {
         case .spacedRepetition:
             showSpacedRepetition = true
         case .inlineBilingual:
-            if let firstPara = vm.cleanedParagraphs.first(where: { !$0.isEmpty }) {
-                inlineTranslationText = firstPara
-            } else {
-                showQuickToast("当前章节暂无可翻译正文")
+            let nextMode = ChapterBilingualStore.shared.cycleMode()
+            showQuickToast("双语模式：\(nextMode.displayName)")
+            if nextMode != .off, !vm.currentChapterText.isEmpty {
+                ChapterBilingualStore.shared.ensureTranslations(for: book.id, chapterText: vm.currentChapterText) {
+                    vm.applyTypographyChange()
+                }
             }
+            vm.applyTypographyChange()
         case .aiCompanion:
             aiCompanionInitialQuery = ""
             showAICompanion = true

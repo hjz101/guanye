@@ -58,6 +58,8 @@ extension ReaderViewModel {
             let config = self.settings.typographyConfig(forBookID: self.book.id, bookTitle: self.book.title)
             let comments = self.chapterComments
             let showComments = self.settings.showInlineComments
+            let bilingualMode = ChapterBilingualStore.shared.mode
+            let bilingualTranslations = ChapterBilingualStore.shared.translations(for: self.book.id, chapterText: content)
             let effectiveSize = self.viewportSize.width > 40 ? self.viewportSize : CGSize(width: 390, height: 740)
 
             if content.count >= 2500 {
@@ -68,7 +70,9 @@ extension ReaderViewModel {
                         content: content,
                         config: config,
                         comments: comments,
-                        showComments: showComments
+                        showComments: showComments,
+                        bilingualMode: bilingualMode,
+                        bilingualTranslations: bilingualTranslations
                     )
                     let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
                     return RepaginatedResultBox(attr: attr, slices: slices)
@@ -94,12 +98,16 @@ extension ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
         prepaginatedNeighbors.removeAll()
         let config = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
+        let bilingualMode = ChapterBilingualStore.shared.mode
+        let bilingualTranslations = ChapterBilingualStore.shared.translations(for: book.id, chapterText: currentChapterText)
         let attr = TextPaginator.buildAttributedChapter(
             title: currentChapterTitle,
             content: currentChapterText,
             config: config,
             comments: chapterComments,
-            showComments: settings.showInlineComments
+            showComments: settings.showInlineComments,
+            bilingualMode: bilingualMode,
+            bilingualTranslations: bilingualTranslations
         )
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
         let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
@@ -128,7 +136,15 @@ extension ReaderViewModel {
         activeTypographyConfig = config
         fullAttributedText = attr
         if settings.effectivePageTurnMode(for: book.id) == .vertical {
-            verticalStyling.update(text: currentChapterText, config: config, accent: settings.readerPalette.accent)
+            let bilingualMode = ChapterBilingualStore.shared.mode
+            let bilingualTranslations = ChapterBilingualStore.shared.translations(for: book.id, chapterText: currentChapterText)
+            verticalStyling.update(
+                text: currentChapterText,
+                config: config,
+                accent: settings.readerPalette.accent,
+                bilingualMode: bilingualMode,
+                bilingualTranslations: bilingualTranslations
+            )
             syncVerticalHeadSegmentFromCurrentState()
             restyleVerticalStreamForTypographyChange()
         }

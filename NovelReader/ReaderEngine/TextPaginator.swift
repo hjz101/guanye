@@ -387,7 +387,9 @@ enum TextPaginator {
         content: String,
         config: ReaderTypographyConfig,
         comments: ChapterCommentsBundle? = nil,
-        showComments: Bool = true
+        showComments: Bool = true,
+        bilingualMode: ChapterBilingualMode = .off,
+        bilingualTranslations: [Int: String] = [:]
     ) -> NSAttributedString {
         guard hasValidTypography(config) else { return NSAttributedString() }
         let result = NSMutableAttributedString()
@@ -909,26 +911,68 @@ enum TextPaginator {
             effects: config.immersiveEffects
         )
 
+        let bilingualFont = config.resolvedUIFont(size: max(11, config.fontSize * 0.86), weight: .regular)
+        let bilingualParagraphStyle = NSMutableParagraphStyle()
+        bilingualParagraphStyle.lineSpacing = max(2, config.lineSpacing * 0.85)
+        bilingualParagraphStyle.paragraphSpacingBefore = 4
+        bilingualParagraphStyle.paragraphSpacing = config.paragraphSpacing
+        bilingualParagraphStyle.firstLineHeadIndent = config.firstLineIndentEnabled ? config.fontSize * 1.72 : 0
+        bilingualParagraphStyle.alignment = config.textAlignment.nsTextAlignment
+        bilingualParagraphStyle.lineBreakMode = .byWordWrapping
+
+        func makeBilingualTranslationLine(_ trans: String, index: Int, appendNewline: Bool) -> NSAttributedString {
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: bilingualFont,
+                .foregroundColor: secondaryInk,
+                .paragraphStyle: bilingualParagraphStyle,
+                .novelParagraphIndex: index
+            ]
+            if abs(config.letterSpacing) > 0.01 {
+                attrs[.kern] = config.letterSpacing * 0.86
+            }
+            return NSAttributedString(string: appendNewline ? (trans + "\n") : trans, attributes: attrs)
+        }
+
         if paraAnchors.isEmpty && godAnchors.isEmpty && chapterAnchor == nil {
             for (idx, para) in paragraphs.enumerated() {
                 let isLast = (idx == paragraphs.count - 1)
+                let translation = (bilingualMode != .off) ? bilingualTranslations[idx] : nil
+
+                if bilingualMode == .translatedOnly, let translation, !translation.isEmpty {
+                    let line = isLast ? translation : (translation + "\n")
+                    result.append(makeStyledBodyParagraph(line, index: idx, style: bodyParagraph))
+                    continue
+                }
+
+                let hasBilingualBelow = (bilingualMode == .bilingual && !(translation ?? "").isEmpty)
+                let activeSpacing: CGFloat = hasBilingualBelow ? 4 : config.paragraphSpacing
                 if case .mixedDialogue(let side, let speaker, let segments) = classifications[idx] {
                     _ = appendMixedDialogueSegments(
                         side: side,
                         speaker: speaker,
                         segments: segments,
                         index: idx,
-                        baseSpacing: config.paragraphSpacing,
+                        baseSpacing: activeSpacing,
                         hotIntensity: nil,
-                        appendTrailingNewline: !isLast
+                        appendTrailingNewline: !isLast || hasBilingualBelow
                     )
                 } else if let block = classifications[idx] {
-                    let line = isLast ? block.displayText : (block.displayText + "\n")
-                    let bStyle = makeImmersiveBlockParagraphStyle(for: block, baseSpacing: config.paragraphSpacing)
+                    let line = (!isLast || hasBilingualBelow) ? (block.displayText + "\n") : block.displayText
+                    let bStyle = makeImmersiveBlockParagraphStyle(for: block, baseSpacing: activeSpacing)
                     result.append(makeStyledBodyParagraph(line, index: idx, style: bStyle, immersiveBlock: block))
                 } else {
-                    let line = isLast ? para : (para + "\n")
-                    result.append(makeStyledBodyParagraph(line, index: idx, style: bodyParagraph))
+                    let line = (!isLast || hasBilingualBelow) ? (para + "\n") : para
+                    let pStyle: NSMutableParagraphStyle
+                    if hasBilingualBelow {
+                        pStyle = bodyParagraph.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                        pStyle.paragraphSpacing = 4
+                    } else {
+                        pStyle = bodyParagraph
+                    }
+                    result.append(makeStyledBodyParagraph(line, index: idx, style: pStyle))
+                }
+                if hasBilingualBelow, let translation {
+                    result.append(makeBilingualTranslationLine(translation, index: idx, appendNewline: !isLast))
                 }
             }
             return result

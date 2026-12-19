@@ -450,7 +450,7 @@ struct CacheStorageView: View {
                                   audioBytes: 0, mangaBytes: 0, localBytes: 0)
         }
         cachedOnlineChapterCount = chapterCount
-        textCacheBytes = onlineTextBytes
+        textCacheBytes = onlineTextBytes + ChapterBilingualDiskCache.totalBytes()
         let root = LocalFileStorage.booksRootDirectory
         refreshTask?.cancel()
         refreshTask = Task {
@@ -485,6 +485,7 @@ struct CacheStorageView: View {
                 cleared += 1
             }
         }
+        ChapterBilingualDiskCache.clearAll()
         try? modelContext.save()
         refreshSizes()
         statusBanner = "已释放 \(cleared) 章在线正文与段评缓存。"

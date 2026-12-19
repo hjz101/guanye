@@ -28,6 +28,8 @@ struct PDFReaderView: View {
     @State private var showHUD = true
     @State private var tintMode: PDFContentAppearance = .paper
     @State private var readingMode: PDFReadingMode = .verticalContinuous
+    @State private var smartLayoutMode: PDFSmartLayoutMode = .original
+    @State private var currentQuadrant: PDFSmartReflowEngine.TwoColumnQuadrant = .topLeft
     @State private var document: PDFDocument?
     @State private var searchController: PDFSearchController?
     @State private var searchQuery = ""
@@ -74,17 +76,34 @@ struct PDFReaderView: View {
                 }
                 .padding(28)
             } else if let document {
-                PDFKitView(
-                    document: document,
-                    pageIndex: $pageIndex,
-                    mode: readingMode,
-                    background: tintMode == .night ? paperPalette.canvasTop : palette.canvasTop,
-                    selectionColor: palette.accent,
-                    searchResult: selectedSearchResult,
-                    onSingleTap: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
-                )
-                .modifier(PDFContentStyle(appearance: tintMode, palette: paperPalette))
-                .ignoresSafeArea()
+                if smartLayoutMode == .twoColumnGuided || smartLayoutMode == .reflowText {
+                    PDFSmartOverlayCanvasView(
+                        document: document,
+                        bookID: book.id,
+                        pageIndex: $pageIndex,
+                        quadrant: $currentQuadrant,
+                        mode: smartLayoutMode,
+                        appearance: tintMode,
+                        palette: palette,
+                        fontSize: settings.fontSize,
+                        onToggleHUD: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
+                    )
+                    .ignoresSafeArea()
+                } else {
+                    PDFKitView(
+                        document: document,
+                        bookID: book.id,
+                        pageIndex: $pageIndex,
+                        mode: readingMode,
+                        autoCropMargins: smartLayoutMode == .autoCropMargins,
+                        background: tintMode == .night ? paperPalette.canvasTop : palette.canvasTop,
+                        selectionColor: palette.accent,
+                        searchResult: selectedSearchResult,
+                        onSingleTap: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
+                    )
+                    .modifier(PDFContentStyle(appearance: tintMode, palette: paperPalette))
+                    .ignoresSafeArea()
+                }
             } else {
                 ProgressView().tint(palette.accent)
             }
@@ -189,6 +208,20 @@ struct PDFReaderView: View {
                     showSearch = true
                     searchController?.search(searchQuery)
                 }
+                Menu {
+                    Picker("排版模式", selection: $smartLayoutMode) {
+                        ForEach(PDFSmartLayoutMode.allCases) { mode in
+                            Label(mode.label, systemImage: mode.systemImage).tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: smartLayoutMode.systemImage)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(smartLayoutMode == .original ? palette.inkPrimary : palette.accent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("排版模式：\(smartLayoutMode.label)")
                 Menu {
                     Picker("翻页方式", selection: $readingMode) {
                         ForEach(PDFReadingMode.allCases) { mode in Text(mode.label).tag(mode) }
@@ -427,8 +460,10 @@ struct PDFReaderView: View {
 /// Thin `PDFKit` bridge: renders a page, forwards single taps, and reports page changes back.
 private struct PDFKitView: UIViewRepresentable {
     let document: PDFDocument
+    let bookID: UUID
     @Binding var pageIndex: Int
     let mode: PDFReadingMode
+    let autoCropMargins: Bool
     let background: Color
     let selectionColor: Color
     let searchResult: PDFSearchResult?
@@ -440,8 +475,10 @@ private struct PDFKitView: UIViewRepresentable {
         view.document = document
         view.backgroundColor = UIColor(background)
         view.pageShadowsEnabled = true
+        applyCropPreference(to: document, around: pageIndex, enabled: autoCropMargins)
         mode.apply(to: view, pageIndex: pageIndex)
         context.coordinator.appliedMode = mode
+        context.coordinator.appliedAutoCrop = autoCropMargins
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
         // Only single taps toggle the HUD; PDF selection/link interactions keep their own recognizers.
@@ -464,6 +501,12 @@ private struct PDFKitView: UIViewRepresentable {
         view.backgroundColor = UIColor(background)
         guard let document = view.document, document.pageCount > 0 else { return }
         let clamped = min(max(0, pageIndex), document.pageCount - 1)
+        if context.coordinator.appliedAutoCrop != autoCropMargins || autoCropMargins {
+            applyCropPreference(to: document, around: clamped, enabled: autoCropMargins)
+            context.coordinator.appliedAutoCrop = autoCropMargins
+            view.layoutDocumentView()
+            view.autoScales = true
+        }
         if context.coordinator.appliedMode != mode {
             mode.apply(to: view, pageIndex: clamped)
             context.coordinator.appliedMode = mode
@@ -490,11 +533,27 @@ private struct PDFKitView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(pageIndex: $pageIndex, onSingleTap: onSingleTap) }
 
+    private func applyCropPreference(to document: PDFDocument, around centerIndex: Int, enabled: Bool) {
+        let lower = max(0, centerIndex - 2)
+        let upper = min(document.pageCount - 1, centerIndex + 3)
+        guard lower <= upper else { return }
+        for idx in lower...upper {
+            guard let page = document.page(at: idx) else { continue }
+            if enabled {
+                let box = PDFSmartReflowEngine.shared.pdfCropBox(for: page, cacheKey: "\(bookID.uuidString)-p\(idx)")
+                page.setBounds(box, for: .cropBox)
+            } else {
+                page.setBounds(page.bounds(for: .mediaBox), for: .cropBox)
+            }
+        }
+    }
+
     @MainActor
     final class Coordinator: NSObject {
         var pageIndex: Binding<Int>
         var isApplyingPageIndex = false
         var appliedMode: PDFReadingMode?
+        var appliedAutoCrop: Bool = false
         var appliedSelection: PDFSelection?
         let onSingleTap: () -> Void
         weak var pdfView: PDFView?

@@ -130,19 +130,19 @@ struct CharacterArcTimelineSheet: View {
 
         var inputs: [CharacterArcFilterEngine.ChapterInput] = []
         inputs.reserveCapacity(sorted.count)
-        for ch in sorted {
-            if let limit, ch.index > limit { continue }
+        for (pos, ch) in sorted.enumerated() {
+            if let limit, pos > limit { continue }
             if let cached = ch.cachedContent, !cached.isEmpty {
-                inputs.append(.init(index: ch.index, title: ch.title, text: cached))
+                inputs.append(.init(index: pos, title: ch.title, text: cached))
             } else if sourceType == .localTXT {
                 let text = (try? await LocalTXTProvider().fetchContent(for: descriptor, chapter: ch.meta)) ?? ""
                 if !text.isEmpty {
-                    inputs.append(.init(index: ch.index, title: ch.title, text: text))
+                    inputs.append(.init(index: pos, title: ch.title, text: text))
                 }
             } else if sourceType == .localEPUB {
                 let text = (try? await LocalEPUBProvider().fetchContent(for: descriptor, chapter: ch.meta)) ?? ""
                 if !text.isEmpty {
-                    inputs.append(.init(index: ch.index, title: ch.title, text: text))
+                    inputs.append(.init(index: pos, title: ch.title, text: text))
                 }
             }
         }

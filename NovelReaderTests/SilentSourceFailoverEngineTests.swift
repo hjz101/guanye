@@ -33,9 +33,9 @@ struct SilentSourceFailoverEngineTests {
     @Test("Matches chapters by normalized title, chapter number, or index fallback")
     func chapterMatching() {
         let chapters = [
-            ChapterMeta(index: 0, title: "第一章 初入宗门", url: "ch://1", byteOffset: nil, byteLength: nil),
-            ChapterMeta(index: 1, title: "第2章 剑气初成", url: "ch://2", byteOffset: nil, byteLength: nil),
-            ChapterMeta(index: 2, title: "第三章 秘境开启", url: "ch://3", byteOffset: nil, byteLength: nil)
+            ChapterMeta(index: 0, title: "第一章 初入宗门", url: "ch://1", byteOffset: 0, byteLength: 0),
+            ChapterMeta(index: 1, title: "第2章 剑气初成", url: "ch://2", byteOffset: 0, byteLength: 0),
+            ChapterMeta(index: 2, title: "第三章 秘境开启", url: "ch://3", byteOffset: 0, byteLength: 0)
         ]
 
         #expect(SilentFailoverPolicy.matchChapterIndex(in: chapters, targetTitle: "第 2 章 剑气初成！", targetIndex: 0) == 1)

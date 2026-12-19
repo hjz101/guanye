@@ -11,6 +11,7 @@ struct InBookSearchMatch: Identifiable, Equatable, Sendable {
     let localHitRange: NSRange
     let needle: String
     let snippet: String
+    var relevanceScore: Double? = nil
 }
 
 struct ChapterBodyPosition: Equatable {

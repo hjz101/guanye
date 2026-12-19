@@ -432,7 +432,7 @@ struct CharacterRelationGraphSheet: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.primaryButtonFg)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .frame(minHeight: 44)
                         .background(palette.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)

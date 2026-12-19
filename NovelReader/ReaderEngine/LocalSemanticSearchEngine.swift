@@ -4,6 +4,7 @@ import NaturalLanguage
 struct SemanticSearchChunk: Sendable {
     let chapterIndex: Int
     let chapterTitle: String
+    let bodyParagraphIndex: Int
     let charOffset: Int
     let text: String
 }
@@ -11,12 +12,14 @@ struct SemanticSearchChunk: Sendable {
 struct SemanticSearchHit: Identifiable, Equatable, Sendable {
     let chapterIndex: Int
     let chapterTitle: String
+    let bodyParagraphIndex: Int
     let charOffset: Int
     let snippet: String
+    let paragraphText: String
     let score: Double
     let usedEmbedding: Bool
 
-    var id: String { "\(chapterIndex)-\(charOffset)" }
+    var id: String { "\(chapterIndex)-\(bodyParagraphIndex)-\(charOffset)" }
 }
 
 /// On-device hybrid semantic search engine combining `NLTokenizer` + CJK Bi-gram BM25 recall
@@ -65,21 +68,19 @@ enum LocalSemanticSearchEngine {
         chapterTitle: String,
         content: String
     ) -> [SemanticSearchChunk] {
-        let normalized = content.replacingOccurrences(of: "\r\n", with: "\n")
+        let body = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: chapterTitle, content: content)
+        let paragraphs = ChapterBodyText.paragraphs(in: body)
         var chunks: [SemanticSearchChunk] = []
-        var offset = 0
-        let lines = normalized.components(separatedBy: "\n")
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.count >= 8 {
+        for (paragraphIndex, paragraph) in paragraphs.enumerated() {
+            if paragraph.text.count >= 8 {
                 chunks.append(SemanticSearchChunk(
                     chapterIndex: chapterIndex,
                     chapterTitle: chapterTitle,
-                    charOffset: offset,
-                    text: String(trimmed.prefix(260))
+                    bodyParagraphIndex: paragraphIndex,
+                    charOffset: paragraph.range.location,
+                    text: String(paragraph.text.prefix(260))
                 ))
             }
-            offset += line.utf16.count + 1
         }
         return chunks
     }
@@ -154,11 +155,11 @@ enum LocalSemanticSearchEngine {
         let tokenizedDocs = chunks.map { tokenize($0.text) }
         let rawBM25 = bm25Scores(queryTokens: queryTokens, documents: tokenizedDocs)
 
-        // Stage 1: Recall top 60 BM25 candidates
+        // Stage 1: Recall top 120 BM25 candidates
         let indexed = rawBM25.enumerated()
             .filter { $0.element > 0.01 }
             .sorted { $0.element > $1.element }
-            .prefix(60)
+            .prefix(120)
 
         guard let maxBM25 = indexed.first?.element, maxBM25 > 0 else { return [] }
 
@@ -189,8 +190,10 @@ enum LocalSemanticSearchEngine {
             hits.append(SemanticSearchHit(
                 chapterIndex: chunk.chapterIndex,
                 chapterTitle: chunk.chapterTitle,
+                bodyParagraphIndex: chunk.bodyParagraphIndex,
                 charOffset: chunk.charOffset,
                 snippet: String(chunk.text.prefix(120)),
+                paragraphText: chunk.text,
                 score: finalScore,
                 usedEmbedding: didUseEmbedding
             ))

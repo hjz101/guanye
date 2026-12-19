@@ -49,7 +49,7 @@ enum EPUBRichContentParser {
                 let cls = ((try? aside.className()) ?? "").lowercased()
                 if epubType.contains("footnote") || epubType.contains("endnote")
                     || role.contains("footnote") || cls.contains("footnote") {
-                    let id = (try? aside.id()) ?? ""
+                    let id = aside.id()
                     let bodyText = ((try? aside.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     if !id.isEmpty, !bodyText.isEmpty {
                         footnotesByID[id] = bodyText
@@ -91,6 +91,7 @@ enum EPUBRichContentParser {
                 }
 
                 if let resolvedBody = bodyText, !resolvedBody.isEmpty {
+                    let displayLabel: String
                     if seenFootnoteIDs.insert(targetID).inserted {
                         footnoteCounter += 1
                         let rawLabel = ((try? link.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,8 +101,11 @@ enum EPUBRichContentParser {
                             label: cleanLabel,
                             body: resolvedBody
                         ))
-                        try? link.text(" [注\(cleanLabel)] ")
+                        displayLabel = cleanLabel
+                    } else {
+                        displayLabel = orderedFootnotes.first(where: { $0.id == targetID })?.label ?? "\(footnoteCounter)"
                     }
+                    _ = try? link.text(" [注\(displayLabel)] ")
                 }
             }
         }
@@ -117,7 +121,7 @@ enum EPUBRichContentParser {
                 if let parsed = parseTable(table) {
                     extractedTables.append(parsed)
                     let fallbackLines = formatTablePlainText(parsed)
-                    try? table.after("<p>\(escapeHTML(fallbackLines))</p>")
+                    _ = try? table.after("<p>\(escapeHTML(fallbackLines))</p>")
                     try? table.remove()
                 }
             }
@@ -127,7 +131,7 @@ enum EPUBRichContentParser {
         if let preBlocks = try? doc.select("pre") {
             for pre in preBlocks {
                 let codeEl = try? pre.select("code").first()
-                let rawCode = (codeEl?.text() ?? (try? pre.text()) ?? "")
+                let rawCode = ((try? codeEl?.text()) ?? (try? pre.text()) ?? "")
                     .replacingOccurrences(of: "\r\n", with: "\n")
                     .trimmingCharacters(in: .newlines)
                 guard !rawCode.isEmpty else { continue }
@@ -136,7 +140,7 @@ enum EPUBRichContentParser {
                 let block = EPUBParsedCodeBlock(language: lang, code: rawCode)
                 extractedCodeBlocks.append(block)
                 let label = lang.map { "【代码 · \($0)】" } ?? "【代码】"
-                try? pre.after("<p>\(escapeHTML(label + "\n" + rawCode))</p>")
+                _ = try? pre.after("<p>\(escapeHTML(label + "\n" + rawCode))</p>")
                 try? pre.remove()
             }
         }
@@ -487,7 +491,7 @@ struct EPUBCodeBlockCardView: View {
                     Label(isCopied ? "已复制" : "复制代码", systemImage: isCopied ? "checkmark" : "doc.on.doc")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(palette.accent)
-                        .frame(minWidth: 44, minHeight: 32)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.plain)
             }

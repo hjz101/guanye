@@ -67,6 +67,14 @@ final class ThemeManager {
             prewarmActiveWallpapers()
         }
     }
+    /// In-memory session-only reader theme override applied by F14 auto-switch rules.
+    /// Never written to UserDefaults so process termination inside ReaderView never corrupts user preferences.
+    var ephemeralAutoReaderPackID: String? {
+        didSet {
+            routingRevision &+= 1
+            prewarmActiveWallpapers()
+        }
+    }
     var appearanceMode: AppAppearanceMode {
         didSet {
             routingRevision &+= 1
@@ -278,8 +286,13 @@ final class ThemeManager {
             ?? ThemePack.builtInPacks[0]
     }
 
-    /// Explicitly selected independent reader theme pack, or `nil` when following the global theme.
+    /// Explicitly selected independent reader theme pack (or ephemeral F14 auto-rule override),
+    /// or `nil` when following the global theme.
     var readerPack: ThemePack? {
+        if let ephemeral = ephemeralAutoReaderPackID, !ephemeral.isEmpty,
+           let pack = allPacks.first(where: { $0.id == ephemeral }) {
+            return pack
+        }
         guard let readerPackID, !readerPackID.isEmpty else { return nil }
         return allPacks.first(where: { $0.id == readerPackID })
     }

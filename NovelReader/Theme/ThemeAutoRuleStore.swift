@@ -203,6 +203,7 @@ final class ThemeAutoRuleStore {
 
         let availableIDs = Set(themeManager.allPacks.map(\.id))
         let perBook = themeManager.boundThemePackID(for: bookID)
+            ?? themeManager.boundThemePackID(forShelfGroup: shelfGroup)
         let hour = Calendar.current.component(.hour, from: now)
 
         guard let resolution = ThemeAutoRuleEvaluator.resolve(
@@ -218,30 +219,28 @@ final class ThemeAutoRuleStore {
             return nil
         }
 
-        // Per-book binding is already handled natively by ThemeManager; no temporary override needed.
+        // Per-book / shelf-group binding is already handled natively by ThemeManager; no temporary override needed.
         if case .perBookBinding = resolution.source {
             return resolution
         }
 
-        if activeSession == nil {
-            activeSession = ActiveSessionSnapshot(
-                bookID: bookID,
-                previousReaderPackID: themeManager.readerPackID,
-                appliedPackID: resolution.targetPackID
-            )
-        }
-        if themeManager.readerPackID != resolution.targetPackID {
-            themeManager.selectReaderPack(resolution.targetPackID)
+        activeSession = ActiveSessionSnapshot(
+            bookID: bookID,
+            previousReaderPackID: themeManager.ephemeralAutoReaderPackID,
+            appliedPackID: resolution.targetPackID
+        )
+        if themeManager.ephemeralAutoReaderPackID != resolution.targetPackID {
+            themeManager.ephemeralAutoReaderPackID = resolution.targetPackID
         }
         return resolution
     }
 
-    /// Restores the reader theme pack when leaving ReaderView.
+    /// Restores the reader theme pack when leaving ReaderView without mutating persisted UserDefaults.
     func exitReader(bookID: UUID, themeManager: ThemeManager) {
         guard let session = activeSession, session.bookID == bookID else { return }
         activeSession = nil
-        if themeManager.readerPackID == session.appliedPackID {
-            themeManager.selectReaderPack(session.previousReaderPackID)
+        if themeManager.ephemeralAutoReaderPackID == session.appliedPackID {
+            themeManager.ephemeralAutoReaderPackID = session.previousReaderPackID
         }
     }
 
@@ -361,7 +360,7 @@ struct ThemeAutoRulesSettingsSection: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.primaryButtonFg)
                                 .padding(.horizontal, 14)
-                                .frame(minHeight: 38)
+                                .frame(minHeight: 44)
                                 .background(palette.primaryButtonBg, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -399,7 +398,7 @@ struct ThemeAutoRulesSettingsSection: View {
                                     Image(systemName: "trash")
                                         .font(.caption)
                                         .foregroundStyle(palette.inkMuted)
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)

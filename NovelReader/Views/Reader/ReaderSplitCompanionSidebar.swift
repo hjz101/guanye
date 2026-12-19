@@ -61,11 +61,13 @@ struct ReaderSplitCompanionSidebar: View {
                             bookTitle: book.title,
                             chapterIndex: vm.currentChapterIndex,
                             chapterTitle: vm.currentChapterTitle,
+                            currentExcerpt: String(vm.currentChapterText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(90)),
                             palette: palette
                         )
                     case .secondBook:
                         SplitSecondBookReaderView(
                             primaryBookID: book.id,
+                            primaryChapterIndex: vm.currentChapterIndex,
                             palette: palette
                         )
                     case .clues:
@@ -106,7 +108,7 @@ struct ReaderSplitCompanionSidebar: View {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(palette.inkSecondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 44)
                     .background(palette.cardElevated, in: Circle())
             }
             .buttonStyle(.plain)

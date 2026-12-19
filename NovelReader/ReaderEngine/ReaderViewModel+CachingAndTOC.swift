@@ -176,7 +176,7 @@ extension ReaderViewModel {
             || (chapter.cachedContent?.isEmpty == false)
         guard isReadyLocally else { return }
 
-        guard let structured = try? await resolveStructuredContent(for: chapter) else { return }
+        guard let structured = try? await resolveStructuredContent(for: chapter, allowSilentFailoverToast: false) else { return }
         guard canContinue(privacyGeneration: generation) else { return }
 
         let chapterTitle = chapter.title
@@ -567,7 +567,11 @@ extension ReaderViewModel {
         return String(data: data, encoding: .utf8)
     }
 
-    func resolveStructuredContent(for chapter: Chapter, ignoreCache: Bool = false) async throws -> ParsedStructuredChapter {
+    func resolveStructuredContent(
+        for chapter: Chapter,
+        ignoreCache: Bool = false,
+        allowSilentFailoverToast: Bool = true
+    ) async throws -> ParsedStructuredChapter {
         let generation = currentPrivacyGeneration()
         try checkPrivacyGeneration(generation)
         if !ignoreCache, let cached = chapter.cachedContent, !cached.isEmpty {
@@ -623,7 +627,9 @@ extension ReaderViewModel {
                                                   directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
                     chapter.cachedContent = borrowed.content
                     try? modelContext.save()
-                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    if allowSilentFailoverToast {
+                        SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    }
                     return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
                 }
                 chapter.cachedContent = content
@@ -643,7 +649,9 @@ extension ReaderViewModel {
                                                   directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
                     chapter.cachedContent = borrowed.content
                     try? modelContext.save()
-                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    if allowSilentFailoverToast {
+                        SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    }
                     return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
                 }
                 throw error
@@ -667,7 +675,9 @@ extension ReaderViewModel {
                                                   directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
                     chapter.cachedContent = borrowed.content
                     try? modelContext.save()
-                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    if allowSilentFailoverToast {
+                        SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    }
                     return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
                 }
                 throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置（可能已被删除）")
@@ -689,7 +699,9 @@ extension ReaderViewModel {
                                                   directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
                     chapter.cachedContent = borrowed.content
                     try? modelContext.save()
-                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    if allowSilentFailoverToast {
+                        SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    }
                     return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
                 }
                 chapter.cachedContent = parsed.plainText
@@ -710,7 +722,9 @@ extension ReaderViewModel {
                                                   directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
                     chapter.cachedContent = borrowed.content
                     try? modelContext.save()
-                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    if allowSilentFailoverToast {
+                        SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    }
                     return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
                 }
                 throw error

@@ -348,6 +348,12 @@ final class ChapterBilingualStore {
 
     func translations(for bookID: UUID, chapterText: String) -> [Int: String] {
         guard mode != .off, !chapterText.isEmpty else { return [:] }
+        return cachedTranslationsIgnoringMode(for: bookID, chapterText: chapterText)
+    }
+
+    /// Reads cached bilingual translations even when the visual reader mode is `.off` (used by F9 TTS shadowing).
+    func cachedTranslationsIgnoringMode(for bookID: UUID, chapterText: String) -> [Int: String] {
+        guard !chapterText.isEmpty else { return [:] }
         let hash = ChapterBilingualDiskCache.sha256Hex(of: chapterText)
         let key = "\(bookID.uuidString):\(hash):\(targetLanguage.rawValue)"
         if activeCacheKey == key, !activeTranslations.isEmpty {

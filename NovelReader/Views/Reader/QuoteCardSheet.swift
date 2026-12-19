@@ -68,6 +68,8 @@ struct QuoteCardSheet: View {
     }
 
     @State private var selectedStyle: CardStyle = .currentTheme
+    @State private var useEditorialPostcard = false
+    @State private var postcardFormat: EditorialPostcardFormat = .xiaohongshu3x4
     @State private var shareImage: UIImage?
     @State private var showShareSheet = false
     @State private var feedbackText: String?
@@ -90,35 +92,76 @@ struct QuoteCardSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    // Style switcher pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(CardStyle.allCases) { style in
-                                let selected = (selectedStyle == style)
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.18)) {
-                                        selectedStyle = style
+                    Picker("卡片类型", selection: $useEditorialPostcard) {
+                        Text("书房金句卡").tag(false)
+                        Text("出版级明信片").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if useEditorialPostcard {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(EditorialPostcardFormat.allCases) { fmt in
+                                    let selected = (postcardFormat == fmt)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            postcardFormat = fmt
+                                        }
+                                    } label: {
+                                        Text(fmt.rawValue)
+                                            .font(.caption.weight(selected ? .semibold : .regular))
+                                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 44)
+                                            .background(
+                                                selected ? palette.primaryButtonBg : palette.cardElevated,
+                                                in: Capsule()
+                                            )
                                     }
-                                } label: {
-                                    Text(style.rawValue)
-                                        .font(.caption.weight(selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(
-                                            selected ? palette.primaryButtonBg : palette.cardElevated,
-                                            in: Capsule()
-                                        )
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
-                    }
 
-                    // Live Editorial Bookmark Card
-                    cardCanvas(style: selectedStyle)
+                        EditorialPostcardView(
+                            payload: postcardPayload,
+                            format: postcardFormat,
+                            palette: palette
+                        )
+                        .frame(maxWidth: 360)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .shadow(color: palette.shelfShadow.opacity(0.8), radius: 16, y: 8)
+                    } else {
+                        // Style switcher pills
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(CardStyle.allCases) { style in
+                                    let selected = (selectedStyle == style)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            selectedStyle = style
+                                        }
+                                    } label: {
+                                        Text(style.rawValue)
+                                            .font(.caption.weight(selected ? .semibold : .regular))
+                                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 44)
+                                            .background(
+                                                selected ? palette.primaryButtonBg : palette.cardElevated,
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        // Live Editorial Bookmark Card
+                        cardCanvas(style: selectedStyle)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .shadow(color: palette.shelfShadow.opacity(0.8), radius: 16, y: 8)
+                    }
 
                     if let feedbackText {
                         Text(feedbackText)
@@ -270,8 +313,27 @@ struct QuoteCardSheet: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var postcardPayload: EditorialPostcardPayload {
+        EditorialPostcardPayload(
+            bookTitle: bookTitle,
+            author: author,
+            chapterTitle: chapterTitle,
+            excerpt: excerpt,
+            shortReview: noteText,
+            date: date
+        )
+    }
+
     @MainActor
     private func renderCardImage() -> UIImage? {
+        if useEditorialPostcard {
+            return EditorialPostcardRenderer.renderPNGImage(
+                payload: postcardPayload,
+                format: postcardFormat,
+                palette: palette,
+                scale: 3.0
+            )
+        }
         let renderer = ImageRenderer(content: cardCanvas(style: selectedStyle).frame(width: 390))
         renderer.scale = 3.0
         return renderer.uiImage

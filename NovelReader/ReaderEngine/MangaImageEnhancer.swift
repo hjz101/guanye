@@ -61,13 +61,21 @@ enum MangaSpreadLayoutEngine {
                 continue
             }
             if idx + 1 < count, !isWideSpread(size: pageSizes[idx + 1]) {
-                let pair = rightToLeft ? [idx + 1, idx] : [idx, idx + 1]
-                rows.append(pair)
-                idx += 2
-            } else {
-                rows.append([idx])
-                idx += 1
+                let h1 = pageSizes[idx].height
+                let h2 = pageSizes[idx + 1].height
+                let heightsCompatible: Bool = {
+                    guard h1 > 0, h2 > 0 else { return true }
+                    return abs(h1 - h2) / max(h1, h2) <= 0.05
+                }()
+                if heightsCompatible {
+                    let pair = rightToLeft ? [idx + 1, idx] : [idx, idx + 1]
+                    rows.append(pair)
+                    idx += 2
+                    continue
+                }
             }
+            rows.append([idx])
+            idx += 1
         }
         return rows
     }
@@ -93,6 +101,19 @@ final class MangaImageEnhancerStore {
         didSet { defaults.set(preserveCoverSingle, forKey: Keys.preserveCoverSingle) }
     }
 
+    /// Cached natural pixel dimensions keyed by `MangaImageCache.cacheKey(for:)` for smart double-spread layout.
+    private(set) var pageSizesByKey: [String: CGSize] = [:]
+
+    func recordPageSize(_ size: CGSize, forKey key: String) {
+        guard size.width > 0, size.height > 0 else { return }
+        if pageSizesByKey[key] != size {
+            if pageSizesByKey.count > 400 {
+                pageSizesByKey.removeAll(keepingCapacity: true)
+            }
+            pageSizesByKey[key] = size
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.filterMode = MangaInkFilterMode(rawValue: defaults.string(forKey: Keys.filterMode) ?? "") ?? .original
@@ -112,6 +133,21 @@ final class MangaImageEnhancer: @unchecked Sendable {
         c.countLimit = 40
         return c
     }()
+
+    func cachedEnhanced(mode: MangaInkFilterMode, cacheKey: String) -> UIImage? {
+        guard mode != .original else { return nil }
+        return cache.object(forKey: "\(cacheKey)|\(mode.rawValue)" as NSString)
+    }
+
+    func enhanceAsync(_ image: UIImage, mode: MangaInkFilterMode, cacheKey: String) async -> UIImage {
+        guard mode != .original else { return image }
+        if let hit = cachedEnhanced(mode: mode, cacheKey: cacheKey) {
+            return hit
+        }
+        return await Task.detached(priority: .userInitiated) { [weak self] in
+            self?.enhance(image, mode: mode, cacheKey: cacheKey) ?? image
+        }.value
+    }
 
     func enhance(_ image: UIImage, mode: MangaInkFilterMode, cacheKey: String) -> UIImage {
         guard mode != .original else { return image }

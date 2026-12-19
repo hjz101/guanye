@@ -173,26 +173,35 @@ enum AudioTonePreset: String, CaseIterable, Identifiable, Codable, Sendable {
 enum AudioVoiceBoostProcessor {
     private final class TapState {
         let preset: AudioTonePreset
+        let smartSpeedMeter: (@Sendable (Float, Double) -> Void)?
         var sampleRate: Float = 44100
         var isFloat32: Bool = true
         var isNonInterleaved: Bool = true
         var prevIn: [Float] = [0, 0]
         var prevOut: [Float] = [0, 0]
+        var meterSumSquares: Double = 0
+        var meterSampleCount: Int = 0
+        var meterFrameCount: Int = 0
 
-        init(preset: AudioTonePreset) {
+        init(preset: AudioTonePreset, smartSpeedMeter: (@Sendable (Float, Double) -> Void)?) {
             self.preset = preset
+            self.smartSpeedMeter = smartSpeedMeter
         }
     }
 
     @MainActor
-    static func buildAudioMix(for asset: AVAsset, preset: AudioTonePreset = .voiceBoost) async -> AVAudioMix? {
-        guard preset != .standard else { return nil }
+    static func buildAudioMix(
+        for asset: AVAsset,
+        preset: AudioTonePreset = .voiceBoost,
+        smartSpeedMeter: (@Sendable (Float, Double) -> Void)? = nil
+    ) async -> AVAudioMix? {
+        guard preset != .standard || smartSpeedMeter != nil else { return nil }
         guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
               let audioTrack = tracks.first else {
             return nil
         }
 
-        let state = TapState(preset: preset)
+        let state = TapState(preset: preset, smartSpeedMeter: smartSpeedMeter)
         let unmanaged = Unmanaged.passRetained(state)
 
         var callbacks = MTAudioProcessingTapCallbacks(
@@ -279,6 +288,32 @@ enum AudioVoiceBoostProcessor {
                         }
                         st.prevIn[chIdx] = lastIn
                         st.prevOut[chIdx] = lastOut
+                    }
+
+                    if st.smartSpeedMeter != nil, bufIdx == 0 {
+                        var sumSq: Double = 0
+                        var idx = 0
+                        while idx < sampleCount {
+                            let s = Double(samples[idx])
+                            sumSq += s * s
+                            idx += strideCount
+                        }
+                        let chSamples = max(1, sampleCount / strideCount)
+                        st.meterSumSquares += sumSq
+                        st.meterSampleCount += chSamples
+                    }
+                }
+
+                if let meter = st.smartSpeedMeter {
+                    st.meterFrameCount += Int(numberFramesOut.pointee)
+                    let windowDuration = Double(st.meterFrameCount) / Double(max(8000.0, st.sampleRate))
+                    if windowDuration >= 0.08, st.meterSampleCount > 0 {
+                        let rms = sqrt(st.meterSumSquares / Double(st.meterSampleCount))
+                        let db: Float = rms > 1e-6 ? max(-100.0, min(0.0, Float(20.0 * log10(rms)))) : -100.0
+                        st.meterSumSquares = 0
+                        st.meterSampleCount = 0
+                        st.meterFrameCount = 0
+                        meter(db, windowDuration)
                     }
                 }
             }

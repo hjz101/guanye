@@ -210,6 +210,8 @@ final class TTSPlayer: NSObject {
     var currentBookTitle: String = ""
     var currentChapterTitle: String = ""
     var paragraphs: [String] = []
+    @ObservationIgnored var currentRawChapterText: String = ""
+    @ObservationIgnored var shadowingPauseTask: Task<Void, Never>?
     @ObservationIgnored var audioSubtitleTimings: [Double] = []
     @ObservationIgnored var subtitleLoadTask: Task<Void, Never>?
 
@@ -530,6 +532,8 @@ final class TTSPlayer: NSObject {
         currentExcerpt = ""
         errorMessage = nil
         statusNotice = nil
+        currentRawChapterText = text
+        TTSShadowingStore.shared.resetRuntimeState()
         paragraphs = Self.splitSpeakableChunks(title: chapterTitle, text: text)
         guard !paragraphs.isEmpty else { releaseAudioSessionIfIdle(); return }
 
@@ -886,6 +890,8 @@ final class TTSPlayer: NSObject {
             persistProseProgressIfNeeded()
         }
         cancelActiveSpeechOutputs()
+        TTSShadowingStore.shared.resetRuntimeState()
+        AudiobookSkipAndSpeedStore.shared.resetLiveState(baseRate: Float(rateMultiplier))
         finishPreview(result: .failure(CancellationError()), restorePlayback: false)
 
         isActive = false

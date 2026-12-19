@@ -18,6 +18,7 @@ struct InBookSearchSheet: View {
     @State private var matches: [InBookSearchMatch] = []
     @State private var isSearching = false
     @State private var searchedOnce = false
+    @State private var activeSearchTask: Task<Void, Never>?
 
     init(book: Book, chapters: [Chapter], initialQuery: String = "", initialMatches: [InBookSearchMatch] = [], onSelectMatch: @escaping (InBookSearchMatch) -> Void) {
         self.book = book
@@ -45,7 +46,7 @@ struct InBookSearchSheet: View {
                             .textInputAutocapitalization(.never)
                             .submitLabel(.search)
                             .onSubmit {
-                                Task { await runSearch() }
+                                triggerSearch()
                             }
                         if !query.isEmpty {
                             Button { query = "" } label: {
@@ -54,7 +55,7 @@ struct InBookSearchSheet: View {
                             }
                         }
                         Button("搜索") {
-                            Task { await runSearch() }
+                            triggerSearch()
                         }
                         .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                         .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
@@ -117,6 +118,14 @@ struct InBookSearchSheet: View {
                                             .foregroundStyle(palette.accent)
                                             .lineLimit(1)
                                         Spacer()
+                                        if let score = item.relevanceScore {
+                                            Text("相关度 \(Int((min(max(score, 0), 1) * 100).rounded()))%")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(palette.accent)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(palette.accent.opacity(0.12), in: Capsule())
+                                        }
                                         Text("第 \(item.chapterIndex + 1) 章")
                                             .font(.caption2.monospacedDigit())
                                             .foregroundStyle(palette.inkMuted)
@@ -144,6 +153,26 @@ struct InBookSearchSheet: View {
                         .foregroundStyle(palette.inkPrimary)
                 }
             }
+            .onChange(of: searchMode) { _, _ in
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    triggerSearch()
+                }
+            }
+            .onChange(of: spoilerSafeOnly) { _, _ in
+                if searchMode == .semantic, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    triggerSearch()
+                }
+            }
+            .onDisappear {
+                activeSearchTask?.cancel()
+            }
+        }
+    }
+
+    private func triggerSearch() {
+        activeSearchTask?.cancel()
+        activeSearchTask = Task {
+            await runSearch()
         }
     }
 
@@ -201,24 +230,36 @@ struct InBookSearchSheet: View {
                         inputs.append(.init(index: entry.position, title: entry.meta.title, content: scriptMode.convert(text)))
                     }
                 }
+                let convertedNeedle = scriptMode.convert(needle)
                 let semanticHits = LocalSemanticSearchEngine.search(
-                    query: scriptMode.convert(needle),
+                    query: convertedNeedle,
                     chapters: inputs,
                     maxChapterIndex: maxChapter,
                     limit: 30
                 )
                 return semanticHits.map { hit in
-                    InBookSearchMatch(
+                    let nsParagraph = hit.paragraphText as NSString
+                    let directRange = nsParagraph.range(of: convertedNeedle, options: [.caseInsensitive, .diacriticInsensitive])
+                    let hitRange = directRange.location != NSNotFound
+                        ? directRange
+                        : NSRange(location: 0, length: min(nsParagraph.length, 16))
+                    return InBookSearchMatch(
                         chapterIndex: hit.chapterIndex,
                         chapterTitle: hit.chapterTitle,
-                        charOffset: hit.charOffset,
-                        snippet: hit.snippet
+                        bodyParagraphIndex: hit.bodyParagraphIndex,
+                        paragraphOccurrence: 0,
+                        paragraphText: hit.paragraphText,
+                        localHitRange: hitRange,
+                        needle: convertedNeedle,
+                        snippet: hit.snippet,
+                        relevanceScore: hit.score
                     )
                 }
             }
 
             var results: [InBookSearchMatch] = []
             for entry in chapterPayload {
+                if Task.isCancelled { return [] }
                 if results.count >= 120 { break }
                 let text: String
                 if let cached = entry.cached, !cached.isEmpty {
@@ -240,6 +281,7 @@ struct InBookSearchSheet: View {
             return results
         }.value
 
+        guard !Task.isCancelled else { return }
         matches = found
     }
 }

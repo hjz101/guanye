@@ -39,6 +39,7 @@ struct ReaderView: View {
     /// Chapter index to open instead of the saved reading position (used by local library search).
     private let jumpToChapterIndex: Int?
     private let localSearchTarget: LocalLibraryReadingTarget?
+    let initialLastReadAt: Date?
 
     @State var viewModel: ReaderViewModel?
     @State var volumeMonitor = VolumeKeyMonitor()
@@ -143,6 +144,7 @@ struct ReaderView: View {
         self.onReaderReady = onReaderReady
         self.jumpToChapterIndex = jumpToChapterIndex
         self.localSearchTarget = localSearchTarget
+        self.initialLastReadAt = book.lastReadAt
         _showHUD = State(initialValue: initialPresentation == .hud)
     }
 
@@ -314,6 +316,25 @@ struct ReaderView: View {
                     }
                 }
                 .animation(AppMotion.snappy, value: showSplitCompanionSidebar)
+                .sheet(isPresented: Binding(
+                    get: { showSplitCompanionSidebar && horizontalSizeClass != .regular },
+                    set: { if !$0 { showSplitCompanionSidebar = false } }
+                )) {
+                    ReaderSplitCompanionSidebar(
+                        book: book,
+                        vm: vm,
+                        palette: palette,
+                        onClose: { showSplitCompanionSidebar = false },
+                        onJumpToChapter: { targetChapterIdx in
+                            showSplitCompanionSidebar = false
+                            Task {
+                                _ = await vm.loadChapter(at: targetChapterIdx, targetCharOffset: 0, jumpToLastPage: false)
+                            }
+                        }
+                    )
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
             }
         }
     }

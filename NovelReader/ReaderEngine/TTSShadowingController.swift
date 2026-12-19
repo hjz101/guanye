@@ -90,7 +90,7 @@ final class TTSShadowingStore {
 
     var pauseFactor: Double {
         didSet {
-            let clamped = min(max(pauseFactor, 0.6), 2.0)
+            let clamped = min(max(pauseFactor, 0.5), 2.0)
             if abs(clamped - pauseFactor) > 0.0001 {
                 pauseFactor = clamped
                 return

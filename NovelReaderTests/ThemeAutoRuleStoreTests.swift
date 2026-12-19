@@ -99,9 +99,12 @@ struct ThemeAutoRuleStoreTests {
             themeManager: manager
         )
         #expect(matched?.targetPackID == genreTargetPack)
-        #expect(manager.readerPackID == genreTargetPack)
+        #expect(manager.readerPack?.id == genreTargetPack)
+        // Persisted global readerPackID must stay untouched so unexpected termination never corrupts preferences
+        #expect(manager.readerPackID == initialReaderPack)
 
         store.exitReader(bookID: bookID, themeManager: manager)
-        #expect(manager.readerPackID == initialReaderPack)
+        #expect(manager.readerPack?.id == initialReaderPack)
+        #expect(manager.ephemeralAutoReaderPackID == nil)
     }
 }

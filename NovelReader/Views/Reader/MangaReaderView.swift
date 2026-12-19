@@ -487,11 +487,18 @@ struct MangaReaderView: View {
     }
 
     private var pagedRows: [PagedRow] {
-        loadedSections.flatMap { section in
-            MangaPageLayout.rows(pageCount: section.images.count,
-                                 doublePage: settings.mangaDoublePageEnabled,
-                                 rightToLeft: settings.mangaReadingMode == .rightToLeft)
-                .map { PagedRow(section: section, pages: $0) }
+        let enhancerStore = MangaImageEnhancerStore.shared
+        let defaultPortrait = CGSize(width: 800, height: 1200)
+        return loadedSections.flatMap { section in
+            let sizes = section.images.map { item in
+                enhancerStore.pageSizesByKey[MangaImageCache.shared.cacheKey(for: item)] ?? defaultPortrait
+            }
+            return MangaSpreadLayoutEngine.smartSpreadRows(
+                pageSizes: sizes,
+                doublePage: settings.mangaDoublePageEnabled,
+                rightToLeft: settings.mangaReadingMode == .rightToLeft,
+                preserveCoverSingle: enhancerStore.preserveCoverSingle
+            ).map { PagedRow(section: section, pages: $0) }
         }
     }
 

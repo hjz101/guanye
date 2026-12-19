@@ -314,6 +314,7 @@ struct MangaPageTileView: View {
     var onToast: ((String) -> Void)? = nil
 
     @State private var loadedImage: UIImage?
+    @State private var enhancedImage: UIImage?
     @State private var loadError: String?
     @State private var loadedKey: String?
     @State private var loads = MediaLoadSession()
@@ -325,7 +326,11 @@ struct MangaPageTileView: View {
         Group {
             if loadedKey == requestKey, let img = loadedImage {
                 let filterMode = MangaImageEnhancerStore.shared.filterMode
-                let displayImg = MangaImageEnhancer.shared.enhance(img, mode: filterMode, cacheKey: requestKey)
+                let displayImg: UIImage = {
+                    if filterMode == .original { return img }
+                    if let enhancedImage { return enhancedImage }
+                    return MangaImageEnhancer.shared.cachedEnhanced(mode: filterMode, cacheKey: requestKey) ?? img
+                }()
                 Image(uiImage: displayImg)
                     .resizable()
                     .scaledToFit()
@@ -385,7 +390,23 @@ struct MangaPageTileView: View {
             }
         }
         .task(id: requestKey) {
+            enhancedImage = nil
             await load()
+            if let img = loadedImage {
+                MangaImageEnhancerStore.shared.recordPageSize(img.size, forKey: requestKey)
+            }
+        }
+        .task(id: "\(requestKey)|\(loadedKey ?? "")|\(MangaImageEnhancerStore.shared.filterMode.rawValue)") {
+            guard loadedKey == requestKey, let img = loadedImage else { return }
+            let filterMode = MangaImageEnhancerStore.shared.filterMode
+            if filterMode == .original {
+                enhancedImage = nil
+            } else {
+                let result = await MangaImageEnhancer.shared.enhanceAsync(img, mode: filterMode, cacheKey: requestKey)
+                if !Task.isCancelled {
+                    enhancedImage = result
+                }
+            }
         }
         .onDisappear {
             _ = loads.begin()

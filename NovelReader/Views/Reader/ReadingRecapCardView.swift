@@ -6,6 +6,7 @@ struct ReadingRecapFloatingHostView: View {
     let book: Book
     let chapters: [Chapter]
     let currentChapterIndex: Int
+    let initialLastReadAt: Date?
     let palette: AppSkinPalette
     let hidden: Bool
 
@@ -36,21 +37,22 @@ struct ReadingRecapFloatingHostView: View {
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isExpanded)
         .animation(.easeInOut(duration: 0.2), value: isDismissed)
-        .onAppear {
-            evaluateIfNeeded()
+        .task {
+            await evaluateIfNeeded()
         }
         .onDisappear {
             autoCollapseTask?.cancel()
         }
     }
 
-    private func evaluateIfNeeded() {
+    private func evaluateIfNeeded() async {
         guard !didEvaluateInitialOpen else { return }
         didEvaluateInitialOpen = true
 
+        let effectiveLastReadAt = initialLastReadAt ?? book.lastReadAt
         let settings = ReadingRecapSettingsStore.shared
         guard ReadingRecapEngine.shouldTrigger(
-            lastReadAt: book.lastReadAt,
+            lastReadAt: effectiveLastReadAt,
             currentChapterIndex: currentChapterIndex,
             isEnabled: settings.isEnabled,
             thresholdDays: settings.thresholdDays
@@ -58,17 +60,37 @@ struct ReadingRecapFloatingHostView: View {
             return
         }
 
-        if let cached = ReadingRecapDiskCache.load(bookID: book.id, currentChapterIndex: currentChapterIndex) {
+        if let cached = ReadingRecapDiskCache.load(bookID: book.id, currentChapterIndex: currentChapterIndex),
+           (!cached.recentChapterTitles.isEmpty || !cached.keyCharacters.isEmpty || !cached.pendingForeshadowings.isEmpty) {
             snapshot = cached
             scheduleAutoCollapse()
             return
         }
 
         let ordered = chapters.sorted { $0.index < $1.index }
-        let slices: [ReadingRecapChapterSlice] = ordered.enumerated().compactMap { pos, ch in
-            guard pos < currentChapterIndex, let body = ch.cachedContent, !body.isEmpty else { return nil }
-            return ReadingRecapChapterSlice(index: pos, title: ch.title, body: body)
+        let startPos = max(0, currentChapterIndex - 3)
+        let endPos = min(currentChapterIndex, ordered.count)
+        let descriptor = BookDescriptor(book: book)
+        let sourceType = book.sourceType
+        var slices: [ReadingRecapChapterSlice] = []
+        if startPos < endPos {
+            for pos in startPos..<endPos {
+                let ch = ordered[pos]
+                if let body = ch.cachedContent, !body.isEmpty {
+                    slices.append(ReadingRecapChapterSlice(index: pos, title: ch.title, body: body))
+                } else if sourceType == .localTXT {
+                    if let body = try? await LocalTXTProvider().fetchContent(for: descriptor, chapter: ch.meta), !body.isEmpty {
+                        slices.append(ReadingRecapChapterSlice(index: pos, title: ch.title, body: body))
+                    }
+                } else if sourceType == .localEPUB {
+                    if let body = try? await LocalEPUBProvider().fetchContent(for: descriptor, chapter: ch.meta), !body.isEmpty {
+                        slices.append(ReadingRecapChapterSlice(index: pos, title: ch.title, body: body))
+                    }
+                }
+            }
         }
+        guard !Task.isCancelled else { return }
+
         let knownChars = TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(for: book.id)
         let codex = WorldbuildingCodexStore.shared.entries(for: book.id)
         let clues = ForeshadowingStore.shared.clues(for: book.id)
@@ -77,16 +99,18 @@ struct ReadingRecapFloatingHostView: View {
         let built = ReadingRecapEngine.buildOfflineRecap(
             bookID: book.id,
             currentChapterIndex: currentChapterIndex,
-            lastReadAt: book.lastReadAt,
+            lastReadAt: effectiveLastReadAt,
             chapters: slices,
             knownCharacters: knownChars,
             codexEntries: codex,
             foreshadowings: clues,
             bookmarks: bms
         )
-        ReadingRecapDiskCache.save(built)
-        snapshot = built
-        scheduleAutoCollapse()
+        if !built.recentChapterTitles.isEmpty || !built.keyCharacters.isEmpty || !built.pendingForeshadowings.isEmpty || built.recentBookmarkExcerpt != nil {
+            ReadingRecapDiskCache.save(built)
+            snapshot = built
+            scheduleAutoCollapse()
+        }
     }
 
     private func scheduleAutoCollapse() {
@@ -208,6 +232,13 @@ struct ReadingRecapFloatingHostView: View {
 
             if !snapshot.pendingForeshadowings.isEmpty {
                 Text("未收束伏笔：\(snapshot.pendingForeshadowings.first ?? "")")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(2)
+            }
+
+            if !snapshot.codexHighlights.isEmpty {
+                Text("设定速览：\(snapshot.codexHighlights.prefix(2).joined(separator: " · "))")
                     .font(.caption2)
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(2)

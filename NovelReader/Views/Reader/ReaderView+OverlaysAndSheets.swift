@@ -6,11 +6,17 @@ extension ReaderView {
         ZStack {
                 ChapterOfflineTranslationBridgeView()
                 ThemeAutoRuleHostView(book: book)
+                ChapterDwellTrackerHostView(
+                    bookID: book.id,
+                    chapterIndex: vm.currentChapterIndex,
+                    highlightCount: vm.currentChapterLocalNotes.count
+                )
 
                 ReadingRecapFloatingHostView(
                     book: book,
                     chapters: vm.chapters,
                     currentChapterIndex: vm.currentChapterIndex,
+                    initialLastReadAt: initialLastReadAt,
                     palette: palette,
                     hidden: showHUD || showSettings || PanicScreenStore.shared.isActive
                 )

@@ -157,6 +157,9 @@ extension TTSPlayer {
         synthesisTask = nil
         prefetchTask?.cancel()
         prefetchTask = nil
+        shadowingPauseTask?.cancel()
+        shadowingPauseTask = nil
+        TTSShadowingStore.shared.setWaitingForRepeatPause(false)
         synthesizer.stop()
         audioPlayer?.stop()
         audioPlayer = nil
@@ -394,11 +397,18 @@ extension TTSPlayer {
         guard paragraphs.indices.contains(index) else { return nil }
         let text = paragraphs[index]
         if TTSShadowingStore.shared.mode == .bilingualEcho, let bookID = activeBook?.id {
-            let chapterBody = paragraphs.dropFirst(currentChapterTitle.isEmpty ? 0 : 1).joined(separator: "\n")
             let bodyIdx = index - (currentChapterTitle.isEmpty ? 0 : 1)
-            let translation = bodyIdx >= 0 ? ChapterBilingualStore.shared.translations(for: bookID, chapterText: chapterBody)[bodyIdx] : nil
-            let echoed = TTSShadowingPlanner.buildShadowingSegments(originalText: text, translation: translation, mode: .bilingualEcho)
-            if echoed.count > 1 { return echoed }
+            if bodyIdx >= 0 {
+                let rawKeyText = currentRawChapterText.isEmpty
+                    ? paragraphs.dropFirst(currentChapterTitle.isEmpty ? 0 : 1).joined(separator: "\n")
+                    : currentRawChapterText
+                let cached = ChapterBilingualStore.shared.cachedTranslationsIgnoringMode(for: bookID, chapterText: rawKeyText)
+                let fallbackBody = paragraphs.dropFirst(currentChapterTitle.isEmpty ? 0 : 1).joined(separator: "\n")
+                let translation = cached[bodyIdx]
+                    ?? ChapterBilingualStore.shared.cachedTranslationsIgnoringMode(for: bookID, chapterText: fallbackBody)[bodyIdx]
+                let echoed = TTSShadowingPlanner.buildShadowingSegments(originalText: text, translation: translation, mode: .bilingualEcho)
+                if echoed.count > 1 { return echoed }
+            }
         }
         if TTSMultiCharacterCastStore.shared.isEnabled {
             let known = activeBook.map { book in
@@ -473,10 +483,11 @@ extension TTSPlayer {
                 )
                 let epoch = playbackEpoch
                 shadowing.setWaitingForRepeatPause(true)
-                Task { @MainActor [weak self] in
+                shadowingPauseTask?.cancel()
+                shadowingPauseTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
-                    TTSShadowingStore.shared.setWaitingForRepeatPause(false)
                     guard let self, !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                    TTSShadowingStore.shared.setWaitingForRepeatPause(false)
                     self.speakParagraph(at: replayIdx)
                 }
             } else {
@@ -495,10 +506,11 @@ extension TTSPlayer {
                 )
                 let epoch = playbackEpoch
                 shadowing.setWaitingForRepeatPause(true)
-                Task { @MainActor [weak self] in
+                shadowingPauseTask?.cancel()
+                shadowingPauseTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
-                    TTSShadowingStore.shared.setWaitingForRepeatPause(false)
                     guard let self, !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                    TTSShadowingStore.shared.setWaitingForRepeatPause(false)
                     self.speakParagraph(at: nextIndex)
                 }
             } else {

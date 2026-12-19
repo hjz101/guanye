@@ -87,7 +87,8 @@ enum StoryPacingAnalyzer {
     static func analyze(
         chapters: [ChapterMeta],
         bookmarks: [Bookmark],
-        currentChapterIndex: Int
+        currentChapterIndex: Int,
+        dwellHeatMap: [Int: Double] = [:]
     ) -> [ChapterPacingPoint] {
         guard !chapters.isEmpty else { return [] }
         let bookmarkByChapter = Dictionary(grouping: bookmarks, by: \.chapterIndex).mapValues(\.count)
@@ -104,7 +105,13 @@ enum StoryPacingAnalyzer {
             let bmCount = bookmarkByChapter[meta.index] ?? 0
             let bmBonus = min(0.40, Double(bmCount) * 0.18)
             let base = 0.25 + Double((meta.index * 17 + meta.title.count * 7) % 25) / 100.0
-            let score = min(1.0, base + titleBonus + exclaimBonus + bmBonus)
+            let heuristicScore = min(1.0, base + titleBonus + exclaimBonus + bmBonus)
+            let score: Double
+            if let realHeat = dwellHeatMap[meta.index] {
+                score = min(1.0, max(realHeat * 0.72 + heuristicScore * 0.28, realHeat))
+            } else {
+                score = heuristicScore
+            }
             return (meta, score, bmCount)
         }
 
@@ -137,6 +144,7 @@ struct StoryPacingRadarSheet: View {
     let onJumpToChapter: (Int) -> Void
 
     @State private var timelineStore = StoryTimelineStore.shared
+    @State private var dwellHeatStore = ChapterDwellHeatStore.shared
     @State private var points: [ChapterPacingPoint] = []
     @State private var selectedPoint: ChapterPacingPoint? = nil
     @State private var showAddMilestone = false
@@ -213,7 +221,7 @@ struct StoryPacingRadarSheet: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.primaryButtonFg)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .frame(minHeight: 44)
                                 .background(palette.accent, in: Capsule())
                                 .buttonStyle(.plain)
                             }
@@ -293,6 +301,7 @@ struct StoryPacingRadarSheet: View {
                             }
                         }
                     }
+                    dwellHeatCard
                 }
                 .padding(16)
             }
@@ -306,10 +315,12 @@ struct StoryPacingRadarSheet: View {
                 }
             }
             .onAppear {
+                let realHeat = dwellHeatStore.normalizedHeatMap(for: bookID)
                 points = StoryPacingAnalyzer.analyze(
                     chapters: chapters,
                     bookmarks: bookmarks,
-                    currentChapterIndex: currentChapterIndex
+                    currentChapterIndex: currentChapterIndex,
+                    dwellHeatMap: realHeat
                 )
                 selectedPoint = points.first(where: { $0.chapterIndex == currentChapterIndex }) ?? points.first
             }
@@ -348,5 +359,54 @@ struct StoryPacingRadarSheet: View {
                 .presentationDetents([.medium])
             }
         }
+    }
+
+    @ViewBuilder
+    private var dwellHeatCard: some View {
+        let hotChapters = dwellHeatStore.topHotChapters(for: bookID, limit: 5)
+        if !hotChapters.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("沉浸停留热力榜（真实读时 TOP \(hotChapters.count)）", systemImage: "flame.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+
+                ForEach(hotChapters, id: \.chapterIndex) { rec in
+                    dwellHeatRow(rec)
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 18)
+        }
+    }
+
+    private func dwellHeatRow(_ rec: (chapterIndex: Int, heat: Double, seconds: Double)) -> some View {
+        let title = chapters.indices.contains(rec.chapterIndex)
+            ? chapters[rec.chapterIndex].title
+            : "第 \(rec.chapterIndex + 1) 章"
+        let minutes = max(1, Int((rec.seconds / 60.0).rounded()))
+        let heatPercent = Int((min(max(rec.heat, 0), 1) * 100).rounded())
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Text("停留约 \(minutes) 分钟 · 沉浸热度 \(heatPercent)%")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+            }
+            Spacer()
+            Button("跳转") {
+                dismiss()
+                onJumpToChapter(rec.chapterIndex)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.accent)
+            .frame(minWidth: 44, minHeight: 44)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .studyCard(palette, cornerRadius: 12)
     }
 }

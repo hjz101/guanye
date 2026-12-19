@@ -16,6 +16,7 @@ struct WiFiTransferView: View {
     @State private var copiedHint = false
     @State private var transferLogs: [String] = []
     @State private var sessionAudioBook: Book? = nil
+    @State private var showNearbyShareSheet = false
 
     init(startsServer: Bool = true, initialError: String? = nil) {
         self.startsServer = startsServer
@@ -85,6 +86,36 @@ struct WiFiTransferView: View {
                     .padding(22)
                     .studyCard(palette, cornerRadius: 24)
 
+                    // F16: Face-to-Face Encrypted Nearby Share (MultipeerConnectivity)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 40, height: 40)
+                                .background(palette.accent.opacity(0.14), in: Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("面对面近场加密快传")
+                                    .font(.bookSerif(size: 16, weight: .semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("无需同一路由器与服务器，手机间点对点加密互传书籍、书源与主题包")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                        }
+
+                        Button {
+                            showNearbyShareSheet = true
+                        } label: {
+                            Label("开启近场快传", systemImage: "paperplane.circle.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .studyCard(palette, cornerRadius: 20)
+
                     // Received Files Log
                     VStack(alignment: .leading, spacing: 10) {
                         Text("本次接收记录（\(transferLogs.count)）")
@@ -138,6 +169,26 @@ struct WiFiTransferView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             server?.stop()
             server = nil
+        }
+        .sheet(isPresented: $showNearbyShareSheet) {
+            NearbyShareSheet { receivedURL in
+                Task { @MainActor in
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: receivedURL.path)
+                    let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+                    let uploaded = WiFiUploadedFile(
+                        fileName: receivedURL.lastPathComponent,
+                        tempFileURL: receivedURL,
+                        byteCount: size
+                    )
+                    let outcome = await handleUploadedFile(uploaded)
+                    switch outcome {
+                    case .success:
+                        showNearbyShareSheet = false
+                    case .failure(let err):
+                        transferLogs.insert("✗ 近场导入失败：\(err.localizedDescription)", at: 0)
+                    }
+                }
+            }
         }
     }
 

@@ -73,7 +73,7 @@ extension ReaderView {
                 showHUD = false
                 showForeshadowingSheet = true
             },
-            canToggleSplitCompanion: horizontalSizeClass == .regular,
+            canToggleSplitCompanion: true,
             isSplitCompanionOpen: showSplitCompanionSidebar,
             onToggleSplitCompanion: {
                 withAnimation(AppMotion.snappy) {

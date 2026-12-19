@@ -259,9 +259,28 @@ extension TTSPlayer {
 
                 let item = AVPlayerItem(asset: asset)
                 item.audioTimePitchAlgorithm = .timeDomain
-                if self.audioTonePreset != .standard {
-                    item.audioMix = await AudioVoiceBoostProcessor.buildAudioMix(for: asset, preset: self.audioTonePreset)
-                }
+                item.audioMix = await AudioVoiceBoostProcessor.buildAudioMix(
+                    for: asset,
+                    preset: self.audioTonePreset,
+                    smartSpeedMeter: { [weak self] dbFS, frameDuration in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  self.isAudioStreamMode,
+                                  self.isPlaying,
+                                  !self.isPaused,
+                                  let activeStream = self.streamPlayer else { return }
+                            let baseRate = Float(self.rateMultiplier)
+                            let targetRate = AudiobookSkipAndSpeedStore.shared.evaluateMeter(
+                                levelDBFS: dbFS,
+                                frameDuration: frameDuration,
+                                baseRate: baseRate
+                            )
+                            if abs(activeStream.rate - targetRate) > 0.03 {
+                                activeStream.rate = targetRate
+                            }
+                        }
+                    }
+                )
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.activeBook?.id == book.id else { return }
 
                 let sp = self.environment.makeStream(item)
@@ -283,6 +302,9 @@ extension TTSPlayer {
                 let initialAbsolute = self.currentChapterBaseOffset + safeIntroStart
                 if initialAbsolute > 0.5 {
                     await sp.seek(to: CMTime(seconds: initialAbsolute, preferredTimescale: 600))
+                    if resumeSeconds <= 0 && safeIntroStart > 0.5 {
+                        self.statusNotice = "已跳过片头 \(Int(safeIntroStart.rounded())) 秒"
+                    }
                 }
 
                 guard !Task.isCancelled, self.chapterLoadEpoch == loadEpoch, self.streamPlayer === sp else { return }

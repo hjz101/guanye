@@ -475,7 +475,10 @@ private struct PDFKitView: UIViewRepresentable {
         view.document = document
         view.backgroundColor = UIColor(background)
         view.pageShadowsEnabled = true
-        applyCropPreference(to: document, around: pageIndex, enabled: autoCropMargins)
+        if autoCropMargins {
+            applyCropPreference(to: document, around: pageIndex, enabled: true, coordinator: context.coordinator)
+            context.coordinator.lastCroppedPageIndex = pageIndex
+        }
         mode.apply(to: view, pageIndex: pageIndex)
         context.coordinator.appliedMode = mode
         context.coordinator.appliedAutoCrop = autoCropMargins
@@ -501,11 +504,21 @@ private struct PDFKitView: UIViewRepresentable {
         view.backgroundColor = UIColor(background)
         guard let document = view.document, document.pageCount > 0 else { return }
         let clamped = min(max(0, pageIndex), document.pageCount - 1)
-        if context.coordinator.appliedAutoCrop != autoCropMargins || autoCropMargins {
-            applyCropPreference(to: document, around: clamped, enabled: autoCropMargins)
+        let autoCropToggled = context.coordinator.appliedAutoCrop != autoCropMargins
+        let needsWindowCrop = autoCropMargins && context.coordinator.lastCroppedPageIndex != clamped
+        if autoCropToggled || needsWindowCrop {
+            applyCropPreference(
+                to: document,
+                around: clamped,
+                enabled: autoCropMargins,
+                coordinator: context.coordinator
+            )
             context.coordinator.appliedAutoCrop = autoCropMargins
-            view.layoutDocumentView()
-            view.autoScales = true
+            context.coordinator.lastCroppedPageIndex = autoCropMargins ? clamped : nil
+            if autoCropToggled {
+                view.layoutDocumentView()
+                view.autoScales = true
+            }
         }
         if context.coordinator.appliedMode != mode {
             mode.apply(to: view, pageIndex: clamped)
@@ -533,18 +546,29 @@ private struct PDFKitView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(pageIndex: $pageIndex, onSingleTap: onSingleTap) }
 
-    private func applyCropPreference(to document: PDFDocument, around centerIndex: Int, enabled: Bool) {
-        let lower = max(0, centerIndex - 2)
-        let upper = min(document.pageCount - 1, centerIndex + 3)
-        guard lower <= upper else { return }
-        for idx in lower...upper {
-            guard let page = document.page(at: idx) else { continue }
-            if enabled {
+    private func applyCropPreference(
+        to document: PDFDocument,
+        around centerIndex: Int,
+        enabled: Bool,
+        coordinator: Coordinator
+    ) {
+        if enabled {
+            let lower = max(0, centerIndex - 2)
+            let upper = min(document.pageCount - 1, centerIndex + 3)
+            guard lower <= upper else { return }
+            for idx in lower...upper {
+                guard let page = document.page(at: idx) else { continue }
+                if coordinator.originalCropBoxes[idx] == nil {
+                    coordinator.originalCropBoxes[idx] = page.bounds(for: .cropBox)
+                }
                 let box = PDFSmartReflowEngine.shared.pdfCropBox(for: page, cacheKey: "\(bookID.uuidString)-p\(idx)")
                 page.setBounds(box, for: .cropBox)
-            } else {
-                page.setBounds(page.bounds(for: .mediaBox), for: .cropBox)
             }
+        } else {
+            for (idx, originalBox) in coordinator.originalCropBoxes {
+                document.page(at: idx)?.setBounds(originalBox, for: .cropBox)
+            }
+            coordinator.originalCropBoxes.removeAll()
         }
     }
 
@@ -554,6 +578,8 @@ private struct PDFKitView: UIViewRepresentable {
         var isApplyingPageIndex = false
         var appliedMode: PDFReadingMode?
         var appliedAutoCrop: Bool = false
+        var lastCroppedPageIndex: Int?
+        var originalCropBoxes: [Int: CGRect] = [:]
         var appliedSelection: PDFSelection?
         let onSingleTap: () -> Void
         weak var pdfView: PDFView?

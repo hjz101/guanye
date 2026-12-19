@@ -815,12 +815,16 @@ struct SourceSearchView: View {
                 switch outcome {
                 case .success(let items):
                     let historicalScore = healthSnapshot[sourceID]?.healthScore ?? (elapsedMs < 900 ? 92 : elapsedMs < 2500 ? 75 : 52)
-                    metricsBySourceID[sourceID] = AggregatedSourceMetrics(
+                    let metric = AggregatedSourceMetrics(
                         responseLatencyMs: elapsedMs,
                         updatedHint: nil,
                         supportsComments: supportsComments,
                         healthScore: historicalScore
                     )
+                    metricsBySourceID[sourceID] = metric
+                    for item in items where item.sourceIdentifier != sourceID {
+                        metricsBySourceID[item.sourceIdentifier] = metric
+                    }
                     let matching = items.filter {
                         SourceSearchMediaFilter.matches($0, category: activeCategory)
                             || ($0.sourceType == .legadoSource && sourceCategory != nil && sourceCategory == activeCategory)

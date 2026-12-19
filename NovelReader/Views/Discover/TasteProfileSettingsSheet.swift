@@ -335,17 +335,37 @@ struct TasteFilteredSearchResultsView: View {
         let split = partitioned
         LazyVStack(spacing: 11) {
             ForEach(split.visible, id: \.0.id) { item in
-                NavigationLink {
-                    BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
-                } label: {
-                    AggregatedSearchRow(
-                        group: item.0,
-                        palette: palette,
-                        matchBadge: item.1.isMatched ? "契合" : nil,
-                        onOpenCompare: item.0.sourceCount > 1 ? { onOpenCompare(item.0) } : nil
-                    )
+                HStack(spacing: 8) {
+                    NavigationLink {
+                        BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
+                    } label: {
+                        AggregatedSearchRow(
+                            group: item.0,
+                            palette: palette,
+                            matchBadge: item.1.isMatched ? "契合" : nil,
+                            onOpenCompare: nil
+                        )
+                    }
+                    .buttonStyle(StudyCardPressStyle())
+
+                    if item.0.sourceCount > 1 {
+                        Button {
+                            onOpenCompare(item.0)
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: "tablecells")
+                                    .font(.caption.weight(.semibold))
+                                Text("\(item.0.sourceCount)源")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 48, height: 64)
+                            .studyCard(palette, cornerRadius: 14)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("全源比对表，共 \(item.0.sourceCount) 个书源")
+                    }
                 }
-                .buttonStyle(StudyCardPressStyle())
             }
 
             if !split.blocked.isEmpty {
@@ -368,18 +388,38 @@ struct TasteFilteredSearchResultsView: View {
 
                 if showBlocked {
                     ForEach(split.blocked, id: \.0.id) { item in
-                        NavigationLink {
-                            BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
-                        } label: {
-                            AggregatedSearchRow(
-                                group: item.0,
-                                palette: palette,
-                                matchBadge: item.1,
-                                onOpenCompare: item.0.sourceCount > 1 ? { onOpenCompare(item.0) } : nil
-                            )
-                            .opacity(0.75)
+                        HStack(spacing: 8) {
+                            NavigationLink {
+                                BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
+                            } label: {
+                                AggregatedSearchRow(
+                                    group: item.0,
+                                    palette: palette,
+                                    matchBadge: item.1,
+                                    onOpenCompare: nil
+                                )
+                                .opacity(0.75)
+                            }
+                            .buttonStyle(StudyCardPressStyle())
+
+                            if item.0.sourceCount > 1 {
+                                Button {
+                                    onOpenCompare(item.0)
+                                } label: {
+                                    VStack(spacing: 3) {
+                                        Image(systemName: "tablecells")
+                                            .font(.caption.weight(.semibold))
+                                        Text("\(item.0.sourceCount)源")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 48, height: 64)
+                                    .studyCard(palette, cornerRadius: 14)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("全源比对表，共 \(item.0.sourceCount) 个书源")
+                            }
                         }
-                        .buttonStyle(StudyCardPressStyle())
                     }
                 }
             }

@@ -174,8 +174,14 @@ enum SilentSourceFailoverEngine {
         let novelSources = enabledSources.filter { $0.bookSourceType == 0 && $0.bookSourceUrl != currentSourceURL }
         guard !novelSources.isEmpty else { return .none }
 
-        // Step 1: Concurrent search across enabled sources (bounded to first 12 sources to avoid storms)
-        let probePool = Array(novelSources.prefix(12))
+        // Step 1: Concurrent search across enabled sources prioritized by health score (bounded to 12 sources)
+        let healthScores = await MainActor.run { BookSourceHealthStore.shared.records }
+        let prioritizedSources = novelSources.sorted { lhs, rhs in
+            let s1 = healthScores[lhs.bookSourceUrl]?.healthScore ?? 60
+            let s2 = healthScores[rhs.bookSourceUrl]?.healthScore ?? 60
+            return s1 > s2
+        }
+        let probePool = Array(prioritizedSources.prefix(12))
         var collected: [(item: SearchBookResult, latencyMs: Int)] = []
         await withTaskGroup(of: [(item: SearchBookResult, latencyMs: Int)].self) { group in
             for src in probePool {
@@ -206,7 +212,7 @@ enum SilentSourceFailoverEngine {
             .filter { !$0.isCurrent && $0.score >= 45 }
             .prefix(SilentFailoverPolicy.maxProbeCandidates)
 
-        let sourceByURL = Dictionary(uniqueKeysWithValues: novelSources.map { ($0.bookSourceUrl, $0) })
+        let sourceByURL = Dictionary(novelSources.map { ($0.bookSourceUrl, $0) }, uniquingKeysWith: { first, _ in first })
 
         // Step 2: Probe top 4 candidates sequentially by score, returning first healthy chapter
         for entry in topCandidates {
@@ -297,7 +303,7 @@ struct SilentFailoverToastHostView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(palette.primaryButtonFg)
                     .padding(.horizontal, 10)
-                    .frame(minWidth: 44, minHeight: 32)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(palette.accent, in: Capsule())
                     .buttonStyle(.plain)
                 }

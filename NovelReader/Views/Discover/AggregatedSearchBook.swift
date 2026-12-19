@@ -422,7 +422,7 @@ struct AggregatedSearchRow: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(palette.accent.opacity(0.14), in: Capsule())
-                            .frame(minHeight: 32)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -652,7 +652,7 @@ struct AggregatedSourceCompareSheet: View {
                                 Text(isPreferred ? "已设为首选源" : "设为首选源")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(isPreferred ? palette.inkMuted : palette.accent)
-                                    .frame(minWidth: 88, minHeight: 36)
+                                    .frame(minWidth: 88, minHeight: 44)
                                     .padding(.horizontal, 10)
                                     .background(palette.cardElevated, in: Capsule())
                             }

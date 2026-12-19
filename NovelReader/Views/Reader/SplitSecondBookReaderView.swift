@@ -8,6 +8,7 @@ struct SplitStudyNoteEditorPane: View {
     let bookTitle: String
     let chapterIndex: Int
     let chapterTitle: String
+    var currentExcerpt: String = ""
     let palette: AppSkinPalette
 
     @State private var draftText: String = ""
@@ -36,7 +37,7 @@ struct SplitStudyNoteEditorPane: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 10)
-                        .frame(minWidth: 44, minHeight: 32)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(palette.accent.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -45,7 +46,10 @@ struct SplitStudyNoteEditorPane: View {
             if !isPreviewMode {
                 HStack(spacing: 6) {
                     quickInsertChip("## 标题", insert: "\n## ")
-                    quickInsertChip("> 摘录", insert: "\n> ")
+                    quickInsertChip(
+                        currentExcerpt.isEmpty ? "> 摘录" : "> 引用本页",
+                        insert: currentExcerpt.isEmpty ? "\n> " : "\n> \(currentExcerpt.replacingOccurrences(of: "\n", with: " "))\n"
+                    )
                     quickInsertChip("- 要点", insert: "\n- ")
                     Spacer()
                 }
@@ -106,6 +110,7 @@ struct SplitStudyNoteEditorPane: View {
 /// Side-by-side second book reader inside the split companion sidebar (e.g. original vs translation / commentary).
 struct SplitSecondBookReaderView: View {
     let primaryBookID: UUID
+    var primaryChapterIndex: Int = 0
     let palette: AppSkinPalette
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
@@ -113,6 +118,8 @@ struct SplitSecondBookReaderView: View {
 
     @State private var selectedBookID: UUID? = nil
     @State private var chapterIndex: Int = 0
+    @State private var didSeedInitialChapter = false
+    @State private var syncChapterWithPrimary = false
     @State private var chapterText: String = ""
     @State private var isLoading = false
 
@@ -169,6 +176,11 @@ struct SplitSecondBookReaderView: View {
                 }
 
                 if sortedChapters.indices.contains(chapterIndex) {
+                    Toggle("锁定同步主书章节号", isOn: $syncChapterWithPrimary)
+                        .font(.caption2.weight(.medium))
+                        .tint(palette.accent)
+                        .padding(.horizontal, 2)
+
                     HStack(spacing: 8) {
                         Button {
                             if chapterIndex > 0 { chapterIndex -= 1 }
@@ -176,7 +188,7 @@ struct SplitSecondBookReaderView: View {
                             Image(systemName: "chevron.left")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
                                 .background(palette.cardElevated, in: Circle())
                         }
                         .buttonStyle(.plain)
@@ -194,7 +206,7 @@ struct SplitSecondBookReaderView: View {
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
                                 .background(palette.cardElevated, in: Circle())
                         }
                         .buttonStyle(.plain)
@@ -221,6 +233,23 @@ struct SplitSecondBookReaderView: View {
                         .padding(12)
                         .studyCard(palette, cornerRadius: 12)
                 }
+            }
+        }
+        .onAppear {
+            if !didSeedInitialChapter, let first = activeBook {
+                didSeedInitialChapter = true
+                let maxIdx = max(0, first.sortedChapters.count - 1)
+                chapterIndex = min(max(0, syncChapterWithPrimary ? primaryChapterIndex : first.currentChapterIndex), maxIdx)
+            }
+        }
+        .onChange(of: primaryChapterIndex) { _, newIdx in
+            if syncChapterWithPrimary, let secondBook = activeBook {
+                chapterIndex = min(max(0, newIdx), max(0, secondBook.sortedChapters.count - 1))
+            }
+        }
+        .onChange(of: syncChapterWithPrimary) { _, enabled in
+            if enabled, let secondBook = activeBook {
+                chapterIndex = min(max(0, primaryChapterIndex), max(0, secondBook.sortedChapters.count - 1))
             }
         }
         .task(id: "\(activeBook?.id.uuidString ?? "none")-\(chapterIndex)") {

@@ -328,6 +328,13 @@ struct MangaPageTileView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity)
+                    .overlay {
+                        MangaBubbleTranslationOverlayView(
+                            image: img,
+                            cacheKey: requestKey,
+                            palette: palette
+                        )
+                    }
                     .contextMenu {
                         Button {
                             UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)

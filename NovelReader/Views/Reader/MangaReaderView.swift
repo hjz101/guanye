@@ -712,6 +712,23 @@ struct MangaReaderView: View {
             }
 
             Button {
+                let translator = MangaBubbleTranslatorStore.shared
+                withAnimation(AppMotion.snappy) {
+                    translator.isOverlayEnabled.toggle()
+                }
+                showMangaToast(translator.isOverlayEnabled ? "已开启生肉气泡翻译（点击译文可对比原文）" : "已关闭生肉气泡翻译")
+            } label: {
+                let ocrOn = MangaBubbleTranslatorStore.shared.isOverlayEnabled
+                Image(systemName: ocrOn ? "text.bubble.fill" : "text.bubble")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ocrOn ? palette.accent : palette.inkPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(ocrOn ? palette.accent.opacity(0.14) : Color.clear, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(MangaBubbleTranslatorStore.shared.isOverlayEnabled ? "关闭生肉翻译" : "开启生肉翻译")
+
+            Button {
                 withAnimation(AppMotion.snappy) {
                     isGuidedViewEnabled.toggle()
                 }

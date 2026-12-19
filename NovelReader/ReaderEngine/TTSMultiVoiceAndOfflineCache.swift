@@ -140,11 +140,39 @@ final class TTSMultiCharacterCastStore {
         return ns.substring(with: range)
     }
 
-    private nonisolated static func detectGenderHint(in text: String) -> GenderHint {
+    nonisolated static func detectGenderHint(in text: String) -> GenderHint {
         let hasFemale = femaleMarkers.contains { text.contains($0) }
         let hasMale = maleMarkers.contains { text.contains($0) }
         if hasFemale && !hasMale { return .female }
         if hasMale && !hasFemale { return .male }
+        return .unknown
+    }
+
+    /// Extracts surrounding context around occurrences of `name` in `contextText` so gender hints
+    /// can leverage narrative pronouns ("她"/"他"/"少女"/"老者").
+    nonisolated static func inferCharacterGender(name: String, in contextText: String) -> GenderHint {
+        let direct = detectGenderHint(in: name)
+        if direct != .unknown { return direct }
+        guard !contextText.isEmpty, !name.isEmpty else { return .unknown }
+
+        var femaleHits = 0
+        var maleHits = 0
+        var searchStart = contextText.startIndex
+        var inspected = 0
+        while inspected < 6, let range = contextText.range(of: name, range: searchStart..<contextText.endIndex) {
+            let left = contextText.index(range.lowerBound, offsetBy: -18, limitedBy: contextText.startIndex) ?? contextText.startIndex
+            let right = contextText.index(range.upperBound, offsetBy: 24, limitedBy: contextText.endIndex) ?? contextText.endIndex
+            let snippet = String(contextText[left..<right])
+            switch detectGenderHint(in: snippet) {
+            case .female: femaleHits += 1
+            case .male: maleHits += 1
+            case .unknown: break
+            }
+            searchStart = range.upperBound
+            inspected += 1
+        }
+        if femaleHits > maleHits { return .female }
+        if maleHits > femaleHits { return .male }
         return .unknown
     }
 
@@ -211,6 +239,98 @@ final class TTSMultiCharacterCastStore {
     func clearCast(for bookID: UUID) {
         bookCastMap.removeValue(forKey: bookID.uuidString)
         persist()
+    }
+
+    /// Merges known character names for a book from: (1) existing voice cast, (2) archived character
+    /// entries, (3) book-scoped non-regex highlight rules, and (4) worldbuilding codex names.
+    func resolvedKnownCharacters(
+        for bookID: UUID,
+        bookTitle: String = "",
+        archivedCharacters: [String] = [],
+        highlightStore: HighlightRuleStore = .shared,
+        codexStore: WorldbuildingCodexStore = .shared
+    ) -> [String] {
+        var ordered: [String] = []
+        var seen: Set<String> = []
+        func appendIfValid(_ raw: String) {
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name.count >= 2, name.count <= 8, !seen.contains(name) else { return }
+            seen.insert(name)
+            ordered.append(name)
+        }
+
+        for entry in castEntries(for: bookID) { appendIfValid(entry.character) }
+        for name in archivedCharacters { appendIfValid(name) }
+
+        let rules = highlightStore.enabledRules(forBookTitle: bookTitle)
+        for rule in rules where !rule.isRegex {
+            let isCharacterRule = rule.name.contains("人物") || (!bookTitle.isEmpty && rule.scope == bookTitle)
+            guard isCharacterRule else { continue }
+            let tokens = rule.pattern
+                .replacingOccurrences(of: "、", with: ",")
+                .replacingOccurrences(of: "|", with: ",")
+                .components(separatedBy: ",")
+            for token in tokens { appendIfValid(token) }
+        }
+
+        for codex in codexStore.entries(for: bookID) where codex.category == .faction || codex.category == .location {
+            if codex.name.count <= 3 { appendIfValid(codex.name) }
+        }
+        return ordered
+    }
+
+    /// Batch-assigns gender-aware voices from the active engine pool for discovered/imported
+    /// characters without overwriting existing custom assignments.
+    @discardableResult
+    func autoCastCharacters(
+        _ names: [String],
+        contextText: String = "",
+        for bookID: UUID,
+        engine: TTSEngineKind = .edgeTTS,
+        narrationVoice: String = ""
+    ) -> [(character: String, voiceID: String, gender: GenderHint)] {
+        let femalePool = (engine == .openAICompat) ? Self.openAIFemalePool : Self.edgeFemalePool
+        let malePool = (engine == .openAICompat) ? Self.openAIMalePool : Self.edgeMalePool
+        let bookKey = bookID.uuidString
+        var cast = bookCastMap[bookKey] ?? [:]
+        var results: [(character: String, voiceID: String, gender: GenderHint)] = []
+        var femaleCursor = 0
+        var maleCursor = 0
+        var changed = false
+
+        for raw in names {
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name.count >= 2 else { continue }
+            let gender = Self.inferCharacterGender(name: name, in: contextText)
+            if let existing = cast[name], !existing.isEmpty {
+                results.append((name, existing, gender))
+                continue
+            }
+            let rawPool: [String]
+            let cursor: Int
+            switch gender {
+            case .female:
+                rawPool = femalePool
+                cursor = femaleCursor
+                femaleCursor += 1
+            case .male, .unknown:
+                rawPool = malePool
+                cursor = maleCursor
+                maleCursor += 1
+            }
+            let filtered = rawPool.filter { $0 != narrationVoice }
+            let pool = filtered.isEmpty ? rawPool : filtered
+            let chosen = pool[(cast.count + cursor) % pool.count]
+            cast[name] = chosen
+            changed = true
+            results.append((name, chosen, gender))
+        }
+
+        if changed {
+            bookCastMap[bookKey] = cast
+            persist()
+        }
+        return results
     }
 
     private func assignVoiceIfNeeded(
@@ -523,8 +643,8 @@ struct TTSTheaterAndOfflineSheet: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.inkMuted)
                     Spacer()
-                    Button("从人物志导入") {
-                        importCharactersFromArchive(bookID: bookID)
+                    Button("从人名/词典导入") {
+                        importCharactersFromAllSources(bookID: bookID)
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.accent)
@@ -637,11 +757,16 @@ struct TTSTheaterAndOfflineSheet: View {
                 Button {
                     let known: [String]
                     if let bookID = player.activeBook?.id {
-                        known = BookCharacterStore.entries(
+                        let archived = BookCharacterStore.entries(
                             bookID: bookID,
                             throughChapterIndex: player.currentChapterIndex,
                             in: modelContext
                         ).map(\.name)
+                        known = castStore.resolvedKnownCharacters(
+                            for: bookID,
+                            bookTitle: player.activeBook?.title ?? "",
+                            archivedCharacters: archived
+                        )
                     } else {
                         known = []
                     }
@@ -681,28 +806,35 @@ struct TTSTheaterAndOfflineSheet: View {
         .studyCard(palette, cornerRadius: 18)
     }
 
-    private func importCharactersFromArchive(bookID: UUID) {
+    private func importCharactersFromAllSources(bookID: UUID) {
         let archived = BookCharacterStore.entries(
             bookID: bookID,
             throughChapterIndex: player.currentChapterIndex,
             in: modelContext
+        ).map(\.name)
+        let bookTitle = player.activeBook?.title ?? ""
+        let merged = castStore.resolvedKnownCharacters(
+            for: bookID,
+            bookTitle: bookTitle,
+            archivedCharacters: archived
         )
-        guard !archived.isEmpty else {
-            castImportStatus = "当前进度的人物志暂无角色，请先在「AI 伴读」中整理人物志。"
+        guard !merged.isEmpty else {
+            castImportStatus = "当前书籍尚未发现人物，可先在高亮规则中运行「扫描高频人名」或在 AI 伴读整理人物志。"
             return
         }
-        let existing = Set(castStore.castEntries(for: bookID).map(\.character))
-        let pool = availableVoices.map(\.id)
-        let fallbackVoice = pool.first ?? "zh-CN-YunxiNeural"
-        var added = 0
-        for (idx, entry) in archived.enumerated() {
-            let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !existing.contains(name) else { continue }
-            let voice = pool.isEmpty ? fallbackVoice : pool[(existing.count + idx) % pool.count]
-            castStore.setVoice(voice, forCharacter: name, bookID: bookID)
-            added += 1
-        }
-        castImportStatus = added > 0 ? "已从人物志导入 \(added) 位角色并自动分配音色" : "人物志中的所有角色均已存在配音表"
+        let existingCount = castStore.castEntries(for: bookID).count
+        let context = player.paragraphs.joined(separator: "\n")
+        let snap = player.effectiveEngineSnapshotForActiveBook()
+        let narrationVoice = (snap.activeEngine == .openAICompat) ? snap.openAIVoice : snap.edgeVoiceID
+        _ = castStore.autoCastCharacters(
+            merged,
+            contextText: context,
+            for: bookID,
+            engine: snap.activeEngine,
+            narrationVoice: narrationVoice
+        )
+        let added = max(0, castStore.castEntries(for: bookID).count - existingCount)
+        castImportStatus = added > 0 ? "已从人名高亮/人物志/词典一键导入 \(added) 位角色并按性别分配音色" : "所有已知角色均已在配音表中"
     }
 
     private func addManualCharacter(bookID: UUID) {

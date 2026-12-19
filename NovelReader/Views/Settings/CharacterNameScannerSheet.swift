@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Offline character-name scanner sheet that extracts frequent character names from
-/// chapter text (via `CharacterNameScanner`) and batch-creates book-scoped highlight rules.
+/// chapter text (via `CharacterNameScanner`) and batch-creates book-scoped highlight rules,
+/// plus 1-tap gender-aware syncing to the book's multi-character TTS voice cast.
 struct CharacterNameScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9,6 +10,7 @@ struct CharacterNameScannerSheet: View {
 
     let initialText: String
     let currentBookTitle: String
+    var currentBookID: UUID? = nil
     let onCommitRules: ([HighlightRule]) -> Void
 
     @State private var inputText: String
@@ -18,14 +20,17 @@ struct CharacterNameScannerSheet: View {
     @State private var selectedStyle: HighlightRuleStyle = .liquidGlassPill
     @State private var scopeToCurrentBook = true
     @State private var hasScanned = false
+    @State private var syncedCastPreview: [(character: String, voiceID: String, gender: TTSMultiCharacterCastStore.GenderHint)] = []
 
     init(
         initialText: String,
         currentBookTitle: String,
+        currentBookID: UUID? = nil,
         onCommitRules: @escaping ([HighlightRule]) -> Void
     ) {
         self.initialText = initialText
         self.currentBookTitle = currentBookTitle
+        self.currentBookID = currentBookID
         self.onCommitRules = onCommitRules
         _inputText = State(initialValue: initialText)
         _scopeToCurrentBook = State(initialValue: !currentBookTitle.isEmpty)
@@ -52,6 +57,9 @@ struct CharacterNameScannerSheet: View {
                     } else if !candidates.isEmpty {
                         discoveredListCard
                         optionsCard
+                        if currentBookID != nil {
+                            ttsCastSyncCard
+                        }
                     }
                 }
                 .padding(16)
@@ -231,6 +239,83 @@ struct CharacterNameScannerSheet: View {
         }
         .padding(14)
         .studyCard(palette, cornerRadius: 16)
+    }
+
+    private var ttsCastSyncCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform.badge.mic")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                Text("多角色听书声优库联动")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+            }
+
+            Text("一键将已选角色按上下文性别线索分配 Edge / OpenAI 音色并同步至本书多角色听书配音表。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+
+            Button {
+                syncSelectedToTTSCast()
+            } label: {
+                Label("同步至多角色听书配音表（\(selectedNames.count) 位）", systemImage: "person.wave.2.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedNames.isEmpty)
+
+            if !syncedCastPreview.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("已同步配音预览")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                    ForEach(syncedCastPreview, id: \.character) { item in
+                        HStack(spacing: 8) {
+                            Text(item.character)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            Text(item.gender == .female ? "女声" : (item.gender == .male ? "男声" : "默认"))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.cardElevated, in: Capsule())
+                            Text(item.voiceID)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(palette.cardElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 16)
+    }
+
+    private func syncSelectedToTTSCast() {
+        guard let bookID = currentBookID else { return }
+        let names = selectedCandidates.map(\.name)
+        guard !names.isEmpty else { return }
+        let store = TTSMultiCharacterCastStore.shared
+        store.isEnabled = true
+        let engine = TTSEngineConfigStore().activeEngine
+        let assigned = store.autoCastCharacters(
+            names,
+            contextText: inputText,
+            for: bookID,
+            engine: engine
+        )
+        withAnimation(.easeInOut(duration: 0.2)) {
+            syncedCastPreview = assigned
+        }
     }
 
     private func runScan() {

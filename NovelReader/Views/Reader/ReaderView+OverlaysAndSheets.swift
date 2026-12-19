@@ -509,6 +509,7 @@ extension ReaderView {
             viewModel?.applyTypographyChange()
         }) {
             HighlightRulesView(
+                currentBookID: book.id,
                 currentBookTitle: book.title,
                 sampleTextForScan: viewModel?.aiReadContextText ?? "",
                 isSheet: true

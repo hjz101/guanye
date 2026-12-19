@@ -6,6 +6,7 @@ struct HighlightRulesView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
 
+    var currentBookID: UUID? = nil
     var currentBookTitle: String = ""
     var sampleTextForScan: String = ""
     var isSheet: Bool = false
@@ -86,7 +87,8 @@ struct HighlightRulesView: View {
         .sheet(isPresented: $showCharacterScanner) {
             CharacterNameScannerSheet(
                 initialText: sampleTextForScan,
-                currentBookTitle: currentBookTitle
+                currentBookTitle: currentBookTitle,
+                currentBookID: currentBookID
             ) { newRules in
                 var added = 0
                 for rule in newRules {

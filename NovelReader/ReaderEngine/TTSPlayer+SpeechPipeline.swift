@@ -394,8 +394,11 @@ extension TTSPlayer {
         guard paragraphs.indices.contains(index) else { return nil }
         let text = paragraphs[index]
         if TTSMultiCharacterCastStore.shared.isEnabled {
-            let known = activeBook.map {
-                TTSMultiCharacterCastStore.shared.castEntries(for: $0.id).map(\.character)
+            let known = activeBook.map { book in
+                TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(
+                    for: book.id,
+                    bookTitle: book.title
+                )
             } ?? []
             if let segments = TTSDialogueSplitter.attributedSegments(in: text, knownCharacters: known) {
                 return segments

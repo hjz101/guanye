@@ -390,11 +390,17 @@ struct MainTabView: View {
 
     private func drainPendingInboxFiles() {
         let pending = AppFileImport.pendingInboxFileURLs()
-        guard !pending.isEmpty else { return }
-        for url in pending {
-            urlRelay.enqueue(url)
+        if !pending.isEmpty {
+            for url in pending {
+                urlRelay.enqueue(url)
+            }
+            drainExternalURLRelay()
         }
-        drainExternalURLRelay()
+        if !privacyLocked {
+            ShareInboxCoordinator.shared.drainIfAvailable(modelContext: modelContext) { fileURL in
+                urlRelay.enqueue(fileURL)
+            }
+        }
     }
 
     private func scheduleDelayedInboxSweep() {

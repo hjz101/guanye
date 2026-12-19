@@ -11,6 +11,9 @@ struct InBookSearchSheet: View {
     let chapters: [Chapter]
     let onSelectMatch: (InBookSearchMatch) -> Void
 
+    private enum SearchMode: String, CaseIterable, Identifiable { case exact = "精确搜索", semantic = "模糊语义"; var id: String { rawValue } }
+    @State private var searchMode: SearchMode = .exact
+    @State private var spoilerSafeOnly = true
     @State private var query = ""
     @State private var matches: [InBookSearchMatch] = []
     @State private var isSearching = false
@@ -61,6 +64,23 @@ struct InBookSearchSheet: View {
                     .studyCard(palette, cornerRadius: 16)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
+
+                    HStack(spacing: 10) {
+                        Picker("搜索模式", selection: $searchMode) {
+                            ForEach(SearchMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        if searchMode == .semantic {
+                            Toggle("防剧透", isOn: $spoilerSafeOnly)
+                                .font(.caption2.weight(.medium))
+                                .tint(palette.accent)
+                                .fixedSize()
+                        }
+                    }
+                    .padding(.horizontal, 16)
 
                     if book.isOnlineNovel, InBookSearchCacheSupport.cachedCount(chapters) < max(book.totalChapters, chapters.count) {
                         InBookSearchCacheCard(book: book, chapters: chapters, palette: palette)
@@ -157,11 +177,47 @@ struct InBookSearchSheet: View {
             )
         }
 
+        let mode = searchMode
+        let maxChapter: Int? = (mode == .semantic && spoilerSafeOnly) ? book.currentChapterIndex : nil
         let found = await Task.detached(priority: .userInitiated) { () -> [InBookSearchMatch] in
-            var results: [InBookSearchMatch] = []
             let txtProvider = LocalTXTProvider()
             let epubProvider = LocalEPUBProvider()
 
+            if mode == .semantic {
+                var inputs: [LocalSemanticSearchEngine.ChapterInput] = []
+                for entry in chapterPayload {
+                    if let maxChapter, entry.position > maxChapter { continue }
+                    let text: String
+                    if let cached = entry.cached, !cached.isEmpty {
+                        text = cached
+                    } else if descriptor.sourceType == .localTXT {
+                        text = (try? await txtProvider.fetchContent(for: descriptor, chapter: entry.meta)) ?? ""
+                    } else if descriptor.sourceType == .localEPUB {
+                        text = (try? await epubProvider.fetchContent(for: descriptor, chapter: entry.meta)) ?? ""
+                    } else {
+                        continue
+                    }
+                    if !text.isEmpty {
+                        inputs.append(.init(index: entry.position, title: entry.meta.title, content: scriptMode.convert(text)))
+                    }
+                }
+                let semanticHits = LocalSemanticSearchEngine.search(
+                    query: scriptMode.convert(needle),
+                    chapters: inputs,
+                    maxChapterIndex: maxChapter,
+                    limit: 30
+                )
+                return semanticHits.map { hit in
+                    InBookSearchMatch(
+                        chapterIndex: hit.chapterIndex,
+                        chapterTitle: hit.chapterTitle,
+                        charOffset: hit.charOffset,
+                        snippet: hit.snippet
+                    )
+                }
+            }
+
+            var results: [InBookSearchMatch] = []
             for entry in chapterPayload {
                 if results.count >= 120 { break }
                 let text: String

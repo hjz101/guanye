@@ -159,9 +159,16 @@ final class TTSMultiCharacterCastStore {
         var maleHits = 0
         var searchStart = contextText.startIndex
         var inspected = 0
+        let sentenceDelimiters = CharacterSet(charactersIn: "。！？!?;\n\r")
         while inspected < 6, let range = contextText.range(of: name, range: searchStart..<contextText.endIndex) {
-            let left = contextText.index(range.lowerBound, offsetBy: -18, limitedBy: contextText.startIndex) ?? contextText.startIndex
-            let right = contextText.index(range.upperBound, offsetBy: 24, limitedBy: contextText.endIndex) ?? contextText.endIndex
+            var left = contextText.index(range.lowerBound, offsetBy: -18, limitedBy: contextText.startIndex) ?? contextText.startIndex
+            if let prevBreak = contextText[left..<range.lowerBound].rangeOfCharacter(from: sentenceDelimiters, options: .backwards) {
+                left = prevBreak.upperBound
+            }
+            var right = contextText.index(range.upperBound, offsetBy: 24, limitedBy: contextText.endIndex) ?? contextText.endIndex
+            if let nextBreak = contextText[range.upperBound..<right].rangeOfCharacter(from: sentenceDelimiters) {
+                right = nextBreak.lowerBound
+            }
             let snippet = String(contextText[left..<right])
             switch detectGenderHint(in: snippet) {
             case .female: femaleHits += 1

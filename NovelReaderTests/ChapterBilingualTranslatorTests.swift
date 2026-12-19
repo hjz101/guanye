@@ -47,7 +47,7 @@ struct ChapterBilingualTranslatorTests {
     @Test("TextPaginator renders off, bilingual, and translatedOnly modes accurately")
     func textPaginatorBilingualModes() {
         let config = ReaderTypographyConfig(
-            fontFamily: .systemSerif,
+            fontFamily: .songti,
             fontSize: 18,
             lineSpacing: 8,
             paragraphSpacing: 12,

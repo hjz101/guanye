@@ -243,7 +243,7 @@ final class MangaBubbleTranslatorStore {
         self.isOverlayEnabled = defaults.bool(forKey: Keys.enabled)
         self.targetLanguage = ChapterBilingualTargetLanguage(
             rawValue: defaults.string(forKey: Keys.targetLang) ?? ""
-        ) ?? .zhHans
+        ) ?? .simplifiedChinese
     }
 
     func bubbles(for cacheKey: String) -> [MangaTranslatedBubble]? {
@@ -273,13 +273,18 @@ final class MangaBubbleTranslatorStore {
                 return
             }
 
-            let sourceTexts = clustered.map(\.text)
+            var batch: [Int: String] = [:]
+            for (idx, item) in clustered.enumerated() {
+                batch[idx] = item.text
+            }
             let translatedMap: [Int: String]
             if AIReadingCompanionStore.shared.isConfigured {
-                translatedMap = (try? await ChapterBilingualEngine.translateParagraphs(
-                    sourceTexts,
+                translatedMap = (try? await ChapterBilingualEngine.translateBatchViaOpenAICompatible(
+                    batch: batch,
                     targetLanguage: lang,
-                    aiStore: AIReadingCompanionStore.shared
+                    baseURL: AIReadingCompanionStore.shared.baseURL,
+                    apiKey: AIReadingCompanionStore.shared.apiKey,
+                    modelName: AIReadingCompanionStore.shared.modelName
                 )) ?? [:]
             } else {
                 translatedMap = [:]

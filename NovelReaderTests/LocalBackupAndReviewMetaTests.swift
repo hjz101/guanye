@@ -70,7 +70,7 @@ struct LocalBackupAndReviewMetaTests {
         let book = Book(title: "雪中悍刀行", author: "烽火戏诸侯", sourceType: .localTXT, currentChapterIndex: 12, currentCharOffset: 420)
         book.readingStatus = .masterpiece
         ctx.insert(book)
-        ctx.insert(Bookmark(chapterIndex: 12, charOffset: 420, excerpt: "天不生我李淳罡", note: "名场面", book: book))
+        ctx.insert(Bookmark(chapterIndex: 12, chapterTitle: "第十二章", charOffset: 420, excerpt: "天不生我李淳罡", note: "名场面", book: book))
         ctx.insert(ReplaceRule(name: "去广告", pattern: "求月票", replacement: ""))
         try ctx.save()
 

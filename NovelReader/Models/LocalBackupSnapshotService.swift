@@ -38,6 +38,7 @@ struct BackupBookmarkRecord: Codable, Sendable, Equatable {
     let id: UUID
     let bookID: UUID
     let chapterIndex: Int
+    let chapterTitle: String
     let charOffset: Int
     let excerpt: String
     let note: String
@@ -47,12 +48,11 @@ struct BackupBookmarkRecord: Codable, Sendable, Equatable {
 struct BackupReplaceRuleRecord: Codable, Sendable, Equatable {
     let id: UUID
     let name: String
-    let group: String
     let pattern: String
     let replacement: String
     let isRegex: Bool
     let isEnabled: Bool
-    let scopeBookTitle: String
+    let scope: String
 }
 
 struct BackupBooksProgressPayload: Codable, Sendable, Equatable {
@@ -202,8 +202,8 @@ enum LocalBackupCrypto {
 @MainActor
 final class LocalBackupSnapshotService {
     static let shared = LocalBackupSnapshotService()
-    static let fileExtension = "guanyebackup"
-    static let maxRollingSnapshots = 5
+    nonisolated static let fileExtension = "guanyebackup"
+    nonisolated static let maxRollingSnapshots = 5
     private static let lastAutoBackupDayKey = "backup.lastDailyAutoSnapshotDay.v1"
 
     private(set) var snapshots: [LocalBackupFileInfo] = []
@@ -316,6 +316,7 @@ final class LocalBackupSnapshotService {
                 id: bm.id,
                 bookID: bookID,
                 chapterIndex: bm.chapterIndex,
+                chapterTitle: bm.chapterTitle,
                 charOffset: bm.charOffset,
                 excerpt: bm.excerpt,
                 note: bm.note,
@@ -326,12 +327,11 @@ final class LocalBackupSnapshotService {
             BackupReplaceRuleRecord(
                 id: rule.id,
                 name: rule.name,
-                group: rule.group,
                 pattern: rule.pattern,
                 replacement: rule.replacement,
                 isRegex: rule.isRegex,
                 isEnabled: rule.isEnabled,
-                scopeBookTitle: rule.scopeBookTitle
+                scope: rule.scope
             )
         }
 
@@ -359,12 +359,13 @@ final class LocalBackupSnapshotService {
         moduleFiles["reader_settings.json"] = try encoder.encode(settingsPayload)
         moduleFiles["themes/index.json"] = try encoder.encode(themeIndex)
 
-        // Include raw JSON blobs for UserDefaults-backed stores if present
+        // Include real persisted blobs for codex, highlight rules, book detail templates, and private bookshelf.
         let defaults = UserDefaults.standard
-        let codexData = defaults.data(forKey: "worldbuilding.codex.v1") ?? Data("[]".utf8)
+        let codexData = defaults.data(forKey: "worldbuilding.codex.entries.v1") ?? Data("[]".utf8)
         let highlightData = defaults.data(forKey: "reader.highlightRules.v1") ?? Data("[]".utf8)
-        let templatesData = defaults.data(forKey: "bookDetail.templates.v1") ?? Data("[]".utf8)
-        let privateShelfData = defaults.data(forKey: "bookshelf.privateBookIDs.v1") ?? Data("[]".utf8)
+        let templatesData = (try? encoder.encode(BookDetailTemplateStore.shared.userTemplates)) ?? Data("[]".utf8)
+        let privateIDs = defaults.stringArray(forKey: "bookshelf.privateBookIDs.v1") ?? []
+        let privateShelfData = (try? encoder.encode(privateIDs)) ?? Data("[]".utf8)
 
         moduleFiles["worldbuilding_codex.json"] = codexData
         moduleFiles["highlight_rules.json"] = highlightData
@@ -548,6 +549,7 @@ final class LocalBackupSnapshotService {
                 modelContext.insert(Bookmark(
                     id: bm.id,
                     chapterIndex: bm.chapterIndex,
+                    chapterTitle: bm.chapterTitle,
                     charOffset: bm.charOffset,
                     excerpt: bm.excerpt,
                     note: bm.note,
@@ -566,20 +568,45 @@ final class LocalBackupSnapshotService {
             modelContext.insert(ReplaceRule(
                 id: rule.id,
                 name: rule.name,
-                group: rule.group,
                 pattern: rule.pattern,
                 replacement: rule.replacement,
                 isRegex: rule.isRegex,
                 isEnabled: rule.isEnabled,
-                scopeBookTitle: rule.scopeBookTitle
+                scope: rule.scope
             ))
             restoredRules += 1
         }
 
         try? modelContext.save()
 
-        // 4. Restore review side-table & reader settings
+        // 4. Restore review side-table, reader settings & auxiliary JSON stores
         BookReviewMetaStore.shared.replaceAll(extracted.booksPayload.reviewMeta)
+        let defaults = UserDefaults.standard
+        if let codexData = extracted.codexData {
+            defaults.set(codexData, forKey: "worldbuilding.codex.entries.v1")
+        }
+        if let highlightData = extracted.highlightData {
+            defaults.set(highlightData, forKey: "reader.highlightRules.v1")
+        }
+        if let templatesData = extracted.templatesData {
+            let tplDecoder = JSONDecoder()
+            tplDecoder.dateDecodingStrategy = .iso8601
+            if let templates = try? tplDecoder.decode([BookDetailTemplate].self, from: templatesData),
+               !templates.isEmpty {
+                let existingIDs = Set(BookDetailTemplateStore.shared.userTemplates.map(\.id))
+                for tpl in templates where !existingIDs.contains(tpl.id) {
+                    BookDetailTemplateStore.shared.saveNewTemplate(name: tpl.name, tagline: tpl.tagline, config: tpl.config)
+                }
+            }
+        }
+        if let privateData = extracted.privateShelfData,
+           let idStrings = try? JSONDecoder().decode([String].self, from: privateData) {
+            for raw in idStrings {
+                if let uuid = UUID(uuidString: raw) {
+                    PrivateBookshelfStore.shared.hide(uuid)
+                }
+            }
+        }
         if let s = extracted.readerSettings {
             settings.fontSize = s.fontSize
             settings.lineSpacing = s.lineSpacing
@@ -606,6 +633,10 @@ final class LocalBackupSnapshotService {
         let booksPayload: BackupBooksProgressPayload
         let replaceRules: [BackupReplaceRuleRecord]
         let readerSettings: BackupReaderSettingsPayload?
+        let codexData: Data?
+        let highlightData: Data?
+        let templatesData: Data?
+        let privateShelfData: Data?
     }
 
     private func extractAndVerify(
@@ -677,11 +708,20 @@ final class LocalBackupSnapshotService {
         let readerSettings = (try? Data(contentsOf: settingsURL))
             .flatMap { try? decoder.decode(BackupReaderSettingsPayload.self, from: $0) }
 
+        let codexData = try? Data(contentsOf: extractDir.appendingPathComponent("worldbuilding_codex.json"))
+        let highlightData = try? Data(contentsOf: extractDir.appendingPathComponent("highlight_rules.json"))
+        let templatesData = try? Data(contentsOf: extractDir.appendingPathComponent("book_detail_templates.json"))
+        let privateShelfData = try? Data(contentsOf: extractDir.appendingPathComponent("private_bookshelf.json"))
+
         return ExtractedSnapshot(
             manifest: manifest,
             booksPayload: booksPayload,
             replaceRules: replaceRules,
-            readerSettings: readerSettings
+            readerSettings: readerSettings,
+            codexData: codexData,
+            highlightData: highlightData,
+            templatesData: templatesData,
+            privateShelfData: privateShelfData
         )
     }
 }

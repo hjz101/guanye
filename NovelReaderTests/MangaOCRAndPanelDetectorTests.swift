@@ -36,13 +36,13 @@ struct MangaOCRAndPanelDetectorTests {
                 translatedText: "出发吧！"
             )
         ]
-        MangaBubbleDiskCache.save(bubbles, imageKey: key, targetLanguage: .zhHans, baseDir: tempDir)
-        let loaded = MangaBubbleDiskCache.load(imageKey: key, targetLanguage: .zhHans, baseDir: tempDir)
+        MangaBubbleDiskCache.save(bubbles, imageKey: key, targetLanguage: .simplifiedChinese, baseDir: tempDir)
+        let loaded = MangaBubbleDiskCache.load(imageKey: key, targetLanguage: .simplifiedChinese, baseDir: tempDir)
         #expect(loaded == bubbles)
         #expect(MangaBubbleDiskCache.totalBytes(baseDir: tempDir) > 0)
 
         MangaBubbleDiskCache.clearAll(baseDir: tempDir)
-        #expect(MangaBubbleDiskCache.load(imageKey: key, targetLanguage: .zhHans, baseDir: tempDir) == nil)
+        #expect(MangaBubbleDiskCache.load(imageKey: key, targetLanguage: .simplifiedChinese, baseDir: tempDir) == nil)
     }
 
     @Test("智能分镜检测：识别四格白边分镜并按 RTL/LTR 正确排序")

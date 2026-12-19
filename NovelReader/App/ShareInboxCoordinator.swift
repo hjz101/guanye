@@ -66,7 +66,7 @@ enum ShareInboxPathSafety {
 @MainActor
 final class ShareInboxCoordinator {
     static let shared = ShareInboxCoordinator()
-    static let primaryAppGroupID = "group.com.novelreader.app"
+    nonisolated static let primaryAppGroupID = "group.com.novelreader.app"
 
     struct DrainResult: Sendable, Equatable {
         let importedArticlesCount: Int

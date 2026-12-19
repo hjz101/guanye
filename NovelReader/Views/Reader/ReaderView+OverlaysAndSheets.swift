@@ -5,6 +5,7 @@ extension ReaderView {
     func readerOverlayStack(vm: ReaderViewModel) -> some View {
         ZStack {
                 ChapterOfflineTranslationBridgeView()
+                ThemeAutoRuleHostView(book: book)
 
                 ReadingRecapFloatingHostView(
                     book: book,

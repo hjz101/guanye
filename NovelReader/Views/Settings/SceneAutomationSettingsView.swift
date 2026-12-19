@@ -88,6 +88,8 @@ struct SceneAutomationSettingsView: View {
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     .padding(.top, 2)
                 }
+
+                ThemeAutoRulesSettingsSection()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)

@@ -59,7 +59,19 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         }
         let rawData = try Data(contentsOf: fileURL)
         let html = try LocalTXTProvider.decodeText(from: rawData)
-        let text = try Self.extractPlainText(fromXHTML: html)
+        let rich = try EPUBRichContentParser.extractRichContent(fromXHTML: html)
+        if !rich.footnotes.isEmpty || !rich.tables.isEmpty || !rich.codeBlocks.isEmpty {
+            await MainActor.run {
+                EPUBRichContentStore.shared.store(
+                    bookID: book.id,
+                    chapterURL: chapter.url,
+                    footnotes: rich.footnotes,
+                    tables: rich.tables,
+                    codeBlocks: rich.codeBlocks
+                )
+            }
+        }
+        let text = rich.plainText
         // Append discrete illustration markers so readers can find and open inline art via the
         // gallery, without disturbing CoreText pagination of the body text.
         let illustrations = EPUBIllustrationResolver.illustrations(

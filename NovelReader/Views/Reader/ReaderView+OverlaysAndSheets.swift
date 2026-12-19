@@ -23,6 +23,15 @@ extension ReaderView {
                     showSourceSwitch = true
                 }
 
+                if book.sourceType == .localEPUB, vm.chapters.indices.contains(vm.currentChapterIndex) {
+                    EPUBFootnoteFloatingHostView(
+                        bookID: book.id,
+                        chapterURL: vm.chapters[vm.currentChapterIndex].url,
+                        palette: palette,
+                        hidden: showHUD || showSettings || PanicScreenStore.shared.isActive
+                    )
+                }
+
                 if ReadingEnhancementStore.shared.readingRulerEnabled && !settings.verticalWritingEnabled && !showHUD && !showSettings && !PanicScreenStore.shared.isActive {
                     ReadingRulerOverlayView(store: ReadingEnhancementStore.shared, palette: palette)
                 }

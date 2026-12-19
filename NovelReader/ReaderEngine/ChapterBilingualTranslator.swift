@@ -384,10 +384,11 @@ final class ChapterBilingualStore {
     func ensureTranslations(
         for bookID: UUID,
         chapterText: String,
+        forceWhenOff: Bool = false,
         batchTranslator: (@Sendable ([Int: String], ChapterBilingualTargetLanguage) async throws -> [Int: String])? = nil,
         onUpdated: @escaping @MainActor () -> Void
     ) {
-        guard mode != .off, !chapterText.isEmpty else {
+        guard (mode != .off || forceWhenOff), !chapterText.isEmpty else {
             cancelActiveTranslation()
             return
         }

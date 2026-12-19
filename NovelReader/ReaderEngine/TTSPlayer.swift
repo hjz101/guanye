@@ -212,6 +212,7 @@ final class TTSPlayer: NSObject {
     var paragraphs: [String] = []
     @ObservationIgnored var currentRawChapterText: String = ""
     @ObservationIgnored var shadowingPauseTask: Task<Void, Never>?
+    @ObservationIgnored var lastSmartSpeedRampUptime: TimeInterval = 0
     @ObservationIgnored var audioSubtitleTimings: [Double] = []
     @ObservationIgnored var subtitleLoadTask: Task<Void, Never>?
 

@@ -224,6 +224,8 @@ extension BookshelfView {
             LocalFileStorage.deleteBookFiles(for: bookID)
             AudioEpisodeCache.shared.clearCache(for: bookID)
             MangaImageCache.shared.clearCache(for: bookID)
+            ChapterDwellHeatStore.shared.removeBook(bookID)
+            ChapterStudyNotesStore.shared.removeBook(bookID)
             themeManager.bindTheme(nil, for: bookID)
             try? BookCharacterStore.deleteAll(bookID: bookID, in: modelContext)
             if let notes = try? modelContext.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID })) {

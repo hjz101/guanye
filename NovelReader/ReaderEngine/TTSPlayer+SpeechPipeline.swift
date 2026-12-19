@@ -274,7 +274,24 @@ extension TTSPlayer {
         utterance.pitchMultiplier = 1
         utterance.postUtteranceDelay = 0.12
         let identifier = role == .dialogue ? systemDialogueVoiceIdentifier : effectiveSystemNarrationVoiceIdentifier
-        utterance.voice = identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier)
+        if TTSShadowingStore.shared.mode == .bilingualEcho {
+            let langCode: String
+            if role == .dialogue {
+                switch ChapterBilingualStore.shared.targetLanguage {
+                case .simplifiedChinese: langCode = "zh-CN"
+                case .english: langCode = "en-US"
+                case .japanese: langCode = "ja-JP"
+                }
+                utterance.preUtteranceDelay = 0.35
+            } else {
+                let hasCJK = text.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
+                langCode = hasCJK ? "zh-CN" : "en-US"
+            }
+            utterance.voice = AVSpeechSynthesisVoice(language: langCode)
+                ?? (identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier))
+        } else {
+            utterance.voice = identifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: identifier)
+        }
         if utterance.voice == nil { utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN") }
         return utterance
     }
@@ -406,6 +423,14 @@ extension TTSPlayer {
                 let fallbackBody = paragraphs.dropFirst(currentChapterTitle.isEmpty ? 0 : 1).joined(separator: "\n")
                 let translation = cached[bodyIdx]
                     ?? ChapterBilingualStore.shared.cachedTranslationsIgnoringMode(for: bookID, chapterText: fallbackBody)[bodyIdx]
+                if cached.isEmpty, !ChapterBilingualStore.shared.isTranslating, !rawKeyText.isEmpty {
+                    ChapterBilingualStore.shared.ensureTranslations(
+                        for: bookID,
+                        chapterText: rawKeyText,
+                        forceWhenOff: true,
+                        onUpdated: {}
+                    )
+                }
                 let echoed = TTSShadowingPlanner.buildShadowingSegments(originalText: text, translation: translation, mode: .bilingualEcho)
                 if echoed.count > 1 { return echoed }
             }

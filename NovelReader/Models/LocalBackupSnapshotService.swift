@@ -371,6 +371,9 @@ final class LocalBackupSnapshotService {
         moduleFiles["highlight_rules.json"] = highlightData
         moduleFiles["book_detail_templates.json"] = templatesData
         moduleFiles["private_bookshelf.json"] = privateShelfData
+        moduleFiles["chapter_dwell.json"] = ChapterDwellHeatStore.shared.exportJSONData()
+        moduleFiles["study_notes_bundle.json"] = ChapterStudyNotesStore.shared.exportAllBooksBundleData()
+        moduleFiles["feature_prefs.json"] = Self.exportFeaturePrefsData(defaults: defaults)
 
         var checksums: [String: String] = [:]
         for (path, data) in moduleFiles {
@@ -607,6 +610,15 @@ final class LocalBackupSnapshotService {
                 }
             }
         }
+        if let dwellData = extracted.chapterDwellData {
+            ChapterDwellHeatStore.shared.restoreFromBackupData(dwellData)
+        }
+        if let studyNotesData = extracted.studyNotesBundleData {
+            ChapterStudyNotesStore.shared.restoreFromBackupBundleData(studyNotesData)
+        }
+        if let featurePrefsData = extracted.featurePrefsData {
+            Self.restoreFeaturePrefsData(featurePrefsData, defaults: defaults)
+        }
         if let s = extracted.readerSettings {
             settings.fontSize = s.fontSize
             settings.lineSpacing = s.lineSpacing
@@ -637,6 +649,85 @@ final class LocalBackupSnapshotService {
         let highlightData: Data?
         let templatesData: Data?
         let privateShelfData: Data?
+        let chapterDwellData: Data?
+        let studyNotesBundleData: Data?
+        let featurePrefsData: Data?
+    }
+
+    private struct FeaturePrefsBackupBlob: Codable {
+        var dataBlobsBase64: [String: String] = [:]
+        var stringValues: [String: String] = [:]
+        var boolValues: [String: Bool] = [:]
+        var intValues: [String: Int] = [:]
+        var doubleValues: [String: Double] = [:]
+    }
+
+    private static func exportFeaturePrefsData(defaults: UserDefaults) -> Data {
+        var blob = FeaturePrefsBackupBlob()
+        let dataKeys = [
+            "discover.tasteProfile.config.v1",
+            "theme.autoRules.v1"
+        ]
+        for key in dataKeys {
+            if let raw = defaults.data(forKey: key) {
+                blob.dataBlobsBase64[key] = raw.base64EncodedString()
+            }
+        }
+        let stringKeys = [
+            "tts.shadowing.mode.v1",
+            "manga.enhancer.filterMode.v1"
+        ]
+        for key in stringKeys {
+            if let val = defaults.string(forKey: key) {
+                blob.stringValues[key] = val
+            }
+        }
+        let boolKeys = [
+            "reader.autoSilentSourceFailover",
+            "audio.smartSpeed.enabled.v1",
+            "manga.enhancer.preserveCoverSingle.v1",
+            "theme.autoRules.enabled.v1",
+            "reader.recap.enabled.v1"
+        ]
+        for key in boolKeys where defaults.object(forKey: key) != nil {
+            blob.boolValues[key] = defaults.bool(forKey: key)
+        }
+        let intKeys = [
+            "tts.shadowing.repeatCount.v1",
+            "reader.recap.thresholdDays.v1",
+            "bookshelf.dailyDigest.maxPerBook.v1"
+        ]
+        for key in intKeys where defaults.object(forKey: key) != nil {
+            blob.intValues[key] = defaults.integer(forKey: key)
+        }
+        let doubleKeys = [
+            "tts.shadowing.pauseFactor.v1"
+        ]
+        for key in doubleKeys where defaults.object(forKey: key) != nil {
+            blob.doubleValues[key] = defaults.double(forKey: key)
+        }
+        return (try? JSONEncoder().encode(blob)) ?? Data("{}".utf8)
+    }
+
+    private static func restoreFeaturePrefsData(_ data: Data, defaults: UserDefaults) {
+        guard let blob = try? JSONDecoder().decode(FeaturePrefsBackupBlob.self, from: data) else { return }
+        for (key, b64) in blob.dataBlobsBase64 {
+            if let raw = Data(base64Encoded: b64) {
+                defaults.set(raw, forKey: key)
+            }
+        }
+        for (key, val) in blob.stringValues {
+            defaults.set(val, forKey: key)
+        }
+        for (key, val) in blob.boolValues {
+            defaults.set(val, forKey: key)
+        }
+        for (key, val) in blob.intValues {
+            defaults.set(val, forKey: key)
+        }
+        for (key, val) in blob.doubleValues {
+            defaults.set(val, forKey: key)
+        }
     }
 
     private func extractAndVerify(
@@ -712,6 +803,9 @@ final class LocalBackupSnapshotService {
         let highlightData = try? Data(contentsOf: extractDir.appendingPathComponent("highlight_rules.json"))
         let templatesData = try? Data(contentsOf: extractDir.appendingPathComponent("book_detail_templates.json"))
         let privateShelfData = try? Data(contentsOf: extractDir.appendingPathComponent("private_bookshelf.json"))
+        let chapterDwellData = try? Data(contentsOf: extractDir.appendingPathComponent("chapter_dwell.json"))
+        let studyNotesBundleData = try? Data(contentsOf: extractDir.appendingPathComponent("study_notes_bundle.json"))
+        let featurePrefsData = try? Data(contentsOf: extractDir.appendingPathComponent("feature_prefs.json"))
 
         return ExtractedSnapshot(
             manifest: manifest,
@@ -721,7 +815,10 @@ final class LocalBackupSnapshotService {
             codexData: codexData,
             highlightData: highlightData,
             templatesData: templatesData,
-            privateShelfData: privateShelfData
+            privateShelfData: privateShelfData,
+            chapterDwellData: chapterDwellData,
+            studyNotesBundleData: studyNotesBundleData,
+            featurePrefsData: featurePrefsData
         )
     }
 }

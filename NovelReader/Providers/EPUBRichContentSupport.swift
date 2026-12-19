@@ -233,17 +233,24 @@ enum EPUBRichContentParser {
     }
 }
 
-/// Side-table runtime store holding EPUB footnotes, structured tables, and code blocks per chapter.
+/// Side-table runtime + disk-cached (`Caches/EPUBMeta`) store holding EPUB footnotes, tables, and code blocks.
 @Observable
 @MainActor
 final class EPUBRichContentStore {
     static let shared = EPUBRichContentStore()
+
+    private struct DiskPayload: Codable {
+        let footnotes: [EPUBFootnoteItem]
+        let tables: [EPUBParsedTable]
+        let codeBlocks: [EPUBParsedCodeBlock]
+    }
 
     private var footnotesByKey: [String: [EPUBFootnoteItem]] = [:]
     private var tablesByKey: [String: [EPUBParsedTable]] = [:]
     private var codeBlocksByKey: [String: [EPUBParsedCodeBlock]] = [:]
     private var insertionOrder: [String] = []
     private let maxCachedChapters = 24
+    private nonisolated static let ioQueue = DispatchQueue(label: "com.novelreader.epubmeta.io", qos: .utility)
 
     func store(
         bookID: UUID,
@@ -264,22 +271,54 @@ final class EPUBRichContentStore {
             tablesByKey.removeValue(forKey: evicted)
             codeBlocksByKey.removeValue(forKey: evicted)
         }
+        let targetURL = Self.diskCacheURL(bookID: bookID, chapterURL: chapterURL)
+        let payload = DiskPayload(footnotes: footnotes, tables: tables, codeBlocks: codeBlocks)
+        if let data = try? JSONEncoder().encode(payload) {
+            Self.ioQueue.async {
+                try? FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: targetURL, options: .atomic)
+            }
+        }
     }
 
     func footnotes(for bookID: UUID, chapterURL: String) -> [EPUBFootnoteItem] {
-        footnotesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+        hydrateFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
+        return footnotesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
     }
 
     func tables(for bookID: UUID, chapterURL: String) -> [EPUBParsedTable] {
-        tablesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+        hydrateFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
+        return tablesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
     }
 
     func codeBlocks(for bookID: UUID, chapterURL: String) -> [EPUBParsedCodeBlock] {
-        codeBlocksByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+        hydrateFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
+        return codeBlocksByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+    }
+
+    private func hydrateFromDiskIfNeeded(bookID: UUID, chapterURL: String) {
+        let key = Self.key(bookID: bookID, chapterURL: chapterURL)
+        guard footnotesByKey[key] == nil, tablesByKey[key] == nil, codeBlocksByKey[key] == nil else { return }
+        let url = Self.diskCacheURL(bookID: bookID, chapterURL: chapterURL)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(DiskPayload.self, from: data) else { return }
+        footnotesByKey[key] = decoded.footnotes
+        tablesByKey[key] = decoded.tables
+        codeBlocksByKey[key] = decoded.codeBlocks
     }
 
     private static func key(bookID: UUID, chapterURL: String) -> String {
         "\(bookID.uuidString)|\(chapterURL)"
+    }
+
+    private static func diskCacheURL(bookID: UUID, chapterURL: String) -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let safeHash = String(ChapterBilingualDiskCache.sha256Hex(of: chapterURL).prefix(24))
+        return caches
+            .appendingPathComponent("EPUBMeta", isDirectory: true)
+            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            .appendingPathComponent("\(safeHash).json")
     }
 }
 

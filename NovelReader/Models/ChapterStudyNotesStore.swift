@@ -72,6 +72,47 @@ final class ChapterStudyNotesStore {
         return lines.joined(separator: "\n")
     }
 
+    func removeBook(_ bookID: UUID) {
+        cache.removeValue(forKey: bookID)
+        try? FileManager.default.removeItem(at: fileURL(for: bookID))
+    }
+
+    func exportAllBooksBundleData() -> Data {
+        var bundle: [String: [ChapterStudyNoteRecord]] = [:]
+        if let files = try? FileManager.default.contentsOfDirectory(at: baseDirectory, includingPropertiesForKeys: nil) {
+            for file in files where file.pathExtension == "json" {
+                let key = file.deletingPathExtension().lastPathComponent
+                if let data = try? Data(contentsOf: file),
+                   let records = try? JSONDecoder().decode([ChapterStudyNoteRecord].self, from: data),
+                   !records.isEmpty {
+                    bundle[key] = records
+                }
+            }
+        }
+        for (bookID, map) in cache where !map.isEmpty {
+            bundle[bookID.uuidString] = map.values.sorted { $0.chapterIndex < $1.chapterIndex }
+        }
+        return (try? JSONEncoder().encode(bundle)) ?? Data("{}".utf8)
+    }
+
+    func restoreFromBackupBundleData(_ data: Data) {
+        guard let bundle = try? JSONDecoder().decode([String: [ChapterStudyNoteRecord]].self, from: data) else {
+            return
+        }
+        for (bookKey, records) in bundle {
+            guard let bookID = UUID(uuidString: bookKey) else { continue }
+            var map = loadBookNotesIfNeeded(bookID)
+            for rec in records where !rec.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let existing = map[rec.chapterIndex], existing.updatedAt > rec.updatedAt {
+                    continue
+                }
+                map[rec.chapterIndex] = rec
+            }
+            cache[bookID] = map
+            persist(map, for: bookID)
+        }
+    }
+
     private func loadBookNotesIfNeeded(_ bookID: UUID) -> [Int: ChapterStudyNoteRecord] {
         if let existing = cache[bookID] {
             return existing

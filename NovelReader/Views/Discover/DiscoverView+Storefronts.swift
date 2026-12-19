@@ -442,10 +442,29 @@ extension DiscoverView {
 
     // MARK: - MODE 1: All Sources Aggregated Storefront (Plan A)
 
+    @MainActor
+    static func tasteFilteredShelfBooks(_ books: [SearchBookResult]) -> [SearchBookResult] {
+        let store = TasteProfileStore.shared
+        guard store.config.isEnabled else { return books }
+        var matched: [SearchBookResult] = []
+        var neutral: [SearchBookResult] = []
+        for book in books {
+            let verdict = store.evaluate(book)
+            if verdict.isBlocked { continue }
+            if verdict.isMatched {
+                matched.append(book)
+            } else {
+                neutral.append(book)
+            }
+        }
+        let combined = matched + neutral
+        return combined.isEmpty ? books : combined
+    }
+
     @ViewBuilder
     var aggregatedStorefrontBody: some View {
         let spotlightItems: [(book: SearchBookResult, tag: String)] = aggregatedShelves.compactMap { shelf in
-            guard let top = shelf.books.first else { return nil }
+            guard let top = Self.tasteFilteredShelfBooks(shelf.books).first else { return nil }
             return (top, Self.shortSourceTitle(shelf.sourceName))
         }
 
@@ -520,7 +539,7 @@ extension DiscoverView {
             .padding(.horizontal, 18)
         } else {
             // 1. Editorial Spotlight cycling top 3 books of the primary shelf
-            let primaryBooks = singleSourceShelves.first?.books.prefix(3) ?? []
+            let primaryBooks = Self.tasteFilteredShelfBooks(singleSourceShelves.first?.books ?? []).prefix(3)
             let spotlightItems = primaryBooks.enumerated().map { idx, book in
                 (book: book, tag: "\(singleSourceShelves.first?.kind?.title ?? "热榜") · NO.0\(idx + 1)")
             }

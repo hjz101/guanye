@@ -16,6 +16,9 @@ struct SceneAutomationSettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
 
     @State private var store = SceneAutomationStore.shared
+    @State private var recapSettings = ReadingRecapSettingsStore.shared
+    @State private var digestStore = DailyDigestFeedStore.shared
+    @State private var showTasteProfileSheet = false
     @State private var selectedTab: PeriodTab = .day
     @State private var appliedBanner: String?
 
@@ -90,6 +93,8 @@ struct SceneAutomationSettingsView: View {
                 }
 
                 ThemeAutoRulesSettingsSection()
+
+                smartReadingAutomationCard
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -98,12 +103,91 @@ struct SceneAutomationSettingsView: View {
         .navigationTitle("场景化自动换肤与布局")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .sheet(isPresented: $showTasteProfileSheet) {
+            TasteProfileSettingsSheet()
+        }
         .onAppear {
             selectedTab = (store.currentPeriod() == .day) ? .day : .night
         }
     }
 
     // MARK: - Enable Toggle Card
+
+    private var smartReadingAutomationCard: some View {
+        @Bindable var bindableSettings = settings
+        return VStack(alignment: .leading, spacing: 14) {
+            Label("阅读与书源智能规则", systemImage: "wand.and.stars")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            Toggle(isOn: $bindableSettings.autoSilentSourceFailover) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("断链自动静默借章补全")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("当前书源断章或乱码时，无感从其他启用源借用本章内容（不修改全书绑定）")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .tint(palette.accent)
+
+            Divider().opacity(0.22)
+
+            Toggle(isOn: $recapSettings.isEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("久违续读无剧透回顾")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("超过设定天数未读的书籍重新打开时，自动浮现前情速览卡片")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .tint(palette.accent)
+
+            if recapSettings.isEnabled {
+                Stepper(
+                    "触发间隔：\(recapSettings.thresholdDays) 天未读",
+                    value: $recapSettings.thresholdDays,
+                    in: 1...30
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+            }
+
+            Divider().opacity(0.22)
+
+            Stepper(
+                "追更合刊单书上限：\(digestStore.maxChaptersPerBook) 章",
+                value: $digestStore.maxChaptersPerBook,
+                in: 1...5
+            )
+            .font(.caption.weight(.medium))
+            .foregroundStyle(palette.inkSecondary)
+
+            Divider().opacity(0.22)
+
+            Button {
+                showTasteProfileSheet = true
+            } label: {
+                HStack {
+                    Label("个人口味画像与防雷过滤", systemImage: "line.3.horizontal.decrease.circle")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .studyCard(palette, cornerRadius: 20, showOrnament: false)
+    }
 
     private var enableCard: some View {
         Toggle(isOn: $store.isEnabled.animation(AppMotion.snappy)) {

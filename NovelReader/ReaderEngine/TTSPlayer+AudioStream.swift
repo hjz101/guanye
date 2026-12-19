@@ -259,6 +259,7 @@ extension TTSPlayer {
 
                 let item = AVPlayerItem(asset: asset)
                 item.audioTimePitchAlgorithm = .timeDomain
+                self.lastSmartSpeedRampUptime = 0
                 item.audioMix = await AudioVoiceBoostProcessor.buildAudioMix(
                     for: asset,
                     preset: self.audioTonePreset,
@@ -275,8 +276,18 @@ extension TTSPlayer {
                                 frameDuration: frameDuration,
                                 baseRate: baseRate
                             )
-                            if abs(activeStream.rate - targetRate) > 0.03 {
-                                activeStream.rate = targetRate
+                            let currentRate = activeStream.rate
+                            guard abs(currentRate - targetRate) > 0.03 else { return }
+                            let nowUptime = ProcessInfo.processInfo.systemUptime
+                            if targetRate <= baseRate + 0.01 {
+                                // Speech resumed: snap back immediately to baseRate to never clip syllables.
+                                activeStream.rate = baseRate
+                                self.lastSmartSpeedRampUptime = nowUptime
+                            } else if (nowUptime - self.lastSmartSpeedRampUptime) >= 0.16 {
+                                // Ramp up gradually in <= 0.25x steps to prevent audible pitch/click artifacts.
+                                let nextRate = min(targetRate, currentRate + 0.25)
+                                activeStream.rate = nextRate
+                                self.lastSmartSpeedRampUptime = nowUptime
                             }
                         }
                     }

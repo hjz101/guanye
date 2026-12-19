@@ -122,13 +122,46 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
         )
     }
 
+    /// Finds the brightest vertical gutter inside `[38%, 62%]` of a page to split asymmetric two-column papers cleanly.
+    nonisolated static func detectColumnSplitRatio(
+        width: Int,
+        height: Int,
+        luminanceAt: (Int, Int) -> UInt8
+    ) -> CGFloat {
+        guard width >= 20, height >= 20 else { return 0.5 }
+        let minX = Int(CGFloat(width) * 0.38)
+        let maxX = Int(CGFloat(width) * 0.62)
+        let minY = Int(CGFloat(height) * 0.12)
+        let maxY = Int(CGFloat(height) * 0.88)
+        guard minX < maxX, minY < maxY else { return 0.5 }
+
+        var bestX = width / 2
+        var bestInkCount = Int.max
+        for x in minX...maxX {
+            var ink = 0
+            for y in stride(from: minY, to: maxY, by: 2) {
+                if luminanceAt(x, y) < 235 {
+                    ink += 1
+                }
+            }
+            if ink < bestInkCount {
+                bestInkCount = ink
+                bestX = x
+            }
+        }
+        let ratio = CGFloat(bestX) / CGFloat(width)
+        return min(max(ratio, 0.38), 0.62)
+    }
+
     /// Computes a zoomed quadrant rect inside `contentBounds` (UIKit top-left origin) with slight overlap.
     nonisolated static func quadrantRect(
         in contentBounds: CGRect,
         quadrant: TwoColumnQuadrant,
-        overlapRatio: CGFloat = 0.04
+        overlapRatio: CGFloat = 0.04,
+        splitXRatio: CGFloat = 0.5
     ) -> CGRect {
-        let halfW = contentBounds.width * 0.5
+        let clampedSplit = min(max(splitXRatio, 0.38), 0.62)
+        let splitW = contentBounds.width * clampedSplit
         let halfH = contentBounds.height * 0.5
         let overlapX = contentBounds.width * overlapRatio
         let overlapY = contentBounds.height * overlapRatio
@@ -138,7 +171,7 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
             return CGRect(
                 x: contentBounds.minX,
                 y: contentBounds.minY,
-                width: min(contentBounds.width, halfW + overlapX),
+                width: min(contentBounds.width, splitW + overlapX),
                 height: min(contentBounds.height, halfH + overlapY)
             )
         case .bottomLeft:
@@ -146,11 +179,11 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
             return CGRect(
                 x: contentBounds.minX,
                 y: y,
-                width: min(contentBounds.width, halfW + overlapX),
+                width: min(contentBounds.width, splitW + overlapX),
                 height: contentBounds.maxY - y
             )
         case .topRight:
-            let x = max(contentBounds.minX, contentBounds.minX + halfW - overlapX)
+            let x = max(contentBounds.minX, contentBounds.minX + splitW - overlapX)
             return CGRect(
                 x: x,
                 y: contentBounds.minY,
@@ -158,7 +191,7 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
                 height: min(contentBounds.height, halfH + overlapY)
             )
         case .bottomRight:
-            let x = max(contentBounds.minX, contentBounds.minX + halfW - overlapX)
+            let x = max(contentBounds.minX, contentBounds.minX + splitW - overlapX)
             let y = max(contentBounds.minY, contentBounds.minY + halfH - overlapY)
             return CGRect(
                 x: x,
@@ -196,6 +229,15 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
                 continue
             }
 
+            let isBulletOrHeading = trimmed.hasPrefix("- ")
+                || trimmed.hasPrefix("• ")
+                || trimmed.hasPrefix("· ")
+                || trimmed.hasPrefix("第") && trimmed.count <= 22
+                || (trimmed.first?.isNumber == true && (trimmed.contains(". ") || trimmed.contains("、")))
+            if isBulletOrHeading && !buffer.isEmpty {
+                flush()
+            }
+
             if buffer.isEmpty {
                 buffer = trimmed
             } else if buffer.hasSuffix("-") && trimmed.first?.isLetter == true {
@@ -207,7 +249,9 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
                 buffer += (needsSpace ? " " : "") + trimmed
             }
 
-            if let lastScalar = trimmed.unicodeScalars.last,
+            if isBulletOrHeading && trimmed.count <= 22 {
+                flush()
+            } else if let lastScalar = trimmed.unicodeScalars.last,
                sentenceEnders.contains(lastScalar),
                trimmed.count < 26 {
                 flush()
@@ -230,7 +274,7 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
         }
 
         let sampleWidth = 240
-        let sampleHeight = max(60, min(420, Int((CGFloat(sampleWidth) * (mediaBox.height / mediaBox.width)).rounded())))
+        let sampleHeight = max(60, min(360, Int((CGFloat(sampleWidth) * (mediaBox.height / mediaBox.width)).rounded())))
         let thumb = page.thumbnail(of: CGSize(width: sampleWidth, height: sampleHeight), for: .mediaBox)
 
         let rect: CGRect
@@ -289,7 +333,33 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
         guard let cgImage = fullImage.cgImage else { return fullImage }
 
         let normContent = normalizedContentBounds(for: page, cacheKey: cacheKey)
-        let normQuad = Self.quadrantRect(in: normContent, quadrant: quadrant)
+        let splitRatio: CGFloat = {
+            let w = cgImage.width
+            let h = cgImage.height
+            let sampleW = min(w, 240)
+            let sampleH = min(h, 360)
+            var pixels = [UInt8](repeating: 255, count: sampleW * sampleH)
+            let cs = CGColorSpaceCreateDeviceGray()
+            if let ctx = CGContext(
+                data: &pixels,
+                width: sampleW,
+                height: sampleH,
+                bitsPerComponent: 8,
+                bytesPerRow: sampleW,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) {
+                ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+                let absRatio = Self.detectColumnSplitRatio(width: sampleW, height: sampleH) { x, y in
+                    pixels[y * sampleW + x]
+                }
+                if normContent.width > 0.05 {
+                    return (absRatio - normContent.minX) / normContent.width
+                }
+            }
+            return 0.5
+        }()
+        let normQuad = Self.quadrantRect(in: normContent, quadrant: quadrant, splitXRatio: splitRatio)
         let cropPixelRect = CGRect(
             x: normQuad.minX * CGFloat(cgImage.width),
             y: normQuad.minY * CGFloat(cgImage.height),
@@ -300,6 +370,10 @@ final class PDFSmartReflowEngine: @unchecked Sendable {
         guard let cropped = cgImage.cropping(to: cropPixelRect) else { return fullImage }
         return UIImage(cgImage: cropped, scale: fullImage.scale, orientation: .up)
     }
+}
+
+private struct SendablePDFPageBox: @unchecked Sendable {
+    let page: PDFPage
 }
 
 /// Self-contained smart layout stage for Two-Column Guided Split and Reflow Text modes.
@@ -327,15 +401,28 @@ struct PDFSmartOverlayCanvasView: View {
         }
         .task(id: "\(pageIndex)-\(quadrant.rawValue)-\(mode.rawValue)") {
             guard let page = document.page(at: pageIndex) else { return }
+            let pageBox = SendablePDFPageBox(page: page)
             let cacheKey = "\(bookID.uuidString)-p\(pageIndex)"
-            if mode == .twoColumnGuided {
-                renderedQuadrantImage = PDFSmartReflowEngine.shared.renderQuadrantImage(
-                    for: page,
-                    cacheKey: cacheKey,
-                    quadrant: quadrant
-                )
-            } else if mode == .reflowText {
-                reflowParagraphs = PDFSmartReflowEngine.reflowExtractedText(page.string ?? "")
+            let activeMode = mode
+            let activeQuadrant = quadrant
+            if activeMode == .twoColumnGuided {
+                let img = await Task.detached(priority: .userInitiated) {
+                    PDFSmartReflowEngine.shared.renderQuadrantImage(
+                        for: pageBox.page,
+                        cacheKey: cacheKey,
+                        quadrant: activeQuadrant
+                    )
+                }.value
+                if !Task.isCancelled {
+                    renderedQuadrantImage = img
+                }
+            } else if activeMode == .reflowText {
+                let paras = await Task.detached(priority: .userInitiated) {
+                    PDFSmartReflowEngine.reflowExtractedText(pageBox.page.string ?? "")
+                }.value
+                if !Task.isCancelled {
+                    reflowParagraphs = paras
+                }
             }
         }
     }

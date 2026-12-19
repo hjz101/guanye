@@ -591,7 +591,17 @@ extension ReaderView {
             WorldbuildingCodexSheet(
                 bookID: book.id,
                 bookTitle: book.title,
-                currentChapterText: viewModel?.currentChapterText ?? ""
+                currentChapterText: viewModel?.currentChapterText ?? "",
+                book: book,
+                currentChapterIndex: viewModel?.currentChapterIndex ?? book.currentChapterIndex,
+                onJumpToChapter: { targetIdx, charOffset in
+                    showHUD = false
+                    if let vm = viewModel {
+                        Task {
+                            _ = await vm.loadChapter(at: targetIdx, targetCharOffset: charOffset, jumpToLastPage: false)
+                        }
+                    }
+                }
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)

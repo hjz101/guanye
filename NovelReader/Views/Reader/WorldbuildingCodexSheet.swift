@@ -9,10 +9,14 @@ struct WorldbuildingCodexSheet: View {
     let bookID: UUID
     let bookTitle: String
     let currentChapterText: String
+    var book: Book? = nil
+    var currentChapterIndex: Int = 0
+    var onJumpToChapter: ((Int, Int) -> Void)? = nil
 
     @State private var store = WorldbuildingCodexStore.shared
     @State private var selectedCategory: WorldbuildingCategory? = nil
     @State private var showAddSheet = false
+    @State private var arcTargetEntry: WorldbuildingEntry? = nil
     @State private var newCategory: WorldbuildingCategory = .realm
     @State private var newName = ""
     @State private var newSummary = ""
@@ -171,13 +175,27 @@ struct WorldbuildingCodexSheet: View {
                                         }
                                     }
                                     Spacer(minLength: 4)
+                                    if book != nil {
+                                        Button {
+                                            arcTargetEntry = entry
+                                        } label: {
+                                            Image(systemName: "timeline.selection")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(palette.accent)
+                                                .frame(width: 44, height: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("追踪「\(entry.name)」出场脉络")
+                                    }
                                     Button {
                                         store.delete(id: entry.id)
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.caption)
                                             .foregroundStyle(palette.inkMuted)
-                                            .padding(6)
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -196,6 +214,22 @@ struct WorldbuildingCodexSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                         .foregroundStyle(palette.accent)
+                }
+            }
+            .sheet(item: $arcTargetEntry) { entry in
+                if let book {
+                    CharacterArcTimelineSheet(
+                        book: book,
+                        entityName: entry.name,
+                        aliases: [],
+                        currentChapterIndex: currentChapterIndex
+                    ) { targetIdx, charOffset in
+                        arcTargetEntry = nil
+                        dismiss()
+                        onJumpToChapter?(targetIdx, charOffset)
+                    }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
                 }
             }
             .sheet(isPresented: $showAddSheet) {

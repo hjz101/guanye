@@ -13,14 +13,17 @@ private final class SendableInvitationHandlerBox: @unchecked Sendable {
 private struct SendablePeerBox: @unchecked Sendable {
     let peerID: MCPeerID
     let displayName: String
+    let peerKey: String
     init(_ peerID: MCPeerID) {
         self.peerID = peerID
         self.displayName = peerID.displayName
+        self.peerKey = "\(peerID.displayName)#\(peerID.hash)"
     }
 }
 
 private struct PendingOutgoingTransfer {
     let peerID: MCPeerID
+    let peerKey: String
     let url: URL
     let safeName: String
 }
@@ -163,8 +166,9 @@ final class NearbyPeerTransferService: NSObject {
     private var browser: MCNearbyServiceBrowser?
     private var peerMap: [String: MCPeerID] = [:]
     private var pendingInvitationHandler: SendableInvitationHandlerBox?
+    private var pendingOfferPeerKey: String?
     private var pendingOutgoingByPeerKey: [String: PendingOutgoingTransfer] = [:]
-    private var approvedIncomingPeerNames: Set<String> = []
+    private var approvedIncomingPeerKeys: Set<String> = []
 
     func startSession(displayName: String = UIDevice.current.name) {
         stopSession()
@@ -230,8 +234,9 @@ final class NearbyPeerTransferService: NSObject {
         let context = try NearbyTransferSecurity.encodeEnvelope(envelope)
 
         if !session.connectedPeers.contains(targetPeer) {
-            pendingOutgoingByPeerKey[targetPeer.displayName] = PendingOutgoingTransfer(
+            pendingOutgoingByPeerKey[peerIDKey] = PendingOutgoingTransfer(
                 peerID: targetPeer,
+                peerKey: peerIDKey,
                 url: url,
                 safeName: safeName
             )
@@ -259,15 +264,17 @@ final class NearbyPeerTransferService: NSObject {
     func acceptPendingOffer() {
         guard let handler = pendingInvitationHandler, let session else {
             pendingOffer = nil
+            pendingOfferPeerKey = nil
             return
         }
-        let sender = pendingOffer?.senderName ?? ""
+        let senderKey = pendingOfferPeerKey ?? ""
         let name = pendingOffer?.safeFileName ?? "文件"
-        if !sender.isEmpty {
-            approvedIncomingPeerNames.insert(sender)
+        if !senderKey.isEmpty {
+            approvedIncomingPeerKeys.insert(senderKey)
         }
         pendingInvitationHandler = nil
         pendingOffer = nil
+        pendingOfferPeerKey = nil
         handler.call(true, session)
         statusMessage = "已同意接收《\(name)》，正在加密传输…"
     }
@@ -276,16 +283,17 @@ final class NearbyPeerTransferService: NSObject {
         pendingInvitationHandler?.call(false, nil)
         pendingInvitationHandler = nil
         pendingOffer = nil
+        pendingOfferPeerKey = nil
         statusMessage = "已拒绝该近场传输请求"
     }
 
     private func refreshDiscoveredList() {
-        let connectedNames = Set(session?.connectedPeers.map(\.displayName) ?? [])
+        let connectedKeys = Set((session?.connectedPeers ?? []).map { "\($0.displayName)#\($0.hash)" })
         discoveredPeers = peerMap.map { key, peer in
             NearbyDiscoveredPeer(
                 id: key,
                 displayName: peer.displayName,
-                isConnected: connectedNames.contains(peer.displayName)
+                isConnected: connectedKeys.contains(key)
             )
         }.sorted { $0.displayName < $1.displayName }
     }
@@ -295,21 +303,22 @@ extension NearbyPeerTransferService: MCSessionDelegate {
     nonisolated func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         let peerBox = SendablePeerBox(peerID)
         Task { @MainActor in
+            let key = peerBox.peerKey
             let name = peerBox.displayName
-            self.peerMap[name] = peerBox.peerID
+            self.peerMap[key] = peerBox.peerID
             self.refreshDiscoveredList()
             switch state {
             case .connected:
                 self.statusMessage = "已与「\(name)」建立加密通道"
-                if let queued = self.pendingOutgoingByPeerKey.removeValue(forKey: name),
+                if let queued = self.pendingOutgoingByPeerKey.removeValue(forKey: key),
                    let activeSession = self.session {
                     self.dispatchResource(url: queued.url, safeName: queued.safeName, to: queued.peerID, via: activeSession)
                 }
             case .connecting:
                 self.statusMessage = "正在连接「\(name)」…"
             case .notConnected:
-                self.pendingOutgoingByPeerKey.removeValue(forKey: name)
-                self.approvedIncomingPeerNames.remove(name)
+                self.pendingOutgoingByPeerKey.removeValue(forKey: key)
+                self.approvedIncomingPeerKeys.remove(key)
                 self.statusMessage = "已断开与「\(name)」的连接"
             @unknown default:
                 break
@@ -332,6 +341,7 @@ extension NearbyPeerTransferService: MCSessionDelegate {
     nonisolated func session(_ session: MCSession, didFinishReceivingResourceWithName resourceName: String, fromPeer peerID: MCPeerID, at localURL: URL?, withError error: Error?) {
         let safeName = NearbyTransferSecurity.sanitizeFileName(resourceName)
         let senderName = peerID.displayName
+        let senderKey = "\(peerID.displayName)#\(peerID.hash)"
         if let error {
             Task { @MainActor in
                 self.statusMessage = "接收《\(safeName)》失败：\(error.localizedDescription)"
@@ -354,7 +364,7 @@ extension NearbyPeerTransferService: MCSessionDelegate {
             }
             try FileManager.default.copyItem(at: localURL, to: destination)
             Task { @MainActor in
-                guard self.approvedIncomingPeerNames.remove(senderName) != nil else {
+                guard self.approvedIncomingPeerKeys.remove(senderKey) != nil else {
                     try? FileManager.default.removeItem(at: destination)
                     self.statusMessage = "已拦截来自「\(senderName)」的未授权文件推送"
                     return
@@ -378,6 +388,7 @@ extension NearbyPeerTransferService: MCNearbyServiceAdvertiserDelegate {
         invitationHandler: @escaping (Bool, MCSession?) -> Void
     ) {
         let senderName = peerID.displayName
+        let senderKey = "\(peerID.displayName)#\(peerID.hash)"
         let decoded = context.flatMap { try? NearbyTransferSecurity.decodeEnvelope($0) }
         let envelope = decoded ?? NearbyTransferEnvelope(
             fileName: "共享文件.json",
@@ -388,6 +399,7 @@ extension NearbyPeerTransferService: MCNearbyServiceAdvertiserDelegate {
         let box = SendableInvitationHandlerBox(invitationHandler)
         Task { @MainActor in
             self.pendingInvitationHandler = box
+            self.pendingOfferPeerKey = senderKey
             self.pendingOffer = PendingIncomingOffer(
                 senderName: senderName,
                 envelope: envelope,
@@ -401,15 +413,15 @@ extension NearbyPeerTransferService: MCNearbyServiceBrowserDelegate {
     nonisolated func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
         let peerBox = SendablePeerBox(peerID)
         Task { @MainActor in
-            self.peerMap[peerBox.displayName] = peerBox.peerID
+            self.peerMap[peerBox.peerKey] = peerBox.peerID
             self.refreshDiscoveredList()
         }
     }
 
     nonisolated func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
-        let name = peerID.displayName
+        let key = "\(peerID.displayName)#\(peerID.hash)"
         Task { @MainActor in
-            self.peerMap.removeValue(forKey: name)
+            self.peerMap.removeValue(forKey: key)
             self.refreshDiscoveredList()
         }
     }

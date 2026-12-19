@@ -205,7 +205,8 @@ extension DiscoverView {
                 .padding(.horizontal, 18)
         } else if useCompactColumns {
             // App Store-style 3-Row Horizontal Paged Rank Columns (LazyHStack avoids off-screen cover storms)
-            let capped = Array(shelf.books.prefix(12))
+            let filtered = Self.tasteFilteredShelfBooks(shelf.books)
+            let capped = Array(filtered.prefix(12))
             let columnCount = Int(ceil(Double(capped.count) / 3.0))
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -277,9 +278,10 @@ extension DiscoverView {
             }
         } else {
             // Horizontal 3D Hardcover Gallery Shelf (LazyHStack avoids upfront materialization of off-screen covers)
+            let filtered = Self.tasteFilteredShelfBooks(shelf.books)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 13) {
-                    ForEach(Array(shelf.books.prefix(12).enumerated()), id: \.element.id) { idx, item in
+                    ForEach(Array(filtered.prefix(12).enumerated()), id: \.element.id) { idx, item in
                         NavigationLink {
                             BookDetailView(result: item)
                         } label: {

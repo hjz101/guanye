@@ -78,18 +78,22 @@ final class ChapterDwellHeatStore {
     static let shared = ChapterDwellHeatStore()
 
     private let storageURL: URL
+    private let persistAsynchronously: Bool
+    private nonisolated static let ioQueue = DispatchQueue(label: "com.novelreader.dwellHeat.io", qos: .utility)
     /// `bookID.uuidString -> [chapterIndex: ChapterDwellRecord]`
     private(set) var recordsByBook: [String: [Int: ChapterDwellRecord]] = [:]
 
     init(storageURL: URL? = nil) {
         if let storageURL {
             self.storageURL = storageURL
+            self.persistAsynchronously = false
         } else {
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
             self.storageURL = docs
                 .appendingPathComponent("Stats", isDirectory: true)
                 .appendingPathComponent("chapter_dwell.json")
+            self.persistAsynchronously = true
         }
         loadFromDisk()
     }
@@ -129,6 +133,38 @@ final class ChapterDwellHeatStore {
         ChapterDwellHeatEngine.topHotChapters(records: records(for: bookID), limit: limit)
     }
 
+    func removeBook(_ bookID: UUID) {
+        guard recordsByBook.removeValue(forKey: bookID.uuidString) != nil else { return }
+        saveToDisk()
+    }
+
+    func exportJSONData() -> Data {
+        (try? JSONEncoder().encode(recordsByBook)) ?? Data("{}".utf8)
+    }
+
+    func restoreFromBackupData(_ data: Data) {
+        guard let decoded = try? JSONDecoder().decode([String: [Int: ChapterDwellRecord]].self, from: data) else {
+            return
+        }
+        for (bookKey, chapters) in decoded {
+            var existing = recordsByBook[bookKey] ?? [:]
+            for (chIdx, rec) in chapters {
+                if let cur = existing[chIdx] {
+                    existing[chIdx] = ChapterDwellRecord(
+                        seconds: max(cur.seconds, rec.seconds),
+                        highlightCount: max(cur.highlightCount, rec.highlightCount),
+                        visitCount: max(cur.visitCount, rec.visitCount),
+                        lastUpdatedAt: max(cur.lastUpdatedAt, rec.lastUpdatedAt)
+                    )
+                } else {
+                    existing[chIdx] = rec
+                }
+            }
+            recordsByBook[bookKey] = existing
+        }
+        saveToDisk()
+    }
+
     private func loadFromDisk() {
         guard let data = try? Data(contentsOf: storageURL),
               let decoded = try? JSONDecoder().decode([String: [Int: ChapterDwellRecord]].self, from: data) else {
@@ -138,10 +174,18 @@ final class ChapterDwellHeatStore {
     }
 
     private func saveToDisk() {
-        let dir = storageURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(recordsByBook) {
-            try? data.write(to: storageURL, options: .atomic)
+        guard let data = try? JSONEncoder().encode(recordsByBook) else { return }
+        let targetURL = storageURL
+        if persistAsynchronously {
+            Self.ioQueue.async {
+                let dir = targetURL.deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? data.write(to: targetURL, options: .atomic)
+            }
+        } else {
+            let dir = targetURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: targetURL, options: .atomic)
         }
     }
 }

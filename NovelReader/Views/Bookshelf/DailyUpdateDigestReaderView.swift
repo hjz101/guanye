@@ -215,7 +215,7 @@ struct DailyUpdateDigestReaderView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: entry.isRead ? "checkmark.circle.fill" : "checkmark.circle")
-                    Text(entry.isRead ? "本章已读" : "标记本章已读并同步进度")
+                    Text(entry.isRead ? "已同步本书进度" : "标记本章已读并同步进度")
                         .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(entry.isRead ? palette.inkMuted : palette.accent)
@@ -230,6 +230,11 @@ struct DailyUpdateDigestReaderView: View {
             .disabled(entry.isRead)
         }
         .padding(.bottom, 8)
+        .onAppear {
+            if let body = entry.bodyText, !body.isEmpty, !entry.isRead {
+                markRead(at: index)
+            }
+        }
     }
 
     private func markRead(at index: Int) {

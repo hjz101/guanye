@@ -273,6 +273,16 @@ struct ThemeAutoRuleHostView: View {
                     themeManager: themeManager
                 )
             }
+            .onChange(of: colorScheme) { _, newScheme in
+                ThemeAutoRuleStore.shared.enterReader(
+                    bookID: book.id,
+                    bookTitle: book.title,
+                    shelfGroup: book.shelfGroup,
+                    intro: book.intro,
+                    isDarkMode: newScheme == .dark,
+                    themeManager: themeManager
+                )
+            }
             .onDisappear {
                 ThemeAutoRuleStore.shared.exitReader(
                     bookID: book.id,
@@ -288,8 +298,19 @@ struct ThemeAutoRulesSettingsSection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
 
+    private enum RuleDraftKind: String, CaseIterable, Identifiable {
+        case genre = "题材关键词"
+        case timeWindow = "固定时段"
+        case darkMode = "深色模式"
+        var id: String { rawValue }
+    }
+
     @State private var ruleStore = ThemeAutoRuleStore.shared
+    @State private var draftKind: RuleDraftKind = .genre
     @State private var newKeyword = ""
+    @State private var startHour = 22
+    @State private var endHour = 6
+    @State private var matchDarkMode = true
     @State private var selectedPackID = ""
 
     private var palette: AppSkinPalette {
@@ -316,30 +337,52 @@ struct ThemeAutoRulesSettingsSection: View {
                 Divider().opacity(0.22)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    TextField("题材关键词（可用 / 分隔，如 仙侠/武侠/古言）", text: $newKeyword)
-                        .textFieldStyle(.plain)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Picker("触发类型", selection: $draftKind) {
+                        ForEach(RuleDraftKind.allCases) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }
+                    .pickerStyle(.segmented)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(presetKeywords, id: \.self) { preset in
-                                Button {
-                                    newKeyword = preset
-                                } label: {
-                                    Text(preset)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(palette.inkSecondary)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(palette.cardElevated, in: Capsule())
+                    switch draftKind {
+                    case .genre:
+                        TextField("题材关键词（可用 / 分隔，如 仙侠/武侠/古言）", text: $newKeyword)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(presetKeywords, id: \.self) { preset in
+                                    Button {
+                                        newKeyword = preset
+                                    } label: {
+                                        Text(preset)
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(palette.cardElevated, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
+                    case .timeWindow:
+                        HStack(spacing: 10) {
+                            Stepper("起 \(startHour):00", value: $startHour, in: 0...23)
+                                .font(.caption)
+                            Stepper("止 \(endHour):00", value: $endHour, in: 0...23)
+                                .font(.caption)
+                        }
+                        .foregroundStyle(palette.inkPrimary)
+                    case .darkMode:
+                        Toggle(matchDarkMode ? "进入深色外观时自动切换" : "进入浅色外观时自动切换", isOn: $matchDarkMode)
+                            .font(.caption)
+                            .tint(palette.accent)
                     }
 
                     HStack(spacing: 10) {
@@ -354,7 +397,7 @@ struct ThemeAutoRulesSettingsSection: View {
                         Spacer()
 
                         Button {
-                            addGenreRule()
+                            addRuleFromDraft()
                         } label: {
                             Text("添加规则")
                                 .font(.caption.weight(.semibold))
@@ -364,7 +407,7 @@ struct ThemeAutoRulesSettingsSection: View {
                                 .background(palette.primaryButtonBg, in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .disabled(newKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(draftKind == .genre && newKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
 
@@ -425,19 +468,32 @@ struct ThemeAutoRulesSettingsSection: View {
         themeManager.allPacks.first(where: { $0.id == id })?.name ?? "未知主题"
     }
 
-    private func addGenreRule() {
-        let trimmed = newKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    private func addRuleFromDraft() {
         let targetID = selectedPackID.isEmpty ? (themeManager.allPacks.first?.id ?? "") : selectedPackID
         guard !targetID.isEmpty else { return }
+        let trigger: ThemeAutoRule.TriggerKind
+        let priority: Int
+        switch draftKind {
+        case .genre:
+            let trimmed = newKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            trigger = .bookGenreKeyword(trimmed)
+            priority = 20
+            newKeyword = ""
+        case .timeWindow:
+            trigger = .timeWindow(startHour: startHour, endHour: endHour)
+            priority = 15
+        case .darkMode:
+            trigger = .darkMode(matchDarkMode)
+            priority = 10
+        }
         ruleStore.addRule(
             ThemeAutoRule(
                 isEnabled: true,
-                triggerKind: .bookGenreKeyword(trimmed),
+                triggerKind: trigger,
                 targetThemePackID: targetID,
-                priority: 20
+                priority: priority
             )
         )
-        newKeyword = ""
     }
 }

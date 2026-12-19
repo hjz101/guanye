@@ -566,7 +566,9 @@ extension ReaderView {
                 StoryPacingRadarSheet(
                     bookID: book.id,
                     bookTitle: book.title,
-                    chapters: vm.chapters,
+                    chapters: vm.chapters.map {
+                        ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength)
+                    },
                     bookmarks: book.sortedBookmarks,
                     currentChapterIndex: vm.currentChapterIndex,
                     currentChapterTitle: vm.currentChapterTitle

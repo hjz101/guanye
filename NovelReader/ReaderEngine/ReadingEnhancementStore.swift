@@ -203,7 +203,7 @@ final class PaperFoleyEngine {
                     relativeTime: 0
                 )
                 let pattern = try CHHapticPattern(events: [event], parameters: [])
-                let player = try engine.makePlayer(withPattern: pattern)
+                let player = try engine.makePlayer(with: pattern)
                 try player.start(atTime: 0)
                 return
             } catch {
@@ -396,7 +396,7 @@ final class ReadingEnhancementStore {
         }
         guard let targetKind = mood.mappedSoundKind else { return }
         let ambientStore = AmbientSoundStore.shared
-        if let targetItem = ambientStore.allSounds.first(where: { $0.kind == targetKind }) {
+        if let targetItem = ambientStore.allItems.first(where: { $0.kind == targetKind }) {
             if !ambientStore.isEnabled {
                 AmbientSoundPlayer.shared.setEnabled(true)
             }

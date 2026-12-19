@@ -324,7 +324,9 @@ struct MangaPageTileView: View {
     var body: some View {
         Group {
             if loadedKey == requestKey, let img = loadedImage {
-                Image(uiImage: img)
+                let filterMode = MangaImageEnhancerStore.shared.filterMode
+                let displayImg = MangaImageEnhancer.shared.enhance(img, mode: filterMode, cacheKey: requestKey)
+                Image(uiImage: displayImg)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity)

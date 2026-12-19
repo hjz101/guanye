@@ -880,6 +880,26 @@ struct MangaReaderView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("阅读方向（\(settings.mangaReadingMode.label)）")
 
+            Menu {
+                ForEach(MangaInkFilterMode.allCases) { mode in
+                    Button {
+                        MangaImageEnhancerStore.shared.filterMode = mode
+                        showMangaToast("已切换漫画画质：\(mode.label)")
+                    } label: {
+                        Label(mode.label, systemImage: MangaImageEnhancerStore.shared.filterMode == mode ? "checkmark" : mode.systemImage)
+                    }
+                }
+            } label: {
+                let activeFilter = MangaImageEnhancerStore.shared.filterMode
+                Image(systemName: activeFilter.systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(activeFilter == .original ? palette.inkPrimary : palette.accent)
+                    .frame(width: 44, height: 44)
+                    .background(activeFilter == .original ? palette.cardElevated.opacity(0.82) : palette.accent.opacity(0.14), in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("漫画滤镜与去灰锐化")
+
             if settings.mangaReadingMode.isPaged {
                 Button {
                     settings.mangaDoublePageEnabled.toggle()

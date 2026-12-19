@@ -424,7 +424,8 @@ final class ReaderPageRenderCache {
                 config: config
             )
             let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
-            let rawFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
+            let frameAttrs: CFDictionary? = config.verticalWritingEnabled ? VerticalTextPaginator.frameAttributes() : nil
+            let rawFrame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, frameAttrs)
             let rawVisible = CTFrameGetVisibleStringRange(rawFrame)
             let finalFrame: CTFrame
             let nextOffset: Int
@@ -435,7 +436,7 @@ final class ReaderPageRenderCache {
                         framesetter,
                         CFRange(location: offset, length: resolvedEnd - offset),
                         path,
-                        nil
+                        frameAttrs
                     )
                 } else {
                     finalFrame = rawFrame

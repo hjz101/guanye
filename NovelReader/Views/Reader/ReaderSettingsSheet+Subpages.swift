@@ -750,6 +750,35 @@ extension ReaderSettingsSheet {
 
                     Divider().opacity(0.35)
 
+                    Toggle(isOn: $settings.verticalWritingEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("真·古籍竖排模式")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("从右向左竖向列排，标点自动竖排化并默认反向翻页")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .onChange(of: settings.verticalWritingEnabled) { _, _ in onTypographyChanged() }
+
+                    if settings.verticalWritingEnabled {
+                        Toggle(isOn: $settings.verticalWritingStandardTapDirection) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("竖排保持标准翻页方向")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.inkSecondary)
+                                Text("关闭时点左侧翻下一页（贴合古籍翻阅习惯）")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+                        .tint(palette.accent)
+                    }
+
+                    Divider().opacity(0.35)
+
                     HStack {
                         Text("对齐方式")
                             .font(.subheadline)

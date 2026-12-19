@@ -86,6 +86,19 @@ struct TapZoneConfiguration: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Mirrors columns horizontally (column 0 <-> column 2) for classical RTL vertical-writing mode
+    /// so tapping the left side advances to the next page and tapping the right side goes back.
+    var mirroredHorizontally: TapZoneConfiguration {
+        var copy = self
+        for row in 0..<3 {
+            let left = self[row, 0]
+            let right = self[row, 2]
+            copy[row, 0] = right
+            copy[row, 2] = left
+        }
+        return copy
+    }
+
     /// Clamps a point in the page view to a grid cell. Out-of-bounds points map to `.none` rather
     /// than trapping on a negative index.
     static func cell(at point: CGPoint, in size: CGSize) -> (row: Int, column: Int)? {

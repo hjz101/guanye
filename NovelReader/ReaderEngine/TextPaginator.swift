@@ -45,6 +45,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let dualColumnInLandscape: Bool
     let bionicReadingEnabled: Bool
     let bionicStrength: Double
+    let verticalWritingEnabled: Bool
 
     init(
         fontFamily: ReaderFontFamily,
@@ -88,7 +89,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         showFooterTimeAndBattery: Bool = true,
         dualColumnInLandscape: Bool = true,
         bionicReadingEnabled: Bool = false,
-        bionicStrength: Double = 0.45
+        bionicStrength: Double = 0.45,
+        verticalWritingEnabled: Bool = false
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -134,6 +136,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.dualColumnInLandscape = dualColumnInLandscape
         self.bionicReadingEnabled = bionicReadingEnabled
         self.bionicStrength = bionicStrength
+        self.verticalWritingEnabled = verticalWritingEnabled
     }
 
     var resolvedBackgroundUIColor: UIColor {
@@ -392,6 +395,15 @@ enum TextPaginator {
         bilingualTranslations: [Int: String] = [:]
     ) -> NSAttributedString {
         guard hasValidTypography(config) else { return NSAttributedString() }
+        if config.verticalWritingEnabled {
+            return VerticalTextPaginator.buildVerticalAttributedChapter(
+                title: title,
+                content: content,
+                config: config,
+                comments: comments,
+                showComments: showComments
+            )
+        }
         let result = NSMutableAttributedString()
 
         let defaultAccentColor = config.resolvedAccentUIColor
@@ -1379,7 +1391,7 @@ enum TextPaginator {
     /// Computes 1 column rect (portrait / narrow / disabled) or 2 balanced book-spread column rects with center gutter.
     static func columnRects(in pageSize: CGSize, config: ReaderTypographyConfig) -> [CGRect] {
         let single = textRenderRect(in: pageSize, config: config)
-        guard isDualColumnActive(in: pageSize, config: config) else {
+        guard !config.verticalWritingEnabled, isDualColumnActive(in: pageSize, config: config) else {
             return [single]
         }
         let gutter = max(36, min(56, floor(pageSize.width * 0.055)))
@@ -1494,6 +1506,9 @@ enum TextPaginator {
         pageSize: CGSize,
         config: ReaderTypographyConfig
     ) -> [PageSlice] {
+        if config.verticalWritingEnabled {
+            return VerticalTextPaginator.paginate(attributedText: attributedText, pageSize: pageSize, config: config)
+        }
         let totalLength = attributedText.length
         let layoutValues = [pageSize.width, pageSize.height, config.fontSize, config.lineSpacing,
                             config.paragraphSpacing, config.leftMargin, config.rightMargin,

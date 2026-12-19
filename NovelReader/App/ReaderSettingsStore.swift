@@ -220,6 +220,8 @@ final class ReaderSettingsStore {
         static let discoverRefreshInterval = "discover.refreshInterval.v1"
         static let bookProfiles = "reader.bookProfiles.v1"
         static let landscapeDualColumn = "reader.landscapeDualColumn"
+        static let verticalWritingEnabled = "reader.verticalWritingEnabled"
+        static let verticalWritingStandardTapDirection = "reader.verticalWritingStandardTapDirection"
     }
 
     static let defaultChapterPreloadCount = 2
@@ -496,6 +498,20 @@ final class ReaderSettingsStore {
     var landscapeDualColumnEnabled: Bool {
         didSet { defaults.set(landscapeDualColumnEnabled, forKey: Keys.landscapeDualColumn) }
     }
+    var verticalWritingEnabled: Bool {
+        didSet { defaults.set(verticalWritingEnabled, forKey: Keys.verticalWritingEnabled) }
+    }
+    /// When false (default), vertical-writing mode mirrors left/right tap zones for authentic RTL classical page turns.
+    var verticalWritingStandardTapDirection: Bool {
+        didSet { defaults.set(verticalWritingStandardTapDirection, forKey: Keys.verticalWritingStandardTapDirection) }
+    }
+
+    var effectiveTapZones: TapZoneConfiguration {
+        if verticalWritingEnabled && !verticalWritingStandardTapDirection {
+            return tapZones.mirroredHorizontally
+        }
+        return tapZones
+    }
     var tabBarFourPlusOneEnabled: Bool {
         didSet { defaults.set(tabBarFourPlusOneEnabled, forKey: Keys.tabBarFourPlusOneEnabled) }
     }
@@ -637,6 +653,8 @@ final class ReaderSettingsStore {
         self.followThemePaperColors = defaults.object(forKey: Keys.followThemePaperColors) as? Bool ?? true
         self.applyThemeTypographyOnSwitch = defaults.object(forKey: Keys.applyThemeTypographyOnSwitch) as? Bool ?? false
         self.landscapeDualColumnEnabled = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
+        self.verticalWritingEnabled = defaults.object(forKey: Keys.verticalWritingEnabled) as? Bool ?? false
+        self.verticalWritingStandardTapDirection = defaults.object(forKey: Keys.verticalWritingStandardTapDirection) as? Bool ?? false
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
@@ -1032,7 +1050,8 @@ final class ReaderSettingsStore {
             showFooterTimeAndBattery: showFooterTimeAndBattery,
             dualColumnInLandscape: landscapeDualColumnEnabled,
             bionicReadingEnabled: ReadingEnhancementStore.shared.bionicReadingEnabled,
-            bionicStrength: ReadingEnhancementStore.shared.bionicStrength
+            bionicStrength: ReadingEnhancementStore.shared.bionicStrength,
+            verticalWritingEnabled: verticalWritingEnabled
         )
     }
 

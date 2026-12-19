@@ -98,9 +98,9 @@ struct DiscoveredVideoQuality: Identifiable, Equatable, Sendable {
 @MainActor
 @Observable
 final class ShortDramaPlayerEngine {
-    static let fastStartActiveBufferDuration: TimeInterval = 2.5
-    static let steadyStateActiveBufferDuration: TimeInterval = 12.0
-    static let preloadedNeighborBufferDuration: TimeInterval = 3.5
+    static let fastStartActiveBufferDuration: TimeInterval = 4.0
+    static let steadyStateActiveBufferDuration: TimeInterval = 30.0
+    static let preloadedNeighborBufferDuration: TimeInterval = 1.5
 
     enum SlotStatus: Equatable {
         case idle
@@ -413,11 +413,14 @@ final class ShortDramaPlayerEngine {
         activeIndex = index
         errorMessage = nil
 
-        // Pause and mute all non-active slots immediately
+        // Pause, mute, and throttle background network buffering on all non-active slots immediately
+        // so 100% of bandwidth & hardware decode budget goes to the active episode.
         for (slotIndex, slot) in slots where slotIndex != index {
             slot.player.pause()
             slot.player.isMuted = true
             slot.player.preventsDisplaySleepDuringVideoPlayback = false
+            slot.item?.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+            slot.item?.preferredForwardBufferDuration = Self.preloadedNeighborBufferDuration
             if slot.status == .playing {
                 slot.status = .paused
             }
@@ -445,6 +448,7 @@ final class ShortDramaPlayerEngine {
             selectedVariantID = nil
             activeResolution = existingItem.presentationSize
             applyQualitySettings(to: existingItem)
+            existingItem.canUseNetworkResourcesForLiveStreamingWhilePaused = true
             existingItem.preferredForwardBufferDuration = (existingItem.status == .readyToPlay)
                 ? Self.steadyStateActiveBufferDuration
                 : Self.fastStartActiveBufferDuration
@@ -621,8 +625,8 @@ final class ShortDramaPlayerEngine {
         item.preferredForwardBufferDuration = isActive
             ? Self.fastStartActiveBufferDuration
             : Self.preloadedNeighborBufferDuration
-        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
-        item.audioTimePitchAlgorithm = .timeDomain
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = isActive
+        item.audioTimePitchAlgorithm = .spectral
         applyQualitySettings(to: item)
         slot.item = item
 
@@ -742,11 +746,13 @@ final class ShortDramaPlayerEngine {
         configurePlaybackAudioSession()
         slot.player.isMuted = false
         slot.player.preventsDisplaySleepDuringVideoPlayback = true
-        if item.status == .readyToPlay {
+        slot.player.defaultRate = effectiveRate
+        // Only bypass stall protection when AVPlayer confirms enough buffer is ready to keep up;
+        // calling `playImmediately` on a thin buffer causes repeated micro-stalls on unstable CDNs.
+        if item.status == .readyToPlay && item.isPlaybackLikelyToKeepUp {
             slot.player.playImmediately(atRate: effectiveRate)
         } else {
             slot.player.play()
-            slot.player.rate = effectiveRate
         }
     }
 
@@ -1054,13 +1060,20 @@ final class ShortDramaPlayerEngine {
         engine: ShortDramaPlayerEngine
     ) -> NSKeyValueObservation {
         item.observe(\.loadedTimeRanges, options: [.new]) { [weak engine] observedItem, _ in
-            let ranges = observedItem.loadedTimeRanges.map(\.timeRangeValue)
-            let maxEnd = ranges.map { ($0.start + $0.duration).seconds }.filter(\.isFinite).max() ?? 0
+            let ranges = observedItem.loadedTimeRanges
+            var maxEnd: Double = 0
+            for value in ranges {
+                let r = value.timeRangeValue
+                let end = (r.start + r.duration).seconds
+                if end.isFinite && end > maxEnd { maxEnd = end }
+            }
             Task { @MainActor [weak engine] in
                 guard let engine, let liveSlot = engine.slots[slotIndex], liveSlot.loadEpoch == epoch else { return }
-                liveSlot.bufferedTime = max(0, maxEnd)
+                let clamped = max(0, maxEnd)
+                guard abs(clamped - liveSlot.bufferedTime) >= 0.5 || clamped == 0 else { return }
+                liveSlot.bufferedTime = clamped
                 if engine.activeIndex == slotIndex {
-                    engine.bufferedTime = liveSlot.bufferedTime
+                    engine.bufferedTime = clamped
                 }
             }
         }
@@ -1142,15 +1155,18 @@ final class ShortDramaPlayerEngine {
         let slotIndex = slot.episodeIndex
         slot.timeControlObservation = Self.observePlayerTimeControlStatus(slot.player, slotIndex: slotIndex, engine: self)
 
-        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         slot.timeObserver = slot.player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let seconds = time.seconds
             guard seconds.isFinite else { return }
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, let liveSlot = self.slots[slotIndex] else { return }
-                liveSlot.currentTime = max(0, seconds)
+                let clamped = max(0, seconds)
+                liveSlot.currentTime = clamped
                 if self.activeIndex == slotIndex {
-                    self.currentTime = liveSlot.currentTime
+                    if abs(self.currentTime - clamped) >= 0.25 || clamped == 0 {
+                        self.currentTime = clamped
+                    }
                     if !liveSlot.didTriggerSkipOutro,
                        liveSlot.status == .playing,
                        Self.shouldTriggerSkipOutro(
@@ -1285,8 +1301,11 @@ final class ShortDramaPlayerEngine {
     }
 
     private func applyEffectiveRateToActivePlayer() {
-        guard let slot = slots[activeIndex], isPlaying else { return }
-        slot.player.rate = effectiveRate
+        guard let slot = slots[activeIndex] else { return }
+        slot.player.defaultRate = effectiveRate
+        if isPlaying && slot.player.timeControlStatus == .playing {
+            slot.player.rate = effectiveRate
+        }
     }
 
     private func syncActiveState(from slot: EpisodeSlot) {

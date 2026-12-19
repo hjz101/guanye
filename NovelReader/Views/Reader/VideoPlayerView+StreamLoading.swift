@@ -82,8 +82,10 @@ extension VideoPlayerView {
     }
 
     private func resolveProvider() -> LegadoProvider? {
-        guard let rec = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier }),
-              let src = rec.parsedSource else {
+        let sourceURL = book.sourceIdentifier
+        guard !sourceURL.isEmpty else { return nil }
+        let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+        guard let src = (try? modelContext.fetch(query).first)?.parsedSource else {
             return nil
         }
         return LegadoProvider(source: src)

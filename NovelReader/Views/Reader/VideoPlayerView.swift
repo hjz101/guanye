@@ -17,7 +17,6 @@ struct VideoPlayerView: View {
     @Environment(\.appPrivacyLocked) var appPrivacyLocked
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) var ttsPlayer
-    @Query var sourceRecords: [BookSourceRecord]
 
     let book: Book
     var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
@@ -327,11 +326,6 @@ struct VideoPlayerView: View {
                 isLandscapeFullscreen = landscape
             }
         }
-        .animation(AppMotion.snappy, value: showHUD)
-        .animation(AppMotion.snappy, value: isCleanScreen)
-        .animation(AppMotion.snappy, value: engine.isPlaying)
-        .animation(AppMotion.snappy, value: engine.isBoostSpeedActive)
-        .animation(AppMotion.snappy, value: gestureToast)
         .preferredColorScheme(.dark)
         .statusBarHidden(!showHUD || isCleanScreen)
         .sheet(isPresented: $showEpisodesSheet) {

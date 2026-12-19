@@ -21,6 +21,8 @@ final class ReaderParagraphStyler {
         let rules: [HighlightRule]
         let isDark: Bool
         let accent: Color
+        let bionicEnabled: Bool
+        let bionicStrength: Double
 
         init(config: ReaderTypographyConfig, accent: Color) {
             fontFamily = config.fontFamily
@@ -37,6 +39,8 @@ final class ReaderParagraphStyler {
             rules = config.highlightRules
             isDark = config.resolvedIsDark
             self.accent = accent
+            bionicEnabled = config.bionicReadingEnabled
+            bionicStrength = config.bionicStrength
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
@@ -48,6 +52,7 @@ final class ReaderParagraphStyler {
                 && lhs.dialogueBubbleStripQuotes == rhs.dialogueBubbleStripQuotes
                 && lhs.immersiveEffects == rhs.immersiveEffects
                 && lhs.isDark == rhs.isDark && lhs.accent == rhs.accent
+                && lhs.bionicEnabled == rhs.bionicEnabled && lhs.bionicStrength == rhs.bionicStrength
                 && lhs.rules.elementsEqual(rhs.rules) { $0 == $1 && $0.pattern.utf16.elementsEqual($1.pattern.utf16) }
         }
     }
@@ -151,6 +156,14 @@ final class ReaderParagraphStyler {
                         }
                         applyEmotionStyling(to: &attr, sliceText: String(display[range]), range: start..<end)
                     }
+                }
+            }
+            if config.bionicReadingEnabled {
+                for nsRange in BionicReadingEngine.boldUTF16Ranges(in: display, strength: config.bionicStrength) {
+                    guard let swiftRange = Range(nsRange, in: display),
+                          let start = AttributedString.Index(swiftRange.lowerBound, within: attr),
+                          let end = AttributedString.Index(swiftRange.upperBound, within: attr) else { continue }
+                    attr[start..<end].font = Font(boldUIFont)
                 }
             }
             for (rule, color, regex) in compiled {

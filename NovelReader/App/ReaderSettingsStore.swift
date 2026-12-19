@@ -1030,7 +1030,9 @@ final class ReaderSettingsStore {
             ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
             highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),
             showFooterTimeAndBattery: showFooterTimeAndBattery,
-            dualColumnInLandscape: landscapeDualColumnEnabled
+            dualColumnInLandscape: landscapeDualColumnEnabled,
+            bionicReadingEnabled: ReadingEnhancementStore.shared.bionicReadingEnabled,
+            bionicStrength: ReadingEnhancementStore.shared.bionicStrength
         )
     }
 

@@ -77,6 +77,16 @@ struct ReaderView: View {
     @State var characterLookupRequest: CharacterLookupRequest? = nil
     @State var showCharacterGraph = false
     @State var quoteCardParagraph: SelectedParagraph? = nil
+    @State var showImmersionTools = false
+    @State var showRSVPSpeedReader = false
+    @State var inlineTranslationText: String? = nil
+    @State var showWorldbuildingCodex = false
+    @State var showStoryPacingRadar = false
+    @State var showChapterDiff = false
+    @State var showPhysicalBookBridge = false
+    @State var showFocusRitualSetup = false
+    @State var showSpacedRepetition = false
+    @State var chapterQualityIssue: ChapterQualityIssue? = nil
 
     struct CharacterLookupRequest: Equatable, Identifiable {
         let id = UUID()
@@ -234,6 +244,14 @@ struct ReaderView: View {
                     .onChange(of: viewModel?.reachedBookEndSignal) { _, signal in
                         guard signal != nil, !appPrivacyLocked else { return }
                         handleBookEndReached()
+                    }
+                    .onChange(of: viewModel?.currentChapterText) { _, newText in
+                        guard let newText, !newText.isEmpty, !appPrivacyLocked else {
+                            chapterQualityIssue = nil
+                            return
+                        }
+                        ReadingEnhancementStore.shared.applyDynamicSceneAmbienceIfNeeded(for: newText)
+                        chapterQualityIssue = ChapterQualityInspector.inspect(chapterText: newText)
                     }
             }
         }
@@ -634,6 +652,7 @@ struct ReaderView: View {
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
                                 onPageChanged: { index in
                                     if selectedParagraph != nil { selectedParagraph = nil }
+                                    PaperFoleyEngine.shared.playPageTurnFeedback(store: ReadingEnhancementStore.shared)
                                     vm.handlePageChanged(to: index)
                                 },
                                 onRequestNextChapter: {
@@ -714,6 +733,7 @@ struct ReaderView: View {
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
                                 onPageChanged: { index in
                                     if selectedParagraph != nil { selectedParagraph = nil }
+                                    PaperFoleyEngine.shared.playPageTurnFeedback(store: ReadingEnhancementStore.shared)
                                     vm.handlePageChanged(to: index)
                                 },
                                 onRequestNextChapter: {

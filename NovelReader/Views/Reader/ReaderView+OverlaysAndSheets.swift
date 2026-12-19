@@ -5,12 +5,70 @@ extension ReaderView {
     func readerOverlayStack(vm: ReaderViewModel) -> some View {
         ZStack {
 
-                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil || characterLookupRequest != nil {
+                if ReadingEnhancementStore.shared.readingRulerEnabled && !showHUD && !showSettings && !PanicScreenStore.shared.isActive {
+                    ReadingRulerOverlayView(store: ReadingEnhancementStore.shared, palette: palette)
+                }
+
+                if (FocusRitualStore.shared.isRunning || FocusRitualStore.shared.showCompletionSealBanner) && !showHUD && !PanicScreenStore.shared.isActive {
+                    FocusRitualOverlayBar(store: FocusRitualStore.shared, palette: palette)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                if let issue = chapterQualityIssue, !showHUD && !showSettings && !PanicScreenStore.shared.isActive {
+                    VStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(palette.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(issue.summary)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(issue.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if book.isOnlineNovel {
+                                Button("一键换源") {
+                                    chapterQualityIssue = nil
+                                    autoSwitchSourceOnOpen = true
+                                    showSourceSwitch = true
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(palette.accent, in: Capsule())
+                                .buttonStyle(.plain)
+                            }
+                            Button {
+                                chapterQualityIssue = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 52)
+                        Spacer()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                if (showSettings && !showHUD) || selectedParagraph != nil || selectedText != nil || characterLookupRequest != nil || inlineTranslationText != nil {
                     Color.clear
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
                         .onTapGesture {
                             characterLookupRequest = nil
+                            inlineTranslationText = nil
                             dismissAllReaderOverlays()
                         }
                 }
@@ -38,6 +96,22 @@ extension ReaderView {
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 characterLookupRequest = nil
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let translationSource = inlineTranslationText {
+                    InlineTranslationCard(
+                        sourceText: translationSource,
+                        palette: palette,
+                        onRequestAITranslation: { prompt in
+                            inlineTranslationText = nil
+                            aiCompanionInitialQuery = prompt
+                            showAICompanion = true
+                        },
+                        onDismiss: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                inlineTranslationText = nil
                             }
                         }
                     )
@@ -211,6 +285,10 @@ extension ReaderView {
                     }
                     .allowsHitTesting(false)
                     .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if PanicScreenStore.shared.isActive {
+                    PanicScreenOverlayView(store: PanicScreenStore.shared)
+                        .zIndex(999)
                 }
         }
         .animation(.easeInOut(duration: 0.2), value: isAutoPaging)
@@ -443,6 +521,128 @@ extension ReaderView {
         }) {
             ContextualTypesettingView(isSheet: true)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showImmersionTools) {
+            ReadingImmersionToolsSheet(
+                store: ReadingEnhancementStore.shared,
+                onTypographyChanged: { viewModel?.applyTypographyChange() },
+                onOpenRSVP: { showRSVPSpeedReader = true },
+                onOpenFocusRitual: { showFocusRitualSetup = true },
+                onActivatePanicScreen: {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        PanicScreenStore.shared.isActive = true
+                    }
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showRSVPSpeedReader) {
+            if let vm = viewModel {
+                RSVPSpeedReaderSheet(
+                    chapterTitle: vm.currentChapterTitle,
+                    chapterText: vm.currentChapterText
+                ) { offset in
+                    Task {
+                        _ = await vm.loadChapter(at: vm.currentChapterIndex, targetCharOffset: offset, jumpToLastPage: false)
+                    }
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .sheet(isPresented: $showWorldbuildingCodex) {
+            WorldbuildingCodexSheet(
+                bookID: book.id,
+                bookTitle: book.title,
+                currentChapterText: viewModel?.currentChapterText ?? ""
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showStoryPacingRadar) {
+            if let vm = viewModel {
+                StoryPacingRadarSheet(
+                    bookID: book.id,
+                    bookTitle: book.title,
+                    chapters: vm.chapters,
+                    bookmarks: book.sortedBookmarks,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterTitle: vm.currentChapterTitle
+                ) { targetIdx in
+                    Task {
+                        _ = await vm.loadChapter(at: targetIdx, targetCharOffset: 0, jumpToLastPage: false)
+                    }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .sheet(isPresented: $showChapterDiff) {
+            if let vm = viewModel {
+                ChapterDiffSheet(
+                    chapterTitle: vm.currentChapterTitle,
+                    currentText: vm.currentChapterText
+                ) { adoptedText in
+                    if vm.chapters.indices.contains(vm.currentChapterIndex) {
+                        let chapter = vm.chapters[vm.currentChapterIndex]
+                        chapter.cachedContent = adoptedText
+                        try? modelContext.save()
+                        vm.prepaginatedNeighbors.removeValue(forKey: chapter.id)
+                        Task {
+                            _ = await vm.loadChapter(
+                                at: vm.currentChapterIndex,
+                                targetCharOffset: 0,
+                                jumpToLastPage: false,
+                                ignoreCache: false
+                            )
+                        }
+                        showQuickToast("已采用对比版本覆盖本章缓存")
+                    }
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .sheet(isPresented: $showPhysicalBookBridge) {
+            if let vm = viewModel {
+                PhysicalBookBridgeSheet(
+                    bookTitle: book.title,
+                    onLocateTextInBook: { anchor in
+                        showInBookSearch = true
+                        if !anchor.isEmpty {
+                            UIPasteboard.general.string = anchor
+                            showQuickToast("已复制识别锚点，可直接粘贴定位")
+                        }
+                    },
+                    onSaveAsQuoteNote: { quoteText in
+                        let bm = Bookmark(
+                            chapterIndex: vm.currentChapterIndex,
+                            chapterTitle: vm.currentChapterTitle,
+                            charOffset: vm.currentCharOffset,
+                            excerpt: quoteText
+                        )
+                        book.bookmarks.append(bm)
+                        try? modelContext.save()
+                        showQuickToast("已将纸书摘录存入本书书签")
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .sheet(isPresented: $showFocusRitualSetup) {
+            FocusRitualSetupSheet()
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showSpacedRepetition) {
+            let bookHighlights = book.sortedBookmarks.map { bm in
+                (id: bm.id.uuidString, excerpt: bm.excerpt, note: "", bookTitle: book.title)
+            }
+            SpacedRepetitionReviewSheet(extraHighlights: bookHighlights)
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showCompletionCard) {

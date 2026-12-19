@@ -641,7 +641,15 @@ final class TTSPlayer: NSObject {
             guard let self, await self.activateMainAudioSession(epoch: epoch) else { return }
             self.restorePlaybackVolume()
             if self.isAudioStreamMode, let stream = self.streamPlayer {
-                if let pausedAt = self.pausedAt, self.environment.now().timeIntervalSince(pausedAt) >= 30, self.audioCurrentTime > 3 {
+                let sleepRewind = Double(TTSSleepFadeStore.shared.consumePendingSmartRewind(for: self.activeBook?.id))
+                if sleepRewind > 0, self.audioCurrentTime > 3 {
+                    let rewind = max(Double(self.currentBookSkipIntro), self.audioCurrentTime - sleepRewind)
+                    self.audioCurrentTime = rewind
+                    self.statusNotice = "防睡过头已自动回退 \(Int(sleepRewind)) 秒"
+                    await stream.seek(to: CMTime(seconds: self.currentChapterBaseOffset + rewind, preferredTimescale: 600),
+                                      toleranceBefore: .zero, toleranceAfter: .zero)
+                    guard self.canOutput(epoch: epoch), !Task.isCancelled else { return }
+                } else if let pausedAt = self.pausedAt, self.environment.now().timeIntervalSince(pausedAt) >= 30, self.audioCurrentTime > 3 {
                     let rewind = max(Double(self.currentBookSkipIntro), self.audioCurrentTime - 3)
                     self.audioCurrentTime = rewind
                     await stream.seek(to: CMTime(seconds: self.currentChapterBaseOffset + rewind, preferredTimescale: 600),

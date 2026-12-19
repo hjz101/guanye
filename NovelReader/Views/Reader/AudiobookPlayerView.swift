@@ -84,6 +84,7 @@ struct AudiobookPlayerView: View {
     @State var showAudioNotesSheet = false
     @State var showAmbientSheet = false
     @State var showTheaterOfflineSheet = false
+    @State var showCommuteMode = false
     @State var draftNoteText = ""
     @State var showSourceSwitch = false
     @State var showParsingLogs = false
@@ -120,6 +121,24 @@ struct AudiobookPlayerView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
+        }
+        .fullScreenCover(isPresented: $showCommuteMode) {
+            TTSCommuteModeView(
+                bookTitle: player.currentBookTitle,
+                chapterTitle: player.currentChapterTitle,
+                onAddBookmark: {
+                    if let book = player.activeBook {
+                        let bm = Bookmark(
+                            chapterIndex: player.currentChapterIndex,
+                            chapterTitle: player.currentChapterTitle,
+                            charOffset: 0,
+                            excerpt: player.currentExcerpt.isEmpty ? "听书盲操书签" : player.currentExcerpt
+                        )
+                        book.bookmarks.append(bm)
+                        try? modelContext.save()
+                    }
+                }
+            )
         }
         .sheet(item: $audiobookTOCSnapshot) { snapshot in
             ReaderTOCView(
@@ -329,6 +348,12 @@ struct AudiobookPlayerView: View {
                 // Consolidated Level-2 Action Menu Orb (Notes, Enhancements & AirPlay, Source Switch, Logs)
                 Menu {
                     Button {
+                        showCommuteMode = true
+                    } label: {
+                        Label("盲操 / 车载大字模式", systemImage: "car.fill")
+                    }
+
+                    Button {
                         showAudioNotesSheet = true
                     } label: {
                         let count = player.currentBookAudioNotes.count
@@ -398,6 +423,15 @@ struct AudiobookPlayerView: View {
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
                 Spacer()
+
+                LiquidGlassIconOrb(palette: palette) {
+                    showCommuteMode = true
+                } label: {
+                    Image(systemName: "car.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .accessibilityLabel("盲操驾驶模式")
 
                 LiquidGlassIconOrb(palette: palette) {
                     showTheaterOfflineSheet = true

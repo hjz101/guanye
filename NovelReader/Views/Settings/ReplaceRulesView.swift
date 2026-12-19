@@ -29,6 +29,38 @@ struct ReplaceRulesView: View {
                 }
             }
 
+            Section("一键净读净化套装") {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(ReplaceRulePack.curatedPacks) { pack in
+                            Button {
+                                let added = pack.install(into: modelContext, existingRules: rules)
+                                statusBanner = added > 0
+                                    ? "已安装「\(pack.title)」(\(added) 条规则)"
+                                    : "「\(pack.title)」中的规则已全部存在"
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Label(pack.title, systemImage: pack.systemImage)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text(pack.subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .frame(width: 210, alignment: .leading)
+                                .studyCard(palette, cornerRadius: 14)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .studyListRow(palette)
+            }
+
             if rules.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "wand.and.stars")

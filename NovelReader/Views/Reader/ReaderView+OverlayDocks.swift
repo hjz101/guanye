@@ -1,6 +1,18 @@
 import SwiftData
 import SwiftUI
 
+enum ReaderWorkshopAction: Sendable {
+    case immersionTools
+    case rsvpSpeedReader
+    case worldbuildingCodex
+    case storyPacingRadar
+    case chapterDiff
+    case physicalBookBridge
+    case focusRitual
+    case spacedRepetition
+    case panicScreen
+}
+
 extension ReaderView {
 
     // MARK: - Ultra-Slim Native iOS 27 Liquid Glass Reader HUD
@@ -80,6 +92,23 @@ extension ReaderView {
             onOpenContextualTypesetting: {
                 showHUD = false
                 showContextualTypesetting = true
+            },
+            onWorkshopAction: { action in
+                showHUD = false
+                switch action {
+                case .immersionTools: showImmersionTools = true
+                case .rsvpSpeedReader: showRSVPSpeedReader = true
+                case .worldbuildingCodex: showWorldbuildingCodex = true
+                case .storyPacingRadar: showStoryPacingRadar = true
+                case .chapterDiff: showChapterDiff = true
+                case .physicalBookBridge: showPhysicalBookBridge = true
+                case .focusRitual: showFocusRitualSetup = true
+                case .spacedRepetition: showSpacedRepetition = true
+                case .panicScreen:
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        PanicScreenStore.shared.isActive = true
+                    }
+                }
             },
             onOpenEPUBIllustrations: {
                 let sorted = book.sortedChapters
@@ -304,6 +333,12 @@ extension ReaderView {
                         showForeshadowingSheet = true
                     }
 
+                    paragraphActionPill(title: "译文", icon: "translate") {
+                        let target = para.text
+                        selectedParagraph = nil
+                        inlineTranslationText = target
+                    }
+
                     paragraphActionPill(title: "复制", icon: "doc.on.doc") {
                         UIPasteboard.general.string = para.text
                         selectedParagraph = nil
@@ -401,6 +436,11 @@ extension ReaderView {
                     }
                     paragraphActionPill(title: "词典", icon: "book.closed") {
                         dictionaryTerm = selection.text
+                    }
+                    paragraphActionPill(title: "译文", icon: "translate") {
+                        let target = selection.text
+                        selectedText = nil
+                        inlineTranslationText = target
                     }
                     paragraphActionPill(title: "生词", icon: "character.book.closed") {
                         vocabularySeedTerm = selection.text
@@ -502,6 +542,7 @@ private struct ReaderHUDOverlayView: View {
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
     let onOpenContextualTypesetting: () -> Void
+    let onWorkshopAction: (ReaderWorkshopAction) -> Void
     let onOpenEPUBIllustrations: () -> Void
     let onTriggerSourceCustomButton: (() -> Void)?
     let onTriggerSourceAuthor: (() -> Void)?
@@ -537,6 +578,7 @@ private struct ReaderHUDOverlayView: View {
                 onOpenInBookSearch: onOpenInBookSearch,
                 onOpenHighlightRules: onOpenHighlightRules,
                 onOpenContextualTypesetting: onOpenContextualTypesetting,
+                onWorkshopAction: onWorkshopAction,
                 onOpenEPUBIllustrations: onOpenEPUBIllustrations,
                 onTriggerSourceCustomButton: onTriggerSourceCustomButton,
                 onTriggerSourceAuthor: onTriggerSourceAuthor,
@@ -591,6 +633,7 @@ private struct ReaderHUDTopBarView: View {
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
     let onOpenContextualTypesetting: () -> Void
+    let onWorkshopAction: (ReaderWorkshopAction) -> Void
     let onOpenEPUBIllustrations: () -> Void
     let onTriggerSourceCustomButton: (() -> Void)?
     let onTriggerSourceAuthor: (() -> Void)?
@@ -659,6 +702,7 @@ private struct ReaderHUDTopBarView: View {
                     onOpenInBookSearch: onOpenInBookSearch,
                     onOpenHighlightRules: onOpenHighlightRules,
                     onOpenContextualTypesetting: onOpenContextualTypesetting,
+                    onWorkshopAction: onWorkshopAction,
                     onOpenEPUBIllustrations: onOpenEPUBIllustrations,
                     onTriggerSourceCustomButton: onTriggerSourceCustomButton,
                     onTriggerSourceAuthor: onTriggerSourceAuthor,
@@ -718,6 +762,7 @@ private struct ReaderHUDMoreMenuView: View {
     let onOpenInBookSearch: () -> Void
     let onOpenHighlightRules: () -> Void
     let onOpenContextualTypesetting: () -> Void
+    let onWorkshopAction: (ReaderWorkshopAction) -> Void
     let onOpenEPUBIllustrations: () -> Void
     let onTriggerSourceCustomButton: (() -> Void)?
     let onTriggerSourceAuthor: (() -> Void)?
@@ -760,6 +805,39 @@ private struct ReaderHUDMoreMenuView: View {
 
             Button(action: onOpenContextualTypesetting) {
                 Label("语境排版", systemImage: "sparkles.rectangle.stack")
+            }
+
+            Menu {
+                Button { onWorkshopAction(.immersionTools) } label: {
+                    Label("沉浸与视觉工坊（仿生/标尺/氛围/纸音）", systemImage: "eye.circle")
+                }
+                Button { onWorkshopAction(.rsvpSpeedReader) } label: {
+                    Label("RSVP 闪读速览", systemImage: "bolt.horizontal.fill")
+                }
+                Button { onWorkshopAction(.worldbuildingCodex) } label: {
+                    Label("世界观与境界词典", systemImage: "stairs")
+                }
+                Button { onWorkshopAction(.storyPacingRadar) } label: {
+                    Label("剧情燃点与时间轴", systemImage: "waveform.path.ecg")
+                }
+                Button { onWorkshopAction(.chapterDiff) } label: {
+                    Label("多版本章节 Diff 校验", systemImage: "doc.on.doc")
+                }
+                Button { onWorkshopAction(.physicalBookBridge) } label: {
+                    Label("纸书拍照接续 / OCR", systemImage: "camera.viewfinder")
+                }
+                Button { onWorkshopAction(.focusRitual) } label: {
+                    Label("焚香 / 沙漏专注挑战", systemImage: "flame.fill")
+                }
+                Button { onWorkshopAction(.spacedRepetition) } label: {
+                    Label("记忆曲线复习卡片", systemImage: "brain.head.profile")
+                }
+                Divider()
+                Button { onWorkshopAction(.panicScreen) } label: {
+                    Label("伪装屏（老板键）", systemImage: "eye.slash.fill")
+                }
+            } label: {
+                Label("阅读工坊与拓展", systemImage: "wand.and.stars")
             }
 
             if isLocalEPUB {

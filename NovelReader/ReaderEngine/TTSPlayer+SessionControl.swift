@@ -39,9 +39,10 @@ extension TTSPlayer {
                 if Task.isCancelled { return }
                 let nextRemaining = remaining - 1
                 self.sleepTimerMode = .countdown(nextRemaining)
-                // Smooth 10-second fade-out before stopping so sleep isn't startled
-                if nextRemaining <= 10 {
-                    let level = max(0.05, Float(nextRemaining) / 10.0)
+                // Smooth 60-second fade-out (when enabled) or 10-second fade-out before stopping
+                let fadeWindow = TTSSleepFadeStore.shared.sleepFadeEnabled ? 60 : 10
+                if nextRemaining <= fadeWindow {
+                    let level = max(0.05, Float(nextRemaining) / Float(max(fadeWindow, 1)))
                     self.streamPlayer?.volume = level
                     self.audioPlayer?.volume = level
                     if AmbientSoundPlayer.shared.isAudiblyPlaying {
@@ -50,6 +51,7 @@ extension TTSPlayer {
                 }
             }
             if !Task.isCancelled, case .countdown(let remaining) = self?.sleepTimerMode, remaining <= 0 {
+                TTSSleepFadeStore.shared.recordSleepTimerExpired(for: self?.activeBook?.id)
                 self?.restorePlaybackVolume()
                 self?.stop()
             }

@@ -25,6 +25,7 @@ struct VocabularySheet: View {
     @State private var flashcardIndex = 0
     @State private var showFlashcardAnswer = false
     @State private var exportURL: URL? = nil
+    @State private var showSpacedRepetition = false
 
     private enum FilterMode: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -83,6 +84,13 @@ struct VocabularySheet: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showSpacedRepetition = true
+                    } label: {
+                        Image(systemName: "brain.head.profile")
+                            .foregroundStyle(palette.accent)
+                    }
+                    .accessibilityLabel("艾宾浩斯记忆曲线复习")
                     if !store.entries.isEmpty {
                         Button {
                             exportVocabularyMarkdown()
@@ -97,6 +105,11 @@ struct VocabularySheet: View {
                 }
             }
             .translationPresentation(isPresented: $showSystemTranslation, text: queryWord)
+            .sheet(isPresented: $showSpacedRepetition) {
+                SpacedRepetitionReviewSheet()
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
             .sheet(isPresented: Binding(
                 get: { exportURL != nil },
                 set: { if !$0 { exportURL = nil } }

@@ -43,6 +43,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let highlightRules: [HighlightRule]
     let showFooterTimeAndBattery: Bool
     let dualColumnInLandscape: Bool
+    let bionicReadingEnabled: Bool
+    let bionicStrength: Double
 
     init(
         fontFamily: ReaderFontFamily,
@@ -84,7 +86,9 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         ttsHighlightHex: String? = nil,
         highlightRules: [HighlightRule] = [],
         showFooterTimeAndBattery: Bool = true,
-        dualColumnInLandscape: Bool = true
+        dualColumnInLandscape: Bool = true,
+        bionicReadingEnabled: Bool = false,
+        bionicStrength: Double = 0.45
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -128,6 +132,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.highlightRules = highlightRules
         self.showFooterTimeAndBattery = showFooterTimeAndBattery
         self.dualColumnInLandscape = dualColumnInLandscape
+        self.bionicReadingEnabled = bionicReadingEnabled
+        self.bionicStrength = bionicStrength
     }
 
     var resolvedBackgroundUIColor: UIColor {
@@ -787,6 +793,12 @@ enum TextPaginator {
                             }
                         }
                     }
+                }
+            }
+            if config.bionicReadingEnabled {
+                let bionicBoldFont = config.resolvedUIFont(size: config.fontSize, weight: .semibold)
+                for range in BionicReadingEngine.boldUTF16Ranges(in: text, strength: config.bionicStrength) {
+                    attributed.addAttribute(.font, value: bionicBoldFont, range: range)
                 }
             }
             if !compiledHighlightRules.isEmpty {

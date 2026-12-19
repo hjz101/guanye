@@ -14,6 +14,15 @@ extension ReaderView {
                     hidden: showHUD || showSettings || PanicScreenStore.shared.isActive
                 )
 
+                SilentFailoverToastHostView(
+                    bookID: book.id,
+                    palette: palette,
+                    hidden: showHUD || showSettings || PanicScreenStore.shared.isActive
+                ) {
+                    autoSwitchSourceOnOpen = true
+                    showSourceSwitch = true
+                }
+
                 if ReadingEnhancementStore.shared.readingRulerEnabled && !settings.verticalWritingEnabled && !showHUD && !showSettings && !PanicScreenStore.shared.isActive {
                     ReadingRulerOverlayView(store: ReadingEnhancementStore.shared, palette: palette)
                 }

@@ -605,16 +605,49 @@ extension ReaderViewModel {
             return ParsedStructuredChapter(plainText: "", comments: .empty)
         case .customAPI:
             let provider = CustomAPIProvider(config: apiConfigSnapshot)
-            let content = try await provider.fetchContent(for: descriptor, chapter: meta)
-            try checkPrivacyGeneration(generation)
-            let comments = await provider.fetchComments(for: descriptor, chapter: meta)
-            try checkPrivacyGeneration(generation)
-            guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
-                                          directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
-            chapter.cachedContent = content
-            chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
-            try? modelContext.save()
-            return ParsedStructuredChapter(plainText: content, comments: comments)
+            do {
+                let content = try await provider.fetchContent(for: descriptor, chapter: meta)
+                try checkPrivacyGeneration(generation)
+                let comments = await provider.fetchComments(for: descriptor, chapter: meta)
+                try checkPrivacyGeneration(generation)
+                guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                              directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                if SilentFailoverPolicy.shouldTrigger(
+                    autoEnabled: settings.autoSilentSourceFailover,
+                    isOnlineNovel: book.isOnlineNovel,
+                    text: content,
+                    hadError: false
+                ) != nil,
+                   let borrowed = await attemptSilentFailoverBorrow(for: chapter, generation: generation) {
+                    guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                                  directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                    chapter.cachedContent = borrowed.content
+                    try? modelContext.save()
+                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
+                }
+                chapter.cachedContent = content
+                chapter.cachedCommentsJSON = encodeCommentsJSON(comments)
+                try? modelContext.save()
+                return ParsedStructuredChapter(plainText: content, comments: comments)
+            } catch {
+                if !(error is CancellationError),
+                   SilentFailoverPolicy.shouldTrigger(
+                    autoEnabled: settings.autoSilentSourceFailover,
+                    isOnlineNovel: book.isOnlineNovel,
+                    text: nil,
+                    hadError: true
+                   ) != nil,
+                   let borrowed = await attemptSilentFailoverBorrow(for: chapter, generation: generation) {
+                    guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                                  directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                    chapter.cachedContent = borrowed.content
+                    try? modelContext.save()
+                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
+                }
+                throw error
+            }
         case .legadoSource, .legadoAudio, .legadoManga, .legadoVideo:
             let sourceURL = book.sourceIdentifier
             let descriptorQuery = FetchDescriptor<BookSourceRecord>(
@@ -622,16 +655,91 @@ extension ReaderViewModel {
             )
             guard let record = try? modelContext.fetch(descriptorQuery).first,
                   let source = record.parsedSource else {
+                if book.sourceType == .legadoSource,
+                   SilentFailoverPolicy.shouldTrigger(
+                    autoEnabled: settings.autoSilentSourceFailover,
+                    isOnlineNovel: book.isOnlineNovel,
+                    text: nil,
+                    hadError: true
+                   ) != nil,
+                   let borrowed = await attemptSilentFailoverBorrow(for: chapter, generation: generation) {
+                    guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                                  directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                    chapter.cachedContent = borrowed.content
+                    try? modelContext.save()
+                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
+                }
                 throw BookProviderError.notConfigured("未找到该书对应的书源 3.0 配置（可能已被删除）")
             }
-            let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
-            try checkPrivacyGeneration(generation)
-            guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
-                                          directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
-            chapter.cachedContent = parsed.plainText
-            chapter.cachedCommentsJSON = encodeCommentsJSON(parsed.comments)
-            try? modelContext.save()
-            return parsed
+            do {
+                let parsed = try await LegadoProvider(source: source).fetchStructuredContent(for: descriptor, chapter: meta)
+                try checkPrivacyGeneration(generation)
+                guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                              directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                if book.sourceType == .legadoSource,
+                   SilentFailoverPolicy.shouldTrigger(
+                    autoEnabled: settings.autoSilentSourceFailover,
+                    isOnlineNovel: book.isOnlineNovel,
+                    text: parsed.plainText,
+                    hadError: false
+                   ) != nil,
+                   let borrowed = await attemptSilentFailoverBorrow(for: chapter, generation: generation) {
+                    guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                                  directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                    chapter.cachedContent = borrowed.content
+                    try? modelContext.save()
+                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
+                }
+                chapter.cachedContent = parsed.plainText
+                chapter.cachedCommentsJSON = encodeCommentsJSON(parsed.comments)
+                try? modelContext.save()
+                return parsed
+            } catch {
+                if !(error is CancellationError),
+                   book.sourceType == .legadoSource,
+                   SilentFailoverPolicy.shouldTrigger(
+                    autoEnabled: settings.autoSilentSourceFailover,
+                    isOnlineNovel: book.isOnlineNovel,
+                    text: nil,
+                    hadError: true
+                   ) != nil,
+                   let borrowed = await attemptSilentFailoverBorrow(for: chapter, generation: generation) {
+                    guard isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: capturedSourceGeneration,
+                                                  directoryGeneration: capturedDirectoryGeneration) else { throw CancellationError() }
+                    chapter.cachedContent = borrowed.content
+                    try? modelContext.save()
+                    SilentFailoverCoordinator.shared.present(bookID: book.id, sourceName: borrowed.sourceName, chapterTitle: chapter.title)
+                    return ParsedStructuredChapter(plainText: borrowed.content, comments: .empty)
+                }
+                throw error
+            }
         }
+    }
+
+    private func attemptSilentFailoverBorrow(
+        for chapter: Chapter,
+        generation: UInt64
+    ) async -> (sourceName: String, content: String)? {
+        guard canContinue(privacyGeneration: generation) else { return nil }
+        let enabledQuery = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.enabled })
+        let enabledSources = ((try? modelContext.fetch(enabledQuery)) ?? []).compactMap(\.parsedSource)
+        guard !enabledSources.isEmpty else { return nil }
+        let decision = await SilentSourceFailoverEngine.attemptBorrow(
+            bookID: book.id,
+            bookTitle: book.title,
+            bookAuthor: book.author,
+            currentSourceURL: book.sourceIdentifier,
+            currentBookURL: book.bookURL,
+            chapterIndex: chapter.index,
+            chapterTitle: chapter.title,
+            enabledSources: enabledSources
+        )
+        guard canContinue(privacyGeneration: generation) else { return nil }
+        if case let .borrowedChapter(sourceName, _, content, _) = decision {
+            return (sourceName, content)
+        }
+        return nil
     }
 }

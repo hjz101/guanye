@@ -222,6 +222,7 @@ final class ReaderSettingsStore {
         static let landscapeDualColumn = "reader.landscapeDualColumn"
         static let verticalWritingEnabled = "reader.verticalWritingEnabled"
         static let verticalWritingStandardTapDirection = "reader.verticalWritingStandardTapDirection"
+        static let autoSilentSourceFailover = "reader.autoSilentSourceFailover"
     }
 
     static let defaultChapterPreloadCount = 2
@@ -505,6 +506,9 @@ final class ReaderSettingsStore {
     var verticalWritingStandardTapDirection: Bool {
         didSet { defaults.set(verticalWritingStandardTapDirection, forKey: Keys.verticalWritingStandardTapDirection) }
     }
+    var autoSilentSourceFailover: Bool {
+        didSet { defaults.set(autoSilentSourceFailover, forKey: Keys.autoSilentSourceFailover) }
+    }
 
     var effectiveTapZones: TapZoneConfiguration {
         if verticalWritingEnabled && !verticalWritingStandardTapDirection {
@@ -655,6 +659,7 @@ final class ReaderSettingsStore {
         self.landscapeDualColumnEnabled = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
         self.verticalWritingEnabled = defaults.object(forKey: Keys.verticalWritingEnabled) as? Bool ?? false
         self.verticalWritingStandardTapDirection = defaults.object(forKey: Keys.verticalWritingStandardTapDirection) as? Bool ?? false
+        self.autoSilentSourceFailover = defaults.object(forKey: Keys.autoSilentSourceFailover) as? Bool ?? true
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)

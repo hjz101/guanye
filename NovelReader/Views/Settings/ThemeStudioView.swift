@@ -324,93 +324,11 @@ struct ThemeStudioView: View {
     }
 
     private var componentsGroupSection: some View {
-        let pack = activeGlobalPack
-        let iconCount = pack.iconOverrides.count
-        let dockLabel = settings.tabBarFourPlusOneEnabled ? "4+1" : "3+1"
-        let coverCount = pack.chrome.defaultCoverLightFilenames.count + pack.chrome.defaultCoverDarkFilenames.count
-
-        return VStack(alignment: .leading, spacing: 6) {
-            sectionCaption("界面部件")
-            ThemeDirectoryGroupCard(palette: palette) {
-                NavigationLink {
-                    ThemeReaderStyleHubView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeReaderStyle,
-                        title: "阅读界面",
-                        summary: "\(pack.readerPaper.texture.displayName) · \(pack.commentStyle.bubbleStyle.displayName)"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeTabAndIconsView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeTabIcons,
-                        title: "Tab 栏与全站图标",
-                        summary: iconCount > 0 ? "\(dockLabel) · \(iconCount)/\(ThemeIconSlot.allCases.count) 槽" : "\(dockLabel) · \(ThemeIconSlot.allCases.count) 槽"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeBookshelfAndCoverView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeBookshelfCover,
-                        title: "书架与默认封面",
-                        summary: coverCount > 0 ? "\(coverCount) 张封面" : pack.chrome.listDensity.displayName
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    BookDetailCustomizeSheet(
-                        initialConfig: pack.resolvedBookDetail,
-                        palette: palette,
-                        embeddedInNavigationStack: false
-                    )
-                } label: {
-                    let bd = pack.resolvedBookDetail
-                    let bdSummary = bd.hasHTMLTemplate
-                        ? "\(bd.layoutStyle.displayName) · HTML+CSS"
-                        : (bd.hasCustomCSS ? "\(bd.layoutStyle.displayName) · CSS" : bd.layoutStyle.displayName)
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeCardAppearance,
-                        title: "书籍详情页布局与 CSS",
-                        summary: bdSummary,
-                        accentSummary: bd.hasCustomCSS || bd.hasHTMLTemplate
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeVibeBundleView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .settingsLaunchAnimation,
-                        title: "启动、加载与白噪音",
-                        summary: LaunchAnimationStore.shared.statusBadgeText(forThemePackID: pack.id),
-                        accentSummary: LaunchAnimationStore.shared.isEnabled
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-            }
-        }
+        ThemeStudioComponentsGroupSection(
+            pack: activeGlobalPack,
+            palette: palette,
+            tabBarFourPlusOneEnabled: settings.tabBarFourPlusOneEnabled
+        )
     }
 
     private var surfacesGroupSection: some View {
@@ -679,6 +597,136 @@ struct ThemeStudioToolbar: ToolbarContent {
                     .foregroundStyle(palette.accent)
             }
             .accessibilityLabel("更多主题操作")
+        }
+    }
+}
+
+/// Extracted directory group view keeping `ThemeStudioView.Body` stack frame well below the 8 KB safety limit.
+private struct ThemeStudioComponentsGroupSection: View {
+    let pack: ThemePack
+    let palette: AppSkinPalette
+    let tabBarFourPlusOneEnabled: Bool
+
+    private var autoRuleSummary: String {
+        let store = ThemeAutoRuleStore.shared
+        let sceneEnabled = SceneAutomationStore.shared.isEnabled
+        let activeCount = store.rules.filter(\.isEnabled).count
+        if store.isEnabled && activeCount > 0 {
+            return "\(activeCount) 条题材/时段规则"
+        }
+        return sceneEnabled ? "已开启日夜场景" : "按题材/时段切换"
+    }
+
+    private var autoRuleHighlighted: Bool {
+        (ThemeAutoRuleStore.shared.isEnabled && ThemeAutoRuleStore.shared.rules.contains(where: \.isEnabled))
+            || SceneAutomationStore.shared.isEnabled
+    }
+
+    var body: some View {
+        let iconCount = pack.iconOverrides.count
+        let dockLabel = tabBarFourPlusOneEnabled ? "4+1" : "3+1"
+        let coverCount = pack.chrome.defaultCoverLightFilenames.count + pack.chrome.defaultCoverDarkFilenames.count
+
+        VStack(alignment: .leading, spacing: 6) {
+            Text("界面部件")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkMuted)
+                .padding(.horizontal, 6)
+
+            ThemeDirectoryGroupCard(palette: palette) {
+                NavigationLink {
+                    ThemeReaderStyleHubView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeReaderStyle,
+                        title: "阅读界面",
+                        summary: "\(pack.readerPaper.texture.displayName) · \(pack.commentStyle.bubbleStyle.displayName)"
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    ThemeTabAndIconsView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeTabIcons,
+                        title: "Tab 栏与全站图标",
+                        summary: iconCount > 0 ? "\(dockLabel) · \(iconCount)/\(ThemeIconSlot.allCases.count) 槽" : "\(dockLabel) · \(ThemeIconSlot.allCases.count) 槽"
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    ThemeBookshelfAndCoverView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeBookshelfCover,
+                        title: "书架与默认封面",
+                        summary: coverCount > 0 ? "\(coverCount) 张封面" : pack.chrome.listDensity.displayName
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    BookDetailCustomizeSheet(
+                        initialConfig: pack.resolvedBookDetail,
+                        palette: palette,
+                        embeddedInNavigationStack: false
+                    )
+                } label: {
+                    let bd = pack.resolvedBookDetail
+                    let bdSummary = bd.hasHTMLTemplate
+                        ? "\(bd.layoutStyle.displayName) · HTML+CSS"
+                        : (bd.hasCustomCSS ? "\(bd.layoutStyle.displayName) · CSS" : bd.layoutStyle.displayName)
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeCardAppearance,
+                        title: "书籍详情页布局与 CSS",
+                        summary: bdSummary,
+                        accentSummary: bd.hasCustomCSS || bd.hasHTMLTemplate
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    ThemeVibeBundleView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .settingsLaunchAnimation,
+                        title: "启动、加载与白噪音",
+                        summary: LaunchAnimationStore.shared.statusBadgeText(forThemePackID: pack.id),
+                        accentSummary: LaunchAnimationStore.shared.isEnabled
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    SceneAutomationSettingsView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .settingsSceneAutomation,
+                        title: "题材与时段自动换肤",
+                        summary: autoRuleSummary,
+                        accentSummary: autoRuleHighlighted
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+            }
         }
     }
 }

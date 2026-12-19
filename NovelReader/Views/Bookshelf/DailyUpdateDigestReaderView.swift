@@ -19,8 +19,12 @@ struct DailyDigestRadarTriggerPill: View {
                 showDigestReader = true
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "newspaper.fill")
-                        .font(.caption.weight(.semibold))
+                    ThemeSlotIconView(
+                        slot: .bookshelfDailyDigest,
+                        size: 13,
+                        weight: .semibold,
+                        fallbackSymbol: "newspaper.fill"
+                    )
                     Text("今日合刊连读（\(updatedCount) 本）")
                         .font(.caption.weight(.semibold))
                 }

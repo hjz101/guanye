@@ -23,9 +23,11 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     // Bookshelf, Discover & Journal Top Bars (11)
     case bookshelfImport
     case bookshelfRadar
+    case bookshelfDailyDigest
     case bookshelfStats
     case bookshelfMore
     case discoverFilter
+    case discoverTasteFilter
     case discoverSort
     case discoverManage
     case journalAddWidget
@@ -98,8 +100,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch:
             return .tabBar
-        case .bookshelfImport, .bookshelfRadar, .bookshelfStats, .bookshelfMore,
-             .discoverFilter, .discoverSort, .discoverManage,
+        case .bookshelfImport, .bookshelfRadar, .bookshelfDailyDigest, .bookshelfStats, .bookshelfMore,
+             .discoverFilter, .discoverTasteFilter, .discoverSort, .discoverManage,
              .journalAddWidget, .journalEditLayout, .journalTools, .journalCalendar:
             return .bookshelf
         case .readerBack, .readerAutoPage, .readerSearch, .readerSourceSwitch, .readerBookmark,
@@ -130,9 +132,11 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabSearch: return "搜索"
         case .bookshelfImport: return "导入书籍"
         case .bookshelfRadar: return "追更雷达"
+        case .bookshelfDailyDigest: return "今日合刊"
         case .bookshelfStats: return "阅读手账"
         case .bookshelfMore: return "书架更多"
         case .discoverFilter: return "发现分类"
+        case .discoverTasteFilter: return "口味防雷"
         case .discoverSort: return "书源排序"
         case .discoverManage: return "发现管理"
         case .journalAddWidget: return "添加组件"
@@ -204,9 +208,11 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabSearch: return "magnifyingglass"
         case .bookshelfImport: return "plus"
         case .bookshelfRadar: return "dot.radiowaves.left.and.right"
+        case .bookshelfDailyDigest: return "newspaper.fill"
         case .bookshelfStats: return "chart.bar.xaxis"
         case .bookshelfMore: return "ellipsis"
         case .discoverFilter: return "line.3.horizontal.decrease.circle"
+        case .discoverTasteFilter: return "slider.horizontal.3"
         case .discoverSort: return "arrow.up.arrow.down"
         case .discoverManage: return "slider.horizontal.3"
         case .journalAddWidget: return "plus"
@@ -285,12 +291,16 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["plus", "plus.circle.fill", "square.and.arrow.down", "tray.and.arrow.down.fill", "doc.badge.plus"]
         case .bookshelfRadar:
             return ["dot.radiowaves.left.and.right", "antenna.radiowaves.left.and.right", "arrow.clockwise.circle", "bell.badge"]
+        case .bookshelfDailyDigest:
+            return ["newspaper.fill", "newspaper", "book.pages.fill", "text.book.closed.fill", "sparkles.rectangle.stack"]
         case .bookshelfStats:
             return ["chart.bar.xaxis", "calendar", "book.pages", "flame.fill", "clock"]
         case .bookshelfMore:
             return ["ellipsis", "ellipsis.circle", "line.3.horizontal", "square.grid.2x2"]
         case .discoverFilter:
             return ["line.3.horizontal.decrease.circle", "slider.horizontal.3", "square.grid.2x2", "tag"]
+        case .discoverTasteFilter:
+            return ["slider.horizontal.3", "line.3.horizontal.decrease.circle.fill", "sparkles", "shield.lefthalf.filled", "tag.slash"]
         case .discoverSort:
             return ["arrow.up.arrow.down", "arrow.up.arrow.down.circle", "list.number", "line.3.horizontal.decrease"]
         case .discoverManage:

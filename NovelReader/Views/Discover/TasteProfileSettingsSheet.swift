@@ -24,14 +24,18 @@ struct TasteProfileToolbarButton: View {
             showSheet = true
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: hasActiveFilter ? "line.3.horizontal.decrease.circle.fill" : "slider.horizontal.3")
-                    .font(.system(size: 13.5, weight: .semibold))
+                ThemeSlotIconView(
+                    slot: .discoverTasteFilter,
+                    size: 13.5,
+                    weight: .semibold,
+                    fallbackSymbol: hasActiveFilter ? "line.3.horizontal.decrease.circle.fill" : "slider.horizontal.3"
+                )
                 Text("口味")
                     .font(.caption.weight(.semibold))
             }
             .foregroundStyle(hasActiveFilter ? palette.accent : palette.inkPrimary)
             .padding(.horizontal, 10)
-            .frame(minWidth: 44, minHeight: 38)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -220,8 +220,74 @@ extension ReaderView {
             onOpenSettings: {
                 showHUD = false
                 showSettings = true
+            },
+            onQuickAction: { action in
+                executeQuickAction(action, vm: vm)
             }
         )
+    }
+
+    func executeQuickAction(_ action: ReaderQuickActionID, vm: ReaderViewModel) {
+        showHUD = false
+        switch action {
+        case .panicScreen:
+            withAnimation(.easeInOut(duration: 0.14)) {
+                PanicScreenStore.shared.isActive.toggle()
+            }
+        case .readingRuler:
+            ReadingEnhancementStore.shared.readingRulerEnabled.toggle()
+            showQuickToast(ReadingEnhancementStore.shared.readingRulerEnabled ? "已开启阅读标尺" : "已关闭阅读标尺")
+        case .rsvpSpeedReader:
+            showRSVPSpeedReader = true
+        case .worldbuildingCodex:
+            showWorldbuildingCodex = true
+        case .storyPacingRadar:
+            showStoryPacingRadar = true
+        case .chapterDiff:
+            showChapterDiff = true
+        case .focusRitual:
+            showFocusRitualSetup = true
+        case .physicalBookOCR:
+            showPhysicalBookBridge = true
+        case .spacedRepetition:
+            showSpacedRepetition = true
+        case .inlineBilingual:
+            if let firstPara = vm.cleanedParagraphs.first(where: { !$0.isEmpty }) {
+                inlineTranslationText = firstPara
+            } else {
+                showQuickToast("当前章节暂无可翻译正文")
+            }
+        case .aiCompanion:
+            aiCompanionInitialQuery = ""
+            showAICompanion = true
+        case .ttsAudio:
+            let listening = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
+            if !listening {
+                startTTSForCurrentChapter(vm: vm)
+            }
+            showAudioPlayer = true
+        case .characterGraph:
+            showCharacterGraph = true
+        case .highlightRules:
+            showHighlightRules = true
+        case .nightMode:
+            withAnimation(.easeInOut(duration: 0.2)) {
+                settings.theme = settings.effectiveIsDark ? .paper : .dark
+            }
+            vm.applyTypographyChange()
+        }
+    }
+
+    func handleCustomGesture(_ gesture: ReaderCustomGesture, vm: ReaderViewModel) {
+        if gesture == .shakeDevice, ttsPlayer.isActive, case .countdown(let remaining) = ttsPlayer.sleepTimerMode, remaining > 0 {
+            let extraMins = TTSSleepFadeStore.shared.shakeToExtendMinutes
+            let totalMins = max(1, Int(ceil(Double(remaining) / 60.0))) + extraMins
+            ttsPlayer.setSleepTimer(minutes: totalMins)
+            showQuickToast("已延续听书定时 +\(extraMins) 分钟")
+            return
+        }
+        guard let action = ReaderQuickActionStore.shared.action(for: gesture) else { return }
+        executeQuickAction(action, vm: vm)
     }
 
     func paragraphActionDock(para: SelectedParagraph, vm: ReaderViewModel) -> some View {
@@ -555,6 +621,7 @@ private struct ReaderHUDOverlayView: View {
     let onRefreshChapter: () -> Void
     let onToggleNight: () -> Void
     let onOpenSettings: () -> Void
+    let onQuickAction: (ReaderQuickActionID) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -592,6 +659,10 @@ private struct ReaderHUDOverlayView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onDismissOverlays)
+
+            ReaderHUDQuickActionBar(palette: palette, onTrigger: onQuickAction)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
 
             ReaderHUDBottomDeckView(
                 vm: vm,

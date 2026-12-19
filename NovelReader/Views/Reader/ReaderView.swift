@@ -275,6 +275,11 @@ struct ReaderView: View {
                 }
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
+                ReaderQuickGestureBridgeView(isActive: shouldCaptureHardwareKeys || PanicScreenStore.shared.isActive) { gesture in
+                    handleCustomGesture(gesture, vm: vm)
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     ZStack {
                         AnyView(readerMainContent(vm: vm))

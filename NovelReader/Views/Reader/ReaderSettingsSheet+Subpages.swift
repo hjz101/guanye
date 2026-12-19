@@ -1057,6 +1057,8 @@ extension ReaderSettingsSheet {
 
                 ReaderKeyBindingSettingsCard(palette: palette)
 
+                ReaderQuickActionSettingsCard(palette: palette)
+
                 // Utility Actions: Search, Highlight Rules, Offline Cache
                 VStack(spacing: 0) {
                     if let onOpenInBookSearch {

@@ -133,11 +133,16 @@ struct SourceSearchView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("搜索")
-                            .font(.appTitle(size: 30, weight: .bold, palette: palette))
-                            .foregroundStyle(palette.inkPrimary)
-                            .padding(.horizontal, 2)
-                            .padding(.top, 4)
+                        HStack(alignment: .center) {
+                            Text("搜索")
+                                .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            TasteProfileToolbarButton()
+                                .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.top, 4)
 
                         searchInputBar
                         mediaCategoryStrip
@@ -199,20 +204,11 @@ struct SourceSearchView: View {
                                 }
                                 .padding(.horizontal, 2)
 
-                                LazyVStack(spacing: 11) {
-                                    ForEach(aggregatedResults) { group in
-                                        NavigationLink {
-                                            BookDetailView(result: group.primary, alternateSources: group.sources)
-                                        } label: {
-                                            AggregatedSearchRow(
-                                                group: group,
-                                                palette: palette,
-                                                onOpenCompare: group.sourceCount > 1 ? { comparingGroup = group } : nil
-                                            )
-                                        }
-                                        .buttonStyle(StudyCardPressStyle())
-                                    }
-                                }
+                                TasteFilteredSearchResultsView(
+                                    groups: aggregatedResults,
+                                    palette: palette,
+                                    onOpenCompare: { comparingGroup = $0 }
+                                )
                             }
                         } else if let statusMessage {
                             VStack(spacing: 10) {

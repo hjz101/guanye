@@ -400,6 +400,8 @@ struct DiscoverView: View {
                     .buttonStyle(.plain)
                 }
 
+                TasteProfileToolbarButton()
+
                 NavigationLink {
                     BookSourceManagerView()
                 } label: {

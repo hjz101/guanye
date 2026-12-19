@@ -640,26 +640,10 @@ extension DiscoverView {
                 .studyCard(palette)
                 .padding(.horizontal, 18)
         } else {
-            // Clean Borderless Paper Rank Feed (zero duplicate source pills!)
-            LazyVStack(spacing: 0) {
-                ForEach(Array(focusedBooks.enumerated()), id: \.element.id) { idx, item in
-                    NavigationLink {
-                        BookDetailView(result: item)
-                    } label: {
-                        cleanPaperRankRow(item: item, rank: idx + 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    if idx + 1 < focusedBooks.count {
-                        Divider()
-                            .opacity(0.32)
-                            .padding(.leading, 44)
-                    }
-                }
+            // Clean Borderless Paper Rank Feed with local taste-match & minefield folding
+            TasteFilteredDiscoverFeed(items: focusedBooks, palette: palette) { item, rank, _ in
+                cleanPaperRankRow(item: item, rank: rank)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .studyCard(palette, cornerRadius: 20)
             .padding(.horizontal, 18)
 
             Button {
@@ -700,22 +684,9 @@ extension DiscoverView {
             editorialSpotlightCarousel(items: spotItems, subtitlePrefix: "案头推荐")
                 .padding(.horizontal, 18)
 
-            LazyVStack(spacing: 0) {
-                ForEach(Array(customAPIBooks.enumerated()), id: \.element.id) { idx, item in
-                    NavigationLink {
-                        BookDetailView(result: item)
-                    } label: {
-                        cleanPaperRankRow(item: item, rank: idx + 1)
-                    }
-                    .buttonStyle(.plain)
-                    if idx + 1 < customAPIBooks.count {
-                        Divider().opacity(0.32).padding(.leading, 44)
-                    }
-                }
+            TasteFilteredDiscoverFeed(items: customAPIBooks, palette: palette) { item, rank, _ in
+                cleanPaperRankRow(item: item, rank: rank)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .studyCard(palette, cornerRadius: 20)
             .padding(.horizontal, 18)
         }
     }

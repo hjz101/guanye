@@ -87,14 +87,17 @@ enum TasteProfileEngine {
         return tags
     }
 
+    private nonisolated static let wordCountRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "([0-9]+(?:\\.[0-9]+)?)\\s*(万|w|W|千|k|K)?"
+    )
+
     /// Parses strings like "120万字", "85.5万", "300000字" into units of 10,000 characters ("万字").
     nonisolated static func parseWordCountWan(from raw: String?) -> Double? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let pattern = "([0-9]+(?:\\.[0-9]+)?)\\s*(万|w|W|千|k|K)?"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = wordCountRegex,
               let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
               match.numberOfRanges > 1,
               let numRange = Range(match.range(at: 1), in: trimmed),
@@ -260,21 +263,28 @@ final class TasteProfileStore {
     }
 
     func rebuild(fromSamples samples: [TasteBookSample]) {
-        tagWeights = TasteProfileEngine.computeTagWeights(from: samples)
+        let nextWeights = TasteProfileEngine.computeTagWeights(from: samples)
         let likedWordCounts = samples
             .filter { $0.readingStatus == .masterpiece || $0.readingStatus == .finished || $0.starRating >= 4 }
             .compactMap(\.wordCountWan)
+        let nextHint: String?
         if !likedWordCounts.isEmpty {
             let avg = likedWordCounts.reduce(0, +) / Double(likedWordCounts.count)
             if avg >= 150 {
-                preferredWordCountRangeHint = "偏爱大长篇（均约 \(Int(avg.rounded())) 万字）"
+                nextHint = "偏爱大长篇（均约 \(Int(avg.rounded())) 万字）"
             } else if avg >= 50 {
-                preferredWordCountRangeHint = "偏爱中长篇（均约 \(Int(avg.rounded())) 万字）"
+                nextHint = "偏爱中长篇（均约 \(Int(avg.rounded())) 万字）"
             } else {
-                preferredWordCountRangeHint = "偏爱精悍短中篇（均约 \(max(10, Int(avg.rounded()))) 万字）"
+                nextHint = "偏爱精悍短中篇（均约 \(max(10, Int(avg.rounded()))) 万字）"
             }
         } else {
-            preferredWordCountRangeHint = nil
+            nextHint = nil
+        }
+        if tagWeights != nextWeights {
+            tagWeights = nextWeights
+        }
+        if preferredWordCountRangeHint != nextHint {
+            preferredWordCountRangeHint = nextHint
         }
     }
 

@@ -249,6 +249,7 @@ final class EPUBRichContentStore {
     private var tablesByKey: [String: [EPUBParsedTable]] = [:]
     private var codeBlocksByKey: [String: [EPUBParsedCodeBlock]] = [:]
     private var insertionOrder: [String] = []
+    @ObservationIgnored private var diskCheckedKeys: Set<String> = []
     private let maxCachedChapters = 24
     private nonisolated static let ioQueue = DispatchQueue(label: "com.novelreader.epubmeta.io", qos: .utility)
 
@@ -260,6 +261,7 @@ final class EPUBRichContentStore {
         codeBlocks: [EPUBParsedCodeBlock]
     ) {
         let key = Self.key(bookID: bookID, chapterURL: chapterURL)
+        diskCheckedKeys.insert(key)
         footnotesByKey[key] = footnotes
         tablesByKey[key] = tables
         codeBlocksByKey[key] = codeBlocks
@@ -282,29 +284,34 @@ final class EPUBRichContentStore {
     }
 
     func footnotes(for bookID: UUID, chapterURL: String) -> [EPUBFootnoteItem] {
-        hydrateFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
-        return footnotesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+        footnotesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
     }
 
     func tables(for bookID: UUID, chapterURL: String) -> [EPUBParsedTable] {
-        hydrateFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
-        return tablesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+        tablesByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
     }
 
     func codeBlocks(for bookID: UUID, chapterURL: String) -> [EPUBParsedCodeBlock] {
-        hydrateFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
-        return codeBlocksByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
+        codeBlocksByKey[Self.key(bookID: bookID, chapterURL: chapterURL)] ?? []
     }
 
-    private func hydrateFromDiskIfNeeded(bookID: UUID, chapterURL: String) {
+    /// Asynchronously hydrates cached EPUB footnotes/tables/code blocks from disk once per chapter key.
+    func preloadFromDiskIfNeeded(bookID: UUID, chapterURL: String) {
         let key = Self.key(bookID: bookID, chapterURL: chapterURL)
+        guard !diskCheckedKeys.contains(key) else { return }
+        diskCheckedKeys.insert(key)
         guard footnotesByKey[key] == nil, tablesByKey[key] == nil, codeBlocksByKey[key] == nil else { return }
         let url = Self.diskCacheURL(bookID: bookID, chapterURL: chapterURL)
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(DiskPayload.self, from: data) else { return }
-        footnotesByKey[key] = decoded.footnotes
-        tablesByKey[key] = decoded.tables
-        codeBlocksByKey[key] = decoded.codeBlocks
+        Self.ioQueue.async { [weak self] in
+            guard let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode(DiskPayload.self, from: data) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.footnotesByKey[key] == nil else { return }
+                self.footnotesByKey[key] = decoded.footnotes
+                self.tablesByKey[key] = decoded.tables
+                self.codeBlocksByKey[key] = decoded.codeBlocks
+            }
+        }
     }
 
     private static func key(bookID: UUID, chapterURL: String) -> String {
@@ -341,6 +348,13 @@ struct EPUBFootnoteFloatingHostView: View {
         let tables = store.tables(for: bookID, chapterURL: chapterURL)
         let codes = store.codeBlocks(for: bookID, chapterURL: chapterURL)
         let totalRichCount = footnotes.count + tables.count + codes.count
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .task(id: "\(bookID.uuidString)|\(chapterURL)") {
+                store.preloadFromDiskIfNeeded(bookID: bookID, chapterURL: chapterURL)
+            }
 
         if !hidden, totalRichCount > 0 {
             ZStack {

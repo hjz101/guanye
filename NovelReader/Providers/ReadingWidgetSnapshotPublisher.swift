@@ -140,8 +140,42 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
     let publisher: ReadingWidgetSnapshotPublisher
     var redactForPrivacyLock: Bool = false
 
+    @State private var lastJournalPublishUptime: TimeInterval = 0
+    @State private var lastPublishedRedacted: Bool?
+
+    private struct ScalarTriggerKey: Equatable {
+        struct Entry: Equatable {
+            let id: UUID
+            let title: String
+            let currentChapterIndex: Int
+            let totalChapters: Int
+            let lastReadAt: Date
+        }
+        let redacted: Bool
+        let topThree: [Entry]
+    }
+
     private var isRedacted: Bool {
         redactForPrivacyLock || appPrivacyLocked
+    }
+
+    private var scalarTriggerKey: ScalarTriggerKey {
+        if isRedacted {
+            return ScalarTriggerKey(redacted: true, topThree: [])
+        }
+        let top = books.sorted {
+            if $0.lastReadAt != $1.lastReadAt { return $0.lastReadAt > $1.lastReadAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }.prefix(3).map {
+            ScalarTriggerKey.Entry(
+                id: $0.id,
+                title: $0.title,
+                currentChapterIndex: $0.currentChapterIndex,
+                totalChapters: $0.totalChapters,
+                lastReadAt: $0.lastReadAt
+            )
+        }
+        return ScalarTriggerKey(redacted: false, topThree: top)
     }
 
     private var currentInputs: [ReadingWidgetBookInput] {
@@ -149,27 +183,32 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let inputs = currentInputs
         content
-            .onChange(of: inputs, initial: true) { _, latest in
-                publisher.update(latest)
-                publishJournalSnapshot()
+            .onChange(of: scalarTriggerKey, initial: true) { _, _ in
+                publisher.update(currentInputs)
+                publishJournalSnapshot(force: lastPublishedRedacted != isRedacted)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     let latest = currentInputs
-                    publishJournalSnapshot()
+                    publishJournalSnapshot(force: true)
                     Task { await publisher.flush(latest) }
                 }
             }
             .onDisappear {
                 let latest = currentInputs
-                publishJournalSnapshot()
+                publishJournalSnapshot(force: true)
                 Task { await publisher.flush(latest) }
             }
     }
 
-    private func publishJournalSnapshot() {
+    private func publishJournalSnapshot(force: Bool = false) {
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        if !force, lastPublishedRedacted == isRedacted, (nowUptime - lastJournalPublishUptime) < 45 {
+            return
+        }
+        lastJournalPublishUptime = nowUptime
+        lastPublishedRedacted = isRedacted
         if isRedacted {
             ReadingJournalWidgetStore.save(.empty)
             DailyQuoteWidgetStore.save(nil)

@@ -24,9 +24,14 @@ final class DiscoverExploreCache {
     @ObservationIgnored private let storageURL: URL?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
 
-    init(storageURL: URL? = DiscoverExploreCache.defaultStorageURL()) {
+    init(storageURL: URL? = DiscoverExploreCache.defaultStorageURL(), loadSynchronously: Bool? = nil) {
         self.storageURL = storageURL
-        loadFromDiskIfAvailable()
+        let syncLoad = loadSynchronously ?? (storageURL != DiscoverExploreCache.defaultStorageURL())
+        if syncLoad {
+            loadFromDiskIfAvailable()
+        } else {
+            loadFromDiskAsynchronously()
+        }
     }
 
     private static func defaultStorageURL() -> URL? {
@@ -151,6 +156,26 @@ final class DiscoverExploreCache {
         kindsBySource[sourceURL] = list
         kindsUpdatedAt[sourceURL] = .now
         scheduleDiskPersist()
+    }
+
+    private func loadFromDiskAsynchronously() {
+        guard let url = storageURL else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let data = try? Data(contentsOf: url),
+                  let snap = try? JSONDecoder().decode(DiskSnapshot.self, from: data) else { return }
+            await MainActor.run {
+                guard let self else { return }
+                if self.kindsBySource.isEmpty {
+                    self.kindsBySource = snap.kindsBySource
+                    self.kindsUpdatedAt = snap.kindsUpdatedAt
+                }
+                if self.booksByKey.isEmpty {
+                    self.booksByKey = snap.booksByKey
+                    self.booksUpdatedAt = snap.booksUpdatedAt
+                }
+                self.revision &+= 1
+            }
+        }
     }
 
     private func loadFromDiskIfAvailable() {

@@ -17,23 +17,33 @@ extension ReaderView {
 
     // MARK: - Ultra-Slim Native iOS 27 Liquid Glass Reader HUD
 
-    private func resolvedLegadoProvider() -> LegadoProvider? {
+    private func resolvedLegadoProvider(vm: ReaderViewModel) -> LegadoProvider? {
         guard book.sourceType.isLegadoBacked else { return nil }
         let sourceURL = book.sourceIdentifier
         guard !sourceURL.isEmpty else { return nil }
+        let cacheKey = "\(sourceURL)#\(vm.sourceGeneration)"
+        if let hit = Self.hudLegadoProviderCache[cacheKey] {
+            return hit
+        }
         let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
-        guard let source = (try? modelContext.fetch(query).first)?.parsedSource else { return nil }
-        return LegadoProvider(source: source)
+        let provider = (try? modelContext.fetch(query).first)?.parsedSource.map { LegadoProvider(source: $0) }
+        if Self.hudLegadoProviderCache.count > 12 {
+            Self.hudLegadoProviderCache.removeAll(keepingCapacity: true)
+        }
+        Self.hudLegadoProviderCache[cacheKey] = provider
+        return provider
     }
 
+    @MainActor
+    private static var hudLegadoProviderCache: [String: LegadoProvider?] = [:]
+
     private func currentChapterMeta(vm: ReaderViewModel) -> ChapterMeta? {
-        let sorted = book.sortedChapters
-        guard sorted.indices.contains(vm.currentChapterIndex) else { return nil }
-        return sorted[vm.currentChapterIndex].meta
+        guard vm.chapters.indices.contains(vm.currentChapterIndex) else { return nil }
+        return vm.chapters[vm.currentChapterIndex].meta
     }
 
     func hudOverlay(vm: ReaderViewModel) -> some View {
-        let legadoProvider = resolvedLegadoProvider()
+        let legadoProvider = resolvedLegadoProvider(vm: vm)
         return ReaderHUDOverlayView(
             book: book,
             vm: vm,

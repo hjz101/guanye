@@ -100,13 +100,19 @@ final class AudiobookSkipAndSpeedStore {
     }
 
     static let shared = AudiobookSkipAndSpeedStore()
+    /// Fast audio-thread gate so disabled Smart Speed performs zero `@MainActor` task dispatches.
+    nonisolated(unsafe) static var isSmartSpeedActiveFlag: Bool = false
 
     private let defaults: UserDefaults
     private var stateMachine = SmartSpeedStateMachine()
+    @ObservationIgnored private var lastPersistedSavedSeconds: Double = 0
 
     var smartSpeedEnabled: Bool {
         didSet {
             defaults.set(smartSpeedEnabled, forKey: Keys.smartSpeedEnabled)
+            if self === Self.shared {
+                Self.isSmartSpeedActiveFlag = smartSpeedEnabled
+            }
             if !smartSpeedEnabled {
                 resetLiveState()
             }
@@ -115,7 +121,10 @@ final class AudiobookSkipAndSpeedStore {
 
     private(set) var savedSecondsTotal: Double {
         didSet {
-            defaults.set(savedSecondsTotal, forKey: Keys.savedSecondsTotal)
+            if abs(savedSecondsTotal - lastPersistedSavedSeconds) >= 5.0 || savedSecondsTotal == 0 {
+                lastPersistedSavedSeconds = savedSecondsTotal
+                defaults.set(savedSecondsTotal, forKey: Keys.savedSecondsTotal)
+            }
         }
     }
 
@@ -124,8 +133,14 @@ final class AudiobookSkipAndSpeedStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.smartSpeedEnabled = defaults.bool(forKey: Keys.smartSpeedEnabled)
-        self.savedSecondsTotal = max(0, defaults.double(forKey: Keys.savedSecondsTotal))
+        let enabled = defaults.bool(forKey: Keys.smartSpeedEnabled)
+        let saved = max(0, defaults.double(forKey: Keys.savedSecondsTotal))
+        self.smartSpeedEnabled = enabled
+        self.savedSecondsTotal = saved
+        self.lastPersistedSavedSeconds = saved
+        if defaults === UserDefaults.standard {
+            Self.isSmartSpeedActiveFlag = enabled
+        }
     }
 
     var formattedSavedTime: String {

@@ -238,7 +238,6 @@ struct SourceSearchView: View {
                     .padding(.bottom, 24)
                     .animation(AppMotion.snappy, value: selectedMediaCategory)
                     .animation(AppMotion.gentle, value: isSearching)
-                    .animation(AppMotion.gentle, value: aggregatedResults.count)
                 }
                 .trackDockScrollCollapse()
                 .scrollDismissesKeyboard(.interactively)
@@ -502,7 +501,7 @@ struct SourceSearchView: View {
 
     private var sourceScopeStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
                 scopeChip(
                     title: "本地藏书",
                     selected: scope == .localLibrary

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 
 // MARK: - Book Detail Theme Configuration (Plan 1 + Plan 3 + Native CSS + Optional Sandboxed HTML Card)
@@ -262,7 +263,27 @@ struct ResolvedBookDetailStyle: Equatable, Sendable {
 }
 
 enum BookDetailCSSResolver {
+    private struct CacheKey: Hashable {
+        let config: BookDetailThemeConfig
+        let isDark: Bool
+    }
+
+    private static let cache = OSAllocatedUnfairLock(initialState: [CacheKey: ResolvedBookDetailStyle]())
+
     static func resolve(config: BookDetailThemeConfig, isDark: Bool) -> ResolvedBookDetailStyle {
+        let key = CacheKey(config: config, isDark: isDark)
+        if let hit = cache.withLock({ $0[key] }) {
+            return hit
+        }
+        let resolved = resolveUncached(config: config, isDark: isDark)
+        cache.withLock { map in
+            if map.count >= 24 { map.removeAll(keepingCapacity: true) }
+            map[key] = resolved
+        }
+        return resolved
+    }
+
+    private static func resolveUncached(config: BookDetailThemeConfig, isDark: Bool) -> ResolvedBookDetailStyle {
         var layout = config.layoutStyle
         var introLines = config.introLineLimit
         var tocPreview = config.tocPreviewCount

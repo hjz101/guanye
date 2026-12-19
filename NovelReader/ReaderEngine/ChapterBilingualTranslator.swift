@@ -314,6 +314,7 @@ final class ChapterBilingualStore {
             defaults.set(targetLanguage.rawValue, forKey: Keys.targetLang)
             activeCacheKey = nil
             activeTranslations = [:]
+            lastFastLookupSignature = nil
         }
     }
 
@@ -326,9 +327,13 @@ final class ChapterBilingualStore {
     private(set) var lastErrorMessage: String? = nil
     private(set) var pendingOfflineRequest: OfflineTranslationRequest? = nil
     private var activeCacheKey: String? = nil
-    private var activeTranslations: [Int: String] = [:]
+    private var activeTranslations: [Int: String] = [:] {
+        didSet { lastFastLookupSignature = nil }
+    }
     private var activeTask: Task<Void, Never>? = nil
     private var offlineOnUpdated: (@MainActor () -> Void)? = nil
+    @ObservationIgnored private var lastFastLookupSignature: (bookID: UUID, lang: ChapterBilingualTargetLanguage, len: Int, prefix: String, suffix: String)?
+    @ObservationIgnored private var lastFastLookupResult: [Int: String] = [:]
 
     init(defaults: UserDefaults = .standard, cacheDirectory: URL? = nil) {
         self.defaults = defaults
@@ -354,9 +359,26 @@ final class ChapterBilingualStore {
     /// Reads cached bilingual translations even when the visual reader mode is `.off` (used by F9 TTS shadowing).
     func cachedTranslationsIgnoringMode(for bookID: UUID, chapterText: String) -> [Int: String] {
         guard !chapterText.isEmpty else { return [:] }
+        let sig = (
+            bookID: bookID,
+            lang: targetLanguage,
+            len: chapterText.utf16.count,
+            prefix: String(chapterText.prefix(32)),
+            suffix: String(chapterText.suffix(32))
+        )
+        if let cachedSig = lastFastLookupSignature,
+           cachedSig.bookID == sig.bookID,
+           cachedSig.lang == sig.lang,
+           cachedSig.len == sig.len,
+           cachedSig.prefix == sig.prefix,
+           cachedSig.suffix == sig.suffix {
+            return lastFastLookupResult
+        }
         let hash = ChapterBilingualDiskCache.sha256Hex(of: chapterText)
         let key = "\(bookID.uuidString):\(hash):\(targetLanguage.rawValue)"
         if activeCacheKey == key, !activeTranslations.isEmpty {
+            lastFastLookupSignature = sig
+            lastFastLookupResult = activeTranslations
             return activeTranslations
         }
         if let cached = ChapterBilingualDiskCache.load(
@@ -367,8 +389,12 @@ final class ChapterBilingualStore {
         ) {
             activeCacheKey = key
             activeTranslations = cached
+            lastFastLookupSignature = sig
+            lastFastLookupResult = cached
             return cached
         }
+        lastFastLookupSignature = sig
+        lastFastLookupResult = [:]
         return [:]
     }
 

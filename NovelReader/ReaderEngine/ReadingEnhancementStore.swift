@@ -387,9 +387,9 @@ final class ReadingEnhancementStore {
 
     /// Evaluates current chapter text and gently crossfades `AmbientSoundPlayer` if Dynamic Scene Ambience is enabled.
     func applyDynamicSceneAmbienceIfNeeded(for chapterText: String) {
+        guard sceneAmbienceAutoEnabled else { return }
         let mood = SceneAmbienceClassifier.classify(chapterText: chapterText)
         detectedSceneMood = mood
-        guard sceneAmbienceAutoEnabled else { return }
         if mood == .tension {
             PaperFoleyEngine.shared.triggerTensionPulse()
             return

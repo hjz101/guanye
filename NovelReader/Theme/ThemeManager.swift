@@ -334,6 +334,7 @@ final class ThemeManager {
     }
 
     func refreshScheduleTick() {
+        guard autoSwitchDayNightPacks && (useScheduledDayNight || useSolarDayNight) else { return }
         scheduleTick &+= 1
     }
 
@@ -441,10 +442,9 @@ final class ThemeManager {
         !(autoSwitchDayNightPacks && (useScheduledDayNight || useSolarDayNight))
     }
 
-    private func trackRoutingDependencies() {
+    private func trackGlobalRoutingDependencies() {
         _ = customPacks
         _ = activePackID
-        _ = readerPackID
         _ = appearanceMode
         _ = autoSwitchDayNightPacks
         _ = dayPackID
@@ -454,6 +454,12 @@ final class ThemeManager {
         _ = nightStartMinutes
         _ = nightEndMinutes
         _ = scheduleTick
+    }
+
+    private func trackReaderRoutingDependencies() {
+        trackGlobalRoutingDependencies()
+        _ = readerPackID
+        _ = ephemeralAutoReaderPackID
         _ = bookThemeBindings
         _ = groupThemeBindings
         _ = activeBookOverrideID
@@ -461,7 +467,7 @@ final class ThemeManager {
     }
 
     private func cachedGlobalRoute(for colorScheme: ColorScheme) -> CachedResolvedRoute {
-        trackRoutingDependencies()
+        trackGlobalRoutingDependencies()
         if let hit = cachedGlobalRoutes[colorScheme], hit.revision == routingRevision {
             return hit
         }
@@ -480,7 +486,7 @@ final class ThemeManager {
     }
 
     private func cachedReaderRoute(for colorScheme: ColorScheme) -> CachedResolvedRoute {
-        trackRoutingDependencies()
+        trackReaderRoutingDependencies()
         if let hit = cachedReaderRoutes[colorScheme], hit.revision == routingRevision {
             return hit
         }

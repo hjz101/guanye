@@ -61,9 +61,22 @@ final class DailyDigestFeedStore {
         self.maxChaptersPerBook = saved >= 1 ? min(saved, 10) : 3
     }
 
-    /// Counts how many bookshelf online serials currently have unread newer chapters.
+    /// Counts how many bookshelf online serials currently have unread newer chapters using scalar metadata only
+    /// (zero SwiftData `chapters` faulting on `BookshelfView.body` passes).
     static func updatedBooksCount(in books: [Book]) -> Int {
-        eligibleUpdatedBooks(from: books).count
+        var count = 0
+        for book in books {
+            guard book.isInBookshelf, book.isOnlineNovel else { continue }
+            if book.unreadUpdateCount > 0 {
+                count += 1
+                continue
+            }
+            let nextPosition = max(0, book.currentChapterIndex + 1)
+            if book.totalChapters > nextPosition {
+                count += 1
+            }
+        }
+        return count
     }
 
     /// Returns eligible updated online serials sorted by pinned status then most recent update time.
@@ -71,10 +84,14 @@ final class DailyDigestFeedStore {
         books
             .filter { book in
                 guard book.isInBookshelf, book.isOnlineNovel else { return false }
-                let ordered = book.sortedChapters
-                guard !ordered.isEmpty else { return false }
                 let nextPosition = max(0, book.currentChapterIndex + 1)
-                return ordered.count > nextPosition || book.unreadUpdateCount > 0
+                if book.unreadUpdateCount > 0 || book.totalChapters > nextPosition {
+                    return true
+                }
+                if book.totalChapters == 0 {
+                    return book.chapters.count > nextPosition
+                }
+                return false
             }
             .sorted { lhs, rhs in
                 if lhs.isPinned != rhs.isPinned { return lhs.isPinned }

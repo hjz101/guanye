@@ -5,7 +5,6 @@ import SwiftUI
 struct TasteProfileToolbarButton: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
-    @Query private var books: [Book]
 
     @State private var showSheet = false
 
@@ -20,7 +19,6 @@ struct TasteProfileToolbarButton: View {
 
     var body: some View {
         Button {
-            TasteProfileStore.shared.rebuild(from: books)
             showSheet = true
         } label: {
             HStack(spacing: 4) {
@@ -40,9 +38,6 @@ struct TasteProfileToolbarButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("口味画像与雷区屏蔽")
-        .onAppear {
-            TasteProfileStore.shared.rebuild(from: books)
-        }
         .sheet(isPresented: $showSheet) {
             TasteProfileSettingsSheet()
                 .presentationDetents([.medium, .large])

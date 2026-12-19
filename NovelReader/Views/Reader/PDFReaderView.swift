@@ -39,6 +39,7 @@ struct PDFReaderView: View {
     @State private var loadError: String?
     @State private var pdfReadRecorder = ReadingIntervalRecorder()
     @State private var isPDFVisible = false
+    @State private var persistProgressTask: Task<Void, Never>?
     @State private var scrubbingPageIndex: Double? = nil
 
     private enum NavigationTab: String, CaseIterable, Identifiable {
@@ -136,11 +137,17 @@ struct PDFReaderView: View {
         }
         .onChange(of: pageIndex) { _, _ in
             if isPDFVisible && !appPrivacyLocked {
-                persistProgress()
+                persistProgressTask?.cancel()
+                persistProgressTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    guard !Task.isCancelled else { return }
+                    persistProgress()
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
+                persistProgressTask?.cancel()
                 pdfReadRecorder.suspend(at: .now)
                 persistProgress()
             } else if isPDFVisible && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
@@ -148,6 +155,7 @@ struct PDFReaderView: View {
             }
         }
         .onDisappear {
+            persistProgressTask?.cancel()
             isPDFVisible = false
             UIApplication.shared.isIdleTimerDisabled = false
             for interval in pdfReadRecorder.finish(at: .now, minimumSeconds: 5) {

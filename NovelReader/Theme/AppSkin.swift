@@ -534,13 +534,16 @@ enum ThemeDisplayFontBridge {
 }
 
 extension Font {
+    private static let hasSongtiBold: Bool = UIFont(name: "STSongti-SC-Bold", size: 16) != nil
+    private static let hasSongtiRegular: Bool = UIFont(name: "STSongti-SC-Regular", size: 16) != nil
+
     /// Explicit literary Songti serif font (used where true book serif is required, such as quote postcards).
     static func literalSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        let uiName = (weight == .bold || weight == .semibold || weight == .heavy)
-            ? "STSongti-SC-Bold"
-            : "STSongti-SC-Regular"
-        if UIFont(name: uiName, size: size) != nil {
-            return .custom(uiName, size: size)
+        let isBold = (weight == .bold || weight == .semibold || weight == .heavy)
+        if isBold, hasSongtiBold {
+            return .custom("STSongti-SC-Bold", size: size)
+        } else if !isBold, hasSongtiRegular {
+            return .custom("STSongti-SC-Regular", size: size)
         }
         return .system(size: size, weight: weight, design: .serif)
     }

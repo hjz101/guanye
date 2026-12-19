@@ -264,6 +264,7 @@ extension TTSPlayer {
                     for: asset,
                     preset: self.audioTonePreset,
                     smartSpeedMeter: { [weak self] dbFS, frameDuration in
+                        guard AudiobookSkipAndSpeedStore.isSmartSpeedActiveFlag else { return }
                         Task { @MainActor [weak self] in
                             guard let self,
                                   self.isAudioStreamMode,

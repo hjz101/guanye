@@ -194,7 +194,7 @@ enum SystemDiagnosticsService {
     static func captureSnapshot() async -> SystemDiagnosticSnapshot {
         let network = await probeNetworkPath()
         return await Task.detached(priority: .utility) {
-            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0"
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.1"
             let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
             let bundleID = Bundle.main.bundleIdentifier ?? "com.novelreader.app"
             let model = hardwareModelIdentifier()

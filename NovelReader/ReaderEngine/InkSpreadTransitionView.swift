@@ -39,6 +39,26 @@ enum InkSpreadGeometry {
         return maxDist
     }
 
+    /// Maps raw drag/animation progress `[0, 1]` to a capillary ink-bloom curve so the wavefront
+    /// blooms right under the finger on the first few points of drag (zero dead zone), while
+    /// remaining strictly `0` at `p == 0` and reaching full coverage at `p == 1`.
+    static func spreadProgress(_ rawProgress: CGFloat) -> CGFloat {
+        let p = min(max(rawProgress, 0), 1)
+        return p * 0.62 + sqrt(p) * 0.38
+    }
+
+    /// Effective wavefront radius (in aspect-normalized UV space) matching `inkSpreadFragment`.
+    static func effectiveRadius(
+        progress rawProgress: CGFloat,
+        maxCornerDistance maxR: CGFloat,
+        feather: CGFloat,
+        noiseAmp: CGFloat
+    ) -> CGFloat {
+        let spreadT = spreadProgress(rawProgress)
+        let endPad = feather + noiseAmp * 0.65 + 0.04
+        return (maxR + endPad) * spreadT
+    }
+
     /// Resolves a crisp, atmospheric ink-wash tint (pine-soot ink on light paper,
     /// moonlit silver-indigo mist on dark paper) gently harmonized with the active theme accent.
     static func resolvedInkTint(paperColor: UIColor, accentHex: String?) -> UIColor {
@@ -184,8 +204,12 @@ private final class InkSpreadMetalContext: @unchecked Sendable {
         float maxR = max(max(d00, d10), max(d01, d11));
 
         float p = clamp(u.progress, 0.0, 1.0);
-        float envelope = sin(p * 3.14159265);
-        float rimEnvelope = pow(max(0.0, envelope), 0.72);
+        // Immediate capillary bloom with zero negative-radius dead zone, strictly 0 at p == 0
+        float spreadT = mix(p, sqrt(p), 0.38);
+        float startGate = smoothstep(0.0, 0.018, p);
+        float endGate = smoothstep(0.0, 0.12, 1.0 - p);
+        float noiseEnvelope = smoothstep(0.0, 0.12, p) * smoothstep(0.0, 0.10, 1.0 - p);
+        float rimEnvelope = smoothstep(0.0, 0.025, p) * endGate;
 
         // Dual-layer domain-warped FBM for organic xuan-paper ink bleeding & fiber tendrils
         float2 seedOffset = float2(u.seed, u.seed * 0.71);
@@ -195,16 +219,17 @@ private final class InkSpreadMetalContext: @unchecked Sendable {
         float fine = inkFbm(warpedCoord);
         float organic = coarse * 0.72 + fine * 0.36;
 
-        float activeNoise = organic * u.noiseAmp * (0.28 + 0.72 * envelope);
-        float pad = u.feather + u.noiseAmp * 1.15 + 0.08;
-        float radius = mix(-pad, maxR + pad, p);
+        float localFeather = u.feather * (0.45 + 0.55 * smoothstep(0.0, 0.12, p));
+        float activeNoise = organic * u.noiseAmp * (0.22 + 0.78 * noiseEnvelope);
+        float endPad = u.feather + u.noiseAmp * 0.65 + 0.04;
+        float radius = (maxR + endPad) * spreadT;
         float signedDist = d + activeNoise - radius;
 
-        // Primary transition mask from old page to new page
-        float mask = 1.0 - smoothstep(-u.feather, u.feather, signedDist);
+        // Primary transition mask from old page to new page (strictly 0 at p == 0)
+        float mask = (1.0 - smoothstep(-localFeather, localFeather, signedDist)) * startGate;
 
         // Subtle wet-paper ripple refraction along the active ink wavefront
-        float waveBand = exp(-pow(signedDist / max(u.feather * 1.15, 0.01), 2.0)) * envelope;
+        float waveBand = exp(-pow(signedDist / max(localFeather * 1.15, 0.01), 2.0)) * rimEnvelope;
         float2 uvOffset = (radialDir * (0.0075 * waveBand) + float2(fine, -coarse) * (0.0045 * waveBand)) / scale;
         float4 oldCol = oldTex.sample(s, clamp(uv + uvOffset * (1.0 - mask), 0.0, 1.0));
         float4 newCol = newTex.sample(s, clamp(uv - uvOffset * mask, 0.0, 1.0));
@@ -212,11 +237,11 @@ private final class InkSpreadMetalContext: @unchecked Sendable {
 
         // Multi-layer xuan-paper ink wash wavefront:
         // 1. Capillary dark ink ring right at the advancing front (organic浓淡 variation)
-        float frontCore = exp(-pow((signedDist + u.feather * 0.12) / max(u.feather * 0.62, 0.01), 2.0));
+        float frontCore = exp(-pow((signedDist + localFeather * 0.12) / max(localFeather * 0.62, 0.01), 2.0));
         // 2. Leading damp-paper water halo slightly ahead of the front
-        float outerHalo = exp(-pow((signedDist - u.feather * 0.95) / max(u.feather * 1.45, 0.01), 2.0));
+        float outerHalo = exp(-pow((signedDist - localFeather * 0.95) / max(localFeather * 1.45, 0.01), 2.0));
         // 3. Soft trailing ink mist behind the front
-        float innerWash = exp(-pow((signedDist + u.feather * 1.05) / max(u.feather * 1.35, 0.01), 2.0));
+        float innerWash = exp(-pow((signedDist + localFeather * 1.05) / max(localFeather * 1.35, 0.01), 2.0));
 
         float grain = clamp(0.68 + fine * 0.95 + coarse * 0.45, 0.30, 1.35);
         float inkAlpha = clamp(
@@ -469,12 +494,14 @@ final class InkSpreadTransitionView: UIView {
         let aspect = w / h
         let maxDist = InkSpreadGeometry.maxCornerDistance(from: origin, aspect: aspect)
         let feather: CGFloat = 0.12 * (0.65 + 0.35 * intensity)
-        let radius = -feather + (maxDist + feather * 2) * p
+        let spreadT = InkSpreadGeometry.spreadProgress(p)
+        let radius = (maxDist + feather) * spreadT
         let rx = max(0.001, radius / aspect)
         let ry = max(0.001, radius)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        fallbackNewImageView?.alpha = min(1.0, p / 0.018)
         mask.startPoint = origin
         mask.endPoint = CGPoint(x: origin.x + rx, y: origin.y + ry)
         let innerStop = max(0, min(0.95, 1.0 - (feather / max(radius, 0.001))))
@@ -493,7 +520,9 @@ final class InkSpreadTransitionView: UIView {
                 NSNumber(value: Double(ringOuter)),
                 1.0
             ]
-            halo.opacity = Float(min(1.0, sin(p * .pi) * intensity))
+            let attack = min(1.0, p / 0.025)
+            let release = min(1.0, (1.0 - p) / 0.12)
+            halo.opacity = Float(min(1.0, attack * release * intensity))
         }
         CATransaction.commit()
     }

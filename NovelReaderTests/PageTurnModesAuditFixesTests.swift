@@ -57,6 +57,15 @@ final class PageTurnModesAuditFixesTests: XCTestCase {
         // Corner distance from center of square (aspect 1.0) is sqrt(0.5)
         let dist = InkSpreadGeometry.maxCornerDistance(from: CGPoint(x: 0.5, y: 0.5), aspect: 1.0)
         XCTAssertEqual(dist, hypot(0.5, 0.5), accuracy: 0.0001)
+
+        // Zero dead zone on drag start: strictly 0 at p=0, already visibly blooming at p=0.02 (~8pt drag),
+        // and exceeds farthest corner + feather at p=1.0.
+        let r0 = InkSpreadGeometry.effectiveRadius(progress: 0.0, maxCornerDistance: 0.65, feather: 0.068, noiseAmp: 0.135)
+        let rTiny = InkSpreadGeometry.effectiveRadius(progress: 0.02, maxCornerDistance: 0.65, feather: 0.068, noiseAmp: 0.135)
+        let rFull = InkSpreadGeometry.effectiveRadius(progress: 1.0, maxCornerDistance: 0.65, feather: 0.068, noiseAmp: 0.135)
+        XCTAssertEqual(r0, 0.0, accuracy: 0.0001)
+        XCTAssertGreaterThan(rTiny, 0.04, "Ink wavefront must bloom immediately on small finger drags without dead zone")
+        XCTAssertGreaterThan(rFull, 0.65 + 0.068)
     }
 
     @MainActor

@@ -281,6 +281,7 @@ extension InteractiveReaderPageContainerController {
             if rawProgress < -0.005, mode != .none, mode != .eInkFlash {
                 let opposite: TurnDirection = transition.direction == .forward ? .reverse : .forward
                 finalizeTransition(completed: false, notifyCallback: false)
+                lastInteractionPoint = gesture.location(in: view)
                 guard beginInteractiveTransition(direction: opposite, mode: mode),
                       let flipped = activeTransition else {
                     if opposite == .forward && -axisDelta >= 48 {

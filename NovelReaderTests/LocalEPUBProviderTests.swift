@@ -231,4 +231,119 @@ final class LocalEPUBProviderTests: XCTestCase {
         XCTAssertTrue(content.contains("引擎低鸣"))
         XCTAssertTrue(content.contains("窗外星尘流转"))
     }
+
+    func testEPUB3LandmarksSkippedUnencodedChinesePathsAndNestedVolumeTitles() throws {
+        let container = "<container><rootfiles><rootfile full-path='OEBPS/content.opf'/></rootfiles></container>"
+        let opf = """
+        <package>
+          <metadata><dc:title>山河录</dc:title></metadata>
+          <manifest>
+            <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+            <item id="c1" href="Text/第一章.xhtml" media-type="application/xhtml+xml"/>
+            <item id="c2" href="Text/第二章.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine>
+            <itemref idref="nav"/>
+            <itemref idref="c1"/>
+            <itemref idref="c2"/>
+          </spine>
+        </package>
+        """
+        let nav = """
+        <html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+          <nav epub:type="landmarks"><ol><li><a href="Text/第一章.xhtml">Start Reading</a></li></ol></nav>
+          <nav epub:type="toc">
+            <ol>
+              <li>
+                <a href="Text/第一章.xhtml">第一卷 潜龙</a>
+                <ol>
+                  <li><a href="Text/第一章.xhtml">第一章 启程</a></li>
+                  <li><a href="Text/第二章.xhtml">第二章 渡河</a></li>
+                </ol>
+              </li>
+            </ol>
+          </nav>
+        </body></html>
+        """
+        let url = try archive([
+            ("META-INF/container.xml", Data(container.utf8)),
+            ("OEBPS/content.opf", Data(opf.utf8)),
+            ("OEBPS/nav.xhtml", Data(nav.utf8)),
+            ("OEBPS/Text/第一章.xhtml", Data("<html><head><title>Unknown</title></head><body><p>正文一</p></body></html>".utf8)),
+            ("OEBPS/Text/第二章.xhtml", Data("<html><head><title>山河录</title></head><body><p>正文二</p></body></html>".utf8))
+        ])
+        let imported = try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url)
+        XCTAssertEqual(imported.chapters.map(\.title), ["第一章 启程", "第二章 渡河"])
+    }
+
+    func testMultiChapterSingleXHTMLFileSplitsByFragmentAnchors() async throws {
+        let container = "<container><rootfiles><rootfile full-path='OEBPS/content.opf'/></rootfiles></container>"
+        let opf = """
+        <package>
+          <metadata><dc:title>合集</dc:title></metadata>
+          <manifest>
+            <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+            <item id="part1" href="Text/part1.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine toc="ncx"><itemref idref="part1"/></spine>
+        </package>
+        """
+        let ncx = """
+        <ncx><navMap>
+          <navPoint id="v1">
+            <navLabel><text>第一卷</text></navLabel>
+            <content src="Text/part1.xhtml"/>
+            <navPoint id="n1"><navLabel><text>第一章 初遇</text></navLabel><content src="Text/part1.xhtml#c1"/></navPoint>
+            <navPoint id="n2"><navLabel><text>第二章 离别</text></navLabel><content src="Text/part1.xhtml#c2"/></navPoint>
+            <navPoint id="n3"><navLabel><text>第三章 重逢</text></navLabel><content src="Text/part1.xhtml#c3"/></navPoint>
+          </navPoint>
+        </navMap></ncx>
+        """
+        let part1 = """
+        <html><body>
+          <h2 id="c1">第一章 初遇</h2><p>甲正文独有内容</p>
+          <h2 id="c2">第二章 离别</h2><p>乙正文独有内容</p>
+          <h2 id="c3">第三章 重逢</h2><p>丙正文独有内容</p>
+        </body></html>
+        """
+        let url = try archive([
+            ("META-INF/container.xml", Data(container.utf8)),
+            ("OEBPS/content.opf", Data(opf.utf8)),
+            ("OEBPS/toc.ncx", Data(ncx.utf8)),
+            ("OEBPS/Text/part1.xhtml", Data(part1.utf8))
+        ])
+        let provider = LocalEPUBProvider(storageRoot: tempRoot)
+        let imported = try provider.importFile(from: url)
+        XCTAssertEqual(imported.chapters.map(\.title), ["第一章 初遇", "第二章 离别", "第三章 重逢"])
+
+        let book = BookDescriptor(id: imported.bookID, title: imported.title, sourceType: .localEPUB, sourceIdentifier: imported.bookID.uuidString)
+        let c1 = try await provider.fetchContent(for: book, chapter: imported.chapters[0])
+        let c2 = try await provider.fetchContent(for: book, chapter: imported.chapters[1])
+        let c3 = try await provider.fetchContent(for: book, chapter: imported.chapters[2])
+        XCTAssertTrue(c1.contains("甲正文独有内容"))
+        XCTAssertFalse(c1.contains("乙正文独有内容"))
+        XCTAssertTrue(c2.contains("乙正文独有内容"))
+        XCTAssertFalse(c2.contains("甲正文独有内容"))
+        XCTAssertFalse(c2.contains("丙正文独有内容"))
+        XCTAssertTrue(c3.contains("丙正文独有内容"))
+    }
+
+    func testGenericHeadTitleFallsBackToClassedChapterHeading() throws {
+        let container = "<container><rootfiles><rootfile full-path='content.opf'/></rootfiles></container>"
+        let opf = """
+        <package>
+          <metadata><dc:title>长安暮色</dc:title></metadata>
+          <manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+          <spine><itemref idref="ch1"/></spine>
+        </package>
+        """
+        let ch1 = "<html><head><title>Unknown</title></head><body><p class=\"chapter-title\">第十二章 暮色</p><p>正文内容。</p></body></html>"
+        let url = try archive([
+            ("META-INF/container.xml", Data(container.utf8)),
+            ("content.opf", Data(opf.utf8)),
+            ("ch1.xhtml", Data(ch1.utf8))
+        ])
+        let imported = try LocalEPUBProvider(storageRoot: tempRoot).importFile(from: url)
+        XCTAssertEqual(imported.chapters.map(\.title), ["第十二章 暮色"])
+    }
 }

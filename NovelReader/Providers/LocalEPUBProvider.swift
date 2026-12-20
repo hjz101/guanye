@@ -53,12 +53,19 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
 
     func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String {
         let extractDir = LocalFileStorage.epubExtractDirectory(for: book.id, root: storageRoot)
-        let fileURL = try LocalArchiveSafety.sandboxedURL(chapter.url, relativeTo: extractDir, root: extractDir, percentEncoded: false)
+        let parsedURL = Self.parseChapterURL(chapter.url)
+        let fileURL = try LocalArchiveSafety.sandboxedURL(parsedURL.filePath, relativeTo: extractDir, root: extractDir, percentEncoded: false)
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             throw BookProviderError.fileNotFound(chapter.url)
         }
         let rawData = try Data(contentsOf: fileURL)
-        let html = try LocalTXTProvider.decodeText(from: rawData)
+        let fullHTML = try LocalTXTProvider.decodeText(from: rawData)
+        let html: String
+        if let startID = parsedURL.startFragment {
+            html = Self.extractFragmentHTML(fromXHTML: fullHTML, startID: startID, endID: parsedURL.endFragment) ?? fullHTML
+        } else {
+            html = fullHTML
+        }
         let rich = try EPUBRichContentParser.extractRichContent(fromXHTML: html)
         if !rich.footnotes.isEmpty || !rich.tables.isEmpty || !rich.codeBlocks.isEmpty {
             await MainActor.run {
@@ -85,8 +92,15 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
     /// Sandboxed local URLs for a chapter's inline illustrations, in document order.
     func illustrationURLs(for bookID: UUID, chapter: ChapterMeta) -> [URL] {
         let extractDir = LocalFileStorage.epubExtractDirectory(for: bookID, root: storageRoot)
-        guard let fileURL = try? LocalArchiveSafety.sandboxedURL(chapter.url, relativeTo: extractDir, root: extractDir, percentEncoded: false),
-              let html = try? LocalTXTProvider.decodeText(from: Data(contentsOf: fileURL)) else { return [] }
+        let parsedURL = Self.parseChapterURL(chapter.url)
+        guard let fileURL = try? LocalArchiveSafety.sandboxedURL(parsedURL.filePath, relativeTo: extractDir, root: extractDir, percentEncoded: false),
+              let fullHTML = try? LocalTXTProvider.decodeText(from: Data(contentsOf: fileURL)) else { return [] }
+        let html: String
+        if let startID = parsedURL.startFragment {
+            html = Self.extractFragmentHTML(fromXHTML: fullHTML, startID: startID, endID: parsedURL.endFragment) ?? fullHTML
+        } else {
+            html = fullHTML
+        }
         return EPUBIllustrationResolver.illustrations(
             in: html, chapterDirectory: fileURL.deletingLastPathComponent(), root: extractDir
         ).compactMap { relative in
@@ -223,46 +237,127 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
             return String(url.path.dropFirst(rootPath.count + 1))
         }
 
-        // Parse TOC titles (prefer EPUB 3 nav, fallback to EPUB 2 NCX)
-        var hrefToTitle: [String: String] = [:]
+        struct TOCEntry {
+            let relPath: String
+            let fragment: String?
+            let label: String
+            let depth: Int
+        }
+
+        // Parse EPUB 3 nav (explicitly preferring epub:type="toc", skipping landmarks/page-list)
+        var navEntries: [TOCEntry] = []
+        var navRelPath: String? = nil
         if let navItem = opf.manifest.values.first(where: { ($0.properties ?? "").contains("nav") }) {
             let navURL = try LocalArchiveSafety.sandboxedURL(navItem.href, relativeTo: opfDir, root: rootDir, canonicalRootPath: rootPath)
-            if let navHTML = try? String(contentsOf: navURL, encoding: .utf8),
+            navRelPath = try? relativeToRoot(navItem.href)
+            if let navData = try? Data(contentsOf: navURL),
+               let navHTML = try? LocalTXTProvider.decodeText(from: navData),
                let doc = try? SwiftSoup.parse(navHTML),
-               let links = try? doc.select("nav a[href]") {
-                for link in links {
-                    if let href = try? link.attr("href"), let label = try? link.text().trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-                        guard let key = try? relativeToRoot(href, directory: navURL.deletingLastPathComponent()) else { continue }
-                        if hrefToTitle[key] == nil {
-                            hrefToTitle[key] = label
-                        }
+               let navElements = try? doc.select("nav") {
+                let tocNavs = navElements.array().filter { nav in
+                    let epubType = ((try? nav.attr("epub:type")) ?? "").lowercased()
+                    let role = ((try? nav.attr("role")) ?? "").lowercased()
+                    return epubType.contains("toc") || role == "doc-toc"
+                }
+                let fallbackNavs = navElements.array().filter { nav in
+                    let epubType = ((try? nav.attr("epub:type")) ?? "").lowercased()
+                    return !epubType.contains("landmarks") && !epubType.contains("page-list")
+                }
+                let selectedNavs = !tocNavs.isEmpty ? tocNavs : fallbackNavs
+                let navDir = navURL.deletingLastPathComponent()
+                for nav in selectedNavs {
+                    guard let links = try? nav.select("a[href]") else { continue }
+                    for link in links {
+                        guard let href = try? link.attr("href"),
+                              let label = try? link.text().trimmingCharacters(in: .whitespacesAndNewlines),
+                              !label.isEmpty else { continue }
+                        let split = Self.splitHrefFragment(href)
+                        guard !split.path.isEmpty,
+                              let key = try? relativeToRoot(split.path, directory: navDir) else { continue }
+                        let depth = Self.nestingDepth(of: link, inside: nav)
+                        navEntries.append(TOCEntry(relPath: key, fragment: split.fragment, label: label, depth: depth))
                     }
                 }
             }
         }
 
-        if hrefToTitle.isEmpty,
-           let ncxID = opf.spineTOCId ?? opf.manifest.first(where: { $0.value.mediaType.contains("dtbncx") })?.key,
+        // Also parse EPUB 2 NCX so we can prefer whichever TOC is richer and backfill any gaps
+        var ncxEntries: [TOCEntry] = []
+        if let ncxID = opf.spineTOCId ?? opf.manifest.first(where: { $0.value.mediaType.contains("dtbncx") })?.key,
            let ncxItem = opf.manifest[ncxID] {
             let ncxURL = try LocalArchiveSafety.sandboxedURL(ncxItem.href, relativeTo: opfDir, root: rootDir, canonicalRootPath: rootPath)
             if let ncxData = try? Data(contentsOf: ncxURL) {
-                let ncxEntries = NCXXMLParser.parse(data: ncxData)
-                for (src, label) in ncxEntries {
-                    guard let key = try? relativeToRoot(src, directory: ncxURL.deletingLastPathComponent()) else { continue }
-                    if hrefToTitle[key] == nil {
-                        hrefToTitle[key] = label
-                    }
+                let ncxDir = ncxURL.deletingLastPathComponent()
+                for entry in NCXXMLParser.parse(data: ncxData) {
+                    let split = Self.splitHrefFragment(entry.src)
+                    guard !split.path.isEmpty,
+                          let key = try? relativeToRoot(split.path, directory: ncxDir) else { continue }
+                    ncxEntries.append(TOCEntry(relPath: key, fragment: split.fragment, label: entry.label, depth: entry.depth))
                 }
             }
         }
 
-        // Build ordered chapters from spine
+        let primaryTOC = navEntries.count >= ncxEntries.count ? navEntries : ncxEntries
+        let secondaryTOC = navEntries.count >= ncxEntries.count ? ncxEntries : navEntries
+
+        var tocByPath: [String: [TOCEntry]] = [:]
+        for entry in primaryTOC {
+            tocByPath[entry.relPath, default: []].append(entry)
+        }
+        var secondaryTitleByPath: [String: String] = [:]
+        for entry in secondaryTOC {
+            if secondaryTitleByPath[entry.relPath] == nil {
+                secondaryTitleByPath[entry.relPath] = entry.label
+            }
+        }
+
+        // Build ordered chapters from spine, expanding multi-chapter #fragment files and skipping raw nav HTML
         var chapters: [ChapterMeta] = []
+        let hasMultipleSpineItems = opf.spineIDRefs.count > 1
         for idref in opf.spineIDRefs {
             guard let item = opf.manifest[idref] else { continue }
             let relPath = try relativeToRoot(item.href)
-            let chapterTitle = hrefToTitle[relPath]
-                ?? extractHeadingTitle(at: rootDir.appendingPathComponent(relPath))
+
+            // Skip the EPUB 3 navigation TOC document itself if accidentally listed in <spine>
+            if hasMultipleSpineItems,
+               (item.properties ?? "").contains("nav") || relPath == navRelPath {
+                continue
+            }
+
+            let fileEntries = tocByPath[relPath] ?? []
+            // Collect entries with distinct non-empty fragments (single-file multi-chapter EPUBs)
+            var distinctAnchored: [TOCEntry] = []
+            var seenFragments: Set<String> = []
+            for entry in fileEntries {
+                if let frag = entry.fragment, !frag.isEmpty, seenFragments.insert(frag).inserted {
+                    distinctAnchored.append(entry)
+                }
+            }
+
+            if distinctAnchored.count >= 2 {
+                for i in 0..<distinctAnchored.count {
+                    let current = distinctAnchored[i]
+                    let nextFrag = (i + 1 < distinctAnchored.count) ? distinctAnchored[i + 1].fragment : nil
+                    let encodedURL = Self.encodeChapterURL(
+                        filePath: relPath,
+                        startFragment: current.fragment,
+                        endFragment: nextFrag
+                    )
+                    chapters.append(ChapterMeta(
+                        index: chapters.count,
+                        title: current.label,
+                        url: encodedURL
+                    ))
+                }
+                continue
+            }
+
+            // Single chapter per spine file: if both a Volume wrapper and a Chapter child point to
+            // this same file, prefer the deepest (most specific) chapter label.
+            let bestTOCTitle: String? = fileEntries.max(by: { $0.depth < $1.depth })?.label
+                ?? secondaryTitleByPath[relPath]
+            let chapterTitle = bestTOCTitle
+                ?? extractHeadingTitle(at: rootDir.appendingPathComponent(relPath), bookTitle: opf.title)
                 ?? "第 \(chapters.count + 1) 章"
             chapters.append(ChapterMeta(
                 index: chapters.count,
@@ -291,23 +386,183 @@ struct LocalEPUBProvider: BookContentProvider, Sendable {
         )
     }
 
-    /// Reads only the leading 8 KB of an XHTML file to extract its heading/title during TOC build.
-    private func extractHeadingTitle(at fileURL: URL) -> String? {
+    // MARK: - Fragment URL & DOM Section Extraction Helpers
+
+    private static let fragmentMarker = "#guanye_frag="
+
+    static func splitHrefFragment(_ href: String) -> (path: String, fragment: String?) {
+        let parts = href.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let pathPart = parts.first.map(String.init) ?? href
+        let rawFrag = parts.count > 1 ? String(parts[1]) : nil
+        let decodedFrag = rawFrag.flatMap { ($0.removingPercentEncoding ?? $0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (pathPart, (decodedFrag?.isEmpty == false) ? decodedFrag : nil)
+    }
+
+    static func encodeChapterURL(filePath: String, startFragment: String?, endFragment: String?) -> String {
+        guard let startFragment, !startFragment.isEmpty else { return filePath }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encStart = startFragment.addingPercentEncoding(withAllowedCharacters: allowed) ?? startFragment
+        if let endFragment, !endFragment.isEmpty {
+            let encEnd = endFragment.addingPercentEncoding(withAllowedCharacters: allowed) ?? endFragment
+            return "\(filePath)\(fragmentMarker)\(encStart)&end=\(encEnd)"
+        }
+        return "\(filePath)\(fragmentMarker)\(encStart)"
+    }
+
+    static func parseChapterURL(_ chapterURL: String) -> (filePath: String, startFragment: String?, endFragment: String?) {
+        guard let markerRange = chapterURL.range(of: fragmentMarker) else {
+            return (chapterURL, nil, nil)
+        }
+        let filePath = String(chapterURL[..<markerRange.lowerBound])
+        let payload = String(chapterURL[markerRange.upperBound...])
+        let parts = payload.components(separatedBy: "&end=")
+        let start = parts.first?.removingPercentEncoding
+        let end = parts.count > 1 ? parts[1].removingPercentEncoding : nil
+        return (filePath, (start?.isEmpty == false) ? start : nil, (end?.isEmpty == false) ? end : nil)
+    }
+
+    private static func nestingDepth(of link: Element, inside nav: Element) -> Int {
+        var depth = 0
+        var cur = link.parent()
+        while let node = cur, node !== nav {
+            let tag = node.tagName().lowercased()
+            if tag == "ol" || tag == "ul" {
+                depth += 1
+            }
+            cur = node.parent()
+        }
+        return max(1, depth)
+    }
+
+    /// Slices the XHTML DOM between `#startID` (inclusive) and `#endID` (exclusive) for multi-chapter files.
+    static func extractFragmentHTML(fromXHTML html: String, startID: String, endID: String?) -> String? {
+        guard let doc = try? SwiftSoup.parse(html), let body = doc.body() else { return nil }
+
+        func findAnchor(_ id: String) -> Element? {
+            if let byID = try? doc.getElementById(id) { return byID }
+            let escaped = id.replacingOccurrences(of: "\"", with: "\\\"")
+            return try? body.select("[id=\"\(escaped)\"], [name=\"\(escaped)\"]").first()
+        }
+
+        func promoteInlineAnchor(_ element: Element) -> Element {
+            let tag = element.tagName().lowercased()
+            if (tag == "a" || tag == "span"),
+               ((try? element.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ?? true),
+               let parent = element.parent() {
+                let pTag = parent.tagName().lowercased()
+                if ["h1", "h2", "h3", "h4", "h5", "h6", "p", "div"].contains(pTag) {
+                    return parent
+                }
+            }
+            return element
+        }
+
+        guard let rawStart = findAnchor(startID) else { return nil }
+        let startEl = promoteInlineAnchor(rawStart)
+        let endEl = endID.flatMap(findAnchor).map(promoteInlineAnchor)
+
+        func ancestors(of element: Element) -> Set<ObjectIdentifier> {
+            var set: Set<ObjectIdentifier> = []
+            var cur: Element? = element
+            while let node = cur {
+                set.insert(ObjectIdentifier(node))
+                cur = node.parent()
+            }
+            return set
+        }
+
+        let startAncestors = ancestors(of: startEl)
+        let endAncestors = endEl.map(ancestors(of:)) ?? []
+        let startObj = ObjectIdentifier(startEl)
+        let endObj = endEl.map(ObjectIdentifier.init)
+
+        var collecting = false
+        var stopped = false
+        var chunks: [String] = []
+
+        func walk(_ node: Node) {
+            if stopped { return }
+            let oid = ObjectIdentifier(node)
+            if oid == endObj {
+                stopped = true
+                return
+            }
+            if !collecting {
+                if oid == startObj {
+                    collecting = true
+                    if endAncestors.contains(oid) {
+                        for child in node.getChildNodes() { walk(child) }
+                    } else if let htmlFrag = try? node.outerHtml() {
+                        chunks.append(htmlFrag)
+                    }
+                    return
+                }
+                if startAncestors.contains(oid) {
+                    for child in node.getChildNodes() { walk(child) }
+                }
+                return
+            }
+
+            if endAncestors.contains(oid) {
+                for child in node.getChildNodes() { walk(child) }
+            } else if let htmlFrag = try? node.outerHtml() {
+                chunks.append(htmlFrag)
+            }
+        }
+
+        for child in body.getChildNodes() {
+            walk(child)
+            if stopped { break }
+        }
+
+        guard !chunks.isEmpty else { return nil }
+        return "<html><body>\(chunks.joined(separator: "\n"))</body></html>"
+    }
+
+    /// Reads the leading 16 KB of an XHTML file to extract its real chapter heading during TOC build,
+    /// filtering out generic `<title>` placeholders ("Unknown", "Untitled", book title repeated).
+    private func extractHeadingTitle(at fileURL: URL, bookTitle: String) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
         defer { try? handle.close() }
-        guard let prefixData = try? handle.read(upToCount: 8_192), !prefixData.isEmpty else {
+        guard let prefixData = try? handle.read(upToCount: 16_384), !prefixData.isEmpty else {
             return nil
         }
-        let html = String(decoding: prefixData, as: UTF8.self)
+        let html = (try? LocalTXTProvider.decodeText(from: prefixData))
+            ?? String(decoding: prefixData, as: UTF8.self)
         guard let doc = try? SwiftSoup.parse(html) else {
             return nil
         }
-        if let heading = try? doc.select("h1, h2, h3").first()?.text().trimmingCharacters(in: .whitespacesAndNewlines),
-           !heading.isEmpty {
+        let normalizedBookTitle = bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        func isValidHeading(_ candidate: String?) -> String? {
+            guard let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty, raw.count <= 80 else { return nil }
+            let lower = raw.lowercased()
+            let genericPlaceholders: Set<String> = [
+                "unknown", "untitled", "未知", "无标题", "index", "document", "body", "text", "chapter"
+            ]
+            if genericPlaceholders.contains(lower) { return nil }
+            if !normalizedBookTitle.isEmpty, raw == normalizedBookTitle { return nil }
+            return raw
+        }
+
+        if let heading = isValidHeading(try? doc.select("h1, h2, h3, h4").first()?.text()) {
             return heading
         }
-        if let title = try? doc.title().trimmingCharacters(in: .whitespacesAndNewlines),
-           !title.isEmpty {
+        if let classed = isValidHeading(try? doc.select("[class*=title], [class*=head], [class*=chap]").first()?.text()) {
+            return classed
+        }
+        if let paragraphs = try? doc.select("p").array().prefix(4) {
+            for p in paragraphs {
+                if let text = isValidHeading(try? p.text()),
+                   text.count <= 48,
+                   let regex = LocalTXTProvider.defaultHeadingRegex,
+                   regex.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil {
+                    return text
+                }
+            }
+        }
+        if let title = isValidHeading(try? doc.title()) {
             return title
         }
         return nil
@@ -436,12 +691,13 @@ private final class OPFXMLParser: NSObject, XMLParserDelegate {
 }
 
 private final class NCXXMLParser: NSObject, XMLParserDelegate {
-    private var entries: [(src: String, label: String)] = []
+    private var entries: [(src: String, label: String, depth: Int)] = []
+    private var navPointDepth = 0
     private var inNavLabel = false
     private var inText = false
     private var currentLabel = ""
 
-    static func parse(data: Data) -> [(src: String, label: String)] {
+    static func parse(data: Data) -> [(src: String, label: String, depth: Int)] {
         let delegate = NCXXMLParser()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
@@ -457,7 +713,10 @@ private final class NCXXMLParser: NSObject, XMLParserDelegate {
         attributes attributeDict: [String: String] = [:]
     ) {
         let local = elementName.components(separatedBy: ":").last?.lowercased() ?? elementName.lowercased()
-        if local == "navlabel" {
+        if local == "navpoint" {
+            navPointDepth += 1
+            currentLabel = ""
+        } else if local == "navlabel" {
             inNavLabel = true
             currentLabel = ""
         } else if local == "text", inNavLabel {
@@ -465,7 +724,7 @@ private final class NCXXMLParser: NSObject, XMLParserDelegate {
         } else if local == "content", let src = attributeDict["src"] {
             let trimmed = currentLabel.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                entries.append((src, trimmed))
+                entries.append((src, trimmed, max(1, navPointDepth)))
             }
         }
     }
@@ -478,5 +737,6 @@ private final class NCXXMLParser: NSObject, XMLParserDelegate {
         let local = elementName.components(separatedBy: ":").last?.lowercased() ?? elementName.lowercased()
         if local == "text" { inText = false }
         if local == "navlabel" { inNavLabel = false }
+        if local == "navpoint" { navPointDepth = max(0, navPointDepth - 1) }
     }
 }

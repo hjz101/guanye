@@ -137,84 +137,33 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         )
     }
 
-    private static let defaultHeadingRegex = try? NSRegularExpression(
+    /// High-precision primary Chinese/English novel heading pattern (with required delimiter or standalone).
+    static let defaultHeadingPattern = #"^[\t \u3000]*(?:(?:正文(?:卷)?|VIP卷?|番外卷?|作品相关)[\t \u3000：:·•\-—]+)?(?:[☆★◆◇■□●○※=#*\-—~·•]+[\t \u3000、.]*)?[【〔\[（(]?[\t \u3000]*(?:(?:第[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[卷部篇集](?:[\t \u3000：:、.\-—·•]+[^\n]{0,24})?[\t \u3000]+)?第[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[章回节卷部篇集](?:[\t \u3000：:、.\-—·•】〕\]）)]+[^\n]{0,45}|[】〕\]）)]*)?|(?:序[章言幕]?|前言|楔子|引子|尾声|终章|大结局|后记|完本感言|番外(?:[零〇一二两三四五六七八九十百千0-9０-９]{1,4})?|卷[零〇一二两三四五六七八九十百千0-9０-９]{1,4}|[上中下][篇卷部])(?:[\t \u3000：:、.\-—·•】〕\]）)]+[^\n]{0,35}|[】〕\]）)]*)?|(?:Chapter|Part|Volume|Book|Section)[\t ]+(?:\d+|[IVXLCDM]+)(?:[\t :.\-—]+[^\n]{0,45})?|(?:Prologue|Epilogue)(?:[\t :.\-—]+[^\n]{0,40})?)$"#
+
+    /// Tier-2 compact Chinese heading pattern (`第一章重生` without delimiter), only used when Tier 1 finds < 2 chapters.
+    static let compactChineseHeadingPattern = #"^[\t \u3000]*[【〔\[（(]?第[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[章回节卷部篇集][^\n]{1,28}$"#
+
+    /// Tier-3 numeric / Chinese-numeral heading pattern (`001 初遇`, `1、启程`, `（一）开端`),
+    /// only used when Tier 1 & Tier 2 fail AND median chapter body length confirms real chapters.
+    static let numericHeadingPattern = #"^[\t \u3000]*(?:[【〔\[（(][\t \u3000]*(?:\d{1,5}|[零〇一二两三四五六七八九十百千]{1,6})[\t \u3000]*[】〕\]）)][\t \u3000：:、.\-—·•]*[^\n]{0,36}|(?:\d{1,5}|[零〇一二两三四五六七八九十百千]{1,6})(?:[\t \u3000]*[、.．:：\-—]|[\t \u3000]+)[^\n]{1,36})$"#
+
+    static let defaultHeadingRegex = try? NSRegularExpression(
         pattern: defaultHeadingPattern,
-        options: [.anchorsMatchLines, .caseInsensitive]
+        options: [.caseInsensitive]
+    )
+    static let compactChineseHeadingRegex = try? NSRegularExpression(
+        pattern: compactChineseHeadingPattern,
+        options: [.caseInsensitive]
+    )
+    static let numericHeadingRegex = try? NSRegularExpression(
+        pattern: numericHeadingPattern,
+        options: [.caseInsensitive]
     )
 
-    /// Splits normalized UTF-8 text into byte-indexed ChapterMeta entries.
+    /// Splits normalized UTF-8 text into byte-indexed ChapterMeta entries using tiered rule selection.
     static func splitChapters(utf8Text: String, fallbackChunkBytes: Int = 24_000) -> [ChapterMeta] {
-        let regex = defaultHeadingRegex
-
-        let utf8View = utf8Text.utf8
-        let totalBytes = utf8View.count
-        guard totalBytes > 0 else {
-            return [ChapterMeta(index: 0, title: "正文", byteOffset: 0, byteLength: 0)]
-        }
-
-        let nsText = utf8Text as NSString
-        let matches = regex?.matches(in: utf8Text, range: NSRange(location: 0, length: nsText.length)) ?? []
-
-        // Convert matches to (title, utf8ByteOffset) in strictly O(N) via advancing UTF-8 cursor
-        var rawPoints: [(title: String, byteOffset: Int)] = []
-        rawPoints.reserveCapacity(matches.count)
-        var cursorUTF8 = utf8View.startIndex
-        var runningByteOffset = 0
-
-        for match in matches {
-            guard let swiftRange = Range(match.range, in: utf8Text) else { continue }
-            let rawTitle = utf8Text[swiftRange].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !rawTitle.isEmpty, rawTitle.count <= 60 else { continue }
-            let targetUTF8 = swiftRange.lowerBound.samePosition(in: utf8View) ?? utf8View.startIndex
-            if targetUTF8 >= cursorUTF8 {
-                runningByteOffset += utf8View.distance(from: cursorUTF8, to: targetUTF8)
-            } else {
-                runningByteOffset = utf8View.distance(from: utf8View.startIndex, to: targetUTF8)
-            }
-            cursorUTF8 = targetUTF8
-            // Deduplicate consecutive matches at identical offset
-            if let last = rawPoints.last, last.byteOffset == runningByteOffset { continue }
-            rawPoints.append((rawTitle, runningByteOffset))
-        }
-
-        // If no chapter headings found, split cleanly on newline boundaries
-        if rawPoints.isEmpty {
-            return (try? splitByChunks(utf8Text: utf8Text, maxChunkBytes: fallbackChunkBytes)) ?? []
-        }
-
-        var result: [ChapterMeta] = []
-        result.reserveCapacity(rawPoints.count + 1)
-
-        // Include non-trivial preface before first heading
-        if let firstOffset = rawPoints.first?.byteOffset, firstOffset > 0 {
-            let prefaceIndex = utf8View.index(utf8View.startIndex, offsetBy: firstOffset)
-            let prefaceStr = String(utf8Text[..<prefaceIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !prefaceStr.isEmpty {
-                result.append(ChapterMeta(
-                    index: 0,
-                    title: "序言",
-                    byteOffset: 0,
-                    byteLength: firstOffset
-                ))
-            }
-        }
-
-        for i in 0..<rawPoints.count {
-            let start = rawPoints[i].byteOffset
-            let end = (i + 1 < rawPoints.count) ? rawPoints[i + 1].byteOffset : totalBytes
-            let length = max(0, end - start)
-            result.append(ChapterMeta(
-                index: result.count,
-                title: rawPoints[i].title,
-                byteOffset: Int64(start),
-                byteLength: length
-            ))
-        }
-
-        return result
+        (try? TXTChapterScanner.scanAutomatic(utf8Text, fallbackChunkBytes: fallbackChunkBytes)) ?? []
     }
-
-    static let defaultHeadingPattern = #"^[\t \u3000]*(第[零〇一二两三四五六七八九十百千万0-9]{1,8}[章回节卷部篇集](?:[\t \u3000：:、.\-—]+[^\n]{0,40})?|(?:序[章言幕]?|楔子|引子|尾声|番外|后记)[\t \u3000：:、.\-—]*[^\n]{0,30}|Chapter[\t ]+\d+[^\n]{0,40})$"#
 
     static func splitByChunks(utf8Text: String, maxChunkBytes: Int, check: () throws -> Void = {}) throws -> [ChapterMeta] {
         let utf8 = utf8Text.utf8

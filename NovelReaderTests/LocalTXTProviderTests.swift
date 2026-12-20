@@ -92,4 +92,62 @@ final class LocalTXTProviderTests: XCTestCase {
         let totalLength = chapters.reduce(0) { $0 + $1.byteLength }
         XCTAssertEqual(totalLength, longText.utf8.count)
     }
+
+    func testTieredDetectionHandlesDecoratedCompactNumericAndRejectsProseAndTOCBlocks() {
+        // 1. Decorated web-novel headings + prose false-positive rejection
+        let decorated = """
+        正文 第一章 初遇
+        尾声还没落下，众人就散了。
+        “第一章写得真好。”
+        ☆、第二章 离别
+        风雪漫天。
+        【第三章 重逢】
+        故人归来。
+        第一卷 潜龙 第四章 决战
+        剑光如虹。
+        终章 归途
+        一切尘埃落定。
+        """
+        let decoratedChapters = LocalTXTProvider.splitChapters(utf8Text: decorated)
+        XCTAssertEqual(
+            decoratedChapters.map(\.title),
+            ["正文 第一章 初遇", "☆、第二章 离别", "【第三章 重逢】", "第一卷 潜龙 第四章 决战", "终章 归途"]
+        )
+
+        // 2. Pasted empty-body TOC listing at the top should not create empty chapters
+        let withTOCBlock = """
+        目录
+        第一章 初遇
+        第二章 离别
+        第三章 重逢
+        第四章 决战
+
+        第一章 初遇
+        少年提剑出门，山风正烈。
+
+        第二章 离别
+        渡口灯火微明。
+        """
+        let deduped = LocalTXTProvider.splitChapters(utf8Text: withTOCBlock)
+        XCTAssertEqual(deduped.map(\.title), ["序言", "第一章 初遇", "第二章 离别"])
+
+        // 3. Tier-2 compact Chinese headings without space when Tier 1 finds nothing
+        let compact = "第一章初入江湖\n风雨骤起。\n第二章破阵\n刀光剑影。"
+        XCTAssertEqual(
+            LocalTXTProvider.splitChapters(utf8Text: compact).map(\.title),
+            ["第一章初入江湖", "第二章破阵"]
+        )
+
+        // 4. Tier-3 numeric headings with substantial chapter bodies vs short prose list
+        let body = String(repeating: "这是一段足够长的正文内容，用来模拟真实章节篇幅。", count: 5)
+        let numeric = "001 初遇\n\(body)\n002 离别\n\(body)\n003 重逢\n\(body)"
+        XCTAssertEqual(
+            LocalTXTProvider.splitChapters(utf8Text: numeric).map(\.title),
+            ["001 初遇", "002 离别", "003 重逢"]
+        )
+
+        let shortList = "购物清单：\n1. 苹果\n2. 香蕉\n3. 橘子\n买完回家。"
+        let shortListChapters = LocalTXTProvider.splitChapters(utf8Text: shortList)
+        XCTAssertEqual(shortListChapters.map(\.title), ["正文"])
+    }
 }

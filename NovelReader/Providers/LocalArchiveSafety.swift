@@ -89,12 +89,24 @@ enum LocalArchiveSafety {
     ) throws -> URL {
         let path: String
         if percentEncoded {
-            guard let components = URLComponents(string: reference), components.scheme == nil,
-                  components.host == nil,
-                  let decoded = components.percentEncodedPath.removingPercentEncoding else {
+            // Strip #fragment and ?query first, and tolerate unencoded UTF-8 / spaces
+            // commonly emitted by Chinese EPUB tools while still blocking URI schemes and escapes.
+            let withoutFragment = reference.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? reference
+            let rawPath = withoutFragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? withoutFragment
+            guard !rawPath.hasPrefix("//") else {
                 throw BookProviderError.invalidEPUB("非法压缩包链接")
             }
-            path = decoded
+            if let colon = rawPath.firstIndex(of: ":"), !rawPath[..<colon].contains("/") {
+                throw BookProviderError.invalidEPUB("非法压缩包链接")
+            }
+            if let components = URLComponents(string: reference),
+               components.scheme == nil,
+               components.host == nil,
+               let decoded = components.percentEncodedPath.removingPercentEncoding {
+                path = decoded
+            } else {
+                path = rawPath.removingPercentEncoding ?? rawPath
+            }
         } else {
             path = reference
         }

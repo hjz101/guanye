@@ -710,6 +710,116 @@ final class WebDAVBackupTests: XCTestCase {
         XCTAssertEqual(restored.chapters.count, 2)
     }
 
+    @MainActor
+    func testExtendedUserBackupRoundTripsReaderSettingsCharactersAndFeatureStores() throws {
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, LocalReaderNote.self, ReadingSession.self,
+            PendingTXTRecovery.self, BookCharacterEntry.self
+        ])
+        let srcContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let dstContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+
+        let srcSuite = "WebDAVExtSrc.\(UUID().uuidString)"
+        let dstSuite = "WebDAVExtDst.\(UUID().uuidString)"
+        let srcDefaults = try XCTUnwrap(UserDefaults(suiteName: srcSuite))
+        let dstDefaults = try XCTUnwrap(UserDefaults(suiteName: dstSuite))
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("WebDAVExt.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+            try? FileManager.default.removeItem(at: tmpDir)
+        }
+
+        // Source settings + stores
+        let srcReader = ReaderSettingsStore(defaults: srcDefaults)
+        srcReader.globalFontSize = 23
+        srcReader.globalPageTurnMode = .inkSpread
+        srcReader.pageTurnTuning = PageTurnTuning(speedScale: 1.35, responsiveness: 1.25, animationIntensity: 0.75)
+        srcReader.shelfLayoutMode = .kaleidoscope
+
+        let srcContextual = ContextualTypesettingStore(defaults: srcDefaults)
+        srcContextual.overrideTheme = true
+        srcContextual.dialogueHighlightStyle = .liquidGlassBubbles
+
+        let srcSmartFormat = WebNovelSmartFormatStore(defaults: srcDefaults)
+        srcSmartFormat.isEnabled = true
+        srcSmartFormat.splitDialogue = false
+
+        let srcVocab = VocabularyStore(defaults: srcDefaults)
+        srcVocab.add(word: "ephemeral", translation: "短暂的", contextSentence: "An ephemeral bloom.", bookTitle: "Test", chapterTitle: "Ch1")
+
+        let srcCodex = WorldbuildingCodexStore(defaults: srcDefaults)
+        let bookID = UUID()
+        srcCodex.add(WorldbuildingEntry(bookID: bookID, category: .realm, name: "化神境", summary: "渡劫前大境"))
+
+        let srcStudy = ChapterStudyNotesStore(baseDirectory: tmpDir.appendingPathComponent("srcNotes"))
+        srcStudy.saveMarkdown("重要伏笔记录", for: bookID, chapterIndex: 2, chapterTitle: "第三章")
+
+        let srcScene = SceneAutomationStore(defaults: srcDefaults)
+        srcScene.isEnabled = true
+        srcScene.nightStartHour = 22
+
+        let charRow = BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 0, name: "赵玖", summary: "主角", aliases: "官家")
+        srcContainer.mainContext.insert(charRow)
+        try srcContainer.mainContext.save()
+
+        let exported = ExtendedUserBackupCoordinator.export(
+            from: srcContainer.mainContext,
+            defaults: srcDefaults,
+            contextualTypesetting: srcContextual,
+            smartFormat: srcSmartFormat,
+            vocabulary: srcVocab,
+            worldbuilding: srcCodex,
+            studyNotes: srcStudy,
+            sceneAutomation: srcScene
+        )
+        let encoded = try JSONEncoder().encode(exported)
+        let decoded = try JSONDecoder().decode(ExtendedUserBackupDTO.self, from: encoded)
+
+        // Restore into clean destination stores
+        let dstReader = ReaderSettingsStore(defaults: dstDefaults)
+        let dstContextual = ContextualTypesettingStore(defaults: dstDefaults)
+        let dstSmartFormat = WebNovelSmartFormatStore(defaults: dstDefaults)
+        let dstVocab = VocabularyStore(defaults: dstDefaults)
+        let dstCodex = WorldbuildingCodexStore(defaults: dstDefaults)
+        let dstStudy = ChapterStudyNotesStore(baseDirectory: tmpDir.appendingPathComponent("dstNotes"))
+        let dstScene = SceneAutomationStore(defaults: dstDefaults)
+
+        ExtendedUserBackupCoordinator.mergeRestore(
+            decoded,
+            into: dstContainer.mainContext,
+            bookIDMapping: [:],
+            defaults: dstDefaults,
+            contextualTypesetting: dstContextual,
+            smartFormat: dstSmartFormat,
+            vocabulary: dstVocab,
+            worldbuilding: dstCodex,
+            studyNotes: dstStudy,
+            sceneAutomation: dstScene
+        )
+        try dstContainer.mainContext.save()
+        dstReader.reloadSyncedPreferencesFromDefaults()
+
+        XCTAssertEqual(dstReader.globalFontSize, 23, accuracy: 0.001)
+        XCTAssertEqual(dstReader.globalPageTurnMode, .inkSpread)
+        XCTAssertEqual(dstReader.pageTurnTuning.speedScale, 1.35, accuracy: 0.001)
+        XCTAssertEqual(dstReader.shelfLayoutMode, .kaleidoscope)
+        XCTAssertTrue(dstContextual.overrideTheme)
+        XCTAssertEqual(dstContextual.dialogueHighlightStyle, .liquidGlassBubbles)
+        XCTAssertTrue(dstSmartFormat.isEnabled)
+        XCTAssertFalse(dstSmartFormat.splitDialogue)
+        XCTAssertEqual(dstVocab.entries.first?.word, "ephemeral")
+        XCTAssertEqual(dstCodex.allEntries.first?.name, "化神境")
+        XCTAssertEqual(dstStudy.markdown(for: bookID, chapterIndex: 2), "重要伏笔记录")
+        XCTAssertTrue(dstScene.isEnabled)
+        XCTAssertEqual(dstScene.nightStartHour, 22)
+        let restoredChars = try dstContainer.mainContext.fetch(FetchDescriptor<BookCharacterEntry>())
+        XCTAssertEqual(restoredChars.count, 1)
+        XCTAssertEqual(restoredChars.first?.name, "赵玖")
+    }
+
     private func progressDTO(id: UUID = UUID(), source: BookSourceType, seconds: Int?, version: Int?) -> BookBackupDTO {
         BookBackupDTO(id: id, title: "进度", author: "", intro: "", sourceTypeRaw: source.rawValue,
             sourceIdentifier: "source", bookURL: "book", tocURL: "", coverRemoteURL: nil,

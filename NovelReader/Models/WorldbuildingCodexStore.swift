@@ -218,6 +218,23 @@ final class WorldbuildingCodexStore {
         return added
     }
 
+    func mergeFromBackup(_ incoming: [WorldbuildingEntry]) {
+        guard !incoming.isEmpty else { return }
+        var changed = false
+        for item in incoming {
+            if let idx = allEntries.firstIndex(where: { $0.id == item.id || ($0.bookID == item.bookID && $0.category == item.category && $0.name == item.name) }) {
+                if allEntries[idx].summary.isEmpty && !item.summary.isEmpty {
+                    allEntries[idx].summary = item.summary
+                    changed = true
+                }
+            } else {
+                allEntries.append(item)
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
     private func load() {
         guard let data = defaults.data(forKey: Keys.entries),
               let decoded = try? JSONDecoder().decode([WorldbuildingEntry].self, from: data) else {

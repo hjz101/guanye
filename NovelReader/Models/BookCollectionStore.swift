@@ -142,6 +142,23 @@ final class BookCollectionStore {
         )
     }
 
+    func mergeFromBackup(_ incoming: [BookCollectionItem]) {
+        guard !incoming.isEmpty else { return }
+        var changed = false
+        for item in incoming {
+            if let idx = collections.firstIndex(where: { $0.id == item.id }) {
+                if item.updatedAt > collections[idx].updatedAt {
+                    collections[idx] = item
+                    changed = true
+                }
+            } else {
+                collections.append(item)
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
     private func persist() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

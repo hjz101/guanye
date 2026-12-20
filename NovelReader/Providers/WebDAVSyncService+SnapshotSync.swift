@@ -69,7 +69,9 @@ extension WebDAVSyncService {
                 txtChapterConfiguration: b.txtChapterConfiguration,
                 txtDirectoryIdentity: precomputedTXTIdentities?[b.id] ?? TXTDirectoryIdentity.current(for: b),
                 coverLocalPath: b.coverLocalPath,
-                localChapters: localChapters
+                localChapters: localChapters,
+                readingStatusRaw: b.readingStatusRaw,
+                fattenTargetChapters: b.fattenTargetChapters
             )
         }
 
@@ -168,7 +170,8 @@ extension WebDAVSyncService {
             },
             pendingTXTRecoveries: modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
                 ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()).map { try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: $0.payloadData) } : [],
-            preferences: preferencesDTO
+            preferences: preferencesDTO,
+            extendedData: ExtendedUserBackupCoordinator.export(from: modelContext, defaults: defaults)
         )
     }
 
@@ -316,6 +319,12 @@ extension WebDAVSyncService {
                 if existing.shelfGroup.isEmpty && !dto.shelfGroup.isEmpty {
                     existing.shelfGroup = dto.shelfGroup
                 }
+                if existing.readingStatusRaw == nil, let statusRaw = dto.readingStatusRaw {
+                    existing.readingStatusRaw = statusRaw
+                }
+                if existing.fattenTargetChapters == nil, let fatten = dto.fattenTargetChapters {
+                    existing.fattenTargetChapters = fatten
+                }
                 targetBook = existing
                 booksUpdated += 1
             } else if dto.sourceTypeRaw == BookSourceType.customAPI.rawValue
@@ -342,6 +351,8 @@ extension WebDAVSyncService {
                 )
                 newBook.isPinned = dto.isPinned
                 newBook.shelfGroup = dto.shelfGroup
+                newBook.readingStatusRaw = dto.readingStatusRaw
+                newBook.fattenTargetChapters = dto.fattenTargetChapters
                 modelContext.insert(newBook)
                 existingBooks.append(newBook)
                 targetBook = newBook
@@ -368,6 +379,8 @@ extension WebDAVSyncService {
                 )
                 newBook.isPinned = dto.isPinned
                 newBook.shelfGroup = dto.shelfGroup
+                newBook.readingStatusRaw = dto.readingStatusRaw
+                newBook.fattenTargetChapters = dto.fattenTargetChapters
                 if let cfg = dto.txtChapterConfiguration {
                     newBook.txtChapterConfigurationData = try? JSONEncoder().encode(cfg)
                 }
@@ -617,6 +630,16 @@ extension WebDAVSyncService {
             if let entries = prefs.journalBoardEntries, !entries.isEmpty {
                 journalWidgets.boardEntries = entries
             }
+        }
+
+        if let extended = payload.extendedData {
+            ExtendedUserBackupCoordinator.mergeRestore(
+                extended,
+                into: modelContext,
+                bookIDMapping: bookIDMapping,
+                defaults: defaults
+            )
+            try modelContext.save()
         }
 
         return WebDAVRestoreSummary(

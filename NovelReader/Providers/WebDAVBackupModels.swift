@@ -200,6 +200,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
     let readingSessions: [ReadingSessionBackupDTO]
     let pendingTXTRecoveries: [PendingTXTRecoveryPayload]
     let preferences: AppPreferencesBackupDTO?
+    var extendedData: ExtendedUserBackupDTO? = nil
 
     init(
         schemaVersion: Int,
@@ -211,7 +212,8 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         notes: [ReaderNoteBackupDTO] = [],
         readingSessions: [ReadingSessionBackupDTO] = [],
         pendingTXTRecoveries: [PendingTXTRecoveryPayload] = [],
-        preferences: AppPreferencesBackupDTO? = nil
+        preferences: AppPreferencesBackupDTO? = nil,
+        extendedData: ExtendedUserBackupDTO? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.exportedAt = exportedAt
@@ -223,6 +225,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         self.readingSessions = readingSessions
         self.pendingTXTRecoveries = pendingTXTRecoveries
         self.preferences = preferences
+        self.extendedData = extendedData
     }
 
     init(from decoder: Decoder) throws {
@@ -237,6 +240,7 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         readingSessions = try c.decodeIfPresent([ReadingSessionBackupDTO].self, forKey: .readingSessions) ?? []
         pendingTXTRecoveries = try c.decodeIfPresent([PendingTXTRecoveryPayload].self, forKey: .pendingTXTRecoveries) ?? []
         preferences = try c.decodeIfPresent(AppPreferencesBackupDTO.self, forKey: .preferences)
+        extendedData = try c.decodeIfPresent(ExtendedUserBackupDTO.self, forKey: .extendedData)
         try validateVersion()
     }
 
@@ -333,6 +337,8 @@ struct BookBackupDTO: Codable, Sendable {
     var txtDirectoryIdentity: TXTDirectoryIdentity? = nil
     var coverLocalPath: String? = nil
     var localChapters: [ChapterBackupDTO]? = nil
+    var readingStatusRaw: String? = nil
+    var fattenTargetChapters: Int? = nil
 
     var restoredAudioResumeSeconds: Int {
         if let audioResumeSeconds { return audioResumeSeconds }

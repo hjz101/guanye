@@ -177,6 +177,23 @@ final class ForeshadowingStore {
         persist()
     }
 
+    func mergeFromBackup(_ incoming: [ForeshadowingClue]) {
+        guard !incoming.isEmpty else { return }
+        var changed = false
+        for item in incoming {
+            if let idx = clues.firstIndex(where: { $0.id == item.id }) {
+                if item.updatedAt > clues[idx].updatedAt {
+                    clues[idx] = item
+                    changed = true
+                }
+            } else {
+                clues.append(item)
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: storageFileURL),
               let decoded = try? JSONDecoder().decode([ForeshadowingClue].self, from: data) else {

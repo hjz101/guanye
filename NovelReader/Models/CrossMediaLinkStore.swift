@@ -84,6 +84,23 @@ final class CrossMediaLinkStore {
         return clamped
     }
 
+    func mergeFromBackup(_ incoming: [CrossMediaLink]) {
+        guard !incoming.isEmpty else { return }
+        var changed = false
+        for item in incoming {
+            if let idx = links.firstIndex(where: { $0.id == item.id || ($0.textBookID == item.textBookID && $0.audioBookID == item.audioBookID) }) {
+                if item.updatedAt > links[idx].updatedAt {
+                    links[idx] = item
+                    changed = true
+                }
+            } else {
+                links.append(item)
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(links) {
             defaults.set(data, forKey: Keys.links)

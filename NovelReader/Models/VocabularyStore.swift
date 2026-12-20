@@ -91,6 +91,23 @@ final class VocabularyStore {
         return lines.joined(separator: "\n")
     }
 
+    func mergeFromBackup(_ incoming: [VocabularyEntry]) {
+        guard !incoming.isEmpty else { return }
+        var changed = false
+        for item in incoming {
+            if let idx = entries.firstIndex(where: { $0.id == item.id || $0.word.caseInsensitiveCompare(item.word) == .orderedSame }) {
+                if !entries[idx].isMastered && item.isMastered {
+                    entries[idx].isMastered = true
+                    changed = true
+                }
+            } else {
+                entries.append(item)
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(entries) {
             defaults.set(data, forKey: Self.storageKey)

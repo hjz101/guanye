@@ -380,7 +380,7 @@ struct WebDAVSettingsView: View {
                     Text("核心数据（始终包含）")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
-                    Text("\(shelfBooks.count) 本书进度 · \(allSources.count) 条书源 · 批注/统计/规则")
+                    Text("\(shelfBooks.count) 本书进度 · \(allSources.count) 条书源 · 排版手感/规则/模板/笔记/合集/生词本")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                 }

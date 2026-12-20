@@ -13,7 +13,8 @@ extension WebDAVSyncService {
         launchAnimations: LaunchAnimationStore = .shared,
         loadingAnimations: LoadingAnimationStore = .shared,
         journalWidgets: JournalWidgetStore = .shared,
-        precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil
+        precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil,
+        includeInlineThemeAssets: Bool = true
     ) throws -> NovelReaderBackupPayload {
         let books = try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)
         let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
@@ -83,18 +84,20 @@ extension WebDAVSyncService {
         let themeDTO: ThemeBackupDTO?
         if !customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty || themeManager.readerPackID != nil {
             var assetsBase64: [String: String] = [:]
-            var totalAssetBytes = 0
-            let maxSingleFileBytes = 4 * 1024 * 1024
-            let maxTotalBytes = 16 * 1024 * 1024
-            for pack in customPacks {
-                for filename in pack.referencedAssetFilenames {
-                    guard assetsBase64[filename] == nil,
-                          let fileURL = themeManager.assetStore.fileURL(for: filename),
-                          let raw = try? Data(contentsOf: fileURL),
-                          raw.count <= maxSingleFileBytes,
-                          totalAssetBytes + raw.count <= maxTotalBytes else { continue }
-                    assetsBase64[filename] = raw.base64EncodedString()
-                    totalAssetBytes += raw.count
+            if includeInlineThemeAssets {
+                var totalAssetBytes = 0
+                let maxSingleFileBytes = 4 * 1024 * 1024
+                let maxTotalBytes = 16 * 1024 * 1024
+                for pack in customPacks {
+                    for filename in pack.referencedAssetFilenames {
+                        guard assetsBase64[filename] == nil,
+                              let fileURL = themeManager.assetStore.fileURL(for: filename),
+                              let raw = try? Data(contentsOf: fileURL),
+                              raw.count <= maxSingleFileBytes,
+                              totalAssetBytes + raw.count <= maxTotalBytes else { continue }
+                        assetsBase64[filename] = raw.base64EncodedString()
+                        totalAssetBytes += raw.count
+                    }
                 }
             }
             themeDTO = ThemeBackupDTO(

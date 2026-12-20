@@ -600,6 +600,43 @@ final class WebDAVBackupTests: XCTestCase {
         XCTAssertTrue(dstWidgets.customWidgets.contains(where: { $0.id == customWidget.id }))
     }
 
+    func testPropfindChildFilenameParsingExtractsFilesAndSkipsDirectory() {
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:">
+          <D:response><D:href>/Backup/ThemeAssets/</D:href></D:response>
+          <D:response><D:href>/Backup/ThemeAssets/icon_pine_01.png</D:href></D:response>
+          <D:response><href>/Backup/ThemeAssets/%E5%86%AC%E9%9B%AA%E6%9D%BE.jpg</href></D:response>
+        </D:multistatus>
+        """
+        let parsed = WebDAVSyncService.parsePropfindChildFilenames(from: Data(xml.utf8))
+        XCTAssertEqual(parsed, ["icon_pine_01.png", "冬雪松.jpg"])
+    }
+
+    func testOperationGateCancellationDoesNotLeakOwnership() async throws {
+        let gate = WebDAVOperationGate()
+        let key = "cancel-test-\(UUID().uuidString)"
+        try await gate.acquire(key)
+
+        let waiter = Task {
+            try await gate.acquire(key)
+            await gate.release(key)
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        waiter.cancel()
+        do {
+            try await waiter.value
+            XCTFail("Cancelled waiter should throw CancellationError")
+        } catch is CancellationError {
+            // expected
+        }
+
+        // Release original holder and verify next acquirer succeeds immediately.
+        await gate.release(key)
+        try await gate.acquire(key)
+        await gate.release(key)
+    }
+
     private func progressDTO(id: UUID = UUID(), source: BookSourceType, seconds: Int?, version: Int?) -> BookBackupDTO {
         BookBackupDTO(id: id, title: "进度", author: "", intro: "", sourceTypeRaw: source.rawValue,
             sourceIdentifier: "source", bookURL: "book", tocURL: "", coverRemoteURL: nil,

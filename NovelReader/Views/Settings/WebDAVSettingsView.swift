@@ -12,6 +12,8 @@ struct WebDAVSettingsView: View {
     @State private var configStore = WebDAVConfigStore.shared
     @State private var isBusy = false
     @State private var activeAction: String?
+    @State private var progressMessage: String?
+    @State private var activeTask: Task<Void, Never>?
     @State private var statusMessage: String?
     @State private var lastTestPassed: Bool?
     @State private var showAccountSheet = false
@@ -155,7 +157,7 @@ struct WebDAVSettingsView: View {
 
             // 2. Test Connection
             Button {
-                Task { await runTest() }
+                startAction("test") { await runTest() }
             } label: {
                 bentoTile(
                     icon: "antenna.radiowaves.left.and.right",
@@ -284,9 +286,18 @@ struct WebDAVSettingsView: View {
             if isBusy {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("正在与 WebDAV 通信…")
+                    Text(progressMessage ?? "正在与 WebDAV 通信…")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(2)
+                    Spacer(minLength: 8)
+                    Button("取消") {
+                        activeTask?.cancel()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 44, minHeight: 32)
                 }
             }
             if let statusMessage {
@@ -311,7 +322,7 @@ struct WebDAVSettingsView: View {
     private var floatingBottomActionDock: some View {
         HStack(spacing: 10) {
             Button {
-                Task { await runBackup() }
+                startAction("backup") { await runBackup() }
             } label: {
                 Label("立即备份", systemImage: "icloud.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
@@ -323,7 +334,7 @@ struct WebDAVSettingsView: View {
             .disabled(isBusy)
 
             Button {
-                Task { await runRestore() }
+                startAction("restore") { await runRestore() }
             } label: {
                 Label("云端恢复", systemImage: "icloud.and.arrow.down")
                     .font(.subheadline.weight(.semibold))
@@ -452,19 +463,31 @@ struct WebDAVSettingsView: View {
 
     // MARK: - Sync Actions
 
+    private func startAction(_ action: String, work: @escaping @MainActor () async -> Void) {
+        activeTask?.cancel()
+        activeTask = Task {
+            await work()
+            activeTask = nil
+        }
+    }
+
     private func runTest() async {
         configStore.flushCredentials()
         isBusy = true
         activeAction = "test"
+        progressMessage = "正在测试 WebDAV 连接…"
         statusMessage = nil
         defer {
             isBusy = false
             activeAction = nil
+            progressMessage = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
             statusMessage = try await service.testConnection()
             lastTestPassed = true
+        } catch is CancellationError {
+            statusMessage = "已取消连接测试"
         } catch {
             lastTestPassed = false
             statusMessage = "测试失败：\(error.localizedDescription)"
@@ -475,17 +498,23 @@ struct WebDAVSettingsView: View {
         configStore.flushCredentials()
         isBusy = true
         activeAction = "backup"
+        progressMessage = "正在准备备份…"
         statusMessage = nil
         defer {
             isBusy = false
             activeAction = nil
+            progressMessage = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
-            let payload = try await service.uploadCurrentSnapshot(from: modelContext)
+            let payload = try await service.uploadCurrentSnapshot(from: modelContext) { step in
+                progressMessage = step
+            }
             configStore.lastBackupDate = .now
             lastTestPassed = true
             statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注与划线、\(payload.readingSessions.count) 条阅读记录、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。本地书籍原文件需另行保存。"
+        } catch is CancellationError {
+            statusMessage = "已取消本次备份"
         } catch {
             statusMessage = "备份失败：\(error.localizedDescription)"
         }
@@ -495,14 +524,18 @@ struct WebDAVSettingsView: View {
         configStore.flushCredentials()
         isBusy = true
         activeAction = "restore"
+        progressMessage = "正在准备恢复…"
         statusMessage = nil
         defer {
             isBusy = false
             activeAction = nil
+            progressMessage = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
-            let summary = try await service.restoreBackup(into: modelContext)
+            let summary = try await service.restoreBackup(into: modelContext) { step in
+                progressMessage = step
+            }
             lastTestPassed = true
             statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注与划线、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
             if !summary.localBooksRequiringImport.isEmpty {
@@ -511,6 +544,8 @@ struct WebDAVSettingsView: View {
             if summary.pendingTXTRecoveries > 0 {
                 statusMessage = (statusMessage ?? "") + " \(summary.pendingTXTRecoveries) 份 TXT 定位因目录不同或身份不足已保留，请查看待恢复定位。"
             }
+        } catch is CancellationError {
+            statusMessage = "已取消本次恢复"
         } catch {
             statusMessage = "恢复失败：\(error.localizedDescription)"
         }

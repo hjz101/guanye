@@ -112,6 +112,7 @@ final class WebDAVAutoSyncCoordinator {
         activeTask = Task { [weak self] in
             var bgTaskID: UIBackgroundTaskIdentifier = .invalid
             bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "WebDAVAutoSync") {
+                self?.activeTask?.cancel()
                 if bgTaskID != .invalid {
                     UIApplication.shared.endBackgroundTask(bgTaskID)
                     bgTaskID = .invalid
@@ -126,10 +127,17 @@ final class WebDAVAutoSyncCoordinator {
             }
             let service = WebDAVSyncService(config: snapshot)
             do {
-                _ = try await service.syncCurrentSnapshotWithMerge(from: modelContext)
+                // Background tasks only get ~30s on iOS: sync lightweight JSON snapshot only,
+                // leaving bulk theme image asset uploads to explicit manual backups.
+                _ = try await service.syncCurrentSnapshotWithMerge(
+                    from: modelContext,
+                    syncThemeAssets: false
+                )
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
                 AppDiagnosticLog.shared.info(.sync, store.lastAutoSyncStatus)
+            } catch is CancellationError {
+                store.lastAutoSyncStatus = "静默同步已超时取消（\(trigger)）"
             } catch {
                 store.lastAutoSyncStatus = "静默同步失败（\(trigger)）：\(error.localizedDescription)"
                 AppDiagnosticLog.shared.error(.sync, store.lastAutoSyncStatus)
@@ -403,15 +411,47 @@ actor WebDAVVersionStore {
 actor WebDAVOperationGate {
     static let shared = WebDAVOperationGate()
 
-    private var active: Set<String> = []
-    private var pending: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Error>
+    }
 
-    func acquire(_ key: String) async {
+    private var active: Set<String> = []
+    private var pending: [String: [Waiter]] = [:]
+
+    func acquire(_ key: String) async throws {
+        try Task.checkCancellation()
         if !active.contains(key) {
             active.insert(key)
             return
         }
-        await withCheckedContinuation { pending[key, default: []].append($0) }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                if !active.contains(key) {
+                    active.insert(key)
+                    cont.resume()
+                    return
+                }
+                pending[key, default: []].append(Waiter(id: waiterID, continuation: cont))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: waiterID, for: key) }
+        }
+    }
+
+    private func cancelWaiter(id: UUID, for key: String) {
+        guard var queue = pending[key],
+              let idx = queue.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        let removed = queue.remove(at: idx)
+        pending[key] = queue.isEmpty ? nil : queue
+        removed.continuation.resume(throwing: CancellationError())
     }
 
     func release(_ key: String) {
@@ -421,6 +461,6 @@ actor WebDAVOperationGate {
         }
         let next = queue.removeFirst()
         pending[key] = queue.isEmpty ? nil : queue
-        next.resume()
+        next.continuation.resume()
     }
 }

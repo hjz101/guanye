@@ -87,20 +87,27 @@ struct WebDAVSyncService: Sendable {
     @MainActor
     func uploadCurrentSnapshot(
         from context: ModelContext,
-        themeManager: ThemeManager = .shared
+        themeManager: ThemeManager = .shared,
+        syncThemeAssets: Bool = true,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
-        await WebDAVOperationGate.shared.acquire(operationKey)
+        onProgress?("正在准备同步队列…")
+        try await WebDAVOperationGate.shared.acquire(operationKey)
         do {
+            onProgress?("正在打包书架与阅读进度…")
             let shelfBooks = (try? context.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)) ?? []
             let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: shelfBooks)
+            try Task.checkCancellation()
+            // WebDAV syncs theme images incrementally into ThemeAssets/, so keep the main JSON compact and fast.
             let payload = try Self.buildPayload(
                 from: context,
                 themeManager: themeManager,
-                precomputedTXTIdentities: precomputedIdentities
+                precomputedTXTIdentities: precomputedIdentities,
+                includeInlineThemeAssets: false
             )
-            try await uploadBackup(payload)
-            if let packs = payload.themes?.customPacks, !packs.isEmpty {
-                await syncThemeAssetsUp(for: packs, assetStore: themeManager.assetStore)
+            try await uploadBackup(payload, onProgress: onProgress)
+            if syncThemeAssets, let packs = payload.themes?.customPacks, !packs.isEmpty {
+                await syncThemeAssetsUp(for: packs, assetStore: themeManager.assetStore, onProgress: onProgress)
             }
             await WebDAVOperationGate.shared.release(operationKey)
             return payload
@@ -115,18 +122,36 @@ struct WebDAVSyncService: Sendable {
     @MainActor
     func syncCurrentSnapshotWithMerge(
         from context: ModelContext,
-        themeManager: ThemeManager = .shared
+        themeManager: ThemeManager = .shared,
+        syncThemeAssets: Bool = true,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
         do {
-            let payload = try await uploadCurrentSnapshot(from: context, themeManager: themeManager)
+            let payload = try await uploadCurrentSnapshot(
+                from: context,
+                themeManager: themeManager,
+                syncThemeAssets: syncThemeAssets,
+                onProgress: onProgress
+            )
             await writeRotatingHistorySnapshot(payload)
             return payload
         } catch {
+            if error is CancellationError { throw error }
             // Only attempt merge-retry when remote already exists with a newer/unknown version.
             let msg = error.localizedDescription
             guard msg.contains("云端") || msg.contains("412") || msg.contains("变更") else { throw error }
-            _ = try await restoreBackup(into: context, themeManager: themeManager)
-            let mergedPayload = try await uploadCurrentSnapshot(from: context, themeManager: themeManager)
+            _ = try await restoreBackup(
+                into: context,
+                themeManager: themeManager,
+                syncThemeAssets: syncThemeAssets,
+                onProgress: onProgress
+            )
+            let mergedPayload = try await uploadCurrentSnapshot(
+                from: context,
+                themeManager: themeManager,
+                syncThemeAssets: syncThemeAssets,
+                onProgress: onProgress
+            )
             await writeRotatingHistorySnapshot(mergedPayload)
             return mergedPayload
         }
@@ -150,18 +175,27 @@ struct WebDAVSyncService: Sendable {
         }
     }
 
-    func uploadBackup(_ payload: NovelReaderBackupPayload) async throws {
+    func uploadBackup(
+        _ payload: NovelReaderBackupPayload,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+    ) async throws {
         try payload.validateVersion()
+        try Task.checkCancellation()
+        if let onProgress { await onProgress("正在确认云端目录…") }
         try await ensureRemoteDirectory()
         let fileURL = try backupFileURL()
         let scope = versionScope(for: fileURL)
         let base = await versionStore.version(for: scope)
 
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(payload)
+        let data = try await Task.detached(priority: .userInitiated) {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys]
+            return try encoder.encode(payload)
+        }.value
+        try Task.checkCancellation()
 
+        if let onProgress { await onProgress("正在校验云端版本…") }
         var req = authorizedRequest(url: fileURL, method: "GET")
         req.setValue("0", forHTTPHeaderField: "Depth")
         req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -182,9 +216,12 @@ struct WebDAVSyncService: Sendable {
             throw BookProviderError.networkError("读取云端版本失败（HTTP \(http.statusCode)），未执行覆盖")
         }
 
+        let sizeDesc = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+        if let onProgress { await onProgress("正在上传备份快照（\(sizeDesc)）…") }
         req.setValue(nil, forHTTPHeaderField: "Depth")
         req.setValue(nil, forHTTPHeaderField: "Accept-Encoding")
         req.httpMethod = "PUT"
+        req.timeoutInterval = 60
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
 
@@ -206,13 +243,21 @@ struct WebDAVSyncService: Sendable {
     }
 
     @MainActor
-    func restoreBackup(into context: ModelContext, themeManager: ThemeManager = .shared) async throws -> WebDAVRestoreSummary {
-        await WebDAVOperationGate.shared.acquire(operationKey)
+    func restoreBackup(
+        into context: ModelContext,
+        themeManager: ThemeManager = .shared,
+        syncThemeAssets: Bool = true,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+    ) async throws -> WebDAVRestoreSummary {
+        onProgress?("正在准备恢复队列…")
+        try await WebDAVOperationGate.shared.acquire(operationKey)
         do {
+            onProgress?("正在下载云端备份…")
             let downloaded = try await downloadVersionedBackup()
-            if let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
-                await syncThemeAssetsDown(for: packs, assetStore: themeManager.assetStore)
+            if syncThemeAssets, let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
+                await syncThemeAssetsDown(for: packs, assetStore: themeManager.assetStore, onProgress: onProgress)
             }
+            onProgress?("正在合并书架与阅读进度…")
             let existingBooks = (try? context.fetch(FetchDescriptor<Book>())) ?? []
             let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: existingBooks)
             let summary = try Self.mergeRestore(
@@ -274,60 +319,198 @@ struct WebDAVSyncService: Sendable {
 
     // MARK: - Incremental WebDAV ThemeAssets/ Sync
 
-    @MainActor
-    func syncThemeAssetsUp(for packs: [ThemePack], assetStore: ThemeAssetStore) async {
-        guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
-        var filenames = Set<String>()
-        for pack in packs {
-            filenames.formUnion(pack.referencedAssetFilenames)
+    static func parsePropfindChildFilenames(from xmlData: Data) -> Set<String> {
+        guard let xml = String(data: xmlData, encoding: .utf8), !xml.isEmpty,
+              let regex = try? NSRegularExpression(
+                pattern: #"<(?:[a-zA-Z0-9_-]+:)?href>([^<]+)</(?:[a-zA-Z0-9_-]+:)?href>"#,
+                options: [.caseInsensitive]
+              ) else {
+            return []
         }
-        guard !filenames.isEmpty else { return }
+        var names = Set<String>()
+        let range = NSRange(xml.startIndex..., in: xml)
+        for match in regex.matches(in: xml, range: range) {
+            guard let r = Range(match.range(at: 1), in: xml) else { continue }
+            let rawHref = String(xml[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawHref.isEmpty, !rawHref.hasSuffix("/") else { continue }
+            let decoded = rawHref.removingPercentEncoding ?? rawHref
+            let leaf = URL(fileURLWithPath: decoded).lastPathComponent
+            if !leaf.isEmpty && leaf != "ThemeAssets" {
+                names.insert(leaf)
+            }
+        }
+        return names
+    }
 
+    private func fetchRemoteAssetFilenames(in assetsDirURL: URL) async -> Set<String>? {
+        var propReq = authorizedRequest(url: assetsDirURL, method: "PROPFIND")
+        propReq.setValue("1", forHTTPHeaderField: "Depth")
+        propReq.timeoutInterval = 15
+        guard let (data, resp) = try? await session.data(for: propReq, delegate: SameOriginAuthRedirectDelegate()),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return nil
+        }
+        return Self.parsePropfindChildFilenames(from: data)
+    }
+
+    @MainActor
+    func syncThemeAssetsUp(
+        for packs: [ThemePack],
+        assetStore: ThemeAssetStore,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+    ) async {
+        guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
+        var localItems: [(name: String, url: URL)] = []
+        var seen = Set<String>()
+        for pack in packs {
+            for rawName in pack.referencedAssetFilenames {
+                let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
+                guard !cleanName.isEmpty, seen.insert(cleanName).inserted,
+                      let localURL = assetStore.fileURL(for: cleanName) else { continue }
+                localItems.append((cleanName, localURL))
+            }
+        }
+        guard !localItems.isEmpty else { return }
+
+        onProgress?("正在检查云端主题素材目录…")
         let mkcol = authorizedRequest(url: assetsDirURL, method: "MKCOL")
         _ = try? await session.data(for: mkcol, delegate: SameOriginAuthRedirectDelegate())
+        guard !Task.isCancelled else { return }
 
-        for rawName in filenames {
-            let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
-            guard !cleanName.isEmpty,
-                  let localURL = assetStore.fileURL(for: cleanName),
-                  let data = try? Data(contentsOf: localURL),
-                  data.count <= 12 * 1024 * 1024 else { continue }
+        // One PROPFIND (Depth: 1) replaces hundreds of sequential HEAD calls.
+        let remoteNames = await fetchRemoteAssetFilenames(in: assetsDirURL)
+        let pendingItems = localItems.filter { item in
+            guard let remoteNames else { return true }
+            return !remoteNames.contains(item.name)
+        }
+        guard !pendingItems.isEmpty, !Task.isCancelled else { return }
 
-            let remoteURL = assetsDirURL.appendingPathComponent(cleanName)
-            let headReq = authorizedRequest(url: remoteURL, method: "HEAD")
-            if let (_, headResp) = try? await session.data(for: headReq, delegate: SameOriginAuthRedirectDelegate()),
-               let http = headResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                continue
+        let total = pendingItems.count
+        let needHeadCheck = (remoteNames == nil)
+        onProgress?("正在增量同步主题素材（0/\(total)）…")
+
+        let maxConcurrent = 6
+        var nextIndex = 0
+        var finished = 0
+        var consecutiveFailures = 0
+
+        await withTaskGroup(of: Bool.self) { group in
+            func enqueue(_ item: (name: String, url: URL)) {
+                group.addTask {
+                    guard !Task.isCancelled,
+                          let data = try? Data(contentsOf: item.url),
+                          data.count <= 12 * 1024 * 1024 else { return true }
+                    let remoteURL = assetsDirURL.appendingPathComponent(item.name)
+                    if needHeadCheck {
+                        let headReq = authorizedRequest(url: remoteURL, method: "HEAD")
+                        if let (_, headResp) = try? await session.data(for: headReq, delegate: SameOriginAuthRedirectDelegate()),
+                           let http = headResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                            return true
+                        }
+                    }
+                    guard !Task.isCancelled else { return false }
+                    var putReq = authorizedRequest(url: remoteURL, method: "PUT")
+                    let ext = item.url.pathExtension.lowercased()
+                    putReq.setValue((ext == "png") ? "image/png" : "image/jpeg", forHTTPHeaderField: "Content-Type")
+                    putReq.httpBody = data
+                    if let (_, putResp) = try? await session.data(for: putReq, delegate: SameOriginAuthRedirectDelegate()),
+                       let http = putResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                        return true
+                    }
+                    return false
+                }
             }
 
-            var putReq = authorizedRequest(url: remoteURL, method: "PUT")
-            let ext = localURL.pathExtension.lowercased()
-            let mime = (ext == "png") ? "image/png" : "image/jpeg"
-            putReq.setValue(mime, forHTTPHeaderField: "Content-Type")
-            putReq.httpBody = data
-            _ = try? await session.data(for: putReq, delegate: SameOriginAuthRedirectDelegate())
+            while nextIndex < min(maxConcurrent, pendingItems.count) {
+                enqueue(pendingItems[nextIndex])
+                nextIndex += 1
+            }
+
+            while let ok = await group.next() {
+                finished += 1
+                if ok {
+                    consecutiveFailures = 0
+                } else {
+                    consecutiveFailures += 1
+                }
+                onProgress?("正在增量同步主题素材（\(finished)/\(total)）…")
+                // Circuit-breaker: stop hammering a broken or read-only ThemeAssets directory.
+                if consecutiveFailures >= 4 || Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                if nextIndex < pendingItems.count {
+                    enqueue(pendingItems[nextIndex])
+                    nextIndex += 1
+                }
+            }
         }
     }
 
     @MainActor
-    func syncThemeAssetsDown(for packs: [ThemePack], assetStore: ThemeAssetStore) async {
+    func syncThemeAssetsDown(
+        for packs: [ThemePack],
+        assetStore: ThemeAssetStore,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+    ) async {
         guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
-        var filenames = Set<String>()
+        var missingNames: [String] = []
+        var seen = Set<String>()
         for pack in packs {
-            filenames.formUnion(pack.referencedAssetFilenames)
+            for rawName in pack.referencedAssetFilenames {
+                let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
+                guard !cleanName.isEmpty, seen.insert(cleanName).inserted,
+                      assetStore.fileURL(for: cleanName) == nil else { continue }
+                missingNames.append(cleanName)
+            }
         }
-        guard !filenames.isEmpty else { return }
+        guard !missingNames.isEmpty else { return }
 
-        for rawName in filenames {
-            let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
-            guard !cleanName.isEmpty, assetStore.fileURL(for: cleanName) == nil else { continue }
-            let remoteURL = assetsDirURL.appendingPathComponent(cleanName)
-            let getReq = authorizedRequest(url: remoteURL, method: "GET")
-            if let (data, resp) = try? await session.data(for: getReq, delegate: SameOriginAuthRedirectDelegate()),
-               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-               !data.isEmpty {
-                let ext = URL(fileURLWithPath: cleanName).pathExtension
-                _ = try? assetStore.saveRawAssetData(data, preferredExtension: ext, exactFilename: cleanName)
+        let total = missingNames.count
+        onProgress?("正在拉取缺失的主题素材（0/\(total)）…")
+        let maxConcurrent = 6
+        var nextIndex = 0
+        var finished = 0
+        var consecutiveFailures = 0
+
+        await withTaskGroup(of: (String, Data?).self) { group in
+            func enqueue(_ name: String) {
+                group.addTask {
+                    guard !Task.isCancelled else { return (name, nil) }
+                    let remoteURL = assetsDirURL.appendingPathComponent(name)
+                    let getReq = authorizedRequest(url: remoteURL, method: "GET")
+                    guard let (data, resp) = try? await session.data(for: getReq, delegate: SameOriginAuthRedirectDelegate()),
+                          let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                          !data.isEmpty else {
+                        return (name, nil)
+                    }
+                    return (name, data)
+                }
+            }
+
+            while nextIndex < min(maxConcurrent, missingNames.count) {
+                enqueue(missingNames[nextIndex])
+                nextIndex += 1
+            }
+
+            while let (name, data) = await group.next() {
+                finished += 1
+                if let data {
+                    consecutiveFailures = 0
+                    let ext = URL(fileURLWithPath: name).pathExtension
+                    _ = try? assetStore.saveRawAssetData(data, preferredExtension: ext, exactFilename: name)
+                } else {
+                    consecutiveFailures += 1
+                }
+                onProgress?("正在拉取缺失的主题素材（\(finished)/\(total)）…")
+                if consecutiveFailures >= 6 || Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                if nextIndex < missingNames.count {
+                    enqueue(missingNames[nextIndex])
+                    nextIndex += 1
+                }
             }
         }
     }

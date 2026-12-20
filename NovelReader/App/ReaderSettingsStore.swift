@@ -1,180 +1,14 @@
+import CoreGraphics
+import CoreText
 import Foundation
 import Observation
 import SwiftUI
 import UIKit
 
-enum BookshelfProgressStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case glassRing = "glassRing"
-    case bottomBarPie = "bottomBarPie"
-    case moonPhase = "moonPhase"
-    case pageEdgeGauge = "pageEdgeGauge"
-    case fiveNodeBamboo = "fiveNodeBamboo"
-    case none = "none"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .glassRing: return "液态玻璃环"
-        case .bottomBarPie: return "底槽扇形"
-        case .moonPhase: return "月相盈亏"
-        case .pageEdgeGauge: return "书页切口"
-        case .fiveNodeBamboo: return "五节水墨"
-        case .none: return "关闭"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .glassRing: return "circle.circle"
-        case .bottomBarPie: return "chart.pie"
-        case .moonPhase: return "moonphase.waxing.gibbous"
-        case .pageEdgeGauge: return "book.pages"
-        case .fiveNodeBamboo: return "ellipsis.rectangle"
-        case .none: return "eye.slash"
-        }
-    }
-}
-
-enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case spine3D = "spine3d"
-    case kaleidoscope = "kaleidoscope"
-    case vinylCrate = "vinylCrate"
-    case deskFlatLay = "deskFlatLay"
-    case coverFlowArc = "coverFlowArc"
-    case indexCardBox = "indexCardBox"
-    case foldingScreen = "foldingScreen"
-    case rotatingTower = "rotatingTower"
-    case readingTimeline = "readingTimeline"
-    case orbitalBookshelf = "orbitalBookshelf"
-    case grid = "grid"
-    case list = "list"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .spine3D: return "立体书脊"
-        case .kaleidoscope: return "万花筒"
-        case .vinylCrate: return "黑胶唱片箱"
-        case .deskFlatLay: return "俯视书桌"
-        case .coverFlowArc: return "弧形书廊"
-        case .indexCardBox: return "索引卡盒"
-        case .foldingScreen: return "折页屏风"
-        case .rotatingTower: return "旋转书塔"
-        case .readingTimeline: return "时间轴胶片"
-        case .orbitalBookshelf: return "书海星轨"
-        case .grid: return "封面网格"
-        case .list: return "精简列表"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .spine3D: return "books.vertical"
-        case .kaleidoscope: return "circle.hexagongrid"
-        case .vinylCrate: return "tray.full"
-        case .deskFlatLay: return "book.pages"
-        case .coverFlowArc: return "rectangle.stack"
-        case .indexCardBox: return "folder.badge.gearshape"
-        case .foldingScreen: return "rectangle.split.3x1"
-        case .rotatingTower: return "cylinder.split.1x2"
-        case .readingTimeline: return "film.stack"
-        case .orbitalBookshelf: return "sparkles"
-        case .grid: return "square.grid.2x2"
-        case .list: return "list.bullet"
-        }
-    }
-
-    /// True when the layout displays a top interactive showcase stage paired with the Archive Index grid below.
-    var isInteractiveShowcase: Bool {
-        switch self {
-        case .spine3D, .kaleidoscope, .vinylCrate, .deskFlatLay, .coverFlowArc,
-             .indexCardBox, .foldingScreen, .rotatingTower, .orbitalBookshelf:
-            return true
-        case .readingTimeline, .grid, .list:
-            return false
-        }
-    }
-}
-
-enum DiscoverRefreshInterval: String, CaseIterable, Identifiable, Codable, Sendable {
-    case manualOnly = "manual"
-    case minutes15 = "15m"
-    case hour1 = "1h"
-    case hours6 = "6h"
-    case hours24 = "24h"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .manualOnly: return "仅手动刷新"
-        case .minutes15: return "每 15 分钟"
-        case .hour1: return "每 1 小时"
-        case .hours6: return "每 6 小时"
-        case .hours24: return "每 24 小时"
-        }
-    }
-
-    /// `nil` means cached results never expire automatically (only pull-to-refresh or manual button reloads).
-    var intervalSeconds: TimeInterval? {
-        switch self {
-        case .manualOnly: return nil
-        case .minutes15: return 15 * 60
-        case .hour1: return 60 * 60
-        case .hours6: return 6 * 60 * 60
-        case .hours24: return 24 * 60 * 60
-        }
-    }
-}
-
-enum ShelfSortOrder: String, CaseIterable, Identifiable, Sendable {
-    case recentRead = "recentRead"
-    case recentUpdate = "recentUpdate"
-    case addedAt = "addedAt"
-    case title = "title"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .recentRead: return "最近阅读"
-        case .recentUpdate: return "最近更新"
-        case .addedAt: return "入架时间"
-        case .title: return "书名排序"
-        }
-    }
-}
-
-enum TapPagingLayout: String, CaseIterable, Identifiable, Sendable {
-    case standard = "standard"
-    case oneHandForward = "oneHandForward"
-    case leftHanded = "leftHanded"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .standard: return "标准（左退右进）"
-        case .oneHandForward: return "单手（左右皆进）"
-        case .leftHanded: return "左手（左进右退）"
-        }
-    }
-
-    var shortName: String {
-        switch self {
-        case .standard: return "标准"
-        case .oneHandForward: return "单手皆进"
-        case .leftHanded: return "左手"
-        }
-    }
-}
-
 @Observable
 @MainActor
 final class ReaderSettingsStore {
-    private enum Keys {
+    enum Keys {
         static let appSkin = "app.skin"
         static let theme = "reader.theme"
         static let customBgHex = "reader.customBgHex"
@@ -236,11 +70,11 @@ final class ReaderSettingsStore {
         min(max(0, value), maxChapterPreloadCount)
     }
 
-    private let defaults: UserDefaults
-    private let themeManager: ThemeManager
-    private let highlightRuleStore: HighlightRuleStore
-    private let contextualTypesettingStore: ContextualTypesettingStore
-    private let eyeCare: EyeCareSettingsStore
+    let defaults: UserDefaults
+    let themeManager: ThemeManager
+    let highlightRuleStore: HighlightRuleStore
+    let contextualTypesettingStore: ContextualTypesettingStore
+    let eyeCare: EyeCareSettingsStore
     @ObservationIgnored private nonisolated(unsafe) var externalSyncObserver: NSObjectProtocol?
 
     var appSkin: AppSkinKind {
@@ -256,64 +90,64 @@ final class ReaderSettingsStore {
         didSet { defaults.set(customTextHex, forKey: Keys.customTextHex) }
     }
 
-    private(set) var activeScopedBookID: UUID? = nil
-    private(set) var bookProfiles: [String: BookReadingProfile] = [:]
+    var activeScopedBookID: UUID? = nil
+    var bookProfiles: [String: BookReadingProfile] = [:]
 
-    private var globalPageTurnMode: PageTurnMode {
+    var globalPageTurnMode: PageTurnMode {
         didSet { defaults.set(globalPageTurnMode.rawValue, forKey: Keys.pageTurnMode) }
     }
-    private var globalFontFamily: ReaderFontFamily {
+    var globalFontFamily: ReaderFontFamily {
         didSet { defaults.set(globalFontFamily.rawValue, forKey: Keys.fontFamily) }
     }
-    private var globalCustomFontPostScriptName: String {
+    var globalCustomFontPostScriptName: String {
         didSet { defaults.set(globalCustomFontPostScriptName, forKey: Keys.customFontPSName) }
     }
-    private var globalFontSize: Double {
+    var globalFontSize: Double {
         didSet { defaults.set(globalFontSize, forKey: Keys.fontSize) }
     }
-    private var globalLineSpacing: Double {
+    var globalLineSpacing: Double {
         didSet { defaults.set(globalLineSpacing, forKey: Keys.lineSpacing) }
     }
-    private var globalParagraphSpacing: Double {
+    var globalParagraphSpacing: Double {
         didSet { defaults.set(globalParagraphSpacing, forKey: Keys.paragraphSpacing) }
     }
-    private var globalTopMargin: Double {
+    var globalTopMargin: Double {
         didSet { defaults.set(globalTopMargin, forKey: Keys.topMargin) }
     }
-    private var globalBottomMargin: Double {
+    var globalBottomMargin: Double {
         didSet { defaults.set(globalBottomMargin, forKey: Keys.bottomMargin) }
     }
-    private var globalLeftMargin: Double {
+    var globalLeftMargin: Double {
         didSet {
             defaults.set(globalLeftMargin, forKey: Keys.leftMargin)
             defaults.set((globalLeftMargin + globalRightMargin) * 0.5, forKey: Keys.horizontalMargin)
         }
     }
-    private var globalRightMargin: Double {
+    var globalRightMargin: Double {
         didSet {
             defaults.set(globalRightMargin, forKey: Keys.rightMargin)
             defaults.set((globalLeftMargin + globalRightMargin) * 0.5, forKey: Keys.horizontalMargin)
         }
     }
-    private var globalLetterSpacing: Double {
+    var globalLetterSpacing: Double {
         didSet { defaults.set(globalLetterSpacing, forKey: Keys.letterSpacing) }
     }
-    private var globalFirstLineIndentEnabled: Bool {
+    var globalFirstLineIndentEnabled: Bool {
         didSet { defaults.set(globalFirstLineIndentEnabled, forKey: Keys.firstLineIndent) }
     }
-    private var globalTextAlignment: ReaderTextAlignment {
+    var globalTextAlignment: ReaderTextAlignment {
         didSet { defaults.set(globalTextAlignment.rawValue, forKey: Keys.textAlignment) }
     }
-    private var globalChineseScriptMode: ChineseScriptMode {
+    var globalChineseScriptMode: ChineseScriptMode {
         didSet { defaults.set(globalChineseScriptMode.rawValue, forKey: Keys.chineseScriptMode) }
     }
 
-    private var activeScopedProfile: BookReadingProfile? {
+    var activeScopedProfile: BookReadingProfile? {
         guard let id = activeScopedBookID else { return nil }
         return bookProfiles[id.uuidString]
     }
 
-    private func mutateActiveOrGlobal(_ mutateProfile: (inout BookReadingProfile) -> Void, globalFallback: () -> Void) {
+    func mutateActiveOrGlobal(_ mutateProfile: (inout BookReadingProfile) -> Void, globalFallback: () -> Void) {
         if let id = activeScopedBookID, var profile = bookProfiles[id.uuidString] {
             mutateProfile(&profile)
             bookProfiles[id.uuidString] = profile
@@ -688,422 +522,4 @@ final class ReaderSettingsStore {
         }
     }
 
-    func reloadSyncedPreferencesFromDefaults() {
-        let storedPreload = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
-        let nextPreload = Self.clampedChapterPreloadCount(storedPreload ?? Self.defaultChapterPreloadCount)
-        if chapterPreloadCount != nextPreload {
-            chapterPreloadCount = nextPreload
-        }
-        let nextTab = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
-        if tabBarFourPlusOneEnabled != nextTab {
-            tabBarFourPlusOneEnabled = nextTab
-        }
-        let nextDualCol = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
-        if landscapeDualColumnEnabled != nextDualCol {
-            landscapeDualColumnEnabled = nextDualCol
-        }
-        let nextDiscoverOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])
-        if discoverSourceOrder != nextDiscoverOrder {
-            discoverSourceOrder = nextDiscoverOrder
-        }
-        let nextProgressStyle = BookshelfProgressStyle(
-            rawValue: defaults.string(forKey: Keys.shelfProgressStyle) ?? ""
-        ) ?? .glassRing
-        if shelfProgressStyle != nextProgressStyle {
-            shelfProgressStyle = nextProgressStyle
-        }
-        let nextTuning = PageTurnTuning(
-            speedScale: (defaults.object(forKey: Keys.pageTurnSpeedScale) as? Double) ?? PageTurnTuning.default.speedScale,
-            responsiveness: (defaults.object(forKey: Keys.pageTurnResponsiveness) as? Double) ?? PageTurnTuning.default.responsiveness,
-            animationIntensity: (defaults.object(forKey: Keys.pageTurnAnimationIntensity) as? Double) ?? PageTurnTuning.default.animationIntensity
-        )
-        if pageTurnTuning != nextTuning {
-            pageTurnTuning = nextTuning
-        }
-        if let profileData = defaults.data(forKey: Keys.bookProfiles),
-           let decodedProfiles = try? JSONDecoder().decode([String: BookReadingProfile].self, from: profileData),
-           bookProfiles != decodedProfiles {
-            bookProfiles = decodedProfiles
-        }
-    }
-
-    // MARK: - Per-Book Reading Profile Management
-
-    private func persistBookProfiles() {
-        if bookProfiles.isEmpty {
-            defaults.removeObject(forKey: Keys.bookProfiles)
-        } else if let data = try? JSONEncoder().encode(bookProfiles) {
-            defaults.set(data, forKey: Keys.bookProfiles)
-        }
-    }
-
-    func activateBookScope(_ bookID: UUID?) {
-        activeScopedBookID = bookID
-    }
-
-    func deactivateBookScope(_ bookID: UUID) {
-        if activeScopedBookID == bookID {
-            activeScopedBookID = nil
-        }
-    }
-
-    func hasBookProfile(for bookID: UUID?) -> Bool {
-        guard let bookID else { return false }
-        return bookProfiles[bookID.uuidString] != nil
-    }
-
-    func bookProfile(for bookID: UUID?) -> BookReadingProfile? {
-        guard let bookID else { return nil }
-        return bookProfiles[bookID.uuidString]
-    }
-
-    /// Snapshots current global defaults into a dedicated per-book profile when enabled,
-    /// or removes the override when disabled so the book falls back to global settings.
-    func setBookProfileEnabled(_ enabled: Bool, for bookID: UUID) {
-        let key = bookID.uuidString
-        if enabled {
-            guard bookProfiles[key] == nil else { return }
-            bookProfiles[key] = BookReadingProfile(
-                fontFamily: globalFontFamily,
-                customFontPostScriptName: globalCustomFontPostScriptName,
-                fontSize: globalFontSize,
-                lineSpacing: globalLineSpacing,
-                paragraphSpacing: globalParagraphSpacing,
-                leftMargin: globalLeftMargin,
-                rightMargin: globalRightMargin,
-                topMargin: globalTopMargin,
-                bottomMargin: globalBottomMargin,
-                letterSpacing: globalLetterSpacing,
-                firstLineIndentEnabled: globalFirstLineIndentEnabled,
-                textAlignment: globalTextAlignment,
-                pageTurnMode: globalPageTurnMode,
-                chineseScriptMode: globalChineseScriptMode,
-                replaceRulesEnabled: true
-            )
-            persistBookProfiles()
-        } else {
-            guard bookProfiles.removeValue(forKey: key) != nil else { return }
-            persistBookProfiles()
-        }
-    }
-
-    func updateBookProfile(for bookID: UUID, _ mutate: (inout BookReadingProfile) -> Void) {
-        let key = bookID.uuidString
-        guard var profile = bookProfiles[key] else { return }
-        mutate(&profile)
-        bookProfiles[key] = profile
-        persistBookProfiles()
-    }
-
-    func effectivePageTurnMode(for bookID: UUID?) -> PageTurnMode {
-        if eyeCare.isEnabled && eyeCare.eInkEnabled && eyeCare.eInkAutoFlashTransition {
-            return .eInkFlash
-        }
-        if let profile = bookProfile(for: bookID) {
-            return profile.pageTurnMode
-        }
-        return globalPageTurnMode
-    }
-
-    func chineseScriptMode(for bookID: UUID?) -> ChineseScriptMode {
-        bookProfile(for: bookID)?.chineseScriptMode ?? globalChineseScriptMode
-    }
-
-    func replaceRulesEnabled(for bookID: UUID?) -> Bool {
-        bookProfile(for: bookID)?.replaceRulesEnabled ?? true
-    }
-
-    private static func deduplicatedSourceURLs(_ urls: [String]) -> [String] {
-        var seen = Set<String>()
-        var result: [String] = []
-        result.reserveCapacity(urls.count)
-        for raw in urls {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
-            result.append(trimmed)
-        }
-        return result
-    }
-
-    func sortSourcesForDiscover(_ sources: [LegadoBookSource]) -> [LegadoBookSource] {
-        guard sources.count > 1 else { return sources }
-        let indexByURL = Dictionary(uniqueKeysWithValues: discoverSourceOrder.enumerated().map { ($1, $0) })
-        return sources.sorted { lhs, rhs in
-            let lRank = indexByURL[lhs.bookSourceUrl]
-            let rRank = indexByURL[rhs.bookSourceUrl]
-            if let lRank, let rRank, lRank != rRank {
-                return lRank < rRank
-            }
-            if lRank != nil && rRank == nil { return true }
-            if lRank == nil && rRank != nil { return false }
-            if let lCustom = lhs.customOrder, let rCustom = rhs.customOrder, lCustom != rCustom {
-                return lCustom < rCustom
-            }
-            if lhs.customOrder != nil && rhs.customOrder == nil { return true }
-            if lhs.customOrder == nil && rhs.customOrder != nil { return false }
-            let nameCmp = lhs.bookSourceName.localizedStandardCompare(rhs.bookSourceName)
-            if nameCmp != .orderedSame {
-                return nameCmp == .orderedAscending
-            }
-            return lhs.bookSourceUrl < rhs.bookSourceUrl
-        }
-    }
-
-    func moveDiscoverSources(current: [LegadoBookSource], fromOffsets: IndexSet, toOffset: Int) {
-        var urls = sortSourcesForDiscover(current).map(\.bookSourceUrl)
-        urls.move(fromOffsets: fromOffsets, toOffset: toOffset)
-        discoverSourceOrder = urls
-    }
-
-    func pinDiscoverSourceToTop(_ sourceURL: String, current: [LegadoBookSource]) {
-        var urls = sortSourcesForDiscover(current).map(\.bookSourceUrl)
-        urls.removeAll { $0 == sourceURL }
-        urls.insert(sourceURL, at: 0)
-        discoverSourceOrder = urls
-    }
-
-    func resetDiscoverSourceOrder() {
-        discoverSourceOrder = []
-    }
-
-    func applyTapZonePreset(_ preset: TapZonePreset) {
-        tapZones = preset.configuration
-        tapPagingLayout = .standard
-        // The legacy layout no longer drives taps once a custom grid exists; keep the preset name
-        // readable in old UI that still shows `tapPagingLayout`.
-        switch preset {
-        case .leftHanded: tapPagingLayout = .leftHanded
-        case .fullScreenNext: tapPagingLayout = .oneHandForward
-        case .classic, .vertical: tapPagingLayout = .standard
-        }
-    }
-
-    func refreshImportedFonts() {
-        importedFonts = CustomFontManager.listImportedFonts(defaults: defaults)
-        let validNames = Set(importedFonts.map(\.postScriptName))
-        if !globalCustomFontPostScriptName.isEmpty && !validNames.contains(globalCustomFontPostScriptName) {
-            globalCustomFontPostScriptName = ""
-        }
-        var changedProfiles = false
-        for (key, var profile) in bookProfiles where !profile.customFontPostScriptName.isEmpty && !validNames.contains(profile.customFontPostScriptName) {
-            profile.customFontPostScriptName = ""
-            bookProfiles[key] = profile
-            changedProfiles = true
-        }
-        if changedProfiles {
-            persistBookProfiles()
-        }
-    }
-
-    /// Theme-pack selection is based on the base theme. Linked paper colors may be darker or
-    /// lighter than the base, so deciding `effectiveIsDark` from them would recurse.
-    private var baseIsDark: Bool {
-        if theme == .custom {
-            return (UIColor(hexString: customBackgroundHex) ?? theme.backgroundUIColor).isPerceivedDark
-        }
-        return theme.isDark
-    }
-
-    /// Active `ThemePack` matching the reader's current Light/Dark state (honors per-book binding,
-    /// then independent reader theme pack, then global theme).
-    private var readerActivePack: ThemePack {
-        themeManager.effectiveReaderPack(for: baseIsDark ? .dark : .light)
-    }
-
-    /// True when the active ThemePack defines linked paper colors AND the reader is following it.
-    var isUsingThemeLinkedPaperColors: Bool {
-        guard followThemePaperColors else { return false }
-        return readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) != nil
-    }
-
-    var isEInkHighContrastPaperActive: Bool {
-        eyeCare.isEnabled && eyeCare.eInkEnabled && eyeCare.eInkHighContrastPaper
-    }
-
-    var effectivePageTurnMode: PageTurnMode {
-        if eyeCare.isEnabled && eyeCare.eInkEnabled && eyeCare.eInkAutoFlashTransition {
-            return .eInkFlash
-        }
-        return pageTurnMode
-    }
-
-    var effectiveBackgroundUIColor: UIColor {
-        if isEInkHighContrastPaperActive {
-            let hex = baseIsDark ? EyeCareSettingsStore.eInkDarkPaperHex : EyeCareSettingsStore.eInkLightPaperHex
-            if let col = UIColor(hexString: hex) { return col }
-        }
-        if followThemePaperColors,
-           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark),
-           let col = UIColor(hexString: linked.backgroundHex) {
-            return col
-        }
-        if theme == .custom, let custom = UIColor(hexString: customBackgroundHex) {
-            return custom
-        }
-        return theme.backgroundUIColor
-    }
-
-    var effectiveTextUIColor: UIColor {
-        if isEInkHighContrastPaperActive {
-            let hex = baseIsDark ? EyeCareSettingsStore.eInkDarkInkHex : EyeCareSettingsStore.eInkLightInkHex
-            if let col = UIColor(hexString: hex) { return col }
-        }
-        if followThemePaperColors,
-           let linked = readerActivePack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark),
-           let col = UIColor(hexString: linked.textHex) {
-            return col
-        }
-        if theme == .custom, let custom = UIColor(hexString: customTextHex) {
-            return custom
-        }
-        return theme.textUIColor
-    }
-
-    var effectiveIsDark: Bool {
-        // The rendered decorations/highlights must match the paper actually on screen,
-        // even when a light base theme links to a dark paper from a theme pack.
-        effectiveBackgroundUIColor.isPerceivedDark
-    }
-
-    var readerPalette: AppSkinPalette {
-        themeManager.resolvedReaderPalette(colorScheme: effectiveIsDark ? .dark : .light)
-    }
-
-    var effectiveBackgroundColor: Color { Color(uiColor: effectiveBackgroundUIColor) }
-    var effectiveTextColor: Color { Color(uiColor: effectiveTextUIColor) }
-
-    var activeFontDisplayName: String {
-        if !customFontPostScriptName.isEmpty,
-           let matched = importedFonts.first(where: { $0.postScriptName == customFontPostScriptName }) {
-            return matched.displayName
-        }
-        return fontFamily.displayName
-    }
-
-    var typographyConfig: ReaderTypographyConfig {
-        typographyConfig(forBookTitle: "")
-    }
-
-    func typographyConfig(forBookTitle bookTitle: String) -> ReaderTypographyConfig {
-        typographyConfig(forBookID: activeScopedBookID, bookTitle: bookTitle)
-    }
-
-    func typographyConfig(forBookID bookID: UUID?, bookTitle: String) -> ReaderTypographyConfig {
-        let profile = bookProfile(for: bookID)
-        let resolvedFontFamily = profile?.fontFamily ?? globalFontFamily
-        let resolvedCustomFontPS = profile?.customFontPostScriptName ?? globalCustomFontPostScriptName
-        let resolvedFontSize = profile?.fontSize ?? globalFontSize
-        let resolvedLineSpacing = profile?.lineSpacing ?? globalLineSpacing
-        let resolvedParagraphSpacing = profile?.paragraphSpacing ?? globalParagraphSpacing
-        let resolvedLeftMargin = profile?.leftMargin ?? globalLeftMargin
-        let resolvedRightMargin = profile?.rightMargin ?? globalRightMargin
-        let resolvedTopMargin = profile?.topMargin ?? globalTopMargin
-        let resolvedBottomMargin = profile?.bottomMargin ?? globalBottomMargin
-        let resolvedLetterSpacingVal = profile?.letterSpacing ?? globalLetterSpacing
-        let resolvedIndent = profile?.firstLineIndentEnabled ?? globalFirstLineIndentEnabled
-        let resolvedAlignment = profile?.textAlignment ?? globalTextAlignment
-
-        let pack = readerActivePack
-        let isPaperDark = effectiveIsDark
-        let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
-        let topInset = CGFloat(min(max(36 + resolvedTopMargin, 36), 150))
-        let bottomInset = CGFloat(min(max(28 + resolvedBottomMargin, 28), 104))
-        let resolvedLetterSpacing = CGFloat(resolvedLetterSpacingVal)
-        let eInkPaper = isEInkHighContrastPaperActive
-        let resolvedLinkedBg: String? = eInkPaper
-            ? (baseIsDark ? EyeCareSettingsStore.eInkDarkPaperHex : EyeCareSettingsStore.eInkLightPaperHex)
-            : linked?.backgroundHex
-        let resolvedLinkedText: String? = eInkPaper
-            ? (baseIsDark ? EyeCareSettingsStore.eInkDarkInkHex : EyeCareSettingsStore.eInkLightInkHex)
-            : linked?.textHex
-        return ReaderTypographyConfig(
-            fontFamily: resolvedFontFamily,
-            customFontPostScriptName: resolvedCustomFontPS.isEmpty ? nil : resolvedCustomFontPS,
-            fontSize: CGFloat(resolvedFontSize),
-            lineSpacing: CGFloat(resolvedLineSpacing),
-            paragraphSpacing: CGFloat(resolvedParagraphSpacing),
-            horizontalMargin: CGFloat((resolvedLeftMargin + resolvedRightMargin) * 0.5),
-            leftMargin: CGFloat(resolvedLeftMargin),
-            rightMargin: CGFloat(resolvedRightMargin),
-            verticalInsetTop: topInset,
-            verticalInsetBottom: bottomInset,
-            letterSpacing: resolvedLetterSpacing,
-            firstLineIndentEnabled: resolvedIndent,
-            textAlignment: resolvedAlignment,
-            theme: theme,
-            customBackgroundHex: theme == .custom ? customBackgroundHex : nil,
-            customTextHex: theme == .custom ? customTextHex : nil,
-            linkedBackgroundHex: resolvedLinkedBg,
-            linkedTextHex: resolvedLinkedText,
-            chapterTitleStyle: pack.chapterTitle,
-            commentStyle: pack.commentStyle,
-            headerFooterStyle: pack.headerFooter,
-            chapterTitleCSS: pack.chapterTitleCSS,
-            commentBubbleCSS: pack.commentBubbleCSS,
-            godCommentCSS: pack.godCommentCSS,
-            themeAccentHex: UIColor(ThemeManager.shared.compiledSnapshot(for: pack).appearance(for: isPaperDark ? .dark : .light).palette.accent).hexString,
-            paperBackgroundImageFilename: eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: isPaperDark),
-            paperBackgroundBlur: eInkPaper ? 0 : pack.readerPaper.backgroundBlur,
-            paperBackgroundTileMode: eInkPaper ? false : pack.readerPaper.backgroundTileMode,
-            paperBackgroundOverlayOpacity: pack.readerPaper.backgroundOverlayOpacity,
-            paperTexture: eInkPaper ? .xuanPaper : pack.readerPaper.texture,
-            paperTextureIntensity: eInkPaper ? 0.14 : pack.readerPaper.textureIntensity,
-            dialogueColorHex: contextualTypesettingStore.resolvedDialogueColorHex(themePaper: pack.readerPaper),
-            dialogueHighlightStyle: contextualTypesettingStore.resolvedDialogueStyle(themePaper: pack.readerPaper),
-            dialogueBubbleStripQuotes: contextualTypesettingStore.resolvedStripQuotes(themePaper: pack.readerPaper),
-            immersiveEffects: contextualTypesettingStore.resolvedImmersiveEffects(themePaper: pack.readerPaper),
-            ttsHighlightStyle: pack.readerPaper.ttsHighlightStyle,
-            ttsHighlightHex: pack.readerPaper.ttsHighlightHex,
-            highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),
-            showFooterTimeAndBattery: showFooterTimeAndBattery,
-            dualColumnInLandscape: landscapeDualColumnEnabled,
-            bionicReadingEnabled: ReadingEnhancementStore.shared.bionicReadingEnabled,
-            bionicStrength: ReadingEnhancementStore.shared.bionicStrength,
-            verticalWritingEnabled: verticalWritingEnabled
-        )
-    }
-
-    func currentTypographyPreset() -> ThemeTypographyPreset {
-        ThemeTypographyPreset(
-            fontFamily: fontFamily,
-            customFontPostScriptName: customFontPostScriptName.isEmpty ? nil : customFontPostScriptName,
-            fontSize: fontSize,
-            lineSpacing: lineSpacing,
-            paragraphSpacing: paragraphSpacing,
-            horizontalMargin: (leftMargin + rightMargin) * 0.5,
-            leftMargin: leftMargin,
-            rightMargin: rightMargin,
-            firstLineIndentEnabled: firstLineIndentEnabled,
-            letterSpacing: letterSpacing,
-            verticalMarginTop: topMargin,
-            verticalMarginBottom: bottomMargin,
-            textAlignment: textAlignment == .left ? .leading : .justified
-        )
-    }
-
-    func applyTypographyPresetIfAllowed(_ preset: ThemeTypographyPreset?) {
-        guard applyThemeTypographyOnSwitch, let preset else { return }
-        applyTypographyPreset(preset)
-    }
-
-    func applyTypographyPreset(_ preset: ThemeTypographyPreset) {
-        fontFamily = preset.fontFamily
-        if let psName = preset.customFontPostScriptName,
-           !psName.isEmpty,
-           importedFonts.contains(where: { $0.postScriptName == psName }) {
-            customFontPostScriptName = psName
-        } else {
-            customFontPostScriptName = ""
-        }
-        fontSize = min(max(preset.fontSize, 13), 32)
-        lineSpacing = min(max(preset.lineSpacing, 4), 24)
-        paragraphSpacing = min(max(preset.paragraphSpacing, 4), 32)
-        leftMargin = min(max(preset.resolvedLeftMargin, 8), 60)
-        rightMargin = min(max(preset.resolvedRightMargin, 8), 60)
-        topMargin = min(max(preset.verticalMarginTop, 0), 100)
-        bottomMargin = min(max(preset.verticalMarginBottom, 0), 60)
-        letterSpacing = min(max(preset.letterSpacing, -1), 6)
-        firstLineIndentEnabled = preset.firstLineIndentEnabled
-        textAlignment = (preset.textAlignment == .leading) ? .left : .justified
-    }
 }

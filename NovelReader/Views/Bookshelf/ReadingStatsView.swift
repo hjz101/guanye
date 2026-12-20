@@ -304,13 +304,11 @@ struct ReadingStatsView: View {
             }
         }
         .sheet(isPresented: $showMonthlyReport) {
-            MonthlyReportSheet(report: MonthlyReportCalculator.report(
-                monthKey: MonthlyReportCalculator.monthKey(for: .now),
+            MonthlyReportSheet(
                 sessions: snapshots,
-                noteContents: notes
-                    .filter { MonthlyReportCalculator.monthKey(for: $0.createdAt) == MonthlyReportCalculator.monthKey(for: .now) }
-                    .map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt }
-            ))
+                books: books,
+                notes: notes
+            )
         }
         .sheet(isPresented: $showAnnualReport) {
             AnnualReportSheet(

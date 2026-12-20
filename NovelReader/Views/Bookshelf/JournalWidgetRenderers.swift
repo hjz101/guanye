@@ -526,6 +526,104 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         }
     }
 
+    /// Renders a self-contained sandboxed HTML document (e.g. a custom Monthly Report poster)
+    /// into a crisp Retina UIImage, auto-sizing its height from WebKit's native scrollView contentSize.
+    func renderFullHTMLDocument(
+        cacheKey: String,
+        document: String,
+        width: CGFloat = 390,
+        minHeight: CGFloat = 480,
+        maxHeight: CGFloat = 1500,
+        isDark: Bool
+    ) async -> UIImage? {
+        if let hit = cachedImage(for: cacheKey) {
+            return hit
+        }
+
+        let previous = queueTail
+        let task = Task<UIImage?, Never> { @MainActor in
+            await previous?.value
+            if Task.isCancelled { return nil }
+            if let hit = self.cachedImage(for: cacheKey) {
+                return hit
+            }
+            let image = await self.performFullDocumentRender(
+                document: document,
+                width: width,
+                minHeight: minHeight,
+                maxHeight: maxHeight,
+                isDark: isDark
+            )
+            if let image {
+                self.cache.setObject(image, forKey: cacheKey as NSString)
+            }
+            return image
+        }
+        queueTail = Task { _ = await task.value }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func performFullDocumentRender(
+        document: String,
+        width: CGFloat,
+        minHeight: CGFloat,
+        maxHeight: CGFloat,
+        isDark: Bool
+    ) async -> UIImage? {
+        let wv = await ensureWebView()
+        wv.overrideUserInterfaceStyle = isDark ? .dark : .light
+        wv.frame = CGRect(x: 0, y: 0, width: width, height: minHeight)
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.scrollView.contentInset = .zero
+        wv.scrollView.scrollIndicatorInsets = .zero
+        wv.scrollView.contentOffset = .zero
+        let safeTop = max(hostContainer?.superview?.safeAreaInsets.top ?? 0, 88)
+        hostContainer?.frame = CGRect(x: 0, y: safeTop, width: max(width, 420), height: maxHeight)
+        wv.setNeedsLayout()
+        wv.layoutIfNeeded()
+
+        var loadTimeoutTask: Task<Void, Never>?
+        let loaded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            self.activeNavigationContinuation?.resume(returning: false)
+            self.activeNavigationContinuation = continuation
+            loadTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, let pending = self.activeNavigationContinuation else { return }
+                self.activeNavigationContinuation = nil
+                self.resetWebView()
+                pending.resume(returning: false)
+            }
+            wv.loadHTMLString(document, baseURL: nil)
+        }
+        loadTimeoutTask?.cancel()
+        guard loaded else { return nil }
+
+        // Allow layout pass so CSS grid/flex/SVG settle before reading natural document height.
+        try? await Task.sleep(for: .milliseconds(80))
+        wv.layoutIfNeeded()
+
+        let rawHeight = wv.scrollView.contentSize.height
+        let finalHeight = min(maxHeight, max(minHeight, ceil(rawHeight > 40 ? rawHeight : 680)))
+        let finalSize = CGSize(width: width, height: finalHeight)
+        wv.frame = CGRect(origin: .zero, size: finalSize)
+        wv.scrollView.contentOffset = .zero
+        wv.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(50))
+
+        if let snap = await captureSnapshot(from: wv, size: finalSize, afterScreenUpdates: true, timeoutSeconds: 4.0) {
+            return snap
+        }
+        if let snap = await captureSnapshot(from: wv, size: finalSize, afterScreenUpdates: false, timeoutSeconds: 2.5) {
+            return snap
+        }
+        resetWebView()
+        return nil
+    }
+
     private func ensureWebView() async -> WKWebView {
         if let existing = webView {
             attachToHostWindowIfNeeded(existing)

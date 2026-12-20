@@ -123,4 +123,105 @@ final class SiriAndMonthlyReportTests: XCTestCase {
         )
         XCTAssertEqual(contiguous.streakDays, 2, "今天+昨天连续，未来日期不能把连续天数算成 3")
     }
+
+    func testMonthlyReportRichMetricsTitleCleaningAndPreviousMonthDelta() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let lateNight = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 22, minute: 30))!
+        let bookA = UUID()
+        let bookB = UUID()
+        let sessions = [
+            ReadingSessionSnapshot(bookID: bookA, bookTitle: "绍宋|起点穿越历史霸榜作品|VIP免费多人有声", dayKey: "2026-12-15", durationSeconds: 1800, startedAt: lateNight, activityKind: .listening),
+            ReadingSessionSnapshot(bookID: bookB, bookTitle: "绍宋", dayKey: "2026-12-16", durationSeconds: 2400, startedAt: lateNight, activityKind: .reading),
+            ReadingSessionSnapshot(bookID: nil, bookTitle: "母上攻略 (1_1_7_8全) + (8_1_28_7续)", dayKey: "2026-12-16", durationSeconds: 600, startedAt: lateNight, activityKind: .reading),
+            ReadingSessionSnapshot(bookID: bookB, bookTitle: "绍宋", dayKey: "2026-11-20", durationSeconds: 2400, startedAt: nil, activityKind: .reading)
+        ]
+
+        let report = MonthlyReportCalculator.report(
+            monthKey: "2026-12",
+            sessions: sessions,
+            noteContents: [],
+            now: lateNight,
+            calendar: calendar
+        )
+
+        XCTAssertEqual(report.daysInMonth, 31)
+        XCTAssertEqual(report.calendarDays.count, 31)
+        XCTAssertEqual(report.weekdayRhythm.count, 7)
+        XCTAssertEqual(report.peakHour, 22)
+        XCTAssertEqual(report.suggestedSealText, "夜读")
+        XCTAssertEqual(report.previousMonthSeconds, 2400)
+        XCTAssertEqual(report.monthOverMonthDeltaPercent, 100)
+        XCTAssertEqual(report.topBooks.count, 3)
+        XCTAssertEqual(report.topBooks[0].displayTitle, "绍宋")
+        XCTAssertEqual(report.topBooks[1].displayTitle, "绍宋（有声）")
+        XCTAssertEqual(report.topBooks[2].displayTitle, "母上攻略")
+
+        let months = MonthlyReportCalculator.availableMonthKeys(sessions: sessions, now: lateNight, calendar: calendar)
+        XCTAssertEqual(months, ["2026-12", "2026-11"])
+    }
+
+    func testMonthlyReportTemplateStoreImportExportAndHTMLPrivacySanitization() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("MonthlyReportTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let suiteName = "guanye.test.monthlyReport.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MonthlyReportTemplateStore(storageDirectory: tempDir, userDefaults: defaults)
+        XCTAssertEqual(store.builtInStarterHTMLTemplates.count, 2)
+        XCTAssertTrue(MonthlyReportTemplateStore.aiPromptGuideMarkdown.contains("guanye.monthlyReportTemplate.v1"))
+        XCTAssertTrue(MonthlyReportTemplateStore.aiPromptGuideMarkdown.contains("{{calendarSVG}}"))
+
+        let sampleJSON = """
+        {
+          "format": "guanye.monthlyReportTemplate.v1",
+          "name": "测试报刊模板",
+          "tagline": "单元测试",
+          "htmlTemplate": "<div onclick=\\"alert(1)\\"><script>evil()</script><h1>{{displayYearMonth}}</h1><span>{{totalMinutes}}</span>{{topBooksHTML}}<img src=\\"{{topBook1Cover}}\\"></div>",
+          "cssTemplate": "@import url('https://evil.example/a.css'); body { background: url('https://evil.example/bg.png'); color: var(--ink); }"
+        }
+        """
+        let rawData = Data(sampleJSON.utf8)
+        let parsedAny = try JSONSerialization.jsonObject(with: rawData)
+        XCTAssertTrue(MonthlyReportTemplateImportParser.looksLikeMonthlyReportTemplateJSON(parsedAny))
+
+        let bookDetailAny = try JSONSerialization.jsonObject(with: Data(#"{"format":"guanye.bookDetailTemplate.v1","layoutStyle":"bento","htmlTemplate":"<div>{{title}}</div>"}"#.utf8))
+        XCTAssertFalse(MonthlyReportTemplateImportParser.looksLikeMonthlyReportTemplateJSON(bookDetailAny))
+
+        let imported = try store.importTemplates(from: rawData, selectFirst: true)
+        XCTAssertEqual(imported.count, 1)
+        XCTAssertEqual(store.activeCustomTemplate()?.name, "测试报刊模板")
+
+        let exportedData = try store.exportJSONData(for: imported[0])
+        let reimported = try MonthlyReportTemplateImportParser.parse(from: exportedData)
+        XCTAssertEqual(reimported.first?.name, "测试报刊模板")
+
+        let report = MonthlyReportCalculator.report(
+            monthKey: "2026-12",
+            sessions: [session("机密书名", day: "2026-12-10", seconds: 600, kind: .reading)],
+            noteContents: []
+        )
+        var prefs = MonthlyReportPreferences()
+        prefs.hideBookList = true
+        let tokens = MonthlyReportHTMLBuilder.ThemeTokens(
+            isDark: false, bgHex: "#F6F1E6", surfaceHex: "#FFFFFF", elevatedHex: "#EFECE4",
+            inkHex: "#222222", inkSecondaryHex: "#555555", inkMutedHex: "#888888",
+            accentHex: "#B84733", accentSecondaryHex: "#0D9488", borderHex: "#DDDDDD"
+        )
+        let doc = MonthlyReportHTMLBuilder.buildDocument(
+            template: imported[0],
+            report: report,
+            preferences: prefs,
+            tokens: tokens,
+            coverDataByBookKey: [report.topBooks[0].id: "data:image/jpeg;base64,AAAA"]
+        )
+        XCTAssertFalse(doc.contains("<script>"))
+        XCTAssertFalse(doc.contains("onclick="))
+        XCTAssertFalse(doc.contains("https://evil.example"))
+        XCTAssertTrue(doc.contains("2026年12月"))
+        XCTAssertTrue(doc.contains("10"))
+        XCTAssertFalse(doc.contains("机密书名"), "开启隐私模式时自定义模板也不能泄露书名")
+        XCTAssertFalse(doc.contains("data:image/jpeg;base64,AAAA"), "开启隐私模式时自定义模板也不能泄露封面")
+    }
 }

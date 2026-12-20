@@ -39,6 +39,8 @@ struct SwiftUIStackSafetyTests {
             ("DailyQuoteReviewSheet", MemoryLayout<DailyQuoteReviewSheet.Body>.size),
             ("BooklistPosterSheet", MemoryLayout<BooklistPosterSheet.Body>.size),
             ("AnnualReportSheet", MemoryLayout<AnnualReportSheet.Body>.size),
+            ("MonthlyReportSheet", MemoryLayout<MonthlyReportSheet.Body>.size),
+            ("MonthlyReportCustomStudioSheet", MemoryLayout<MonthlyReportCustomStudioSheet.Body>.size),
             ("WebArticleImportSheet", MemoryLayout<WebArticleImportSheet.Body>.size),
             ("BookSourceAIDiagnosticSheet", MemoryLayout<BookSourceAIDiagnosticSheet.Body>.size),
             ("TTSTheaterAndOfflineSheet", MemoryLayout<TTSTheaterAndOfflineSheet.Body>.size),

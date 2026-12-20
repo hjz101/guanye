@@ -887,6 +887,20 @@ enum AppFileImport {
             return (.styleAsset, msg)
         }
 
+        // 2.6 Standalone Monthly Report Template JSON (.guanyereport.json)
+        if MonthlyReportTemplateImportParser.looksLikeMonthlyReportTemplateJSON(parsedAny),
+           let imported = try? MonthlyReportTemplateStore.shared.importTemplates(
+               from: data,
+               defaultName: URL(fileURLWithPath: fileName).deletingPathExtension().deletingPathExtension().lastPathComponent,
+               selectFirst: true
+           ),
+           !imported.isEmpty {
+            let msg = imported.count == 1
+                ? "已导入并启用月报模板「\(imported[0].name)」"
+                : "已导入 \(imported.count) 套自定义月报模板"
+            return (.styleAsset, msg)
+        }
+
         // 3. Book Source 3.0 (single object or array)
         if let sources = try? LegadoBookSource.decodeSources(from: data), !sources.isEmpty {
             let msg = try WiFiTransferView.importBookSources(sources, into: modelContext)
@@ -1039,6 +1053,22 @@ enum AppFileImport {
             let msg = imported.count == 1
                 ? "已导入书籍详情页模板「\(imported[0].name)」至模板库"
                 : "已导入 \(imported.count) 套书籍详情页模板至模板库"
+            return (.styleAsset, msg)
+
+        case "guanyereport":
+            let data = try Data(contentsOf: localURL)
+            let fallbackName = URL(fileURLWithPath: displayFileName)
+                .deletingPathExtension()
+                .deletingPathExtension()
+                .lastPathComponent
+            let imported = try MonthlyReportTemplateStore.shared.importTemplates(
+                from: data,
+                defaultName: fallbackName.isEmpty ? "导入的月报模板" : fallbackName,
+                selectFirst: true
+            )
+            let msg = imported.count == 1
+                ? "已导入并启用月报模板「\(imported[0].name)」"
+                : "已导入 \(imported.count) 套自定义月报模板"
             return (.styleAsset, msg)
 
         case "guanyebackup":

@@ -97,6 +97,9 @@ final class AmbientSoundStore {
         static let selectedSoundID = "ambient.sound.selectedID"
         static let customItems = "ambient.sound.customItems.v1"
         static let themeBindings = "ambient.sound.themeBindings.v1"
+        static let secondarySoundID = "ambient.sound.secondaryID.v1"
+        static let secondaryVolume = "ambient.sound.secondaryVolume.v1"
+        static let duckDuringTTS = "ambient.sound.duckDuringTTS.v1"
     }
 
     private let defaults: UserDefaults
@@ -122,6 +125,33 @@ final class AmbientSoundStore {
 
     var selectedSoundID: String {
         didSet { defaults.set(selectedSoundID, forKey: Keys.selectedSoundID) }
+    }
+
+    /// Optional second overlay ambient track for dual-track mixing (e.g. night rain + fireplace).
+    var secondarySoundID: String? {
+        didSet {
+            if let secondarySoundID, !secondarySoundID.isEmpty {
+                defaults.set(secondarySoundID, forKey: Keys.secondarySoundID)
+            } else {
+                defaults.removeObject(forKey: Keys.secondarySoundID)
+            }
+        }
+    }
+
+    var secondaryVolume: Double {
+        didSet {
+            let clamped = min(max(secondaryVolume, 0.05), 1.0)
+            if abs(clamped - secondaryVolume) > 0.0001 {
+                secondaryVolume = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.secondaryVolume)
+        }
+    }
+
+    /// Softens ambient soundscapes automatically when TTS / audiobook is actively speaking.
+    var duckDuringTTS: Bool {
+        didSet { defaults.set(duckDuringTTS, forKey: Keys.duckDuringTTS) }
     }
 
     private(set) var customItems: [AmbientSoundItem] = []
@@ -151,6 +181,10 @@ final class AmbientSoundStore {
         let storedVolume = defaults.object(forKey: Keys.volume) as? Double ?? 0.28
         self.volume = min(max(storedVolume, 0.05), 1.0)
         self.selectedSoundID = defaults.string(forKey: Keys.selectedSoundID) ?? AmbientSoundItem.builtInNightRainID
+        self.secondarySoundID = defaults.string(forKey: Keys.secondarySoundID)
+        let storedSecondaryVol = defaults.object(forKey: Keys.secondaryVolume) as? Double ?? 0.22
+        self.secondaryVolume = min(max(storedSecondaryVol, 0.05), 1.0)
+        self.duckDuringTTS = defaults.object(forKey: Keys.duckDuringTTS) as? Bool ?? true
 
         if let data = defaults.data(forKey: Keys.customItems),
            let decoded = try? JSONDecoder().decode([AmbientSoundItem].self, from: data) {

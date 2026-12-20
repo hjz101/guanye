@@ -67,14 +67,12 @@ struct CharacterRelationGraphSheet: View {
                 if aMentionsB || bMentionsA || (nodes.count <= 10 && sameChapter) {
                     let key = "\(a.id.uuidString)-\(b.id.uuidString)"
                     if seen.insert(key).inserted {
-                        let label: String
-                        if aMentionsB && bMentionsA {
-                            label = "双向关联"
-                        } else if aMentionsB || bMentionsA {
-                            label = "提及关联"
-                        } else {
-                            label = "同章出场"
-                        }
+                        let label = Self.inferRelationLabel(
+                            summaryA: a.summary,
+                            summaryB: b.summary,
+                            aMentionsB: aMentionsB,
+                            bMentionsA: bMentionsA
+                        )
                         result.append(RelationEdge(id: key, fromID: a.id, toID: b.id, label: label))
                     }
                 }
@@ -478,5 +476,32 @@ struct CharacterRelationGraphSheet: View {
                 if toastMessage == text { toastMessage = nil }
             }
         }
+    }
+
+    /// Infers a concise Chinese semantic relation tag from spoiler-bounded character summaries.
+    nonisolated static func inferRelationLabel(
+        summaryA: String,
+        summaryB: String,
+        aMentionsB: Bool,
+        bMentionsA: Bool
+    ) -> String {
+        let combined = summaryA + " " + summaryB
+        let rules: [(keywords: [String], label: String)] = [
+            (["师父", "师尊", "弟子", "徒弟", "师徒", "授业"], "师徒"),
+            (["道侣", "夫妻", "未婚妻", "未婚夫", "妻子", "丈夫", "爱人", "心上人"], "伴侣"),
+            (["父子", "母子", "兄妹", "姐弟", "兄弟", "姐妹", "父亲", "母亲", "亲兄", "亲妹", "祖父", "世子"], "亲属"),
+            (["仇敌", "死敌", "宿敌", "杀父", "追杀", "仇人", "敌对", "反目"], "敌对"),
+            (["君臣", "陛下", "皇上", "臣子", "主公", "效忠", "辅佐", "宰相", "将军"], "君臣"),
+            (["师兄", "师姐", "师弟", "师妹", "同门", "宗门"], "同门"),
+            (["挚友", "好友", "盟友", "结拜", "义兄", "知己", "并肩"], "盟友"),
+            (["下属", "部下", "护卫", "侍女", "统领", "上司"], "上下级")
+        ]
+        if aMentionsB || bMentionsA {
+            for rule in rules where rule.keywords.contains(where: { combined.contains($0) }) {
+                return rule.label
+            }
+            return (aMentionsB && bMentionsA) ? "双向关联" : "提及关联"
+        }
+        return "同章出场"
     }
 }

@@ -234,6 +234,90 @@ extension ReaderViewModel {
         repaginate(preservingOffset: true)
     }
 
+    enum InlineCorrectionScope: String, CaseIterable, Sendable {
+        case bookReplaceRule
+        case currentChapterOnly
+    }
+
+    /// Previews how many occurrences a plain-text inline correction will match in the current chapter and cached chapters.
+    func previewInlineCorrectionMatchCount(for displayedText: String) -> (currentChapterHits: Int, cachedChaptersAffected: Int, totalCachedHits: Int) {
+        let trimmed = displayedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (0, 0, 0) }
+        let pattern = resolvedRawPurifyPattern(for: trimmed)
+        let currentHits = Self.countOccurrences(of: pattern, in: rawChapterText)
+        var chaptersHit = 0
+        var totalHits = 0
+        for ch in book.chapters {
+            guard let cached = ch.cachedContent, !cached.isEmpty else { continue }
+            let hits = Self.countOccurrences(of: pattern, in: cached)
+            if hits > 0 {
+                chaptersHit += 1
+                totalHits += hits
+            }
+        }
+        return (currentHits, chaptersHit, max(currentHits, totalHits))
+    }
+
+    /// Applies a WYSIWYG inline text correction either to the current chapter's cached text
+    /// or as a persistent book-scoped plain-text `ReplaceRule`, then immediately repaginates.
+    @discardableResult
+    func applyInlineTextCorrection(
+        original: String,
+        replacement: String,
+        scope: InlineCorrectionScope
+    ) -> Int {
+        let trimmed = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != replacement else { return 0 }
+        let effectivePattern = resolvedRawPurifyPattern(for: trimmed)
+
+        switch scope {
+        case .currentChapterOnly:
+            let hits = Self.countOccurrences(of: effectivePattern, in: rawChapterText)
+            let updatedRaw = rawChapterText.replacingOccurrences(of: effectivePattern, with: replacement)
+            rawChapterText = updatedRaw
+            if let currentCh = book.chapters.first(where: { $0.index == currentChapterIndex }),
+               let cached = currentCh.cachedContent {
+                currentCh.cachedContent = cached.replacingOccurrences(of: effectivePattern, with: replacement)
+                try? modelContext.save()
+            }
+            currentChapterText = settings.chineseScriptMode(for: book.id).convert(updatedRaw)
+            repaginate(preservingOffset: true)
+            return max(1, hits)
+
+        case .bookReplaceRule:
+            let preview = previewInlineCorrectionMatchCount(for: trimmed)
+            let shortLabel = String(trimmed.prefix(14))
+            let rule = ReplaceRule(
+                name: replacement.isEmpty ? "快捷净化：\(shortLabel)" : "正文纠错：\(shortLabel)",
+                pattern: effectivePattern,
+                replacement: replacement,
+                isRegex: false,
+                isEnabled: true,
+                scope: book.title
+            )
+            modelContext.insert(rule)
+            try? modelContext.save()
+
+            let cleaned = applyActiveReplaceRules(to: rawChapterText)
+            rawChapterText = cleaned
+            currentChapterText = settings.chineseScriptMode(for: book.id).convert(cleaned)
+            repaginate(preservingOffset: true)
+            return max(1, preview.totalCachedHits)
+        }
+    }
+
+    private static func countOccurrences(of needle: String, in haystack: String) -> Int {
+        guard !needle.isEmpty else { return 0 }
+        var count = 0
+        var searchStart = haystack.startIndex
+        while searchStart < haystack.endIndex,
+              let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
+            count += 1
+            searchStart = range.upperBound
+        }
+        return count
+    }
+
     /// Adds a one-tap plain-text purification rule scoped to this book and immediately refreshes the chapter.
     func addQuickReplaceRule(for targetText: String) {
         let trimmed = targetText.trimmingCharacters(in: .whitespacesAndNewlines)

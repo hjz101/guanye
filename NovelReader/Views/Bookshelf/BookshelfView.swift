@@ -48,6 +48,7 @@ struct BookshelfView: View {
     @State var showUpdateCalendar = false
     @State var showShelfHealthCheck = false
     @State var showBlindBox = false
+    @State var showBookCollections = false
     @State var showFattenGoalManager = false
     @State var showGlobalFullTextSearch = false
     @State var privateShelfStore = PrivateBookshelfStore.shared
@@ -72,6 +73,7 @@ struct BookshelfView: View {
     }
 
     @State var exportedFileItem: ExportedFileItem?
+    @State var deluxeEPUBExportBook: Book?
     @State var isExportingBook = false
     /// Persisted so the legacy-delta migration runs once per install, not once per launch.
     @AppStorage("bookshelf.didRecomputeUnreadChapters") private var didRecomputeUnreadChapters = false
@@ -379,6 +381,11 @@ struct BookshelfView: View {
                     openBook(book, zoomSourceID: "blindbox-\(book.id)")
                 }
             }
+            .sheet(isPresented: $showBookCollections) {
+                BookCollectionSheet(books: books) { book in
+                    openBook(book, zoomSourceID: "collection-\(book.id)")
+                }
+            }
             .sheet(isPresented: $showFattenGoalManager) {
                 FattenGoalManagerSheet(books: books) { book in
                     openBook(book, zoomSourceID: "hero-\(book.id)")
@@ -409,6 +416,11 @@ struct BookshelfView: View {
                         deleteBook(book)
                     }
                 )
+            }
+            .sheet(item: $deluxeEPUBExportBook) { targetBook in
+                DeluxeEPUBExportSheet(book: targetBook) { url in
+                    exportedFileItem = ExportedFileItem(url: url)
+                }
             }
             .onChange(of: exportedFileItem) { previous, current in
                 if let previous, previous.id != current?.id {

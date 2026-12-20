@@ -73,6 +73,7 @@ struct ReaderView: View {
     @State var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State var selectedParagraph: SelectedParagraph? = nil
     @State var selectedText: SelectedText? = nil
+    @State var inlineCorrectionTarget: String? = nil
     @State var dictionaryTerm: String? = nil
     @State var spoilerFreeRecallTerm: String? = nil
     @State var characterLookupRequest: CharacterLookupRequest? = nil

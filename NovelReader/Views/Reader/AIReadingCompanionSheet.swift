@@ -27,6 +27,7 @@ struct AIReadingCompanionSheet: View {
     @State private var isExtractingCharacters = false
     @State private var characterError: String?
     @State private var showCharacterGraph = false
+    @State private var savedNoteTurnIDs: Set<UUID> = []
     @FocusState private var followUpFocused: Bool
 
     private var palette: AppSkinPalette {
@@ -151,6 +152,28 @@ struct AIReadingCompanionSheet: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .studyCard(palette, cornerRadius: 12)
+            }
+
+            if !initialQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        quickSelectionPromptPill("查典故与历史背景", icon: "building.columns") {
+                            selectedMode = .characterLookup
+                            queryText = "请不剧透解释这段引文中的历史背景、地名典故或专有名词：\(initialQuery)"
+                            runCompanion()
+                        }
+                        quickSelectionPromptPill("不剧透解伏笔", icon: "eye") {
+                            selectedMode = .recap
+                            queryText = "请结合已读章节不剧透分析这段话与前文的呼应或伏笔：\(initialQuery)"
+                            runCompanion()
+                        }
+                        quickSelectionPromptPill("白话 / 精译解读", icon: "text.quote") {
+                            selectedMode = .chapterSummary
+                            queryText = "请把这段文字转成通俗易懂的现代解读并提炼潜台词：\(initialQuery)"
+                            runCompanion()
+                        }
+                    }
+                }
             }
         }
     }
@@ -416,14 +439,27 @@ struct AIReadingCompanionSheet: View {
                         .foregroundStyle(palette.accent)
                     Spacer()
                     if !turn.isStreaming, !turn.displayText.isEmpty {
-                        Button {
-                            UIPasteboard.general.string = turn.displayText
-                        } label: {
-                            Label("复制", systemImage: "doc.on.doc")
-                                .font(.caption2)
-                                .foregroundStyle(palette.inkSecondary)
+                        HStack(spacing: 12) {
+                            let isSaved = savedNoteTurnIDs.contains(turn.id)
+                            Button {
+                                saveTurnAsBookNote(turn)
+                            } label: {
+                                Label(isSaved ? "已存批注" : "存为批注", systemImage: isSaved ? "checkmark.circle.fill" : "bookmark.fill")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(isSaved ? palette.accent : palette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isSaved)
+
+                            Button {
+                                UIPasteboard.general.string = turn.displayText
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -677,5 +713,35 @@ struct AIReadingCompanionSheet: View {
         } catch {
             characterError = error.localizedDescription
         }
+    }
+
+    private func quickSelectionPromptPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 34)
+                .background(palette.accent.opacity(0.11), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(requestState.isLoading)
+    }
+
+    private func saveTurnAsBookNote(_ turn: AICompanionTurn) {
+        let excerpt = (queryText.isEmpty ? initialQuery : queryText)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = LocalReaderNote(
+            bookID: book.id,
+            chapterIndex: currentChapterIndex,
+            paragraphIndex: -1,
+            paragraphExcerpt: String(excerpt.prefix(240)),
+            content: turn.displayText,
+            bookTitle: book.title,
+            chapterTitle: currentChapterTitle
+        )
+        modelContext.insert(note)
+        try? modelContext.save()
+        savedNoteTurnIDs.insert(turn.id)
     }
 }

@@ -188,6 +188,9 @@ final class AmbientSoundPlayer {
     private var player: AVAudioPlayer?
     private var synthCache: [AmbientSoundKind: Data] = [:]
     private var loadTask: Task<Void, Never>?
+    private var secondaryPlayer: AVAudioPlayer?
+    private var currentlyPlayingSecondaryID: String?
+    private var secondaryLoadTask: Task<Void, Never>?
     private var fadeStopTask: Task<Void, Never>?
     private var previewStopTask: Task<Void, Never>?
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
@@ -265,6 +268,31 @@ final class AmbientSoundPlayer {
         if let player, player.isPlaying {
             player.volume = effectiveOutputVolume
         }
+        if let secondaryPlayer, secondaryPlayer.isPlaying {
+            secondaryPlayer.volume = effectiveSecondaryOutputVolume
+        }
+    }
+
+    func setSecondarySound(_ item: AmbientSoundItem?) {
+        store.secondarySoundID = item?.id
+        syncPlayback(fadeDuration: 0.25)
+    }
+
+    func setSecondaryVolume(_ value: Double) {
+        store.secondaryVolume = value
+        if let secondaryPlayer, secondaryPlayer.isPlaying {
+            secondaryPlayer.volume = effectiveSecondaryOutputVolume
+        }
+    }
+
+    func setDuckDuringTTS(_ enabled: Bool) {
+        store.duckDuringTTS = enabled
+        if let player, player.isPlaying {
+            player.setVolume(effectiveOutputVolume, fadeDuration: 0.2)
+        }
+        if let secondaryPlayer, secondaryPlayer.isPlaying {
+            secondaryPlayer.setVolume(effectiveSecondaryOutputVolume, fadeDuration: 0.2)
+        }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -323,9 +351,13 @@ final class AmbientSoundPlayer {
         guard shouldPlay else {
             loadTask?.cancel()
             loadTask = nil
+            secondaryLoadTask?.cancel()
+            secondaryLoadTask = nil
             stopWithFade(duration: fadeDuration)
             return
         }
+
+        syncSecondaryTrack(fadeDuration: fadeDuration)
 
         let target = resolvedActiveItem
         let targetVolume = effectiveOutputVolume
@@ -383,12 +415,74 @@ final class AmbientSoundPlayer {
         }
     }
 
+    private var ttsDuckMultiplier: Float {
+        (store.duckDuringTTS && isTTSPlaying) ? 0.45 : 1.0
+    }
+
     private var effectiveOutputVolume: Float {
         let base = Float(min(max(store.volume, 0.05), 1.0))
-        return base * sleepFadeMultiplier
+        return base * sleepFadeMultiplier * ttsDuckMultiplier
+    }
+
+    private var effectiveSecondaryOutputVolume: Float {
+        let base = Float(min(max(store.secondaryVolume, 0.05), 1.0))
+        return base * sleepFadeMultiplier * ttsDuckMultiplier
+    }
+
+    private func syncSecondaryTrack(fadeDuration: TimeInterval) {
+        let primaryID = resolvedActiveItem.id
+        guard previewingSoundID == nil,
+              let secID = store.secondarySoundID,
+              !secID.isEmpty,
+              secID != primaryID,
+              let secItem = store.item(forID: secID) else {
+            secondaryLoadTask?.cancel()
+            secondaryLoadTask = nil
+            secondaryPlayer?.stop()
+            secondaryPlayer = nil
+            currentlyPlayingSecondaryID = nil
+            return
+        }
+
+        let targetVol = effectiveSecondaryOutputVolume
+        if currentlyPlayingSecondaryID == secItem.id, let existing = secondaryPlayer {
+            if !existing.isPlaying {
+                existing.volume = fadeDuration > 0.05 ? max(0.02, targetVol * 0.15) : targetVol
+                existing.prepareToPlay()
+                if existing.play(), fadeDuration > 0.05 {
+                    existing.setVolume(targetVol, fadeDuration: fadeDuration)
+                }
+            } else {
+                existing.setVolume(targetVol, fadeDuration: fadeDuration)
+            }
+            return
+        }
+
+        secondaryLoadTask?.cancel()
+        secondaryLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let nextSec = await self.preparePlayer(for: secItem)
+            guard !Task.isCancelled, self.shouldPlay, self.store.secondarySoundID == secItem.id else { return }
+            guard let nextSec else { return }
+            self.secondaryPlayer?.stop()
+            let vol = self.effectiveSecondaryOutputVolume
+            nextSec.numberOfLoops = -1
+            nextSec.volume = fadeDuration > 0.05 ? max(0.02, vol * 0.15) : vol
+            nextSec.prepareToPlay()
+            if nextSec.play() {
+                if fadeDuration > 0.05 {
+                    nextSec.setVolume(vol, fadeDuration: fadeDuration)
+                }
+                self.secondaryPlayer = nextSec
+                self.currentlyPlayingSecondaryID = secItem.id
+            }
+        }
     }
 
     private func stopWithFade(duration: TimeInterval) {
+        secondaryPlayer?.stop()
+        secondaryPlayer = nil
+        currentlyPlayingSecondaryID = nil
         guard let active = player else {
             isAudiblyPlaying = false
             currentlyPlayingSoundID = nil

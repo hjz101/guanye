@@ -336,6 +336,12 @@ extension BookshelfView {
                     }
 
                     Button {
+                        showBookCollections = true
+                    } label: {
+                        Label("作品合集 · 宇宙时间线", systemImage: "books.vertical")
+                    }
+
+                    Button {
                         showBlindBox = true
                     } label: {
                         Label("书荒盲盒 · 今日抽书", systemImage: "sparkles")
@@ -737,9 +743,9 @@ extension BookshelfView {
                     Label("导出为标准 TXT", systemImage: "doc.plaintext")
                 }
                 Button {
-                    Task { await exportBook(book, asEPUB: true) }
+                    deluxeEPUBExportBook = book
                 } label: {
-                    Label("导出为标准 EPUB 电子书", systemImage: "book.closed")
+                    Label("导出精装 EPUB 电子书…", systemImage: "book.closed.fill")
                 }
             } label: {
                 Label("导出离线书籍", systemImage: "square.and.arrow.up")

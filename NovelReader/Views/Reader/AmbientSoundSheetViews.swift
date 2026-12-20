@@ -65,6 +65,7 @@ struct AmbientSoundSubpageView: View {
         ScrollView {
             VStack(spacing: 12) {
                 masterControlCard
+                dualTrackMixerCard
                 builtInSoundscapesCard
                 customAudioCard
             }
@@ -72,6 +73,94 @@ struct AmbientSoundSubpageView: View {
             .padding(.top, showNavigationChrome ? 12 : 4)
             .padding(.bottom, 18)
         }
+    }
+
+    private var dualTrackMixerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("双轨混音叠加", systemImage: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                if let secID = store.secondarySoundID, let sec = store.item(forID: secID) {
+                    Text("已叠加：\(sec.name)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                } else {
+                    Text("未叠加")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    let noneSelected = (store.secondarySoundID == nil)
+                    Button {
+                        soundPlayer.setSecondarySound(nil)
+                    } label: {
+                        Text("关闭")
+                            .font(.caption2.weight(noneSelected ? .semibold : .regular))
+                            .foregroundStyle(noneSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 32)
+                            .background(noneSelected ? palette.primaryButtonBg : palette.cardElevated, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(AmbientSoundItem.builtInItems.filter { $0.id != resolvedSound.id }) { item in
+                        let selected = (store.secondarySoundID == item.id)
+                        Button {
+                            soundPlayer.setSecondarySound(item)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: item.kind.systemImage)
+                                    .font(.caption2)
+                                Text(item.name)
+                                    .font(.caption2.weight(selected ? .semibold : .regular))
+                            }
+                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 32)
+                            .background(selected ? palette.primaryButtonBg : palette.cardElevated, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if store.secondarySoundID != nil {
+                HStack(spacing: 8) {
+                    Text("副轨音量")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                    Slider(
+                        value: Binding(
+                            get: { store.secondaryVolume },
+                            set: { soundPlayer.setSecondaryVolume($0) }
+                        ),
+                        in: 0.05...1.0
+                    )
+                    .tint(palette.accent)
+                    Text("\(Int((store.secondaryVolume * 100).rounded()))%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkSecondary)
+                        .frame(width: 34, alignment: .trailing)
+                }
+            }
+
+            Toggle(isOn: Binding(
+                get: { store.duckDuringTTS },
+                set: { soundPlayer.setDuckDuringTTS($0) }
+            )) {
+                Text("听书 / 朗读时自动压低环境音")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .tint(palette.accent)
+        }
+        .padding(14)
+        .studyCard(palette, cornerRadius: 16)
     }
 
     private var masterControlCard: some View {

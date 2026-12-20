@@ -468,6 +468,22 @@ extension ReaderView {
                 .presentationDragIndicator(.visible)
             }
         }
+        .sheet(isPresented: Binding(
+            get: { inlineCorrectionTarget != nil },
+            set: { if !$0 { inlineCorrectionTarget = nil } }
+        )) {
+            if let vm = viewModel, let target = inlineCorrectionTarget {
+                InlineTextCorrectionSheet(
+                    originalText: target,
+                    previewStats: vm.previewInlineCorrectionMatchCount(for: target),
+                    onApply: { orig, repl, scope in
+                        let hits = vm.applyInlineTextCorrection(original: orig, replacement: repl, scope: scope)
+                        showQuickToast(scope == .bookReplaceRule ? "已写入本书替换规则（命中 \(hits) 处）" : "已修正当前章正文")
+                        return hits
+                    }
+                )
+            }
+        }
         .sheet(isPresented: $showVocabularySheet) {
             VocabularySheet(
                 initialText: vocabularySeedTerm,

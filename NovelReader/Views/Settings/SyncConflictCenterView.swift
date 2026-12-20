@@ -257,8 +257,7 @@ struct SyncConflictCenterView: View {
         do {
             let payload = try await service.uploadCurrentSnapshot(
                 from: modelContext,
-                syncThemeAssets: configStore.backupThemes,
-                syncLocalBooks: configStore.backupLocalBooks,
+                scope: configStore.backupScope,
                 forceOverwrite: true,
                 onDetailedProgress: { p in forceProgress = p }
             )

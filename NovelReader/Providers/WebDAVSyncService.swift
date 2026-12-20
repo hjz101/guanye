@@ -88,12 +88,19 @@ struct WebDAVSyncService: Sendable {
     func uploadCurrentSnapshot(
         from context: ModelContext,
         themeManager: ThemeManager = .shared,
-        syncThemeAssets: Bool = true,
-        syncLocalBooks: Bool = false,
+        scope: WebDAVBackupScope = .all,
+        syncThemeAssets: Bool? = nil,
+        syncLocalBooks: Bool? = nil,
         forceOverwrite: Bool = false,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
         onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
+        if scope.isEmpty {
+            throw BookProviderError.notConfigured("请至少在「备份内容」中开启一项要备份的数据")
+        }
+        let effectiveSyncThemeAssets = (syncThemeAssets ?? scope.themes) && scope.themes
+        let effectiveSyncLocalBooks = (syncLocalBooks ?? scope.localBooks) && scope.localBooks
+
         func emit(_ p: WebDAVSyncProgress) {
             onDetailedProgress?(p)
             onProgress?("\(p.phase.rawValue)：\(p.currentItem)")
@@ -102,19 +109,24 @@ struct WebDAVSyncService: Sendable {
         emit(WebDAVSyncProgress(phase: .queuing, currentItem: "等待同步队列…", overallFraction: 0.02))
         try await WebDAVOperationGate.shared.acquire(operationKey)
         do {
-            emit(WebDAVSyncProgress(phase: .snapshotting, currentItem: "整理书架、书源与阅读统计…", overallFraction: 0.08))
-            let shelfBooks = (try? context.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)) ?? []
-            let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: shelfBooks)
+            emit(WebDAVSyncProgress(phase: .snapshotting, currentItem: "按已选备份范围打包数据…", overallFraction: 0.08))
+            let shelfBooks = (scope.booksAndProgress || effectiveSyncLocalBooks)
+                ? ((try? context.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)) ?? [])
+                : []
+            let precomputedIdentities = scope.booksAndProgress
+                ? await TXTDirectoryIdentity.precomputeMap(for: shelfBooks)
+                : [:]
             try Task.checkCancellation()
             // WebDAV syncs theme images incrementally into ThemeAssets/, so keep the main JSON compact and fast.
             let payload = try Self.buildPayload(
                 from: context,
                 themeManager: themeManager,
                 precomputedTXTIdentities: precomputedIdentities,
-                includeInlineThemeAssets: false
+                includeInlineThemeAssets: false,
+                scope: scope
             )
 
-            let snapshotEndFraction: Double = (syncThemeAssets || syncLocalBooks) ? 0.30 : 0.96
+            let snapshotEndFraction: Double = (effectiveSyncThemeAssets || effectiveSyncLocalBooks) ? 0.30 : 0.96
             var completedStages: [String] = []
             try await uploadBackup(
                 payload,
@@ -128,10 +140,16 @@ struct WebDAVSyncService: Sendable {
                     ))
                 }
             )
-            completedStages.append("核心数据（\(payload.books.count) 本进度 · \(payload.bookSources.count) 书源 · \(payload.notes.count) 批注）")
+            var snapshotParts: [String] = []
+            if scope.booksAndProgress { snapshotParts.append("\(payload.books.count) 本进度") }
+            if scope.sourcesAndRules { snapshotParts.append("\(payload.bookSources.count) 书源") }
+            if scope.notesAndStudy { snapshotParts.append("\(payload.notes.count) 批注") }
+            if scope.readerPreferences { snapshotParts.append("排版与偏好") }
+            if scope.customTemplates { snapshotParts.append("自定义模板") }
+            completedStages.append("数据快照（\(snapshotParts.isEmpty ? "已同步" : snapshotParts.joined(separator: " · "))）")
 
-            if syncThemeAssets, let packs = payload.themes?.customPacks, !packs.isEmpty {
-                let themeEndFraction: Double = syncLocalBooks ? 0.62 : 0.98
+            if effectiveSyncThemeAssets, let packs = payload.themes?.customPacks, !packs.isEmpty {
+                let themeEndFraction: Double = effectiveSyncLocalBooks ? 0.62 : 0.98
                 let themeCount = await syncThemeAssetsUp(
                     for: packs,
                     assetStore: themeManager.assetStore,
@@ -143,8 +161,8 @@ struct WebDAVSyncService: Sendable {
                 completedStages.append("自定义主题（\(packs.count) 套 · 同步 \(themeCount.uploaded) 项 / 已有 \(themeCount.skipped) 项）")
             }
 
-            if syncLocalBooks {
-                let booksBase = (syncThemeAssets && !(payload.themes?.customPacks.isEmpty ?? true)) ? 0.62 : snapshotEndFraction
+            if effectiveSyncLocalBooks {
+                let booksBase = (effectiveSyncThemeAssets && !(payload.themes?.customPacks.isEmpty ?? true)) ? 0.62 : snapshotEndFraction
                 let bookResult = await syncLocalBooksUp(
                     for: shelfBooks,
                     baseFraction: booksBase,
@@ -176,8 +194,9 @@ struct WebDAVSyncService: Sendable {
     func syncCurrentSnapshotWithMerge(
         from context: ModelContext,
         themeManager: ThemeManager = .shared,
-        syncThemeAssets: Bool = true,
-        syncLocalBooks: Bool = false,
+        scope: WebDAVBackupScope = .all,
+        syncThemeAssets: Bool? = nil,
+        syncLocalBooks: Bool? = nil,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
         onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
@@ -185,6 +204,7 @@ struct WebDAVSyncService: Sendable {
             let payload = try await uploadCurrentSnapshot(
                 from: context,
                 themeManager: themeManager,
+                scope: scope,
                 syncThemeAssets: syncThemeAssets,
                 syncLocalBooks: syncLocalBooks,
                 onProgress: onProgress,
@@ -200,6 +220,7 @@ struct WebDAVSyncService: Sendable {
             _ = try await restoreBackup(
                 into: context,
                 themeManager: themeManager,
+                scope: scope,
                 syncThemeAssets: syncThemeAssets,
                 syncLocalBooks: syncLocalBooks,
                 onProgress: onProgress,
@@ -208,6 +229,7 @@ struct WebDAVSyncService: Sendable {
             let mergedPayload = try await uploadCurrentSnapshot(
                 from: context,
                 themeManager: themeManager,
+                scope: scope,
                 syncThemeAssets: syncThemeAssets,
                 syncLocalBooks: syncLocalBooks,
                 onProgress: onProgress,
@@ -311,11 +333,18 @@ struct WebDAVSyncService: Sendable {
     func restoreBackup(
         into context: ModelContext,
         themeManager: ThemeManager = .shared,
-        syncThemeAssets: Bool = true,
-        syncLocalBooks: Bool = true,
+        scope: WebDAVBackupScope = .all,
+        syncThemeAssets: Bool? = nil,
+        syncLocalBooks: Bool? = nil,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
         onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> WebDAVRestoreSummary {
+        if scope.isEmpty {
+            throw BookProviderError.notConfigured("请至少在「备份内容」中开启一项要恢复的数据")
+        }
+        let effectiveSyncThemeAssets = (syncThemeAssets ?? scope.themes) && scope.themes
+        let effectiveSyncLocalBooks = (syncLocalBooks ?? scope.localBooks) && scope.localBooks
+
         func emit(_ p: WebDAVSyncProgress) {
             onDetailedProgress?(p)
             onProgress?("\(p.phase.rawValue)：\(p.currentItem)")
@@ -326,14 +355,14 @@ struct WebDAVSyncService: Sendable {
         do {
             emit(WebDAVSyncProgress(phase: .downloadingSnapshot, currentItem: "下载云端核心快照…", overallFraction: 0.14))
             let downloaded = try await downloadVersionedBackup()
-            var completedStages = ["下载核心快照（\(downloaded.payload.books.count) 本书）"]
+            var completedStages = ["下载云端快照（\(downloaded.payload.books.count) 本书）"]
 
-            if syncThemeAssets, let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
+            if effectiveSyncThemeAssets, let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
                 await syncThemeAssetsDown(
                     for: packs,
                     assetStore: themeManager.assetStore,
                     baseFraction: 0.25,
-                    spanFraction: syncLocalBooks ? 0.30 : 0.60,
+                    spanFraction: effectiveSyncLocalBooks ? 0.30 : 0.60,
                     completedStages: completedStages,
                     onDetailedProgress: emit
                 )
@@ -341,7 +370,7 @@ struct WebDAVSyncService: Sendable {
             }
 
             var restoredLocalBookIDs = Set<UUID>()
-            if syncLocalBooks {
+            if effectiveSyncLocalBooks && scope.booksAndProgress {
                 restoredLocalBookIDs = await syncLocalBooksDown(
                     for: downloaded.payload.books,
                     baseFraction: 0.55,
@@ -356,18 +385,19 @@ struct WebDAVSyncService: Sendable {
 
             emit(WebDAVSyncProgress(
                 phase: .mergingData,
-                currentItem: "合并书架、批注与阅读进度…",
+                currentItem: "按已选范围合并云端数据…",
                 overallFraction: 0.94,
                 completedStages: completedStages
             ))
-            let existingBooks = (try? context.fetch(FetchDescriptor<Book>())) ?? []
-            let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: existingBooks)
+            let existingBooks = scope.booksAndProgress ? ((try? context.fetch(FetchDescriptor<Book>())) ?? []) : []
+            let precomputedIdentities = scope.booksAndProgress ? await TXTDirectoryIdentity.precomputeMap(for: existingBooks) : [:]
             let summary = try Self.mergeRestore(
                 downloaded.payload,
                 into: context,
                 themeManager: themeManager,
                 precomputedTXTIdentities: precomputedIdentities,
-                restoredLocalBookIDs: restoredLocalBookIDs
+                restoredLocalBookIDs: restoredLocalBookIDs,
+                scope: scope
             )
             await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
             emit(WebDAVSyncProgress(

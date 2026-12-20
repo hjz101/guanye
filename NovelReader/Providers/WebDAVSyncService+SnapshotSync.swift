@@ -14,13 +14,14 @@ extension WebDAVSyncService {
         loadingAnimations: LoadingAnimationStore = .shared,
         journalWidgets: JournalWidgetStore = .shared,
         precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil,
-        includeInlineThemeAssets: Bool = true
+        includeInlineThemeAssets: Bool = true,
+        scope: WebDAVBackupScope = .all
     ) throws -> NovelReaderBackupPayload {
-        let books = try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)
-        let sources = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
-        let rules = try modelContext.fetch(FetchDescriptor<ReplaceRule>())
-        let notes = try modelContext.fetch(FetchDescriptor<LocalReaderNote>())
-        let sessions = try modelContext.fetch(FetchDescriptor<ReadingSession>())
+        let books = scope.booksAndProgress ? try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf) : []
+        let sources = scope.sourcesAndRules ? try modelContext.fetch(FetchDescriptor<BookSourceRecord>()) : []
+        let rules = scope.sourcesAndRules ? try modelContext.fetch(FetchDescriptor<ReplaceRule>()) : []
+        let notes = scope.notesAndStudy ? try modelContext.fetch(FetchDescriptor<LocalReaderNote>()) : []
+        let sessions = scope.notesAndStudy ? try modelContext.fetch(FetchDescriptor<ReadingSession>()) : []
 
         let bookDTOs = books.map { b in
             b.migrateLegacyAudioProgressIfNeeded()
@@ -96,9 +97,9 @@ extension WebDAVSyncService {
             )
         }
 
-        let customPacks = themeManager.customPacks
+        let customPacks = scope.themes ? themeManager.customPacks : []
         let themeDTO: ThemeBackupDTO?
-        if !customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty || themeManager.readerPackID != nil {
+        if scope.themes, (!customPacks.isEmpty || !themeManager.bookThemeBindings.isEmpty || themeManager.readerPackID != nil) {
             var assetsBase64: [String: String] = [:]
             if includeInlineThemeAssets {
                 var totalAssetBytes = 0
@@ -127,33 +128,43 @@ extension WebDAVSyncService {
             themeDTO = nil
         }
 
-        let storedPreload = defaults.object(forKey: "reader.chapterPreloadCount") as? Int
-        let userCustomWidgets = journalWidgets.customWidgets.filter { !$0.isBuiltInTemplate }
-        let preferencesDTO = AppPreferencesBackupDTO(
-            chapterPreloadCount: ReaderSettingsStore.clampedChapterPreloadCount(storedPreload ?? ReaderSettingsStore.defaultChapterPreloadCount),
-            tabBarFourPlusOneEnabled: defaults.object(forKey: "app.tabBarFourPlusOneEnabled") as? Bool ?? false,
-            eyeCare: EyeCareBackupDTO(
-                isEnabled: eyeCare.isEnabled,
-                scopeRaw: eyeCare.scope.rawValue,
-                colorTemperature: eyeCare.colorTemperature,
-                tintIntensity: eyeCare.tintIntensity,
-                eInkEnabled: eyeCare.eInkEnabled,
-                eInkContrast: eyeCare.eInkContrast,
-                eInkHighContrastPaper: eyeCare.eInkHighContrastPaper,
-                eInkAutoFlashTransition: eyeCare.eInkAutoFlashTransition
-            ),
-            animationBindings: AnimationBindingsBackupDTO(
-                launchEnabled: launchAnimations.isEnabled,
-                launchActiveID: launchAnimations.activeAnimationID,
-                launchThemeBindings: launchAnimations.themeBindings,
-                loadingActiveID: loadingAnimations.activeAnimationID,
-                loadingIndicatorSizeRaw: loadingAnimations.indicatorSize.rawValue,
-                loadingCustomText: loadingAnimations.customLoadingText,
-                loadingThemeBindings: loadingAnimations.themeBindings
-            ),
-            journalBoardEntries: journalWidgets.boardEntries,
-            customJournalWidgets: userCustomWidgets.isEmpty ? nil : userCustomWidgets
-        )
+        let preferencesDTO: AppPreferencesBackupDTO?
+        if scope.readerPreferences {
+            let storedPreload = defaults.object(forKey: "reader.chapterPreloadCount") as? Int
+            let userCustomWidgets = journalWidgets.customWidgets.filter { !$0.isBuiltInTemplate }
+            preferencesDTO = AppPreferencesBackupDTO(
+                chapterPreloadCount: ReaderSettingsStore.clampedChapterPreloadCount(storedPreload ?? ReaderSettingsStore.defaultChapterPreloadCount),
+                tabBarFourPlusOneEnabled: defaults.object(forKey: "app.tabBarFourPlusOneEnabled") as? Bool ?? false,
+                eyeCare: EyeCareBackupDTO(
+                    isEnabled: eyeCare.isEnabled,
+                    scopeRaw: eyeCare.scope.rawValue,
+                    colorTemperature: eyeCare.colorTemperature,
+                    tintIntensity: eyeCare.tintIntensity,
+                    eInkEnabled: eyeCare.eInkEnabled,
+                    eInkContrast: eyeCare.eInkContrast,
+                    eInkHighContrastPaper: eyeCare.eInkHighContrastPaper,
+                    eInkAutoFlashTransition: eyeCare.eInkAutoFlashTransition
+                ),
+                animationBindings: AnimationBindingsBackupDTO(
+                    launchEnabled: launchAnimations.isEnabled,
+                    launchActiveID: launchAnimations.activeAnimationID,
+                    launchThemeBindings: launchAnimations.themeBindings,
+                    loadingActiveID: loadingAnimations.activeAnimationID,
+                    loadingIndicatorSizeRaw: loadingAnimations.indicatorSize.rawValue,
+                    loadingCustomText: loadingAnimations.customLoadingText,
+                    loadingThemeBindings: loadingAnimations.themeBindings
+                ),
+                journalBoardEntries: journalWidgets.boardEntries,
+                customJournalWidgets: userCustomWidgets.isEmpty ? nil : userCustomWidgets
+            )
+        } else {
+            preferencesDTO = nil
+        }
+
+        let hasAnyExtendedScope = scope.booksAndProgress || scope.sourcesAndRules || scope.notesAndStudy || scope.readerPreferences || scope.customTemplates
+        let extendedDTO = hasAnyExtendedScope
+            ? ExtendedUserBackupCoordinator.export(from: modelContext, scope: scope, defaults: defaults)
+            : nil
 
         return NovelReaderBackupPayload(
             schemaVersion: NovelReaderBackupPayload.currentSchemaVersion,
@@ -168,10 +179,10 @@ extension WebDAVSyncService {
             readingSessions: sessions.map {
                 ReadingSessionBackupDTO(id: $0.id, bookID: $0.bookID, bookTitle: $0.bookTitle, dayKey: $0.dayKey, durationSeconds: $0.durationSeconds, recordedAt: $0.recordedAt, activityKindRaw: $0.activityKindRaw, startedAt: $0.startedAt)
             },
-            pendingTXTRecoveries: modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" })
+            pendingTXTRecoveries: (scope.booksAndProgress && modelContext.container.schema.entities.contains(where: { $0.name == "PendingTXTRecovery" }))
                 ? try modelContext.fetch(FetchDescriptor<PendingTXTRecovery>()).map { try JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: $0.payloadData) } : [],
             preferences: preferencesDTO,
-            extendedData: ExtendedUserBackupCoordinator.export(from: modelContext, defaults: defaults)
+            extendedData: extendedDTO
         )
     }
 
@@ -219,7 +230,8 @@ extension WebDAVSyncService {
         loadingAnimations: LoadingAnimationStore = .shared,
         journalWidgets: JournalWidgetStore = .shared,
         precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil,
-        restoredLocalBookIDs: Set<UUID> = []
+        restoredLocalBookIDs: Set<UUID> = [],
+        scope: WebDAVBackupScope = .all
     ) throws -> WebDAVRestoreSummary {
         try payload.validateVersion()
         // Preserve the caller's pending edits before starting a recoverable restore.
@@ -264,9 +276,9 @@ extension WebDAVSyncService {
             pending.append(record)
             pendingKeys.insert(record.key)
         }
-        for recovery in payload.pendingTXTRecoveries { try retain(recovery) }
+        for recovery in (scope.booksAndProgress ? payload.pendingTXTRecoveries : []) { try retain(recovery) }
 
-        for dto in payload.books {
+        for dto in (scope.booksAndProgress ? payload.books : []) {
             let matched = matchingRestoreBook(dto, in: existingBooks, txtIdentities: resolvedTXTIdentities)
             // Shelf metadata belongs to the same local book even when its directory changed.
             // Keep this fallback separate from the position identity checked below.
@@ -442,7 +454,7 @@ extension WebDAVSyncService {
         var sourcesByURL = existingSources.reduce(into: [String: BookSourceRecord]()) { index, source in
             if index[source.sourceURL] == nil { index[source.sourceURL] = source }
         }
-        for s in payload.bookSources {
+        for s in (scope.sourcesAndRules ? payload.bookSources : []) {
             if let existing = sourcesByURL[s.sourceURL] {
                 // The portable schema has no source modification timestamp. Preserve local edits.
                 if existing.name != s.name || existing.groupName != s.groupName || existing.enabled != s.enabled || existing.rawJSON != s.rawJSON {
@@ -463,7 +475,7 @@ extension WebDAVSyncService {
         }
 
         var rulesMerged = 0
-        for r in payload.replaceRules {
+        for r in (scope.sourcesAndRules ? payload.replaceRules : []) {
             let exists = existingRules.contains { $0.pattern == r.pattern && $0.replacement == r.replacement && $0.scope == r.scope && $0.isRegex == r.isRegex }
             if !exists {
                 let record = ReplaceRule(
@@ -482,7 +494,7 @@ extension WebDAVSyncService {
 
         var notesByID = Dictionary(existingNotes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var notesAdded = 0
-        for note in payload.notes {
+        for note in (scope.notesAndStudy ? payload.notes : []) {
             if blockedTXTBooks.contains(note.bookID) { continue }
             if let existing = notesByID[note.id] {
                 if let bookID = bookIDMapping[note.bookID] { existing.bookID = bookID }
@@ -495,7 +507,7 @@ extension WebDAVSyncService {
         }
         var sessionsByID = Dictionary(existingSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var sessionsAdded = 0
-        for session in payload.readingSessions {
+        for session in (scope.notesAndStudy ? payload.readingSessions : []) {
             if let existing = sessionsByID[session.id] {
                 if let bookID = bookIDMapping[session.bookID] { existing.bookID = bookID }
                 existing.durationSeconds = max(existing.durationSeconds, session.durationSeconds)
@@ -517,7 +529,7 @@ extension WebDAVSyncService {
         }
 
         var themesMerged = 0
-        if let themeBackup = payload.themes {
+        if scope.themes, let themeBackup = payload.themes {
             var remappedAssets: [String: String] = [:]
             if let assetsMap = themeBackup.assetsBase64 {
                 for (origName, b64) in assetsMap {
@@ -578,7 +590,7 @@ extension WebDAVSyncService {
             }
         }
 
-        if let prefs = payload.preferences {
+        if scope.readerPreferences, let prefs = payload.preferences {
             var didTouchReaderDefaults = false
             if let preload = prefs.chapterPreloadCount {
                 defaults.set(ReaderSettingsStore.clampedChapterPreloadCount(preload), forKey: "reader.chapterPreloadCount")
@@ -637,6 +649,7 @@ extension WebDAVSyncService {
                 extended,
                 into: modelContext,
                 bookIDMapping: bookIDMapping,
+                scope: scope,
                 defaults: defaults
             )
             try modelContext.save()

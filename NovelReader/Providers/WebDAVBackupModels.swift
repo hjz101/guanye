@@ -12,6 +12,34 @@ struct WebDAVConfigSnapshot: Sendable {
     var skipConditionalWriteHeaders: Bool = false
 }
 
+struct WebDAVBackupScope: Codable, Sendable, Equatable {
+    var booksAndProgress: Bool = true
+    var sourcesAndRules: Bool = true
+    var notesAndStudy: Bool = true
+    var readerPreferences: Bool = true
+    var customTemplates: Bool = true
+    var themes: Bool = true
+    var localBooks: Bool = true
+
+    static let all = WebDAVBackupScope()
+    static let totalCount = 7
+
+    var enabledCount: Int {
+        [booksAndProgress, sourcesAndRules, notesAndStudy, readerPreferences, customTemplates, themes, localBooks]
+            .filter { $0 }.count
+    }
+
+    var isEmpty: Bool { enabledCount == 0 }
+
+    /// Lightweight scope for 30s background silent sync: keeps user's JSON selections
+    /// while skipping heavy local book archive uploads.
+    var forSilentAutoSync: WebDAVBackupScope {
+        var copy = self
+        copy.localBooks = false
+        return copy
+    }
+}
+
 struct WebDAVSyncProgress: Sendable, Equatable {
     enum Phase: String, Sendable {
         case queuing = "准备同步队列"
@@ -44,6 +72,11 @@ final class WebDAVConfigStore {
         static let remoteFolder = "webdav.remoteFolder"
         static let lastBackupDate = "webdav.lastBackupDate"
         static let autoSyncEnabled = "webdav.autoSyncEnabled"
+        static let backupBooksAndProgress = "webdav.backupBooksAndProgress"
+        static let backupSourcesAndRules = "webdav.backupSourcesAndRules"
+        static let backupNotesAndStudy = "webdav.backupNotesAndStudy"
+        static let backupReaderPreferences = "webdav.backupReaderPreferences"
+        static let backupCustomTemplates = "webdav.backupCustomTemplates"
         static let backupLocalBooks = "webdav.backupLocalBooks"
         static let backupThemes = "webdav.backupThemes"
         static let compatSkipETagLock = "webdav.compatSkipETagLock"
@@ -72,11 +105,48 @@ final class WebDAVConfigStore {
     var autoSyncEnabled: Bool {
         didSet { defaults.set(autoSyncEnabled, forKey: Keys.autoSyncEnabled) }
     }
+    var backupBooksAndProgress: Bool {
+        didSet { defaults.set(backupBooksAndProgress, forKey: Keys.backupBooksAndProgress) }
+    }
+    var backupSourcesAndRules: Bool {
+        didSet { defaults.set(backupSourcesAndRules, forKey: Keys.backupSourcesAndRules) }
+    }
+    var backupNotesAndStudy: Bool {
+        didSet { defaults.set(backupNotesAndStudy, forKey: Keys.backupNotesAndStudy) }
+    }
+    var backupReaderPreferences: Bool {
+        didSet { defaults.set(backupReaderPreferences, forKey: Keys.backupReaderPreferences) }
+    }
+    var backupCustomTemplates: Bool {
+        didSet { defaults.set(backupCustomTemplates, forKey: Keys.backupCustomTemplates) }
+    }
     var backupLocalBooks: Bool {
         didSet { defaults.set(backupLocalBooks, forKey: Keys.backupLocalBooks) }
     }
     var backupThemes: Bool {
         didSet { defaults.set(backupThemes, forKey: Keys.backupThemes) }
+    }
+
+    var backupScope: WebDAVBackupScope {
+        WebDAVBackupScope(
+            booksAndProgress: backupBooksAndProgress,
+            sourcesAndRules: backupSourcesAndRules,
+            notesAndStudy: backupNotesAndStudy,
+            readerPreferences: backupReaderPreferences,
+            customTemplates: backupCustomTemplates,
+            themes: backupThemes,
+            localBooks: backupLocalBooks
+        )
+    }
+
+    func setAllBackupScopes(_ enabled: Bool) {
+        backupBooksAndProgress = enabled
+        backupSourcesAndRules = enabled
+        backupNotesAndStudy = enabled
+        backupReaderPreferences = enabled
+        backupCustomTemplates = enabled
+        backupThemes = enabled
+        backupLocalBooks = enabled
     }
     /// Skips If-Match / If-None-Match headers for WebDAV gateways (Alist / OpenList / cloud-drive proxies)
     /// that return HTTP 412 even on fresh PUTs.
@@ -108,6 +178,11 @@ final class WebDAVConfigStore {
         let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
         self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? false
+        self.backupBooksAndProgress = defaults.object(forKey: Keys.backupBooksAndProgress) as? Bool ?? true
+        self.backupSourcesAndRules = defaults.object(forKey: Keys.backupSourcesAndRules) as? Bool ?? true
+        self.backupNotesAndStudy = defaults.object(forKey: Keys.backupNotesAndStudy) as? Bool ?? true
+        self.backupReaderPreferences = defaults.object(forKey: Keys.backupReaderPreferences) as? Bool ?? true
+        self.backupCustomTemplates = defaults.object(forKey: Keys.backupCustomTemplates) as? Bool ?? true
         self.backupLocalBooks = defaults.object(forKey: Keys.backupLocalBooks) as? Bool ?? true
         self.backupThemes = defaults.object(forKey: Keys.backupThemes) as? Bool ?? true
         self.compatSkipETagLock = defaults.object(forKey: Keys.compatSkipETagLock) as? Bool ?? false
@@ -140,7 +215,8 @@ final class WebDAVAutoSyncCoordinator {
 
     func scheduleSilentSync(modelContext: ModelContext, trigger: String, force: Bool = false) {
         let store = WebDAVConfigStore.shared
-        guard store.autoSyncEnabled, store.isCredentialsReady else { return }
+        let silentScope = store.backupScope.forSilentAutoSync
+        guard store.autoSyncEnabled, store.isCredentialsReady, !silentScope.isEmpty else { return }
         if !force && Date().timeIntervalSince(lastAttemptDate) < minimumCooldownSeconds {
             return
         }
@@ -171,7 +247,9 @@ final class WebDAVAutoSyncCoordinator {
                 // leaving bulk theme image asset uploads to explicit manual backups.
                 _ = try await service.syncCurrentSnapshotWithMerge(
                     from: modelContext,
-                    syncThemeAssets: false
+                    scope: silentScope,
+                    syncThemeAssets: false,
+                    syncLocalBooks: false
                 )
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"

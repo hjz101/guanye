@@ -24,12 +24,15 @@ struct WebDAVSettingsView: View {
     @State private var showAccountSheet = false
     @State private var showBackupScopeSheet = false
     @State private var localBooksBytesSummary: String = ""
+    @State private var replaceRuleCount: Int = 0
+    @State private var noteCount: Int = 0
+    @State private var sessionCount: Int = 0
 
     private var backupScopeSubtitle: String {
-        var parts = ["核心"]
-        if configStore.backupThemes { parts.append("主题") }
-        if configStore.backupLocalBooks { parts.append("本地书") }
-        return parts.joined(separator: " · ")
+        let count = configStore.backupScope.enabledCount
+        if count == WebDAVBackupScope.totalCount { return "全部 \(WebDAVBackupScope.totalCount) 项" }
+        if count == 0 { return "未选择备份项" }
+        return "已选 \(count)/\(WebDAVBackupScope.totalCount) 项"
     }
 
     private var shelfBooks: [Book] {
@@ -104,10 +107,13 @@ struct WebDAVSettingsView: View {
         }
         .sheet(isPresented: $showBackupScopeSheet) {
             backupScopeSheet
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .task(id: localShelfBooks.count) {
+            replaceRuleCount = (try? modelContext.fetchCount(FetchDescriptor<ReplaceRule>())) ?? 0
+            noteCount = (try? modelContext.fetchCount(FetchDescriptor<LocalReaderNote>())) ?? 0
+            sessionCount = (try? modelContext.fetchCount(FetchDescriptor<ReadingSession>())) ?? 0
             let bookIDs = localShelfBooks.map(\.id)
             let bytes = await Task.detached(priority: .utility) {
                 bookIDs.reduce(Int64(0)) { sum, id in
@@ -341,18 +347,33 @@ struct WebDAVSettingsView: View {
         .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
-    // MARK: - Backup Scope Sheet (Core + Themes + Local Books)
+    // MARK: - Backup Scope Sheet (Per-Category Switches)
 
     private var backupScopeSheet: some View {
-        NavigationStack {
+        let allSelected = configStore.backupScope.enabledCount == WebDAVBackupScope.totalCount
+        return NavigationStack {
             ScrollView {
-                backupScopeCard
-                    .padding(16)
+                VStack(alignment: .leading, spacing: 12) {
+                    backupScopeCard
+                    Text("「立即备份」「自动静默同步」与「云端恢复」均仅处理已开启的分类；API Key 与 WebDAV 密码仅存本机钥匙串，绝不上传。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .padding(.horizontal, 4)
+                }
+                .padding(16)
             }
             .studyCanvas(palette)
-            .navigationTitle("备份内容")
+            .navigationTitle("备份内容（\(configStore.backupScope.enabledCount)/\(WebDAVBackupScope.totalCount)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(allSelected ? "全不选" : "全选") {
+                        configStore.setAllBackupScopes(!allSelected)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.accent)
+                    .disabled(isBusy)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") {
                         showBackupScopeSheet = false
@@ -365,81 +386,91 @@ struct WebDAVSettingsView: View {
     }
 
     private var backupScopeCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("备份内容")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
+        let detailTplCount = BookDetailTemplateStore.shared.userTemplates.count
+        let reportTplCount = MonthlyReportTemplateStore.shared.userTemplates.count
+        return VStack(alignment: .leading, spacing: 12) {
+            scopeToggleRow(
+                icon: "book.closed.fill",
+                title: "书架与阅读进度",
+                subtitle: "\(shelfBooks.count) 本书进度 · 书签、分组、养肥、书单、跨媒体、私密书架",
+                isOn: $configStore.backupBooksAndProgress
+            )
+            Divider().opacity(0.22)
+            scopeToggleRow(
+                icon: "tray.2.fill",
+                title: "书源与净化规则",
+                subtitle: "\(allSources.count) 条书源 · \(replaceRuleCount) 条净化规则 · 订阅源、口味画像、高亮规则",
+                isOn: $configStore.backupSourcesAndRules
+            )
+            Divider().opacity(0.22)
+            scopeToggleRow(
+                icon: "highlighter",
+                title: "笔记、统计与深度阅读",
+                subtitle: "\(noteCount) 条批注 · \(sessionCount) 条统计 · 精读笔记、热力图、生词本、人物志、伏笔、设定集",
+                isOn: $configStore.backupNotesAndStudy
+            )
+            Divider().opacity(0.22)
+            scopeToggleRow(
+                icon: "textformat.size",
+                title: "排版、手感与偏好设置",
+                subtitle: "字号边距、翻页手感、单书配置、语境/智能排版、护眼墨水屏、动画、手账与场景规则",
+                isOn: $configStore.backupReaderPreferences
+            )
+            Divider().opacity(0.22)
+            scopeToggleRow(
+                icon: "rectangle.3.group.fill",
+                title: "自定义模板",
+                subtitle: "\(detailTplCount) 套书籍详情页模板 · \(reportTplCount) 套阅读月报模板与偏好",
+                isOn: $configStore.backupCustomTemplates
+            )
+            Divider().opacity(0.22)
+            scopeToggleRow(
+                icon: "paintpalette.fill",
+                title: "自定义主题与素材",
+                subtitle: "\(themeManager.customPacks.count) 套主题 · \(customThemeAssetCount) 项壁纸/图标（增量同步）",
+                isOn: $configStore.backupThemes
+            )
+            Divider().opacity(0.22)
+            scopeToggleRow(
+                icon: "books.vertical.fill",
+                title: "本地书籍原文件",
+                subtitle: localShelfBooks.isEmpty
+                    ? "当前无本地导入书籍"
+                    : "\(localShelfBooks.count) 本本地书\(localBooksBytesSummary.isEmpty ? "" : "（约 \(localBooksBytesSummary)）") · 增量打包上传",
+                isOn: $configStore.backupLocalBooks
+            )
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+    }
 
+    private func scopeToggleRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        Toggle(isOn: isOn) {
             HStack(spacing: 10) {
-                Image(systemName: "doc.text.fill")
+                Image(systemName: icon)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.accent)
                     .frame(width: 28, height: 28)
                     .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("核心数据（始终包含）")
+                    Text(title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
-                    Text("\(shelfBooks.count) 本书进度 · \(allSources.count) 条书源 · 排版手感/规则/模板/笔记/合集/生词本")
+                    Text(subtitle)
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(palette.accent)
-            }
-
-            Divider().opacity(0.22)
-
-            Toggle(isOn: $configStore.backupThemes) {
-                HStack(spacing: 10) {
-                    Image(systemName: "paintpalette.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 28, height: 28)
-                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("自定义主题与素材")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text("\(themeManager.customPacks.count) 套主题 · \(customThemeAssetCount) 项壁纸/图标（增量同步）")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .tint(palette.accent)
-            .disabled(isBusy)
-
-            Divider().opacity(0.22)
-
-            Toggle(isOn: $configStore.backupLocalBooks) {
-                HStack(spacing: 10) {
-                    Image(systemName: "books.vertical.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 28, height: 28)
-                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("本地书籍原文件")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text(
-                            localShelfBooks.isEmpty
-                                ? "当前无本地导入书籍"
-                                : "\(localShelfBooks.count) 本本地书\(localBooksBytesSummary.isEmpty ? "" : "（约 \(localBooksBytesSummary)）") · 增量打包上传"
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
-                    }
-                }
-            }
-            .tint(palette.accent)
-            .disabled(isBusy)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+        .tint(palette.accent)
+        .disabled(isBusy)
     }
 
     // MARK: - Status Feedback & Live Progress Card
@@ -749,22 +780,19 @@ struct WebDAVSettingsView: View {
             syncProgress = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
-        let includeThemes = configStore.backupThemes
-        let includeLocalBooks = configStore.backupLocalBooks
+        let scope = configStore.backupScope
         do {
             let payload: NovelReaderBackupPayload
             if mergeOnConflict {
                 payload = try await service.syncCurrentSnapshotWithMerge(
                     from: modelContext,
-                    syncThemeAssets: includeThemes,
-                    syncLocalBooks: includeLocalBooks,
+                    scope: scope,
                     onDetailedProgress: { p in syncProgress = p }
                 )
             } else {
                 payload = try await service.uploadCurrentSnapshot(
                     from: modelContext,
-                    syncThemeAssets: includeThemes,
-                    syncLocalBooks: includeLocalBooks,
+                    scope: scope,
                     forceOverwrite: forceOverwrite,
                     onDetailedProgress: { p in syncProgress = p }
                 )
@@ -802,8 +830,7 @@ struct WebDAVSettingsView: View {
         do {
             let summary = try await service.restoreBackup(
                 into: modelContext,
-                syncThemeAssets: configStore.backupThemes,
-                syncLocalBooks: configStore.backupLocalBooks,
+                scope: configStore.backupScope,
                 onDetailedProgress: { p in syncProgress = p }
             )
             lastTestPassed = true

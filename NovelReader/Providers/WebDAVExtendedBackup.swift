@@ -131,6 +131,7 @@ enum ExtendedUserBackupCoordinator {
 
     static func export(
         from modelContext: ModelContext,
+        scope: WebDAVBackupScope = .all,
         defaults: UserDefaults = .standard,
         contextualTypesetting: ContextualTypesettingStore = .shared,
         smartFormat: WebNovelSmartFormatStore = .shared,
@@ -152,7 +153,8 @@ enum ExtendedUserBackupCoordinator {
         themeAutoRules: ThemeAutoRuleStore = .shared
     ) -> ExtendedUserBackupDTO {
         let characterDTOs: [BookCharacterBackupDTO]
-        if modelContext.container.schema.entities.contains(where: { $0.name == "BookCharacterEntry" }),
+        if scope.notesAndStudy,
+           modelContext.container.schema.entities.contains(where: { $0.name == "BookCharacterEntry" }),
            let rows = try? modelContext.fetch(FetchDescriptor<BookCharacterEntry>()) {
             characterDTOs = rows.map {
                 BookCharacterBackupDTO(
@@ -172,19 +174,19 @@ enum ExtendedUserBackupCoordinator {
             characterDTOs = []
         }
 
-        let studyData = studyNotes.exportAllBooksBundleData()
-        let dwellData = dwellHeat.exportJSONData()
+        let studyData = scope.notesAndStudy ? studyNotes.exportAllBooksBundleData() : Data()
+        let dwellData = scope.notesAndStudy ? dwellHeat.exportJSONData() : Data()
 
         return ExtendedUserBackupDTO(
-            readerSettings: ReaderSettingsStore.exportBackupSnapshot(from: defaults),
-            contextualTypesetting: ContextualTypesettingBackupDTO(
+            readerSettings: scope.readerPreferences ? ReaderSettingsStore.exportBackupSnapshot(from: defaults) : nil,
+            contextualTypesetting: scope.readerPreferences ? ContextualTypesettingBackupDTO(
                 overrideTheme: contextualTypesetting.overrideTheme,
                 dialogueStyleRaw: contextualTypesetting.dialogueHighlightStyle.rawValue,
                 dialogueBubbleStripQuotes: contextualTypesetting.dialogueBubbleStripQuotes,
                 dialogueColorHex: contextualTypesetting.dialogueColorHex,
                 immersiveEffects: contextualTypesetting.immersiveEffects
-            ),
-            webNovelSmartFormat: WebNovelSmartFormatBackupDTO(
+            ) : nil,
+            webNovelSmartFormat: scope.readerPreferences ? WebNovelSmartFormatBackupDTO(
                 isEnabled: smartFormat.isEnabled,
                 stripAuthorPS: smartFormat.stripAuthorPS,
                 stripSiteWatermarks: smartFormat.stripSiteWatermarks,
@@ -192,24 +194,24 @@ enum ExtendedUserBackupCoordinator {
                 splitDialogue: smartFormat.splitDialogue,
                 normalizePunctuation: smartFormat.normalizePunctuation,
                 normalizeQuotesAndDashes: smartFormat.normalizeQuotesAndDashes
-            ),
-            highlightRules: highlightRules.rules.isEmpty ? nil : highlightRules.rules,
-            bookDetailTemplates: bookDetailTemplates.userTemplates.isEmpty ? nil : bookDetailTemplates.userTemplates,
-            monthlyReportTemplates: monthlyReports.userTemplates.isEmpty ? nil : monthlyReports.userTemplates,
-            monthlyReportPreferences: monthlyReports.preferences,
-            sourceSubscriptions: sourceSubscriptions.subscriptions.isEmpty ? nil : sourceSubscriptions.subscriptions,
-            tasteProfile: tasteProfile.config,
-            bookCollections: bookCollections.collections.isEmpty ? nil : bookCollections.collections,
-            crossMediaLinks: crossMediaLinks.links.isEmpty ? nil : crossMediaLinks.links,
-            privateBookIDs: privateShelf.privateBookIDs.isEmpty ? nil : Array(privateShelf.privateBookIDs),
-            vocabularyEntries: vocabulary.entries.isEmpty ? nil : vocabulary.entries,
-            characterEntries: characterDTOs.isEmpty ? nil : characterDTOs,
-            foreshadowingClues: foreshadowing.clues.isEmpty ? nil : foreshadowing.clues,
-            worldbuildingEntries: worldbuilding.allEntries.isEmpty ? nil : worldbuilding.allEntries,
+            ) : nil,
+            highlightRules: (scope.sourcesAndRules && !highlightRules.rules.isEmpty) ? highlightRules.rules : nil,
+            bookDetailTemplates: (scope.customTemplates && !bookDetailTemplates.userTemplates.isEmpty) ? bookDetailTemplates.userTemplates : nil,
+            monthlyReportTemplates: (scope.customTemplates && !monthlyReports.userTemplates.isEmpty) ? monthlyReports.userTemplates : nil,
+            monthlyReportPreferences: scope.customTemplates ? monthlyReports.preferences : nil,
+            sourceSubscriptions: (scope.sourcesAndRules && !sourceSubscriptions.subscriptions.isEmpty) ? sourceSubscriptions.subscriptions : nil,
+            tasteProfile: scope.sourcesAndRules ? tasteProfile.config : nil,
+            bookCollections: (scope.booksAndProgress && !bookCollections.collections.isEmpty) ? bookCollections.collections : nil,
+            crossMediaLinks: (scope.booksAndProgress && !crossMediaLinks.links.isEmpty) ? crossMediaLinks.links : nil,
+            privateBookIDs: (scope.booksAndProgress && !privateShelf.privateBookIDs.isEmpty) ? Array(privateShelf.privateBookIDs) : nil,
+            vocabularyEntries: (scope.notesAndStudy && !vocabulary.entries.isEmpty) ? vocabulary.entries : nil,
+            characterEntries: (scope.notesAndStudy && !characterDTOs.isEmpty) ? characterDTOs : nil,
+            foreshadowingClues: (scope.notesAndStudy && !foreshadowing.clues.isEmpty) ? foreshadowing.clues : nil,
+            worldbuildingEntries: (scope.notesAndStudy && !worldbuilding.allEntries.isEmpty) ? worldbuilding.allEntries : nil,
             chapterStudyNotesData: studyData.count > 2 ? studyData : nil,
             chapterDwellHeatData: dwellData.count > 2 ? dwellData : nil,
-            bookReviewMeta: reviewMeta.entries.isEmpty ? nil : reviewMeta.entries,
-            sceneAutomation: SceneAutomationBackupDTO(
+            bookReviewMeta: (scope.notesAndStudy && !reviewMeta.entries.isEmpty) ? reviewMeta.entries : nil,
+            sceneAutomation: scope.readerPreferences ? SceneAutomationBackupDTO(
                 isEnabled: sceneAutomation.isEnabled,
                 dayStartHour: sceneAutomation.dayStartHour,
                 nightStartHour: sceneAutomation.nightStartHour,
@@ -221,9 +223,9 @@ enum ExtendedUserBackupCoordinator {
                 nightShelfLayoutRaw: sceneAutomation.nightShelfLayout.rawValue,
                 dayShelfFullscreen: sceneAutomation.dayShelfFullscreen,
                 nightShelfFullscreen: sceneAutomation.nightShelfFullscreen
-            ),
-            themeAutoRulesEnabled: themeAutoRules.isEnabled,
-            themeAutoRules: themeAutoRules.rules.isEmpty ? nil : themeAutoRules.rules
+            ) : nil,
+            themeAutoRulesEnabled: scope.readerPreferences ? themeAutoRules.isEnabled : nil,
+            themeAutoRules: (scope.readerPreferences && !themeAutoRules.rules.isEmpty) ? themeAutoRules.rules : nil
         )
     }
 
@@ -231,6 +233,7 @@ enum ExtendedUserBackupCoordinator {
         _ ext: ExtendedUserBackupDTO,
         into modelContext: ModelContext,
         bookIDMapping: [UUID: UUID],
+        scope: WebDAVBackupScope = .all,
         defaults: UserDefaults = .standard,
         contextualTypesetting: ContextualTypesettingStore = .shared,
         smartFormat: WebNovelSmartFormatStore = .shared,
@@ -252,13 +255,13 @@ enum ExtendedUserBackupCoordinator {
         themeAutoRules: ThemeAutoRuleStore = .shared
     ) {
         // 1. Reader typography, page-turn feel & shelf layout
-        if let rs = ext.readerSettings {
+        if scope.readerPreferences, let rs = ext.readerSettings {
             ReaderSettingsStore.applyBackupSnapshot(rs, to: defaults)
             NotificationCenter.default.post(name: ReaderSettingsStore.didRestoreExternalPreferences, object: nil)
         }
 
         // 2. Contextual typesetting & web novel smart formatting
-        if let ct = ext.contextualTypesetting {
+        if scope.readerPreferences, let ct = ext.contextualTypesetting {
             contextualTypesetting.overrideTheme = ct.overrideTheme
             if let style = DialogueHighlightStyle(rawValue: ct.dialogueStyleRaw) {
                 contextualTypesetting.dialogueHighlightStyle = style
@@ -267,7 +270,7 @@ enum ExtendedUserBackupCoordinator {
             contextualTypesetting.dialogueColorHex = ct.dialogueColorHex
             contextualTypesetting.immersiveEffects = ct.immersiveEffects
         }
-        if let sf = ext.webNovelSmartFormat {
+        if scope.readerPreferences, let sf = ext.webNovelSmartFormat {
             smartFormat.isEnabled = sf.isEnabled
             smartFormat.stripAuthorPS = sf.stripAuthorPS
             smartFormat.stripSiteWatermarks = sf.stripSiteWatermarks
@@ -278,7 +281,7 @@ enum ExtendedUserBackupCoordinator {
         }
 
         // 3. Highlight rules (non-destructive merge by id/pattern)
-        if let incomingRules = ext.highlightRules, !incomingRules.isEmpty {
+        if scope.sourcesAndRules, let incomingRules = ext.highlightRules, !incomingRules.isEmpty {
             var merged = highlightRules.rules
             for rule in incomingRules {
                 if !merged.contains(where: { $0.id == rule.id || ($0.pattern == rule.pattern && $0.name == rule.name) }) {
@@ -289,14 +292,14 @@ enum ExtendedUserBackupCoordinator {
         }
 
         // 4. Custom Book Detail & Monthly Report templates
-        if let incomingDetail = ext.bookDetailTemplates {
+        if scope.customTemplates, let incomingDetail = ext.bookDetailTemplates {
             let existingIDs = Set(bookDetailTemplates.userTemplates.map(\.id))
             let existingNames = Set(bookDetailTemplates.userTemplates.map(\.name))
             for tpl in incomingDetail where !existingIDs.contains(tpl.id) && !existingNames.contains(tpl.name) {
                 _ = bookDetailTemplates.saveNewTemplate(name: tpl.name, tagline: tpl.tagline, config: tpl.config)
             }
         }
-        if let incomingReport = ext.monthlyReportTemplates {
+        if scope.customTemplates, let incomingReport = ext.monthlyReportTemplates {
             let existingIDs = Set(monthlyReports.userTemplates.map(\.id))
             let existingNames = Set(monthlyReports.userTemplates.map(\.name))
             for tpl in incomingReport where !existingIDs.contains(tpl.id) && !existingNames.contains(tpl.name) {
@@ -308,12 +311,12 @@ enum ExtendedUserBackupCoordinator {
                 )
             }
         }
-        if let prefs = ext.monthlyReportPreferences {
+        if scope.customTemplates, let prefs = ext.monthlyReportPreferences {
             monthlyReports.preferences = prefs
         }
 
         // 5. Book source subscriptions & taste profile
-        if let incomingSubs = ext.sourceSubscriptions, !incomingSubs.isEmpty {
+        if scope.sourcesAndRules, let incomingSubs = ext.sourceSubscriptions, !incomingSubs.isEmpty {
             var merged = sourceSubscriptions.subscriptions
             for sub in incomingSubs {
                 if !merged.contains(where: { $0.id == sub.id || $0.urlString == sub.urlString }) {
@@ -322,40 +325,40 @@ enum ExtendedUserBackupCoordinator {
             }
             sourceSubscriptions.subscriptions = merged
         }
-        if let taste = ext.tasteProfile {
+        if scope.sourcesAndRules, let taste = ext.tasteProfile {
             tasteProfile.config = taste
         }
 
         // 6. Collections, Cross-Media Links & Private Bookshelf
-        if let incomingCollections = ext.bookCollections {
+        if scope.booksAndProgress, let incomingCollections = ext.bookCollections {
             bookCollections.mergeFromBackup(incomingCollections)
         }
-        if let incomingLinks = ext.crossMediaLinks {
+        if scope.booksAndProgress, let incomingLinks = ext.crossMediaLinks {
             crossMediaLinks.mergeFromBackup(incomingLinks)
         }
-        if let incomingPrivate = ext.privateBookIDs {
+        if scope.booksAndProgress, let incomingPrivate = ext.privateBookIDs {
             for id in incomingPrivate {
                 privateShelf.hide(bookIDMapping[id] ?? id)
             }
         }
 
         // 7. Vocabulary, Foreshadowing, Worldbuilding, Study Notes, Dwell Heat, Review Meta
-        if let incomingVocab = ext.vocabularyEntries {
+        if scope.notesAndStudy, let incomingVocab = ext.vocabularyEntries {
             vocabulary.mergeFromBackup(incomingVocab)
         }
-        if let incomingClues = ext.foreshadowingClues {
+        if scope.notesAndStudy, let incomingClues = ext.foreshadowingClues {
             foreshadowing.mergeFromBackup(incomingClues)
         }
-        if let incomingCodex = ext.worldbuildingEntries {
+        if scope.notesAndStudy, let incomingCodex = ext.worldbuildingEntries {
             worldbuilding.mergeFromBackup(incomingCodex)
         }
-        if let notesData = ext.chapterStudyNotesData {
+        if scope.notesAndStudy, let notesData = ext.chapterStudyNotesData {
             studyNotes.restoreFromBackupBundleData(notesData)
         }
-        if let dwellData = ext.chapterDwellHeatData {
+        if scope.notesAndStudy, let dwellData = ext.chapterDwellHeatData {
             dwellHeat.restoreFromBackupData(dwellData)
         }
-        if let incomingReviews = ext.bookReviewMeta, !incomingReviews.isEmpty {
+        if scope.notesAndStudy, let incomingReviews = ext.bookReviewMeta, !incomingReviews.isEmpty {
             var merged = reviewMeta.entries
             for (k, v) in incomingReviews where merged[k] == nil {
                 merged[k] = v
@@ -364,7 +367,7 @@ enum ExtendedUserBackupCoordinator {
         }
 
         // 8. SwiftData BookCharacterEntry (merge by id or bookID + name)
-        if let incomingChars = ext.characterEntries, !incomingChars.isEmpty,
+        if scope.notesAndStudy, let incomingChars = ext.characterEntries, !incomingChars.isEmpty,
            modelContext.container.schema.entities.contains(where: { $0.name == "BookCharacterEntry" }),
            let existingChars = try? modelContext.fetch(FetchDescriptor<BookCharacterEntry>()) {
             for dto in incomingChars {
@@ -397,7 +400,7 @@ enum ExtendedUserBackupCoordinator {
         }
 
         // 9. Day/Night Scene Automation & Theme Auto Rules
-        if let sa = ext.sceneAutomation {
+        if scope.readerPreferences, let sa = ext.sceneAutomation {
             sceneAutomation.isEnabled = sa.isEnabled
             sceneAutomation.dayStartHour = sa.dayStartHour
             sceneAutomation.nightStartHour = sa.nightStartHour
@@ -410,10 +413,10 @@ enum ExtendedUserBackupCoordinator {
             sceneAutomation.dayShelfFullscreen = sa.dayShelfFullscreen
             sceneAutomation.nightShelfFullscreen = sa.nightShelfFullscreen
         }
-        if let enabled = ext.themeAutoRulesEnabled {
+        if scope.readerPreferences, let enabled = ext.themeAutoRulesEnabled {
             themeAutoRules.isEnabled = enabled
         }
-        if let incomingAutoRules = ext.themeAutoRules, !incomingAutoRules.isEmpty {
+        if scope.readerPreferences, let incomingAutoRules = ext.themeAutoRules, !incomingAutoRules.isEmpty {
             var merged = themeAutoRules.rules
             for r in incomingAutoRules where !merged.contains(where: { $0.id == r.id }) {
                 merged.append(r)

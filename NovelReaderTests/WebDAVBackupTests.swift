@@ -820,6 +820,94 @@ final class WebDAVBackupTests: XCTestCase {
         XCTAssertEqual(restoredChars.first?.name, "赵玖")
     }
 
+    @MainActor
+    func testSelectiveBackupScopeFiltersBuildPayloadAndMergeRestore() throws {
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, LocalReaderNote.self, ReadingSession.self,
+            PendingTXTRecovery.self, BookCharacterEntry.self
+        ])
+        let srcContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let dstContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+
+        let book = Book(
+            title: "凡人修仙传",
+            author: "忘语",
+            sourceType: .legadoSource,
+            sourceIdentifier: "https://src.example.com",
+            bookURL: "https://src.example.com/book/1"
+        )
+        srcContainer.mainContext.insert(book)
+        srcContainer.mainContext.insert(BookSourceRecord(sourceURL: "https://src.example.com", name: "测试源", rawJSON: "{}"))
+        srcContainer.mainContext.insert(ReplaceRule(name: "去广告", pattern: "广告", replacement: "", isRegex: false, isEnabled: true, scope: "all"))
+        srcContainer.mainContext.insert(LocalReaderNote(bookID: book.id, chapterIndex: 0, paragraphIndex: 0, paragraphExcerpt: "摘录", content: "批注"))
+        try srcContainer.mainContext.save()
+
+        let srcSuite = "test.scope.src.\(UUID().uuidString)"
+        let dstSuite = "test.scope.dst.\(UUID().uuidString)"
+        let srcDefaults = UserDefaults(suiteName: srcSuite)!
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+        let srcReader = ReaderSettingsStore(defaults: srcDefaults)
+        srcReader.globalFontSize = 25
+
+        // 1. Export only booksAndProgress (everything else OFF)
+        let booksOnlyScope = WebDAVBackupScope(
+            booksAndProgress: true,
+            sourcesAndRules: false,
+            notesAndStudy: false,
+            readerPreferences: false,
+            customTemplates: false,
+            themes: false,
+            localBooks: false
+        )
+        let booksOnlyPayload = try WebDAVSyncService.buildPayload(
+            from: srcContainer.mainContext,
+            defaults: srcDefaults,
+            includeInlineThemeAssets: false,
+            scope: booksOnlyScope
+        )
+        XCTAssertEqual(booksOnlyPayload.books.count, 1)
+        XCTAssertTrue(booksOnlyPayload.bookSources.isEmpty)
+        XCTAssertTrue(booksOnlyPayload.replaceRules.isEmpty)
+        XCTAssertTrue(booksOnlyPayload.notes.isEmpty)
+        XCTAssertNil(booksOnlyPayload.preferences)
+        XCTAssertNil(booksOnlyPayload.themes)
+        XCTAssertNil(booksOnlyPayload.extendedData?.readerSettings)
+
+        // 2. Full export, then restore with only sourcesAndRules ON
+        let fullPayload = try WebDAVSyncService.buildPayload(
+            from: srcContainer.mainContext,
+            defaults: srcDefaults,
+            includeInlineThemeAssets: false,
+            scope: .all
+        )
+        let sourcesOnlyScope = WebDAVBackupScope(
+            booksAndProgress: false,
+            sourcesAndRules: true,
+            notesAndStudy: false,
+            readerPreferences: false,
+            customTemplates: false,
+            themes: false,
+            localBooks: false
+        )
+        let summary = try WebDAVSyncService.mergeRestore(
+            fullPayload,
+            into: dstContainer.mainContext,
+            defaults: dstDefaults,
+            scope: sourcesOnlyScope
+        )
+        XCTAssertEqual(summary.booksAdded, 0)
+        XCTAssertEqual(summary.notesAdded, 0)
+        XCTAssertEqual(summary.sourcesMerged, 1)
+        XCTAssertEqual(summary.rulesMerged, 1)
+        let dstReader = ReaderSettingsStore(defaults: dstDefaults)
+        XCTAssertNotEqual(dstReader.globalFontSize, 25)
+    }
+
     private func progressDTO(id: UUID = UUID(), source: BookSourceType, seconds: Int?, version: Int?) -> BookBackupDTO {
         BookBackupDTO(id: id, title: "进度", author: "", intro: "", sourceTypeRaw: source.rawValue,
             sourceIdentifier: "source", bookURL: "book", tocURL: "", coverRemoteURL: nil,

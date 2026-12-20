@@ -396,6 +396,14 @@ struct ThemeCardAppearanceView: View {
                 }
             }
         )
+        let displayModeBinding = Binding<SettingsCardOrnamentDisplayMode>(
+            get: { cardConfig.ornamentDisplayMode },
+            set: { val in
+                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
+                    pack.chrome.settingsCard.ornamentDisplayMode = val
+                }
+            }
+        )
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -548,6 +556,18 @@ struct ThemeCardAppearanceView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("角花避让模式（始终位于文字下层，不遮挡按钮与文案）")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                    Picker("角花避让模式", selection: displayModeBinding) {
+                        ForEach(SettingsCardOrnamentDisplayMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
             }
         }
         .padding(14)

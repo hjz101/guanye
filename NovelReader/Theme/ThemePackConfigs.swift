@@ -724,6 +724,26 @@ enum SettingsCardDecorationPosition: String, CaseIterable, Identifiable, Codable
     }
 }
 
+/// Controls how card corner/header ornaments coexist with card text and trailing buttons.
+enum SettingsCardOrnamentDisplayMode: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    /// Perches gently outside the card corner and stays strictly behind text & buttons.
+    case cornerPerch
+    /// Softly faded watermark clipped inside the card behind text & buttons.
+    case subtleWatermark
+    /// Shows perched ornament only on tall/hero cards (`>= 96pt`), keeping compact single-row cards spotless.
+    case largeCardsOnly
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .cornerPerch: return "骑角不挡字"
+        case .subtleWatermark: return "柔和底纹"
+        case .largeCardsOnly: return "仅饰大卡"
+        }
+    }
+}
+
 /// Themeable card appearance applied across Settings Level-1 rows and secondary subpage cards:
 /// supports custom icon frame style, title/subtitle colors, tint & opacity, border, optional
 /// decorative background image, nine-slice resizable background, SVG corner/header ornament,
@@ -741,6 +761,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
     var nineSlice: CardNineSliceConfig?
     var decorationSVG: String?
     var decorationPosition: SettingsCardDecorationPosition
+    var ornamentDisplayMode: SettingsCardOrnamentDisplayMode
     var ornamentCSS: String?
     var iconBadgeCSS: String?
     var customCSS: String?
@@ -758,6 +779,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         nineSlice: CardNineSliceConfig? = nil,
         decorationSVG: String? = nil,
         decorationPosition: SettingsCardDecorationPosition = .topTrailing,
+        ornamentDisplayMode: SettingsCardOrnamentDisplayMode = .cornerPerch,
         ornamentCSS: String? = nil,
         iconBadgeCSS: String? = nil,
         customCSS: String? = nil
@@ -774,6 +796,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         self.nineSlice = nineSlice
         self.decorationSVG = decorationSVG
         self.decorationPosition = decorationPosition
+        self.ornamentDisplayMode = ornamentDisplayMode
         self.ornamentCSS = ornamentCSS
         self.iconBadgeCSS = iconBadgeCSS
         self.customCSS = customCSS
@@ -793,6 +816,7 @@ struct SettingsCardThemeConfig: Codable, Hashable, Sendable {
         nineSlice = try? c.decodeIfPresent(CardNineSliceConfig.self, forKey: .nineSlice)
         decorationSVG = try c.decodeIfPresent(String.self, forKey: .decorationSVG)
         decorationPosition = decodeLenientEnum(SettingsCardDecorationPosition.self, c, key: .decorationPosition, fallback: .topTrailing)
+        ornamentDisplayMode = decodeLenientEnum(SettingsCardOrnamentDisplayMode.self, c, key: .ornamentDisplayMode, fallback: .cornerPerch)
         ornamentCSS = try c.decodeIfPresent(String.self, forKey: .ornamentCSS)
         iconBadgeCSS = try c.decodeIfPresent(String.self, forKey: .iconBadgeCSS)
         customCSS = try c.decodeIfPresent(String.self, forKey: .customCSS)

@@ -17,6 +17,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
     let hasVisualCustomization: Bool
     let decorationSVG: String?
     let decorationPosition: SettingsCardDecorationPosition
+    let ornamentDisplayMode: SettingsCardOrnamentDisplayMode
     let ornamentCSSBlock: CSSStyleBlock?
     let iconBadgeCSSBlock: CSSStyleBlock?
     let resolvedAccentUIColor: UIColor
@@ -40,6 +41,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         hasVisualCustomization: Bool,
         decorationSVG: String?,
         decorationPosition: SettingsCardDecorationPosition,
+        ornamentDisplayMode: SettingsCardOrnamentDisplayMode = .cornerPerch,
         ornamentCSSBlock: CSSStyleBlock? = nil,
         iconBadgeCSSBlock: CSSStyleBlock? = nil,
         resolvedAccentUIColor: UIColor = .tintColor,
@@ -61,6 +63,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         self.hasVisualCustomization = hasVisualCustomization
         self.decorationSVG = decorationSVG
         self.decorationPosition = decorationPosition
+        self.ornamentDisplayMode = ornamentDisplayMode
         self.ornamentCSSBlock = ornamentCSSBlock
         self.iconBadgeCSSBlock = iconBadgeCSSBlock
         self.resolvedAccentUIColor = resolvedAccentUIColor
@@ -158,6 +161,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
             hasVisualCustomization: sc.hasVisualCustomization,
             decorationSVG: cleanedSVG,
             decorationPosition: sc.decorationPosition,
+            ornamentDisplayMode: sc.ornamentDisplayMode,
             ornamentCSSBlock: ornamentCSSBlock,
             iconBadgeCSSBlock: iconBadgeCSSBlock,
             resolvedAccentUIColor: resolvedAccentUI,

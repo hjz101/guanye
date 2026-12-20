@@ -298,6 +298,14 @@ extension View {
         let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
+        let hasOrnament = showOrnament && (compiled.ornamentCSSBlock != nil || compiled.decorationSVG != nil)
+        let contentWithOrnament = self.background {
+            if hasOrnament {
+                ThemedCardOrnamentHostView(compiled: compiled, palette: palette, cornerRadius: radius)
+                    .allowsHitTesting(false)
+            }
+        }
+
         Group {
             if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
                 let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
@@ -308,7 +316,7 @@ extension View {
 
                 if useCrystalClearNoBlur {
                     let crystalBackingAlpha: Double = clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
-                    self.background {
+                    contentWithOrnament.background {
                         ZStack {
                             if crystalBackingAlpha > 0.004 {
                                 shape.fill(surfaceBase.opacity(crystalBackingAlpha))
@@ -350,7 +358,7 @@ extension View {
                         }
                         return nil
                     }()
-                    self
+                    contentWithOrnament
                         .background {
                             ZStack {
                                 if palette.glassMaterialStyle != .frosted && glassBackingAlpha > 0.005 {
@@ -382,7 +390,7 @@ extension View {
                         )
                 }
             } else {
-                self.background {
+                contentWithOrnament.background {
                     ZStack {
                         shape.fill((compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(compiled.effectiveOpacity))
                         if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
@@ -402,23 +410,6 @@ extension View {
                             .allowsHitTesting(false)
                         }
                     }
-                }
-            }
-        }
-        .overlay {
-            if showOrnament {
-                if compiled.ornamentCSSBlock != nil {
-                    ThemedCardCSSOrnamentView(compiled: compiled)
-                        .clipShape(shape)
-                        .allowsHitTesting(false)
-                } else if let svg = compiled.decorationSVG {
-                    ThemedCardSVGOrnamentView(
-                        svgXML: svg,
-                        position: compiled.decorationPosition,
-                        palette: palette
-                    )
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
                 }
             }
         }
@@ -447,7 +438,87 @@ extension View {
                 shape.strokeBorder(compiled.resolvedBorderColor, lineWidth: compiled.resolvedBorderWidth)
             }
         }
-        .clipShape(shape)
+    }
+}
+
+/// Hosts card ornaments strictly BEHIND card text & buttons while supporting 3 display modes:
+/// - `.cornerPerch`: gently perches over the card corner without clipping or colliding with trailing text.
+/// - `.subtleWatermark`: softly faded inside the card corners behind text.
+/// - `.largeCardsOnly`: renders perched ornaments only on cards `>= 96pt` tall.
+struct ThemedCardOrnamentHostView: View {
+    let compiled: CompiledCardSurfaceStyle
+    let palette: AppSkinPalette
+    let cornerRadius: CGFloat
+
+    private var mode: SettingsCardOrnamentDisplayMode { compiled.ornamentDisplayMode }
+    private var position: SettingsCardDecorationPosition { compiled.decorationPosition }
+
+    private var perchOffset: CGSize {
+        guard mode != .subtleWatermark, position != .headerStrip else { return .zero }
+        switch position {
+        case .topTrailing: return CGSize(width: 9, height: -10)
+        case .bottomTrailing: return CGSize(width: 9, height: 10)
+        case .topLeading: return CGSize(width: -9, height: -10)
+        case .headerStrip: return .zero
+        }
+    }
+
+    private var ornamentOpacity: Double {
+        switch mode {
+        case .subtleWatermark:
+            return palette.isDarkAppearance ? 0.30 : 0.38
+        case .cornerPerch, .largeCardsOnly:
+            return 0.88
+        }
+    }
+
+    private var scaleFactor: CGFloat {
+        (mode == .subtleWatermark || position == .headerStrip) ? 1.0 : 0.84
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if mode == .largeCardsOnly {
+            GeometryReader { geo in
+                if geo.size.height >= 96 {
+                    ornamentContent
+                        .scaleEffect(scaleFactor, anchor: scaleAnchor)
+                        .offset(perchOffset)
+                        .opacity(ornamentOpacity)
+                }
+            }
+        } else if mode == .subtleWatermark {
+            ornamentContent
+                .opacity(ornamentOpacity)
+                .clipShape(shape)
+        } else {
+            ornamentContent
+                .scaleEffect(scaleFactor, anchor: scaleAnchor)
+                .offset(perchOffset)
+                .opacity(ornamentOpacity)
+        }
+    }
+
+    private var scaleAnchor: UnitPoint {
+        switch position {
+        case .topTrailing: return .topTrailing
+        case .bottomTrailing: return .bottomTrailing
+        case .topLeading: return .topLeading
+        case .headerStrip: return .top
+        }
+    }
+
+    @ViewBuilder
+    private var ornamentContent: some View {
+        if compiled.ornamentCSSBlock != nil {
+            ThemedCardCSSOrnamentView(compiled: compiled)
+        } else if let svg = compiled.decorationSVG {
+            ThemedCardSVGOrnamentView(
+                svgXML: svg,
+                position: compiled.decorationPosition,
+                palette: palette
+            )
+        }
     }
 }
 

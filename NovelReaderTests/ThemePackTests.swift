@@ -1590,4 +1590,33 @@ struct ThemePackTests {
         #expect(manager.resolvedPalette(colorScheme: .light).cardCornerRadius == 26)
         #expect(manager.resolvedReaderPalette(colorScheme: .light).cardCornerRadius == 26)
     }
+
+    @Test func ornamentDisplayModeDefaultsToCornerPerchOnLegacyJSONAndRoundTrips() throws {
+        // Legacy JSON missing `ornamentDisplayMode` must decode safely to `.cornerPerch`
+        let legacyJSON = #"{"decorationPosition":"topTrailing","cardOpacity":0.9}"#
+        let legacy = try JSONDecoder().decode(SettingsCardThemeConfig.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.ornamentDisplayMode == .cornerPerch)
+
+        // All 3 modes round-trip through Codable and compile into CompiledCardSurfaceStyle
+        for mode in SettingsCardOrnamentDisplayMode.allCases {
+            var cfg = SettingsCardThemeConfig(decorationPosition: .topTrailing, ornamentDisplayMode: mode)
+            let encoded = try JSONEncoder().encode(cfg)
+            let decoded = try JSONDecoder().decode(SettingsCardThemeConfig.self, from: encoded)
+            #expect(decoded.ornamentDisplayMode == mode)
+
+            let compiled = CompiledCardSurfaceStyle.compile(
+                settingsCard: cfg,
+                isDarkAppearance: false,
+                accent: .accentColor,
+                inkPrimary: .primary,
+                inkSecondary: .secondary,
+                cardSurface: .white,
+                cardBorder: .gray,
+                cardBorderWidth: 0.8,
+                cardOpacity: 1.0
+            )
+            #expect(compiled.ornamentDisplayMode == mode)
+            cfg.ornamentDisplayMode = .cornerPerch
+        }
+    }
 }

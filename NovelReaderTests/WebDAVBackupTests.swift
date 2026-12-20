@@ -637,6 +637,79 @@ final class WebDAVBackupTests: XCTestCase {
         await gate.release(key)
     }
 
+    func testCompatModeSkipsConditionalPreconditionHeadersOnPUT() async throws {
+        let fixture = DAVFixture { request in
+            XCTAssertEqual(request.httpMethod, "PUT")
+            XCTAssertNil(request.value(forHTTPHeaderField: "If-Match"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "If-None-Match"))
+            return (201, ["ETag": "\"v1\""], Data())
+        }
+        let host = UUID().uuidString.lowercased() + ".dav.test"
+        DAVProtocol.register(fixture, host: host)
+        addTeardownBlock { DAVProtocol.remove(host: host) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DAVProtocol.self]
+        let session = URLSession(configuration: config)
+        addTeardownBlock { session.invalidateAndCancel() }
+        let service = WebDAVSyncService(
+            config: WebDAVConfigSnapshot(
+                serverURL: "https://" + host,
+                username: "alice",
+                password: "secret",
+                remoteFolder: "",
+                skipConditionalWriteHeaders: true
+            ),
+            session: session,
+            versionStore: makeVersionStore().0
+        )
+        try await service.uploadBackup(emptyPayload)
+        XCTAssertEqual(fixture.requests.map(\.httpMethod), ["PUT"])
+    }
+
+    @MainActor
+    func testMergeRestoreRecreatesLocalBookWithChaptersAndCoverWhenArchiveRestored() throws {
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self
+        ])
+        let srcContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let dstContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+
+        let localBook = Book(
+            title: "绍宋",
+            author: "榴弹怕水",
+            sourceType: .localTXT,
+            sourceIdentifier: "local",
+            bookURL: "book.txt",
+            coverLocalPath: "custom_cover_123.jpg",
+            currentChapterIndex: 1,
+            currentCharOffset: 420,
+            totalChapters: 2
+        )
+        srcContainer.mainContext.insert(localBook)
+        srcContainer.mainContext.insert(Chapter(index: 0, title: "第一章", url: "txt://0", byteOffset: 0, byteLength: 1000, book: localBook))
+        srcContainer.mainContext.insert(Chapter(index: 1, title: "第二章", url: "txt://1", byteOffset: 1000, byteLength: 1200, book: localBook))
+        try srcContainer.mainContext.save()
+
+        let payload = try WebDAVSyncService.buildPayload(from: srcContainer.mainContext, includeInlineThemeAssets: false)
+        XCTAssertEqual(payload.books.first?.coverLocalPath, "custom_cover_123.jpg")
+        XCTAssertEqual(payload.books.first?.localChapters?.count, 2)
+
+        let summary = try WebDAVSyncService.mergeRestore(
+            payload,
+            into: dstContainer.mainContext,
+            restoredLocalBookIDs: [localBook.id]
+        )
+        XCTAssertEqual(summary.localBooksRestored, 1)
+        XCTAssertEqual(summary.localBooksRequiringImport, [])
+
+        let restored = try XCTUnwrap(dstContainer.mainContext.fetch(FetchDescriptor<Book>()).first)
+        XCTAssertEqual(restored.id, localBook.id)
+        XCTAssertEqual(restored.coverLocalPath, "custom_cover_123.jpg")
+        XCTAssertEqual(restored.currentChapterIndex, 1)
+        XCTAssertEqual(restored.chapters.count, 2)
+    }
+
     private func progressDTO(id: UUID = UUID(), source: BookSourceType, seconds: Int?, version: Int?) -> BookBackupDTO {
         BookBackupDTO(id: id, title: "进度", author: "", intro: "", sourceTypeRaw: source.rawValue,
             sourceIdentifier: "source", bookURL: "book", tocURL: "", coverRemoteURL: nil,

@@ -9,14 +9,36 @@ struct WebDAVSettingsView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
+    @Query(sort: \Book.lastReadAt, order: .reverse)
+    private var allStoredBooks: [Book]
+    @Query private var allSources: [BookSourceRecord]
+
     @State private var configStore = WebDAVConfigStore.shared
     @State private var isBusy = false
     @State private var activeAction: String?
-    @State private var progressMessage: String?
+    @State private var syncProgress: WebDAVSyncProgress?
     @State private var activeTask: Task<Void, Never>?
     @State private var statusMessage: String?
+    @State private var hasConflictError = false
     @State private var lastTestPassed: Bool?
     @State private var showAccountSheet = false
+    @State private var localBooksBytesSummary: String = ""
+
+    private var shelfBooks: [Book] {
+        allStoredBooks.filter(\.isInBookshelf)
+    }
+
+    private var localShelfBooks: [Book] {
+        shelfBooks.filter { WebDAVSyncService.isLocalBookSourceType($0.sourceTypeRaw) }
+    }
+
+    private var customThemeAssetCount: Int {
+        var names = Set<String>()
+        for pack in themeManager.customPacks {
+            names.formUnion(pack.referencedAssetFilenames)
+        }
+        return names.count
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -44,19 +66,22 @@ struct WebDAVSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                heroCloudCard
-                bentoActionGrid
+        AnyView(
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    heroCloudCard
+                    bentoActionGrid
+                    backupScopeCard
 
-                if isBusy || statusMessage != nil || !configStore.lastAutoSyncStatus.isEmpty {
-                    statusFeedbackCard
+                    if isBusy || statusMessage != nil || !configStore.lastAutoSyncStatus.isEmpty {
+                        statusFeedbackCard
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 96)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 96)
-        }
+        )
         .tint(palette.accent)
         .studyCanvas(palette)
         .navigationTitle("WebDAV 备份同步")
@@ -69,6 +94,17 @@ struct WebDAVSettingsView: View {
             accountConfigSheet
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+        .task(id: localShelfBooks.count) {
+            let bookIDs = localShelfBooks.map(\.id)
+            let bytes = await Task.detached(priority: .utility) {
+                bookIDs.reduce(Int64(0)) { sum, id in
+                    sum + WebDAVSyncService.directorySizeBytes(at: WebDAVSyncService.localBookDirectory(for: id))
+                }
+            }.value
+            localBooksBytesSummary = bytes > 0
+                ? ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                : ""
         }
         .onSubmit { configStore.flushCredentials() }
         .onDisappear { configStore.flushCredentials() }
@@ -279,18 +315,113 @@ struct WebDAVSettingsView: View {
         .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
-    // MARK: - Status Feedback Card
+    // MARK: - Backup Scope Card (Core + Themes + Local Books)
+
+    private var backupScopeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("备份内容")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            HStack(spacing: 10) {
+                Image(systemName: "doc.text.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 28, height: 28)
+                    .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("核心数据（始终包含）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("\(shelfBooks.count) 本书进度 · \(allSources.count) 条书源 · 批注/统计/规则")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(palette.accent)
+            }
+
+            Divider().opacity(0.22)
+
+            Toggle(isOn: $configStore.backupThemes) {
+                HStack(spacing: 10) {
+                    Image(systemName: "paintpalette.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 28, height: 28)
+                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("自定义主题与素材")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("\(themeManager.customPacks.count) 套主题 · \(customThemeAssetCount) 项壁纸/图标（增量同步）")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                }
+            }
+            .tint(palette.accent)
+            .disabled(isBusy)
+
+            Divider().opacity(0.22)
+
+            Toggle(isOn: $configStore.backupLocalBooks) {
+                HStack(spacing: 10) {
+                    Image(systemName: "books.vertical.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 28, height: 28)
+                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("本地书籍原文件")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(
+                            localShelfBooks.isEmpty
+                                ? "当前无本地导入书籍"
+                                : "\(localShelfBooks.count) 本本地书\(localBooksBytesSummary.isEmpty ? "" : "（约 \(localBooksBytesSummary)）") · 增量打包上传"
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                    }
+                }
+            }
+            .tint(palette.accent)
+            .disabled(isBusy)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+    }
+
+    // MARK: - Status Feedback & Live Progress Card
 
     private var statusFeedbackCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if isBusy {
+                let p = syncProgress
+                let pct = Int(((p?.overallFraction ?? 0) * 100).rounded())
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text(progressMessage ?? "正在与 WebDAV 通信…")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p?.phase.rawValue ?? "正在与 WebDAV 通信…")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        if let p {
+                            let counter = p.stageTotal > 0 ? "（\(p.stageCompleted)/\(p.stageTotal)）" : ""
+                            Text("\(p.currentItem)\(counter)")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(2)
+                        }
+                    }
                     Spacer(minLength: 8)
+                    if p != nil {
+                        Text("\(pct)%")
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .foregroundStyle(palette.accent)
+                    }
                     Button("取消") {
                         activeTask?.cancel()
                     }
@@ -299,12 +430,61 @@ struct WebDAVSettingsView: View {
                     .buttonStyle(.plain)
                     .frame(minWidth: 44, minHeight: 32)
                 }
+
+                if let p {
+                    ProgressView(value: min(max(p.overallFraction, 0), 1))
+                        .tint(palette.accent)
+
+                    if !p.completedStages.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(p.completedStages, id: \.self) { line in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.accent)
+                                    Text(line)
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
             }
             if let statusMessage {
                 Text(statusMessage)
                     .font(.footnote)
                     .foregroundStyle(palette.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if hasConflictError && !isBusy {
+                HStack(spacing: 8) {
+                    Button {
+                        startAction("backup") { await runBackup(mergeOnConflict: true) }
+                    } label: {
+                        Text("先合并云端再备份")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(palette.cardElevated, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        configStore.compatSkipETagLock = true
+                        startAction("backup") { await runBackup(forceOverwrite: true) }
+                    } label: {
+                        Text("兼容模式覆盖备份")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(palette.primaryButtonBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 2)
             }
             if !configStore.lastAutoSyncStatus.isEmpty {
                 Text("自动同步：\(configStore.lastAutoSyncStatus)")
@@ -406,6 +586,20 @@ struct WebDAVSettingsView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                         }
+
+                        Divider().opacity(0.25)
+
+                        Toggle(isOn: $configStore.compatSkipETagLock) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("兼容模式（跳过 ETag 条件锁）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("Alist / OpenList / 网盘网关报 412 冲突时建议开启")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                        }
+                        .tint(palette.accent)
                     }
                     .padding(14)
                     .studyCard(palette, cornerRadius: 18, showOrnament: false)
@@ -475,12 +669,13 @@ struct WebDAVSettingsView: View {
         configStore.flushCredentials()
         isBusy = true
         activeAction = "test"
-        progressMessage = "正在测试 WebDAV 连接…"
+        hasConflictError = false
+        syncProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "正在检测 WebDAV 连通性…", overallFraction: 0.4)
         statusMessage = nil
         defer {
             isBusy = false
             activeAction = nil
-            progressMessage = nil
+            syncProgress = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
@@ -494,29 +689,53 @@ struct WebDAVSettingsView: View {
         }
     }
 
-    private func runBackup() async {
+    private func runBackup(mergeOnConflict: Bool = false, forceOverwrite: Bool = false) async {
         configStore.flushCredentials()
         isBusy = true
         activeAction = "backup"
-        progressMessage = "正在准备备份…"
+        hasConflictError = false
+        syncProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "正在准备备份…", overallFraction: 0.02)
         statusMessage = nil
         defer {
             isBusy = false
             activeAction = nil
-            progressMessage = nil
+            syncProgress = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
+        let includeThemes = configStore.backupThemes
+        let includeLocalBooks = configStore.backupLocalBooks
         do {
-            let payload = try await service.uploadCurrentSnapshot(from: modelContext) { step in
-                progressMessage = step
+            let payload: NovelReaderBackupPayload
+            if mergeOnConflict {
+                payload = try await service.syncCurrentSnapshotWithMerge(
+                    from: modelContext,
+                    syncThemeAssets: includeThemes,
+                    syncLocalBooks: includeLocalBooks,
+                    onDetailedProgress: { p in syncProgress = p }
+                )
+            } else {
+                payload = try await service.uploadCurrentSnapshot(
+                    from: modelContext,
+                    syncThemeAssets: includeThemes,
+                    syncLocalBooks: includeLocalBooks,
+                    forceOverwrite: forceOverwrite,
+                    onDetailedProgress: { p in syncProgress = p }
+                )
             }
             configStore.lastBackupDate = .now
             lastTestPassed = true
-            statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注与划线、\(payload.readingSessions.count) 条阅读记录、\(payload.bookSources.count) 条书源、\(payload.replaceRules.count) 条净化规则、\(payload.themes?.customPacks.count ?? 0) 套自定义主题。本地书籍原文件需另行保存。"
+            let completed = syncProgress?.completedStages ?? []
+            if !completed.isEmpty {
+                statusMessage = "备份成功：\n" + completed.map { "• \($0)" }.joined(separator: "\n")
+            } else {
+                statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注、\(payload.bookSources.count) 条书源、\(payload.themes?.customPacks.count ?? 0) 套主题。"
+            }
         } catch is CancellationError {
             statusMessage = "已取消本次备份"
         } catch {
-            statusMessage = "备份失败：\(error.localizedDescription)"
+            let msg = error.localizedDescription
+            hasConflictError = msg.contains("412") || msg.contains("云端") || msg.contains("变更")
+            statusMessage = "备份失败：\(msg)"
         }
     }
 
@@ -524,26 +743,31 @@ struct WebDAVSettingsView: View {
         configStore.flushCredentials()
         isBusy = true
         activeAction = "restore"
-        progressMessage = "正在准备恢复…"
+        hasConflictError = false
+        syncProgress = WebDAVSyncProgress(phase: .downloadingSnapshot, currentItem: "正在拉取云端备份…", overallFraction: 0.05)
         statusMessage = nil
         defer {
             isBusy = false
             activeAction = nil
-            progressMessage = nil
+            syncProgress = nil
         }
         let service = WebDAVSyncService(config: configStore.snapshot)
         do {
-            let summary = try await service.restoreBackup(into: modelContext) { step in
-                progressMessage = step
-            }
+            let summary = try await service.restoreBackup(
+                into: modelContext,
+                syncThemeAssets: configStore.backupThemes,
+                syncLocalBooks: configStore.backupLocalBooks,
+                onDetailedProgress: { p in syncProgress = p }
+            )
             lastTestPassed = true
-            statusMessage = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本在线书、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注与划线、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题；保留 \(summary.sourcesSkipped) 条不同的本地书源。"
+            var msg = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本书（含本地书原文件 \(summary.localBooksRestored) 本）、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题。"
             if !summary.localBooksRequiringImport.isEmpty {
-                statusMessage = (statusMessage ?? "") + " 以下本地书籍需重新导入原文件：" + summary.localBooksRequiringImport.joined(separator: "、") + "。"
+                msg += " 以下本地书籍云端未存原文件，需手动导入：" + summary.localBooksRequiringImport.joined(separator: "、") + "。"
             }
             if summary.pendingTXTRecoveries > 0 {
-                statusMessage = (statusMessage ?? "") + " \(summary.pendingTXTRecoveries) 份 TXT 定位因目录不同或身份不足已保留，请查看待恢复定位。"
+                msg += " \(summary.pendingTXTRecoveries) 份 TXT 定位已保留在待恢复定位中。"
             }
+            statusMessage = msg
         } catch is CancellationError {
             statusMessage = "已取消本次恢复"
         } catch {

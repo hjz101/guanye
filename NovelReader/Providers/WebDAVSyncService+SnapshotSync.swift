@@ -24,6 +24,18 @@ extension WebDAVSyncService {
 
         let bookDTOs = books.map { b in
             b.migrateLegacyAudioProgressIfNeeded()
+            let isLocalBook = Self.isLocalBookSourceType(b.sourceTypeRaw)
+            let localChapters: [ChapterBackupDTO]? = isLocalBook && !b.chapters.isEmpty
+                ? b.chapters.sorted(by: { $0.index < $1.index }).map { ch in
+                    ChapterBackupDTO(
+                        index: ch.index,
+                        title: ch.title,
+                        url: ch.url,
+                        byteOffset: ch.byteOffset,
+                        byteLength: ch.byteLength
+                    )
+                }
+                : nil
             return BookBackupDTO(
                 id: b.id,
                 title: b.title,
@@ -55,7 +67,9 @@ extension WebDAVSyncService {
                     )
                 },
                 txtChapterConfiguration: b.txtChapterConfiguration,
-                txtDirectoryIdentity: precomputedTXTIdentities?[b.id] ?? TXTDirectoryIdentity.current(for: b)
+                txtDirectoryIdentity: precomputedTXTIdentities?[b.id] ?? TXTDirectoryIdentity.current(for: b),
+                coverLocalPath: b.coverLocalPath,
+                localChapters: localChapters
             )
         }
 
@@ -201,7 +215,8 @@ extension WebDAVSyncService {
         launchAnimations: LaunchAnimationStore = .shared,
         loadingAnimations: LoadingAnimationStore = .shared,
         journalWidgets: JournalWidgetStore = .shared,
-        precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil
+        precomputedTXTIdentities: [UUID: TXTDirectoryIdentity]? = nil,
+        restoredLocalBookIDs: Set<UUID> = []
     ) throws -> WebDAVRestoreSummary {
         try payload.validateVersion()
         // Preserve the caller's pending edits before starting a recoverable restore.
@@ -228,6 +243,7 @@ extension WebDAVSyncService {
 
         var booksUpdated = 0
         var booksAdded = 0
+        var localBooksRestored = 0
         var bookmarksAdded = 0
         var bookIDMapping: [UUID: UUID] = [:]
         var localBooksRequiringImport: [String] = []
@@ -255,7 +271,9 @@ extension WebDAVSyncService {
                 ? existingBooks.first { $0.id == dto.id && $0.sourceType == .localTXT } : nil
 
             let targetBook: Book
+            let isNewlyRestoredLocalArchive = (matched == nil && metadataOnlyTXTBook == nil && restoredLocalBookIDs.contains(dto.id))
             let safeTXTDirectory = dto.sourceTypeRaw != BookSourceType.localTXT.rawValue
+                || isNewlyRestoredLocalArchive
                 || (dto.txtDirectoryIdentity != nil
                     && dto.txtDirectoryIdentity?.rule == (dto.txtChapterConfiguration?.rule ?? .automatic)
                     && matched.flatMap { resolvedTXTIdentities[$0.id] } == dto.txtDirectoryIdentity)
@@ -328,6 +346,50 @@ extension WebDAVSyncService {
                 existingBooks.append(newBook)
                 targetBook = newBook
                 booksAdded += 1
+            } else if isNewlyRestoredLocalArchive,
+                      let localSourceType = BookSourceType(rawValue: dto.sourceTypeRaw) {
+                let newBook = Book(
+                    id: dto.id,
+                    title: dto.title,
+                    author: dto.author,
+                    intro: dto.intro,
+                    sourceType: localSourceType,
+                    sourceIdentifier: dto.sourceIdentifier,
+                    bookURL: dto.bookURL,
+                    tocURL: dto.tocURL,
+                    coverLocalPath: dto.coverLocalPath,
+                    coverRemoteURL: dto.coverRemoteURL,
+                    currentChapterIndex: dto.currentChapterIndex,
+                    currentCharOffset: dto.currentCharOffset,
+                    audioResumeSeconds: dto.restoredAudioResumeSeconds,
+                    audioProgressVersion: 1,
+                    totalChapters: dto.totalChapters,
+                    lastReadAt: dto.lastReadAt
+                )
+                newBook.isPinned = dto.isPinned
+                newBook.shelfGroup = dto.shelfGroup
+                if let cfg = dto.txtChapterConfiguration {
+                    newBook.txtChapterConfigurationData = try? JSONEncoder().encode(cfg)
+                }
+                modelContext.insert(newBook)
+                if let savedChapters = dto.localChapters, !savedChapters.isEmpty {
+                    for ch in savedChapters {
+                        let chapter = Chapter(
+                            index: ch.index,
+                            title: ch.title,
+                            url: ch.url,
+                            byteOffset: ch.byteOffset,
+                            byteLength: ch.byteLength,
+                            book: newBook
+                        )
+                        modelContext.insert(chapter)
+                    }
+                    newBook.totalChapters = savedChapters.count
+                }
+                existingBooks.append(newBook)
+                targetBook = newBook
+                booksAdded += 1
+                localBooksRestored += 1
             } else {
                 // Local TXT/EPUB binary is not in JSON backup; skip creating broken empty shell
                 localBooksRequiringImport.append(dto.title)
@@ -568,7 +630,8 @@ extension WebDAVSyncService {
             notesAdded: notesAdded,
             sessionsAdded: sessionsAdded,
             localBooksRequiringImport: localBooksRequiringImport,
-            pendingTXTRecoveries: pending.count
+            pendingTXTRecoveries: pending.count,
+            localBooksRestored: localBooksRestored
         )
     }
 }

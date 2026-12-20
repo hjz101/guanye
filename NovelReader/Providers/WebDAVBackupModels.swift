@@ -9,6 +9,28 @@ struct WebDAVConfigSnapshot: Sendable {
     let password: String
     let remoteFolder: String
     var credentialFailure: CredentialFailure? = nil
+    var skipConditionalWriteHeaders: Bool = false
+}
+
+struct WebDAVSyncProgress: Sendable, Equatable {
+    enum Phase: String, Sendable {
+        case queuing = "准备同步队列"
+        case snapshotting = "打包核心数据"
+        case uploadingSnapshot = "上传核心数据"
+        case syncingThemes = "同步主题素材"
+        case syncingLocalBooks = "同步本地书籍"
+        case downloadingSnapshot = "下载云端备份"
+        case restoringThemes = "恢复主题素材"
+        case restoringLocalBooks = "恢复本地书籍"
+        case mergingData = "合并书架与进度"
+    }
+
+    var phase: Phase
+    var currentItem: String
+    var overallFraction: Double
+    var stageCompleted: Int = 0
+    var stageTotal: Int = 0
+    var completedStages: [String] = []
 }
 
 @Observable
@@ -22,6 +44,9 @@ final class WebDAVConfigStore {
         static let remoteFolder = "webdav.remoteFolder"
         static let lastBackupDate = "webdav.lastBackupDate"
         static let autoSyncEnabled = "webdav.autoSyncEnabled"
+        static let backupLocalBooks = "webdav.backupLocalBooks"
+        static let backupThemes = "webdav.backupThemes"
+        static let compatSkipETagLock = "webdav.compatSkipETagLock"
         static let passwordAccount = "webdav.appPassword"
     }
 
@@ -46,6 +71,17 @@ final class WebDAVConfigStore {
     }
     var autoSyncEnabled: Bool {
         didSet { defaults.set(autoSyncEnabled, forKey: Keys.autoSyncEnabled) }
+    }
+    var backupLocalBooks: Bool {
+        didSet { defaults.set(backupLocalBooks, forKey: Keys.backupLocalBooks) }
+    }
+    var backupThemes: Bool {
+        didSet { defaults.set(backupThemes, forKey: Keys.backupThemes) }
+    }
+    /// Skips If-Match / If-None-Match headers for WebDAV gateways (Alist / OpenList / cloud-drive proxies)
+    /// that return HTTP 412 even on fresh PUTs.
+    var compatSkipETagLock: Bool {
+        didSet { defaults.set(compatSkipETagLock, forKey: Keys.compatSkipETagLock) }
     }
     var lastAutoSyncStatus: String = ""
     var lastBackupDate: Date? {
@@ -72,6 +108,9 @@ final class WebDAVConfigStore {
         let folder = defaults.string(forKey: Keys.remoteFolder) ?? "NovelReader"
         self.remoteFolder = folder.isEmpty ? "NovelReader" : folder
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? false
+        self.backupLocalBooks = defaults.object(forKey: Keys.backupLocalBooks) as? Bool ?? true
+        self.backupThemes = defaults.object(forKey: Keys.backupThemes) as? Bool ?? true
+        self.compatSkipETagLock = defaults.object(forKey: Keys.compatSkipETagLock) as? Bool ?? false
         let ts = defaults.double(forKey: Keys.lastBackupDate)
         self.lastBackupDate = ts > 0 ? Date(timeIntervalSince1970: ts) : nil
     }
@@ -82,7 +121,8 @@ final class WebDAVConfigStore {
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
             remoteFolder: remoteFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
-            credentialFailure: credentialState.readFailure
+            credentialFailure: credentialState.readFailure,
+            skipConditionalWriteHeaders: compatSkipETagLock
         )
     }
 }
@@ -291,6 +331,8 @@ struct BookBackupDTO: Codable, Sendable {
     var bookmarks: [BookmarkBackupDTO]
     var txtChapterConfiguration: TXTChapterConfiguration? = nil
     var txtDirectoryIdentity: TXTDirectoryIdentity? = nil
+    var coverLocalPath: String? = nil
+    var localChapters: [ChapterBackupDTO]? = nil
 
     var restoredAudioResumeSeconds: Int {
         if let audioResumeSeconds { return audioResumeSeconds }
@@ -309,6 +351,14 @@ struct BookmarkBackupDTO: Codable, Sendable, Equatable {
     let note: String
     let createdAt: Date
     var positionKindRaw: String? = nil
+}
+
+struct ChapterBackupDTO: Codable, Sendable, Equatable {
+    let index: Int
+    let title: String
+    let url: String
+    let byteOffset: Int64
+    let byteLength: Int
 }
 
 struct BookSourceBackupDTO: Codable, Sendable {
@@ -340,6 +390,7 @@ struct WebDAVRestoreSummary: Sendable {
     let sessionsAdded: Int
     let localBooksRequiringImport: [String]
     let pendingTXTRecoveries: Int
+    var localBooksRestored: Int = 0
 }
 
 /// The remote version this device has actually uploaded or restored, not merely observed.

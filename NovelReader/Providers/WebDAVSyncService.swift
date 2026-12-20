@@ -89,12 +89,20 @@ struct WebDAVSyncService: Sendable {
         from context: ModelContext,
         themeManager: ThemeManager = .shared,
         syncThemeAssets: Bool = true,
-        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+        syncLocalBooks: Bool = false,
+        forceOverwrite: Bool = false,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
+        onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
-        onProgress?("正在准备同步队列…")
+        func emit(_ p: WebDAVSyncProgress) {
+            onDetailedProgress?(p)
+            onProgress?("\(p.phase.rawValue)：\(p.currentItem)")
+        }
+
+        emit(WebDAVSyncProgress(phase: .queuing, currentItem: "等待同步队列…", overallFraction: 0.02))
         try await WebDAVOperationGate.shared.acquire(operationKey)
         do {
-            onProgress?("正在打包书架与阅读进度…")
+            emit(WebDAVSyncProgress(phase: .snapshotting, currentItem: "整理书架、书源与阅读统计…", overallFraction: 0.08))
             let shelfBooks = (try? context.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)) ?? []
             let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: shelfBooks)
             try Task.checkCancellation()
@@ -105,10 +113,54 @@ struct WebDAVSyncService: Sendable {
                 precomputedTXTIdentities: precomputedIdentities,
                 includeInlineThemeAssets: false
             )
-            try await uploadBackup(payload, onProgress: onProgress)
+
+            let snapshotEndFraction: Double = (syncThemeAssets || syncLocalBooks) ? 0.30 : 0.96
+            var completedStages: [String] = []
+            try await uploadBackup(
+                payload,
+                forceOverwrite: forceOverwrite,
+                onProgress: { step in
+                    emit(WebDAVSyncProgress(
+                        phase: .uploadingSnapshot,
+                        currentItem: step,
+                        overallFraction: 0.20,
+                        completedStages: completedStages
+                    ))
+                }
+            )
+            completedStages.append("核心数据（\(payload.books.count) 本进度 · \(payload.bookSources.count) 书源 · \(payload.notes.count) 批注）")
+
             if syncThemeAssets, let packs = payload.themes?.customPacks, !packs.isEmpty {
-                await syncThemeAssetsUp(for: packs, assetStore: themeManager.assetStore, onProgress: onProgress)
+                let themeEndFraction: Double = syncLocalBooks ? 0.62 : 0.98
+                let themeCount = await syncThemeAssetsUp(
+                    for: packs,
+                    assetStore: themeManager.assetStore,
+                    baseFraction: snapshotEndFraction,
+                    spanFraction: themeEndFraction - snapshotEndFraction,
+                    completedStages: completedStages,
+                    onDetailedProgress: emit
+                )
+                completedStages.append("自定义主题（\(packs.count) 套 · 同步 \(themeCount.uploaded) 项 / 已有 \(themeCount.skipped) 项）")
             }
+
+            if syncLocalBooks {
+                let booksBase = (syncThemeAssets && !(payload.themes?.customPacks.isEmpty ?? true)) ? 0.62 : snapshotEndFraction
+                let bookResult = await syncLocalBooksUp(
+                    for: shelfBooks,
+                    baseFraction: booksBase,
+                    spanFraction: 0.98 - booksBase,
+                    completedStages: completedStages,
+                    onProgress: emit
+                )
+                completedStages.append("本地书籍（上传 \(bookResult.uploadedCount) 本 / 已有 \(bookResult.skippedExistingCount) 本）")
+            }
+
+            emit(WebDAVSyncProgress(
+                phase: .uploadingSnapshot,
+                currentItem: "全部同步完成",
+                overallFraction: 1.0,
+                completedStages: completedStages
+            ))
             await WebDAVOperationGate.shared.release(operationKey)
             return payload
         } catch {
@@ -124,14 +176,18 @@ struct WebDAVSyncService: Sendable {
         from context: ModelContext,
         themeManager: ThemeManager = .shared,
         syncThemeAssets: Bool = true,
-        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+        syncLocalBooks: Bool = false,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
+        onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
         do {
             let payload = try await uploadCurrentSnapshot(
                 from: context,
                 themeManager: themeManager,
                 syncThemeAssets: syncThemeAssets,
-                onProgress: onProgress
+                syncLocalBooks: syncLocalBooks,
+                onProgress: onProgress,
+                onDetailedProgress: onDetailedProgress
             )
             await writeRotatingHistorySnapshot(payload)
             return payload
@@ -144,13 +200,17 @@ struct WebDAVSyncService: Sendable {
                 into: context,
                 themeManager: themeManager,
                 syncThemeAssets: syncThemeAssets,
-                onProgress: onProgress
+                syncLocalBooks: syncLocalBooks,
+                onProgress: onProgress,
+                onDetailedProgress: onDetailedProgress
             )
             let mergedPayload = try await uploadCurrentSnapshot(
                 from: context,
                 themeManager: themeManager,
                 syncThemeAssets: syncThemeAssets,
-                onProgress: onProgress
+                syncLocalBooks: syncLocalBooks,
+                onProgress: onProgress,
+                onDetailedProgress: onDetailedProgress
             )
             await writeRotatingHistorySnapshot(mergedPayload)
             return mergedPayload
@@ -177,11 +237,12 @@ struct WebDAVSyncService: Sendable {
 
     func uploadBackup(
         _ payload: NovelReaderBackupPayload,
+        forceOverwrite: Bool = false,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil
     ) async throws {
         try payload.validateVersion()
         try Task.checkCancellation()
-        if let onProgress { await onProgress("正在确认云端目录…") }
+        if let onProgress { await onProgress("确认云端目录…") }
         try await ensureRemoteDirectory()
         let fileURL = try backupFileURL()
         let scope = versionScope(for: fileURL)
@@ -195,29 +256,32 @@ struct WebDAVSyncService: Sendable {
         }.value
         try Task.checkCancellation()
 
-        if let onProgress { await onProgress("正在校验云端版本…") }
+        let skipLock = config.skipConditionalWriteHeaders || forceOverwrite
         var req = authorizedRequest(url: fileURL, method: "GET")
-        req.setValue("0", forHTTPHeaderField: "Depth")
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let (bytes, response) = try await session.bytes(for: req, delegate: SameOriginAuthRedirectDelegate())
-        bytes.task.cancel()
-        guard let http = response as? HTTPURLResponse else {
-            throw BookProviderError.networkError("无效的上传响应")
-        }
-        switch http.statusCode {
-        case 200:
-            guard let base, WebDAVRemoteVersion.from(http) == base else {
-                throw BookProviderError.networkError("云端版本未知或已变更，请先从云端恢复并合并后再备份")
+        if !skipLock {
+            if let onProgress { await onProgress("校验云端版本…") }
+            req.setValue("0", forHTTPHeaderField: "Depth")
+            req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            let (bytes, response) = try await session.bytes(for: req, delegate: SameOriginAuthRedirectDelegate())
+            bytes.task.cancel()
+            guard let http = response as? HTTPURLResponse else {
+                throw BookProviderError.networkError("无效的上传响应")
             }
-            base.apply(to: &req)
-        case 404:
-            req.setValue("*", forHTTPHeaderField: "If-None-Match")
-        default:
-            throw BookProviderError.networkError("读取云端版本失败（HTTP \(http.statusCode)），未执行覆盖")
+            switch http.statusCode {
+            case 200:
+                guard let base, WebDAVRemoteVersion.from(http) == base else {
+                    throw BookProviderError.networkError("云端版本未知或已变更，请先从云端恢复并合并后再备份")
+                }
+                base.apply(to: &req)
+            case 404:
+                req.setValue("*", forHTTPHeaderField: "If-None-Match")
+            default:
+                throw BookProviderError.networkError("读取云端版本失败（HTTP \(http.statusCode)），未执行覆盖")
+            }
         }
 
         let sizeDesc = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
-        if let onProgress { await onProgress("正在上传备份快照（\(sizeDesc)）…") }
+        if let onProgress { await onProgress("上传核心数据快照（\(sizeDesc)）…") }
         req.setValue(nil, forHTTPHeaderField: "Depth")
         req.setValue(nil, forHTTPHeaderField: "Accept-Encoding")
         req.httpMethod = "PUT"
@@ -230,7 +294,7 @@ struct WebDAVSyncService: Sendable {
             throw BookProviderError.networkError("无效的上传响应")
         }
         guard putHTTP.statusCode != 412, putHTTP.statusCode != 428 else {
-            throw BookProviderError.networkError("云端备份已被其他设备更新，已取消覆盖以避免数据丢失")
+            throw BookProviderError.networkError("云端备份已被其他设备更新或服务器拒绝条件锁（HTTP \(putHTTP.statusCode)）")
         }
         guard (200...299).contains(putHTTP.statusCode) else {
             throw BookProviderError.networkError("备份上传失败（HTTP \(putHTTP.statusCode)）")
@@ -247,26 +311,70 @@ struct WebDAVSyncService: Sendable {
         into context: ModelContext,
         themeManager: ThemeManager = .shared,
         syncThemeAssets: Bool = true,
-        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+        syncLocalBooks: Bool = true,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
+        onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> WebDAVRestoreSummary {
-        onProgress?("正在准备恢复队列…")
+        func emit(_ p: WebDAVSyncProgress) {
+            onDetailedProgress?(p)
+            onProgress?("\(p.phase.rawValue)：\(p.currentItem)")
+        }
+
+        emit(WebDAVSyncProgress(phase: .queuing, currentItem: "准备恢复队列…", overallFraction: 0.03))
         try await WebDAVOperationGate.shared.acquire(operationKey)
         do {
-            onProgress?("正在下载云端备份…")
+            emit(WebDAVSyncProgress(phase: .downloadingSnapshot, currentItem: "下载云端核心快照…", overallFraction: 0.14))
             let downloaded = try await downloadVersionedBackup()
+            var completedStages = ["下载核心快照（\(downloaded.payload.books.count) 本书）"]
+
             if syncThemeAssets, let packs = downloaded.payload.themes?.customPacks, !packs.isEmpty {
-                await syncThemeAssetsDown(for: packs, assetStore: themeManager.assetStore, onProgress: onProgress)
+                await syncThemeAssetsDown(
+                    for: packs,
+                    assetStore: themeManager.assetStore,
+                    baseFraction: 0.25,
+                    spanFraction: syncLocalBooks ? 0.30 : 0.60,
+                    completedStages: completedStages,
+                    onDetailedProgress: emit
+                )
+                completedStages.append("同步主题素材（\(packs.count) 套主题）")
             }
-            onProgress?("正在合并书架与阅读进度…")
+
+            var restoredLocalBookIDs = Set<UUID>()
+            if syncLocalBooks {
+                restoredLocalBookIDs = await syncLocalBooksDown(
+                    for: downloaded.payload.books,
+                    baseFraction: 0.55,
+                    spanFraction: 0.35,
+                    completedStages: completedStages,
+                    onProgress: emit
+                )
+                if !restoredLocalBookIDs.isEmpty {
+                    completedStages.append("恢复本地书籍原文件（\(restoredLocalBookIDs.count) 本）")
+                }
+            }
+
+            emit(WebDAVSyncProgress(
+                phase: .mergingData,
+                currentItem: "合并书架、批注与阅读进度…",
+                overallFraction: 0.94,
+                completedStages: completedStages
+            ))
             let existingBooks = (try? context.fetch(FetchDescriptor<Book>())) ?? []
             let precomputedIdentities = await TXTDirectoryIdentity.precomputeMap(for: existingBooks)
             let summary = try Self.mergeRestore(
                 downloaded.payload,
                 into: context,
                 themeManager: themeManager,
-                precomputedTXTIdentities: precomputedIdentities
+                precomputedTXTIdentities: precomputedIdentities,
+                restoredLocalBookIDs: restoredLocalBookIDs
             )
             await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
+            emit(WebDAVSyncProgress(
+                phase: .mergingData,
+                currentItem: "恢复完成",
+                overallFraction: 1.0,
+                completedStages: completedStages
+            ))
             await WebDAVOperationGate.shared.release(operationKey)
             return summary
         } catch {
@@ -305,7 +413,7 @@ struct WebDAVSyncService: Sendable {
         return versionScope(for: fileURL)
     }
 
-    private func authorizedRequest(url: URL, method: String) -> URLRequest {
+    func authorizedRequest(url: URL, method: String) -> URLRequest {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 20
@@ -319,7 +427,7 @@ struct WebDAVSyncService: Sendable {
 
     // MARK: - Incremental WebDAV ThemeAssets/ Sync
 
-    static func parsePropfindChildFilenames(from xmlData: Data) -> Set<String> {
+    static func parsePropfindChildFilenames(from xmlData: Data, excludingFolderName: String = "ThemeAssets") -> Set<String> {
         guard let xml = String(data: xmlData, encoding: .utf8), !xml.isEmpty,
               let regex = try? NSRegularExpression(
                 pattern: #"<(?:[a-zA-Z0-9_-]+:)?href>([^<]+)</(?:[a-zA-Z0-9_-]+:)?href>"#,
@@ -335,31 +443,36 @@ struct WebDAVSyncService: Sendable {
             guard !rawHref.isEmpty, !rawHref.hasSuffix("/") else { continue }
             let decoded = rawHref.removingPercentEncoding ?? rawHref
             let leaf = URL(fileURLWithPath: decoded).lastPathComponent
-            if !leaf.isEmpty && leaf != "ThemeAssets" {
+            if !leaf.isEmpty && leaf != excludingFolderName {
                 names.insert(leaf)
             }
         }
         return names
     }
 
-    private func fetchRemoteAssetFilenames(in assetsDirURL: URL) async -> Set<String>? {
-        var propReq = authorizedRequest(url: assetsDirURL, method: "PROPFIND")
+    func fetchRemoteChildFilenames(in dirURL: URL, folderLeafName: String) async -> Set<String>? {
+        var propReq = authorizedRequest(url: dirURL, method: "PROPFIND")
         propReq.setValue("1", forHTTPHeaderField: "Depth")
         propReq.timeoutInterval = 15
         guard let (data, resp) = try? await session.data(for: propReq, delegate: SameOriginAuthRedirectDelegate()),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             return nil
         }
-        return Self.parsePropfindChildFilenames(from: data)
+        return Self.parsePropfindChildFilenames(from: data, excludingFolderName: folderLeafName)
     }
 
     @MainActor
+    @discardableResult
     func syncThemeAssetsUp(
         for packs: [ThemePack],
         assetStore: ThemeAssetStore,
-        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
-    ) async {
-        guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
+        baseFraction: Double = 0.30,
+        spanFraction: Double = 0.65,
+        completedStages: [String] = [],
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
+        onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
+    ) async -> (uploaded: Int, skipped: Int) {
+        guard let assetsDirURL = try? themeAssetsFolderURL() else { return (0, 0) }
         var localItems: [(name: String, url: URL)] = []
         var seen = Set<String>()
         for pack in packs {
@@ -370,20 +483,29 @@ struct WebDAVSyncService: Sendable {
                 localItems.append((cleanName, localURL))
             }
         }
-        guard !localItems.isEmpty else { return }
+        guard !localItems.isEmpty else { return (0, 0) }
 
         onProgress?("正在检查云端主题素材目录…")
+        onDetailedProgress?(WebDAVSyncProgress(
+            phase: .syncingThemes,
+            currentItem: "检查云端 ThemeAssets 目录…",
+            overallFraction: baseFraction,
+            stageCompleted: 0,
+            stageTotal: localItems.count,
+            completedStages: completedStages
+        ))
         let mkcol = authorizedRequest(url: assetsDirURL, method: "MKCOL")
         _ = try? await session.data(for: mkcol, delegate: SameOriginAuthRedirectDelegate())
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return (0, 0) }
 
         // One PROPFIND (Depth: 1) replaces hundreds of sequential HEAD calls.
-        let remoteNames = await fetchRemoteAssetFilenames(in: assetsDirURL)
+        let remoteNames = await fetchRemoteChildFilenames(in: assetsDirURL, folderLeafName: "ThemeAssets")
         let pendingItems = localItems.filter { item in
             guard let remoteNames else { return true }
             return !remoteNames.contains(item.name)
         }
-        guard !pendingItems.isEmpty, !Task.isCancelled else { return }
+        let skipped = localItems.count - pendingItems.count
+        guard !pendingItems.isEmpty, !Task.isCancelled else { return (0, skipped) }
 
         let total = pendingItems.count
         let needHeadCheck = (remoteNames == nil)
@@ -392,32 +514,33 @@ struct WebDAVSyncService: Sendable {
         let maxConcurrent = 6
         var nextIndex = 0
         var finished = 0
+        var uploadedCount = 0
         var consecutiveFailures = 0
 
-        await withTaskGroup(of: Bool.self) { group in
+        await withTaskGroup(of: (String, Bool).self) { group in
             func enqueue(_ item: (name: String, url: URL)) {
                 group.addTask {
                     guard !Task.isCancelled,
                           let data = try? Data(contentsOf: item.url),
-                          data.count <= 12 * 1024 * 1024 else { return true }
+                          data.count <= 12 * 1024 * 1024 else { return (item.name, true) }
                     let remoteURL = assetsDirURL.appendingPathComponent(item.name)
                     if needHeadCheck {
                         let headReq = authorizedRequest(url: remoteURL, method: "HEAD")
                         if let (_, headResp) = try? await session.data(for: headReq, delegate: SameOriginAuthRedirectDelegate()),
                            let http = headResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                            return true
+                            return (item.name, true)
                         }
                     }
-                    guard !Task.isCancelled else { return false }
+                    guard !Task.isCancelled else { return (item.name, false) }
                     var putReq = authorizedRequest(url: remoteURL, method: "PUT")
                     let ext = item.url.pathExtension.lowercased()
                     putReq.setValue((ext == "png") ? "image/png" : "image/jpeg", forHTTPHeaderField: "Content-Type")
                     putReq.httpBody = data
                     if let (_, putResp) = try? await session.data(for: putReq, delegate: SameOriginAuthRedirectDelegate()),
                        let http = putResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                        return true
+                        return (item.name, true)
                     }
-                    return false
+                    return (item.name, false)
                 }
             }
 
@@ -426,14 +549,23 @@ struct WebDAVSyncService: Sendable {
                 nextIndex += 1
             }
 
-            while let ok = await group.next() {
+            while let (name, ok) = await group.next() {
                 finished += 1
                 if ok {
+                    uploadedCount += 1
                     consecutiveFailures = 0
                 } else {
                     consecutiveFailures += 1
                 }
                 onProgress?("正在增量同步主题素材（\(finished)/\(total)）…")
+                onDetailedProgress?(WebDAVSyncProgress(
+                    phase: .syncingThemes,
+                    currentItem: name,
+                    overallFraction: min(0.99, baseFraction + spanFraction * (Double(finished) / Double(max(total, 1)))),
+                    stageCompleted: finished,
+                    stageTotal: total,
+                    completedStages: completedStages
+                ))
                 // Circuit-breaker: stop hammering a broken or read-only ThemeAssets directory.
                 if consecutiveFailures >= 4 || Task.isCancelled {
                     group.cancelAll()
@@ -445,13 +577,18 @@ struct WebDAVSyncService: Sendable {
                 }
             }
         }
+        return (uploadedCount, skipped)
     }
 
     @MainActor
     func syncThemeAssetsDown(
         for packs: [ThemePack],
         assetStore: ThemeAssetStore,
-        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
+        baseFraction: Double = 0.25,
+        spanFraction: Double = 0.30,
+        completedStages: [String] = [],
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
+        onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async {
         guard let assetsDirURL = try? themeAssetsFolderURL() else { return }
         var missingNames: [String] = []
@@ -503,6 +640,14 @@ struct WebDAVSyncService: Sendable {
                     consecutiveFailures += 1
                 }
                 onProgress?("正在拉取缺失的主题素材（\(finished)/\(total)）…")
+                onDetailedProgress?(WebDAVSyncProgress(
+                    phase: .restoringThemes,
+                    currentItem: name,
+                    overallFraction: min(0.95, baseFraction + spanFraction * (Double(finished) / Double(max(total, 1)))),
+                    stageCompleted: finished,
+                    stageTotal: total,
+                    completedStages: completedStages
+                ))
                 if consecutiveFailures >= 6 || Task.isCancelled {
                     group.cancelAll()
                     break

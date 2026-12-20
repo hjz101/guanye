@@ -112,6 +112,7 @@ extension BookshelfView {
                     }
                 }
 
+                var importedBooksTotal = 0
                 for url in docURLs {
                     do {
                         let prepared = try await AppFileImport.prepareExternal(url)
@@ -122,11 +123,18 @@ extension BookshelfView {
                             settings: settings,
                             modelContext: modelContext
                         )
+                        importedBooksTotal += outcome.importedBooksCount
                         if outcome.importedBooksCount == 0 {
                             LegadoUIBridge.shared.showToast(outcome.message, long: true)
                         }
                     } catch {
                         errorMessage = "\(url.lastPathComponent)：\(error.localizedDescription)"
+                    }
+                }
+                if importedBooksTotal > 0 {
+                    let missingCount = books.filter { BookCoverStudioService.isMissingCover($0) }.count
+                    if missingCount > 0 {
+                        updateBanner = "已导入书籍（\(missingCount) 本暂无封面），可在右上角「··· → 一键补齐无封面书籍」补图"
                     }
                 }
             }

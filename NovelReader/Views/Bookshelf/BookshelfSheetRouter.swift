@@ -19,6 +19,8 @@ enum BookshelfSheetRoute: Identifiable {
     case webArticleImport
     case privateBookshelf
     case deluxeEPUBExport(Book)
+    case coverStudio(Book)
+    case batchCoverFill
 
     var id: String {
         switch self {
@@ -35,6 +37,8 @@ enum BookshelfSheetRoute: Identifiable {
         case .webArticleImport: return "webArticleImport"
         case .privateBookshelf: return "privateBookshelf"
         case .deluxeEPUBExport(let book): return "deluxeEPUBExport-\(book.id.uuidString)"
+        case .coverStudio(let book): return "coverStudio-\(book.id.uuidString)"
+        case .batchCoverFill: return "batchCoverFill"
         }
     }
 
@@ -165,6 +169,12 @@ extension BookshelfView {
         case .deluxeEPUBExport(let targetBook):
             DeluxeEPUBExportSheet(book: targetBook) { url in
                 sheetRouter.present(.exportedFile(ExportedFileItem(url: url)))
+            }
+        case .coverStudio(let targetBook):
+            BookCoverStudioSheet(book: targetBook)
+        case .batchCoverFill:
+            BatchCoverFillSheet(books: books) { targetBook in
+                sheetRouter.present(.coverStudio(targetBook))
             }
         }
     }

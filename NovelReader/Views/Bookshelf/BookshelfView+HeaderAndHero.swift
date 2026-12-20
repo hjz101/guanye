@@ -379,6 +379,16 @@ extension BookshelfView {
                     }
 
                     Button {
+                        sheetRouter.present(.batchCoverFill)
+                    } label: {
+                        let missingCount = books.filter { BookCoverStudioService.isMissingCover($0) }.count
+                        Label(
+                            missingCount > 0 ? "一键补齐无封面书籍（\(missingCount)）" : "批量补齐封面",
+                            systemImage: "photo.badge.plus"
+                        )
+                    }
+
+                    Button {
                         sheetRouter.present(.fattenGoalManager)
                     } label: {
                         Label("养肥开宰阈值提醒", systemImage: "hourglass.badge.plus")
@@ -663,17 +673,14 @@ extension BookshelfView {
         }
 
         Button {
-            coverPickingBook = book
-            showCoverPicker = true
+            sheetRouter.present(.coverStudio(book))
         } label: {
-            Label("从相册更换书封", systemImage: "photo")
+            Label("更换 / 补齐封面", systemImage: "photo.badge.plus")
         }
 
         if let oldPath = book.coverLocalPath {
             Button {
-                LocalCoverImageCache.invalidate(bookID: book.id, relativePath: oldPath)
-                book.coverLocalPath = nil
-                try? modelContext.save()
+                BookCoverStudioService.clearCustomCover(for: book, modelContext: modelContext)
             } label: {
                 Label("恢复默认精装书封", systemImage: "arrow.uturn.backward")
             }

@@ -630,6 +630,17 @@ struct BookshelfView: View {
                 onOpenBook: { book in openBook(book, zoomSourceID: "spine-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
+        case .kaleidoscope:
+            BookshelfKaleidoscopeCarouselView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                openingBookID: openingBookRequest?.book.id,
+                isFullscreen: isFullscreen,
+                onToggleFullscreen: toggleShowcaseFullscreen,
+                onOpenBook: { book in openBook(book, zoomSourceID: "kaleidoscope-\(book.id)") },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
         case .vinylCrate:
             BookshelfVinylCrateView(
                 books: displayedBooks,

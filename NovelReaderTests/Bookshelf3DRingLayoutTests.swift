@@ -110,9 +110,42 @@ struct Bookshelf3DRingLayoutTests {
         #expect(book0.xOffset > 0)
     }
 
-    @Test("Bookshelf3DSpineCarouselView body stays within SwiftUI 8 KB stack budget")
+    @Test("Curved-arc 3D spine layout creates non-flat arc, wave lift, fanning yaw, and seamless wrap")
+    func curvedSpineArcGeometryAndLooping() {
+        #expect(BookshelfLayoutMode.spine3D.displayName == "立体书脊")
+        #expect(BookshelfLayoutMode.kaleidoscope.displayName == "万花筒")
+        #expect(BookshelfLayoutMode.spine3D.isInteractiveShowcase)
+        #expect(BookshelfLayoutMode.kaleidoscope.isInteractiveShowcase)
+
+        let items = BookshelfCurved3DSpineLayout.placements(scrollPosition: 0, totalCount: 15)
+        #expect(items.count == 15)
+        let center = try! #require(items.first(where: { $0.slot == 0 }))
+        let next = try! #require(items.first(where: { $0.slot == 1 }))
+        let farLeft = try! #require(items.first(where: { $0.slot == -5 }))
+        let farRight = try! #require(items.first(where: { $0.slot == 5 }))
+
+        #expect(center.isCenter)
+        #expect(center.waveLift > 0.99)
+        // Adjacent neighbor rides the multi-book Gaussian wave lift
+        #expect(next.waveLift > 0.25)
+        // Curved arc: center rises highest, far wings drop along curved perspective rail with opposite 3D fanning yaw
+        #expect(center.yOffset < farLeft.yOffset)
+        #expect(center.yOffset < farRight.yOffset)
+        #expect(farRight.yOffset > farLeft.yOffset)
+        #expect(farLeft.yawDegrees > 0)
+        #expect(farRight.yawDegrees < 0)
+        #expect(center.scale > farLeft.scale)
+
+        // Seamless wrapping even for small libraries (count == 2)
+        #expect(BookshelfCurved3DSpineLayout.activeIndex(scrollPosition: 2, count: 2) == 0)
+        #expect(BookshelfCurved3DSpineLayout.activeIndex(scrollPosition: -1, count: 2) == 1)
+    }
+
+    @Test("Both 3D bookshelf views stay within SwiftUI 8 KB stack budget")
     func stackBudgetIsSafe() {
-        let bodySize = MemoryLayout<Bookshelf3DSpineCarouselView<EmptyView>.Body>.size
-        #expect(bodySize < 8192)
+        let spineSize = MemoryLayout<Bookshelf3DSpineCarouselView<EmptyView>.Body>.size
+        let kaleidoscopeSize = MemoryLayout<BookshelfKaleidoscopeCarouselView<EmptyView>.Body>.size
+        #expect(spineSize < 8192)
+        #expect(kaleidoscopeSize < 8192)
     }
 }

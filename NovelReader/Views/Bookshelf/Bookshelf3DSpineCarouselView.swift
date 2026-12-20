@@ -133,13 +133,13 @@ enum Bookshelf3DRingLayout {
     }
 }
 
-// MARK: - 360° Orbital 3D Archival Bookshelf
+// MARK: - 360° Orbital 3D Archival Bookshelf ("万花筒")
 
-/// 360° circular 3D archival bookshelf carousel ("立体书脊书架").
+/// 360° circular 3D archival bookshelf carousel ("万花筒").
 /// Books orbit around a closed 360° tilted ring with real front, back, spine, and page-block faces;
 /// swiping continuously in either direction loops seamlessly from book 1 through N and back to 1
 /// with zero seam or dead end.
-struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
+struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID

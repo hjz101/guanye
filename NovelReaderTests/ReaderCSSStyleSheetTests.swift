@@ -203,4 +203,102 @@ struct ReaderCSSStyleSheetTests {
         #expect(fromArchive.commentBubbleCSS == pack.commentBubbleCSS)
         #expect(fromArchive.godCommentCSS == pack.godCommentCSS)
     }
+
+    @Test func godCommentTagPillDrawsVisibleBackgroundAndDropsDefaultPipeSeparator() {
+        let css = """
+        .god-comment { background-color: #FAF9F4; border-left: 3px solid #A84538; border-radius: 14px; padding: 12px 14px; }
+        .god-comment-tag { color: #FFFFFF; background-color: #A84538; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 600; }
+        .god-comment-text { color: var(--ink); font-size: 13.5px; }
+        """
+        let config = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 20,
+            verticalInsetTop: 52,
+            verticalInsetBottom: 44,
+            theme: .paper,
+            godCommentCSS: css,
+            themeAccentHex: "#A84538"
+        )
+
+        let resolved = config.resolvedCSS
+        #expect(resolved.godCommentTag.hasBoxDecoration)
+        #expect(resolved.godCommentTag.after.text == nil)
+
+        let bundle = ChapterCommentsBundle(
+            anchors: [
+                CommentAnchor(
+                    id: "god-1",
+                    paragraphIndex: 0,
+                    kind: .godComment,
+                    count: 1,
+                    previewText: "沿着唐渠进军，两翼都会被骚扰。"
+                )
+            ]
+        )
+
+        let attr = TextPaginator.buildAttributedChapter(
+            title: "第六十八章 倚河",
+            content: "郎忍不住又看了一眼那数百步宽的黄河。",
+            config: config,
+            comments: bundle,
+            showComments: true
+        )
+        let fullStr = attr.string as NSString
+        let tagRange = fullStr.range(of: "神评")
+        #expect(tagRange.location != NSNotFound)
+        #expect((attr.attribute(.novelGodCommentTag, at: tagRange.location, effectiveRange: nil) as? Bool) == true)
+        #expect(!fullStr.contains("神评｜"))
+
+        let size = CGSize(width: 340, height: 220)
+        let framesetter = CTFramesetterCreateWithAttributedString(attr as CFAttributedString)
+        let path = CGPath(rect: CGRect(origin: .zero, size: size), transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+
+        let width = Int(size.width)
+        let height = Int(size.height)
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        )!
+        ctx.setFillColor(UIColor.white.cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+
+        CoreTextPageRenderer.drawCustomDecorations(
+            for: frame,
+            in: ctx,
+            drawWidth: size.width,
+            config: config,
+            highlightedParagraphIndex: nil,
+            paragraphHighlights: [:],
+            ttsSpokenParagraphIndex: nil
+        )
+        CTFrameDraw(frame, ctx)
+
+        // Count crimson pill pixels (#A84538 -> R=168, G=69, B=56) across the inner badge area (x >= 10)
+        // excluding the 3px left border strip at x=0..4.
+        var crimsonBadgePixels = 0
+        for y in 0..<height {
+            for x in 10..<90 {
+                let offset = (y * width + x) * 4
+                let r = pixels[offset]
+                let g = pixels[offset + 1]
+                let b = pixels[offset + 2]
+                if r > 140 && g < 95 && b < 80 {
+                    crimsonBadgePixels += 1
+                }
+            }
+        }
+        #expect(crimsonBadgePixels > 120, "Expected visible #A84538 pill background behind '神评', found \(crimsonBadgePixels) pixels")
+    }
 }

@@ -60,7 +60,7 @@ enum CoreTextPageRenderer {
                 continue
             }
 
-            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "god") && css.godComment.hasBoxDecoration {
+            if lineHasAttribute(line, key: .novelCommentBubbleKind, equals: "god") && (css.godComment.hasBoxDecoration || css.godCommentTag.hasBoxDecoration) {
                 let anchorID = lineAttributeString(line, key: .novelCommentAnchorID)
                 let startIdx = idx
                 var endIdx = idx
@@ -70,24 +70,38 @@ enum CoreTextPageRenderer {
                           lineAttributeString(nextLine, key: .novelCommentAnchorID) == anchorID else { break }
                     endIdx += 1
                 }
-                var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
-                _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
-                var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
-                _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
+                if css.godComment.hasBoxDecoration {
+                    var topAscent: CGFloat = 0, topDescent: CGFloat = 0, topLeading: CGFloat = 0
+                    _ = CTLineGetTypographicBounds(lines[startIdx] as! CTLine, &topAscent, &topDescent, &topLeading)
+                    var botAscent: CGFloat = 0, botDescent: CGFloat = 0, botLeading: CGFloat = 0
+                    _ = CTLineGetTypographicBounds(lines[endIdx] as! CTLine, &botAscent, &botDescent, &botLeading)
 
-                let pad = css.godComment.padding
-                let boxMinY = origins[endIdx].y - botDescent - max(3, pad.bottom)
-                let boxMaxY = origins[startIdx].y + topAscent + max(3, pad.top)
-                let godBox = CGRect(x: 0, y: boxMinY, width: drawWidth, height: max(12, boxMaxY - boxMinY))
-                ReaderCSSBoxRenderer.drawInCoreTextContext(
-                    ctx,
-                    block: css.godComment,
-                    rect: godBox,
-                    accent: defaultAccent,
-                    ink: inkColor,
-                    secondaryInk: secondaryInk,
-                    paper: paperColor
-                )
+                    let pad = css.godComment.padding
+                    let boxMinY = origins[endIdx].y - botDescent - max(3, pad.bottom)
+                    let boxMaxY = origins[startIdx].y + topAscent + max(3, pad.top)
+                    let godBox = CGRect(x: 0, y: boxMinY, width: drawWidth, height: max(12, boxMaxY - boxMinY))
+                    ReaderCSSBoxRenderer.drawInCoreTextContext(
+                        ctx,
+                        block: css.godComment,
+                        rect: godBox,
+                        accent: defaultAccent,
+                        ink: inkColor,
+                        secondaryInk: secondaryInk,
+                        paper: paperColor
+                    )
+                }
+                if css.godCommentTag.hasBoxDecoration {
+                    drawGodCommentTagBox(
+                        in: ctx,
+                        line: lines[startIdx] as! CTLine,
+                        origin: origins[startIdx],
+                        block: css.godCommentTag,
+                        accent: defaultAccent,
+                        ink: inkColor,
+                        secondaryInk: secondaryInk,
+                        paper: paperColor
+                    )
+                }
                 idx = endIdx + 1
                 continue
             }
@@ -1482,5 +1496,61 @@ enum CoreTextPageRenderer {
         default:
             break
         }
+    }
+
+    /// Draws the CSS pill box (`.god-comment-tag`) behind the `"神评"` tag runs on the first line
+    /// of an inline god-comment card so light-on-accent tags (e.g. `#FFFFFF` on `#A84538`) render crisply.
+    private nonisolated static func drawGodCommentTagBox(
+        in ctx: CGContext,
+        line: CTLine,
+        origin: CGPoint,
+        block: CSSStyleBlock,
+        accent: UIColor,
+        ink: UIColor,
+        secondaryInk: UIColor,
+        paper: UIColor
+    ) {
+        let runs = CTLineGetGlyphRuns(line) as NSArray
+        var minX: CGFloat?
+        var maxX: CGFloat?
+        var maxAscent: CGFloat = 0
+        var maxDescent: CGFloat = 0
+
+        for runObj in runs {
+            let run = runObj as! CTRun
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            guard (attrs[NSAttributedString.Key.novelGodCommentTag] as? Bool) == true else { continue }
+            let runRange = CTRunGetStringRange(run)
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            let runW = CGFloat(CTRunGetTypographicBounds(run, CFRangeMake(0, 0), &ascent, &descent, &leading))
+            guard runW > 0.5 else { continue }
+            let startX = origin.x + CTLineGetOffsetForStringIndex(line, runRange.location, nil)
+            let endX = startX + runW
+            minX = min(minX ?? startX, startX)
+            maxX = max(maxX ?? endX, endX)
+            maxAscent = max(maxAscent, ascent)
+            maxDescent = max(maxDescent, descent)
+        }
+
+        guard let leftX = minX, let rightX = maxX, rightX > leftX else { return }
+        let padL = max(4, block.padding.left)
+        let padR = max(4, block.padding.right)
+        let padT = max(1.5, block.padding.top)
+        let padB = max(1.5, block.padding.bottom)
+        let tagRect = CGRect(
+            x: leftX - padL,
+            y: origin.y - maxDescent - padB,
+            width: (rightX - leftX) + padL + padR,
+            height: maxAscent + maxDescent + padT + padB
+        )
+        ReaderCSSBoxRenderer.drawInCoreTextContext(
+            ctx,
+            block: block,
+            rect: tagRect,
+            accent: accent,
+            ink: ink,
+            secondaryInk: secondaryInk,
+            paper: paper
+        )
     }
 }

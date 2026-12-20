@@ -514,12 +514,25 @@ enum ReaderCSSStyleSheet {
         var godTextBlock = hasGod ? defaultGodTextBlock() : legacyGodTextBlock()
         if hasGod, let css = godCSS {
             let parsed = parse(css, defaultScope: .godComment)
+            var explicitTagAfter = false
             applyParsed(parsed, isDark: isDark, primarySelector: ".god-comment", primary: &godBlock, secondaryMap: [
-                ".god-comment-tag": { block in godTagBlock.merge(from: block) },
-                ".tag": { block in godTagBlock.merge(from: block) },
+                ".god-comment-tag": { block in
+                    if block.after.text != nil { explicitTagAfter = true }
+                    godTagBlock.merge(from: block)
+                },
+                ".tag": { block in
+                    if block.after.text != nil { explicitTagAfter = true }
+                    godTagBlock.merge(from: block)
+                },
                 ".god-comment-text": { block in godTextBlock.merge(from: block) },
                 ".text": { block in godTextBlock.merge(from: block) }
             ])
+            // When a theme styles `.god-comment-tag` as a badge pill (`background-color` / `border`)
+            // without explicitly setting `::after`, drop the plain-text fallback separator `｜` so it
+            // doesn't get trapped inside the rounded pill.
+            if godTagBlock.hasBoxDecoration && !explicitTagAfter {
+                godTagBlock.after.text = nil
+            }
         }
 
         return ResolvedReaderCSS(

@@ -209,6 +209,8 @@ extension NSAttributedString.Key {
     static let novelCommentAnchorID = NSAttributedString.Key("novelCommentAnchorID")
     /// Marks visual decoration role (`"paragraph"`, `"god"`, `"chapter"`) for CoreText custom bubble rendering.
     static let novelCommentBubbleKind = NSAttributedString.Key("novelCommentBubbleKind")
+    /// Marks the inline `"神评"` tag run inside a god-comment card so CoreText can draw `.god-comment-tag` pill boxes.
+    static let novelGodCommentTag = NSAttributedString.Key("novelGodCommentTag")
     /// Carries exact precomputed geometry & styled badge line for atomic CTRunDelegate paragraph comment bubbles.
     static let novelCommentBubblePayload = NSAttributedString.Key("novelCommentBubblePayload")
     /// Marks sub-role (`"header"` / `"item"`) inside the chapter-end glass bar.
@@ -1011,10 +1013,23 @@ enum TextPaginator {
         let minHot = max(1, cStyle.minHotCommentCount)
         let maxParaComments = paraAnchors.values.map(\.count).max() ?? 0
 
-        let godTagColor = (
+        let godTagHasBox = godTagCSS.hasBoxDecoration
+        let godTagPadL: CGFloat = godTagHasBox ? max(4, godTagCSS.padding.left) : 0
+        let godTagPadR: CGFloat = godTagHasBox ? max(4, godTagCSS.padding.right) : 0
+        var resolvedGodTagColor = (
             godTagCSS.color?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
             ?? defaultAccentColor
         ).withAlphaComponent(godTagCSS.opacity ?? 1.0)
+        // Safety net: if a tag has no background box, prevent invisible light-on-light / dark-on-dark ink.
+        if !godTagHasBox {
+            let bgSample = godCSS.backgroundColor?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+                ?? godCSS.backgroundGradient?.stops.first?.resolveUIColor(accent: defaultAccentColor, ink: inkColor, secondaryInk: secondaryInk, paper: paperColor)
+                ?? paperColor
+            if abs(Self.relativeLuminance(of: resolvedGodTagColor) - Self.relativeLuminance(of: bgSample)) < 0.16 {
+                resolvedGodTagColor = defaultAccentColor
+            }
+        }
+        let godTagColor = resolvedGodTagColor
         let godTagSize = godTagCSS.resolvedFontSize(baseFontSize: config.fontSize, fallback: max(11, config.fontSize * 0.72))
         let godTagFont = godTagCSS.fontFamilyName != nil
             ? godTagCSS.resolvedFont(baseFont: baseBodyFont, fallbackSize: godTagSize, fallbackWeight: godTagCSS.fontWeight ?? .semibold)
@@ -1035,7 +1050,7 @@ enum TextPaginator {
         godParagraphStyle.paragraphSpacingBefore = max(3, godCSS.margin.top + godCSS.padding.top)
         let godLeftInset = max(8, godCSS.padding.left)
         let godRightInset = max(6, godCSS.padding.right)
-        godParagraphStyle.firstLineHeadIndent = godLeftInset
+        godParagraphStyle.firstLineHeadIndent = godLeftInset + godTagPadL
         godParagraphStyle.headIndent = godLeftInset
         godParagraphStyle.tailIndent = -godRightInset
         godParagraphStyle.alignment = godCSS.textAlignment ?? .left
@@ -1201,16 +1216,20 @@ enum TextPaginator {
             }
 
             if let gods = godAnchors[idx], !gods.isEmpty {
-                let tagText = (godTagCSS.before.text ?? "") + (godTagCSS.contentOverride ?? "神评") + (godTagCSS.after.text ?? "｜")
+                let defaultAfter = godTagHasBox ? "" : "｜"
+                let tagText = (godTagCSS.before.text ?? "") + (godTagCSS.contentOverride ?? "神评") + (godTagCSS.after.text ?? defaultAfter)
                 for (gIdx, god) in gods.enumerated() {
                     let isLastGod = (gIdx == gods.count - 1)
-                    let tagAttrs: [NSAttributedString.Key: Any] = [
+                    var tagAttrs: [NSAttributedString.Key: Any] = [
                         .font: godTagFont,
                         .foregroundColor: godTagColor,
                         .paragraphStyle: godParagraphStyle,
                         .novelCommentAnchorID: god.id,
                         .novelCommentBubbleKind: "god"
                     ]
+                    if godTagHasBox {
+                        tagAttrs[.novelGodCommentTag] = true
+                    }
                     var textAttrs: [NSAttributedString.Key: Any] = [
                         .font: godBodyFont,
                         .foregroundColor: godBodyColor,
@@ -1220,6 +1239,18 @@ enum TextPaginator {
                     ]
                     if let kern = godTextCSS.letterSpacing, abs(kern) > 0.01 { textAttrs[.kern] = kern }
                     result.append(NSAttributedString(string: tagText, attributes: tagAttrs))
+                    if godTagHasBox,
+                       let spacerDelegate = makeBubbleRunDelegate(width: godTagPadR + 6, ascent: 0, descent: 0) {
+                        let spacerAttrs: [NSAttributedString.Key: Any] = [
+                            .font: godBodyFont,
+                            .foregroundColor: UIColor.clear,
+                            .paragraphStyle: godParagraphStyle,
+                            .novelCommentAnchorID: god.id,
+                            .novelCommentBubbleKind: "god",
+                            NSAttributedString.Key(rawValue: kCTRunDelegateAttributeName as String): spacerDelegate
+                        ]
+                        result.append(NSAttributedString(string: "\u{FFFC}", attributes: spacerAttrs))
+                    }
                     result.append(NSAttributedString(string: god.previewText, attributes: textAttrs))
                     if !isLast || !isLastGod || chapterAnchor != nil {
                         result.append(NSAttributedString(string: "\n", attributes: textAttrs))
@@ -1720,5 +1751,17 @@ enum TextPaginator {
 
     static func applyHighlightRules(_ rules: [HighlightRule], to attributed: NSMutableAttributedString, text: String) {
         applyCompiledHighlightRules(compileHighlightRules(rules), to: attributed, text: text)
+    }
+
+    private nonisolated static func relativeLuminance(of color: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        var white: CGFloat = 0
+        if color.getWhite(&white, alpha: &a) {
+            return white
+        }
+        return 0.5
     }
 }

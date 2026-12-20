@@ -558,11 +558,12 @@ struct ReaderCSSGodCommentCardView: View {
         let textColor = Color(uiColor: (
             textBlock.color?.resolveUIColor(accent: accent, ink: ink, secondaryInk: secondaryInk, paper: paper) ?? secondaryInk
         ).withAlphaComponent(textBlock.opacity ?? 1.0))
-        let tagLabel = (tagBlock.before.text ?? "") + (tagBlock.contentOverride ?? "神评") + (tagBlock.after.text ?? "｜")
+        let defaultAfter = tagBlock.hasBoxDecoration ? "" : "｜"
+        let tagLabel = (tagBlock.before.text ?? "") + (tagBlock.contentOverride ?? "神评") + (tagBlock.after.text ?? defaultAfter)
         let tagSize = max(9.5, tagBlock.resolvedFontSize(baseFontSize: baseFont.pointSize, fallback: compact ? 10 : 12))
         let bodySize = max(10.5, textBlock.resolvedFontSize(baseFontSize: baseFont.pointSize, fallback: compact ? 11 : 13))
 
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
+        HStack(alignment: .firstTextBaseline, spacing: tagBlock.hasBoxDecoration ? 6 : 2) {
             Text(tagLabel)
                 .font(.system(size: tagSize, weight: .semibold))
                 .foregroundStyle(tagColor)

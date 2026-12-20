@@ -11,6 +11,10 @@ struct SyncConflictCenterView: View {
     @Query private var sources: [BookSourceRecord]
 
     @State private var isLoading = false
+    @State private var isForceUploading = false
+    @State private var showForceOverwriteConfirm = false
+    @State private var forceProgress: WebDAVSyncProgress?
+    @State private var forceTask: Task<Void, Never>?
     @State private var remotePayload: NovelReaderBackupPayload?
     @State private var diffReport: SyncConflictDiffEngine.SyncDiffReport?
     @State private var choices: [UUID: SyncConflictDiffEngine.ResolutionChoice] = [:]
@@ -23,85 +27,255 @@ struct SyncConflictCenterView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                fetchCard
+        AnyView(
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    actionBentoGrid
 
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(palette.accent)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .studyCard(palette, cornerRadius: 14)
-                }
+                    if isForceUploading, let p = forceProgress {
+                        forceUploadProgressCard(p)
+                    }
 
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .studyCard(palette, cornerRadius: 14)
-                }
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 14)
+                    }
 
-                if let report = diffReport {
-                    SyncConflictReportSectionView(
-                        report: report,
-                        palette: palette,
-                        choices: $choices,
-                        importMissingNotes: $importMissingNotes,
-                        onApplyPreset: { applyPreset($0, report: report) },
-                        onApplyMerge: {
-                            guard let payload = remotePayload else { return }
-                            let result = SyncConflictDiffEngine.applyIncrementalMerge(
-                                conflicts: report.conflicts,
-                                choices: choices,
-                                localBooks: books,
-                                remotePayload: payload,
-                                importMissingNotes: importMissingNotes,
-                                modelContext: modelContext
-                            )
-                            statusMessage = "增量合并完成：已更新 \(result.updatedBooks) 本书进度，补齐 \(result.importedNotes) 条批注。"
-                            recomputeDiff(with: payload)
-                        }
-                    )
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 14)
+                    }
+
+                    if let report = diffReport {
+                        SyncConflictReportSectionView(
+                            report: report,
+                            palette: palette,
+                            choices: $choices,
+                            importMissingNotes: $importMissingNotes,
+                            onApplyPreset: { applyPreset($0, report: report) },
+                            onApplyMerge: {
+                                guard let payload = remotePayload else { return }
+                                let result = SyncConflictDiffEngine.applyIncrementalMerge(
+                                    conflicts: report.conflicts,
+                                    choices: choices,
+                                    localBooks: books,
+                                    remotePayload: payload,
+                                    importMissingNotes: importMissingNotes,
+                                    modelContext: modelContext
+                                )
+                                statusMessage = "增量合并完成：已更新 \(result.updatedBooks) 本书进度，补齐 \(result.importedNotes) 条批注。"
+                                recomputeDiff(with: payload)
+                            }
+                        )
+                    }
                 }
+                .padding(16)
             }
-            .padding(16)
-        }
+        )
         .studyCanvas(palette)
         .navigationTitle("同步冲突可视化中心")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .confirmationDialog("强制上传覆盖云端？", isPresented: $showForceOverwriteConfirm, titleVisibility: .visible) {
+            Button("确认强制覆盖云端", role: .destructive) {
+                startForceOverwrite()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将跳过云端 ETag 版本校验，直接用本机当前进度、已勾选的主题与本地书籍覆盖云端备份。")
+        }
+        .onDisappear {
+            forceTask?.cancel()
+        }
     }
 
-    private var fetchCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("拉取云端 WebDAV 最新备份并与本机逐书对比阅读进度、笔记与书源差异；增量合并绝不误删本地藏书。")
-                .font(.caption)
-                .foregroundStyle(palette.inkSecondary)
-
-            Button {
-                Task { await fetchAndDiff() }
-            } label: {
-                HStack(spacing: 8) {
-                    if isLoading {
-                        ProgressView().tint(palette.primaryButtonFg)
-                    } else {
-                        Image(systemName: "arrow.triangle.branch")
-                    }
-                    Text(isLoading ? "正在拉取云端备份并计算差异…" : (diffReport == nil ? "检查云端与本机差异" : "重新拉取对比"))
+    private var actionBentoGrid: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 12),
+            GridItem(.flexible(), spacing: 12)
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 12) {
+                Button {
+                    Task { await fetchAndDiff() }
+                } label: {
+                    conflictBentoTile(
+                        icon: "arrow.triangle.branch",
+                        title: diffReport == nil ? "检查云端差异" : "重新拉取对比",
+                        subtitle: isLoading ? "正在拉取并对比…" : "逐书对比进度与书源",
+                        isSpinning: isLoading
+                    )
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.primaryButtonFg)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .buttonStyle(StudyCardPressStyle())
+                .disabled(isLoading || isForceUploading)
+
+                Button {
+                    showForceOverwriteConfirm = true
+                } label: {
+                    conflictBentoTile(
+                        icon: "arrow.up.to.line.circle",
+                        title: "强制覆盖云端",
+                        subtitle: isForceUploading ? "正在强制覆盖…" : "跳过锁直传本机备份",
+                        isSpinning: isForceUploading
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle())
+                .disabled(isLoading || isForceUploading)
             }
-            .buttonStyle(.plain)
-            .disabled(isLoading)
+
+            Text("增量对比绝不误删本地藏书；遇到 Alist / 网盘网关 412 锁冲突或需重置云端基线时，可使用右侧「强制覆盖云端」。")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func conflictBentoTile(
+        icon: String,
+        title: String,
+        subtitle: String,
+        isSpinning: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 34, height: 34)
+                    .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Spacer()
+                if isSpinning {
+                    ProgressView().scaleEffect(0.8)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 18)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+    }
+
+    private func forceUploadProgressCard(_ p: WebDAVSyncProgress) -> some View {
+        let pct = Int((p.overallFraction * 100).rounded())
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ProgressView()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.phase.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    let counter = p.stageTotal > 0 ? "（\(p.stageCompleted)/\(p.stageTotal)）" : ""
+                    Text("\(p.currentItem)\(counter)")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Text("\(pct)%")
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(palette.accent)
+                Button("取消") {
+                    forceTask?.cancel()
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .buttonStyle(.plain)
+                .frame(minWidth: 44, minHeight: 32)
+            }
+
+            ProgressView(value: min(max(p.overallFraction, 0), 1))
+                .tint(palette.accent)
+
+            if !p.completedStages.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(p.completedStages, id: \.self) { line in
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(palette.accent)
+                            Text(line)
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studyCard(palette, cornerRadius: 16, showOrnament: false)
+    }
+
+    private func startForceOverwrite() {
+        forceTask?.cancel()
+        forceTask = Task {
+            await runForceOverwrite()
+            forceTask = nil
+        }
+    }
+
+    private func runForceOverwrite() async {
+        let configStore = WebDAVConfigStore.shared
+        configStore.flushCredentials()
+        guard configStore.isCredentialsReady else {
+            errorMessage = "请先在上一页配置并测试 WebDAV 账户服务器。"
+            return
+        }
+        isForceUploading = true
+        errorMessage = nil
+        statusMessage = nil
+        forceProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "准备强制覆盖上传…", overallFraction: 0.02)
+        defer {
+            isForceUploading = false
+            forceProgress = nil
+        }
+        let service = WebDAVSyncService(config: configStore.snapshot)
+        do {
+            let payload = try await service.uploadCurrentSnapshot(
+                from: modelContext,
+                syncThemeAssets: configStore.backupThemes,
+                syncLocalBooks: configStore.backupLocalBooks,
+                forceOverwrite: true,
+                onDetailedProgress: { p in forceProgress = p }
+            )
+            configStore.lastBackupDate = .now
+            let stages = forceProgress?.completedStages ?? []
+            if !stages.isEmpty {
+                statusMessage = "强制覆盖上传成功：\n" + stages.map { "• \($0)" }.joined(separator: "\n")
+            } else {
+                statusMessage = "强制覆盖上传成功：已上传 \(payload.books.count) 本书进度、\(payload.bookSources.count) 条书源、\(payload.themes?.customPacks.count ?? 0) 套主题。"
+            }
+            remotePayload = payload
+            recomputeDiff(with: payload)
+        } catch is CancellationError {
+            statusMessage = "已取消强制覆盖上传"
+        } catch {
+            errorMessage = "强制覆盖失败：\(error.localizedDescription)"
+        }
     }
 
     private func fetchAndDiff() async {

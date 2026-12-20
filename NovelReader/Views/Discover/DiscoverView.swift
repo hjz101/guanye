@@ -362,9 +362,9 @@ struct DiscoverView: View {
                 }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 if selection == .allAggregated && exploreSources.count > 1 {
                     Button {
                         showSourceOrderSheet = true
@@ -373,9 +373,11 @@ struct DiscoverView: View {
                             ThemeSlotIconView(slot: .discoverSort, size: 12.5, weight: .semibold)
                             Text("排序")
                                 .font(.caption.weight(.semibold))
+                                .lineLimit(1)
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(!settings.discoverSourceOrder.isEmpty ? palette.accent : palette.inkPrimary)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 8)
                         .frame(minWidth: 44, minHeight: 38)
                         .contentShape(Capsule())
                     }
@@ -391,9 +393,11 @@ struct DiscoverView: View {
                             ThemeSlotIconView(slot: .discoverFilter, size: 13.5, weight: .semibold)
                             Text("分类")
                                 .font(.caption.weight(.semibold))
+                                .lineLimit(1)
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(focusedKind != nil ? palette.accent : palette.inkPrimary)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 8)
                         .frame(height: 38)
                         .contentShape(Capsule())
                     }
@@ -413,6 +417,8 @@ struct DiscoverView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("管理书源")
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
             .padding(.horizontal, 4)
             .padding(.vertical, 3)
             .liquidGlassSurface(palette, in: Capsule(), interactive: true)

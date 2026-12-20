@@ -7,34 +7,17 @@ extension BookshelfView {
     var updateRadarCard: some View {
         @Bindable var settings = settings
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     ThemeSlotIconView(slot: .bookshelfRadar, size: 16, weight: .semibold)
                         .foregroundStyle(palette.accent)
                     Text("追更雷达")
                         .font(.bookSerif(size: 18, weight: .semibold))
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 8)
-                DailyDigestRadarTriggerPill(books: books, palette: palette)
-                Button("追更日历") {
-                    sheetRouter.present(.updateCalendar)
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkSecondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(palette.cardElevated, in: Capsule())
-                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
 
-                Button("养肥提醒") {
-                    sheetRouter.present(.fattenGoalManager)
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkSecondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(palette.cardElevated, in: Capsule())
-                .buttonStyle(.plain)
+                Spacer(minLength: 8)
 
                 Button(updateRadar.isRunning ? "取消检查" : "一键检查") {
                     if updateRadar.isRunning { updateRadar.cancel() }
@@ -42,6 +25,10 @@ extension BookshelfView {
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.accent)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .disabled(appPrivacyLocked || ttsPlayer.isPrivacyLocked)
                 .accessibilityIdentifier("bookshelf.updateRadar.check")
 
@@ -59,6 +46,44 @@ extension BookshelfView {
                 .buttonStyle(.plain)
                 .accessibilityLabel("关闭追更雷达")
                 .accessibilityIdentifier("bookshelf.updateRadar.close")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    DailyDigestRadarTriggerPill(books: books, palette: palette)
+
+                    Button {
+                        sheetRouter.present(.updateCalendar)
+                    } label: {
+                        Text("追更日历")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(palette.cardElevated, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        sheetRouter.present(.fattenGoalManager)
+                    } label: {
+                        Text("养肥提醒")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(palette.cardElevated, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             if updateRadar.isRunning {
                 HStack(spacing: 8) {

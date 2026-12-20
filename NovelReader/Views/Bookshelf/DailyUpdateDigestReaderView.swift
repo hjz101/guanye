@@ -27,11 +27,15 @@ struct DailyDigestRadarTriggerPill: View {
                     )
                     Text("今日合刊连读（\(updatedCount) 本）")
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(palette.primaryButtonFg)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 44)
+                .frame(height: 34)
                 .background(palette.accent, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .fullScreenCover(isPresented: $showDigestReader) {

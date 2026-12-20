@@ -154,6 +154,16 @@ extension VideoPlayerView {
                 guard chapterMetas.indices.contains(targetIndex) else {
                     throw BookProviderError.notConfigured("当前作品暂无可播放剧集")
                 }
+                if let cachedURL = VideoOfflineCacheService.shared.cachedFileURL(
+                    bookID: descriptor.id,
+                    episodeIndex: targetIndex
+                ) {
+                    return LegadoProvider.ResolvedVideoStream(
+                        url: cachedURL,
+                        headers: [:],
+                        rawSpec: cachedURL.absoluteString
+                    )
+                }
                 guard let provider else {
                     throw BookProviderError.notConfigured("未找到对应的视频书源")
                 }

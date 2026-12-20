@@ -65,6 +65,7 @@ struct VideoPlayerView: View {
     @State private var showEpisodesSheet = false
     @State private var showSourceSwitch = false
     @State private var showSkipConfigSheet = false
+    @State private var showSubtitleAndCacheSheet = false
     @State private var isEpisodesReversed = false
     @State private var episodeChunkIndex = 0
     @State private var hudAutoHideTask: Task<Void, Never>?
@@ -278,6 +279,14 @@ struct VideoPlayerView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
+            // 3.5 Live External Subtitle Overlay (isolated from VideoPlayerView body)
+            VStack {
+                Spacer()
+                VideoSubtitleOverlayView(engine: engine, bookID: book.id, episodeIndex: currentIndex)
+                    .padding(.bottom, showHUD && !isCleanScreen ? 116 : 36)
+            }
+            .allowsHitTesting(false)
+
             // 4. Immersive Liquid Glass HUD or Clean-Screen Restore Orb
             if isCleanScreen {
                 VStack {
@@ -343,6 +352,15 @@ struct VideoPlayerView: View {
                 .presentationDetents([.height(310)])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
+        }
+        .sheet(isPresented: $showSubtitleAndCacheSheet) {
+            VideoSubtitleAndCacheSheet(
+                bookID: book.id,
+                episodeIndex: currentIndex,
+                episodeTitle: currentEpisodeTitle,
+                activeStream: engine.activeStream,
+                onToast: { showToast($0) }
+            )
         }
         .task {
             guard !Task.isCancelled else { return }
@@ -718,6 +736,22 @@ struct VideoPlayerView: View {
                 }
                 .accessibilityLabel("清屏模式")
                 Text("清屏")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
+            }
+
+            // Subtitle & Offline Cache Sheet
+            VStack(spacing: 4) {
+                LiquidGlassIconOrb(palette: palette) {
+                    showSubtitleAndCacheSheet = true
+                    scheduleHUDAutoHide()
+                } label: {
+                    Image(systemName: "captions.bubble")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                }
+                .accessibilityLabel("外挂字幕与离线缓存")
+                Text("字幕")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
             }

@@ -59,6 +59,7 @@ extension WebDAVSyncService {
         baseFraction: Double,
         spanFraction: Double,
         completedStages: [String],
+        forceOverwrite: Bool = false,
         onProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async -> LocalBookSyncResult {
         guard let booksDirURL = try? localBooksFolderURL() else {
@@ -114,11 +115,11 @@ extension WebDAVSyncService {
             return LocalBookSyncResult(uploadedCount: 0, skippedExistingCount: 0, skippedOversizedCount: oversized, failedCount: 0)
         }
 
-        let remoteFiles = await fetchRemoteChildFilenames(in: booksDirURL, folderLeafName: "LocalBooks")
+        let remoteFiles = forceOverwrite ? nil : await fetchRemoteChildFilenames(in: booksDirURL, folderLeafName: "LocalBooks")
         var pending: [LocalUploadCandidate] = []
         var skippedExisting = 0
         for item in candidates {
-            if let remoteFiles, remoteFiles.contains(item.archiveName) {
+            if !forceOverwrite, let remoteFiles, remoteFiles.contains(item.archiveName) {
                 skippedExisting += 1
             } else {
                 pending.append(item)
@@ -139,7 +140,7 @@ extension WebDAVSyncService {
             let frac = baseFraction + spanFraction * (Double(idx) / Double(max(total, 1)))
             onProgress?(WebDAVSyncProgress(
                 phase: .syncingLocalBooks,
-                currentItem: "《\(item.title)》（\(sizeDesc)）",
+                currentItem: "\(forceOverwrite ? "覆盖上传" : "上传")《\(item.title)》（\(sizeDesc)）",
                 overallFraction: min(0.99, frac),
                 stageCompleted: idx,
                 stageTotal: total,
@@ -149,7 +150,7 @@ extension WebDAVSyncService {
             let ok = await uploadSingleLocalBookArchive(
                 dirURL: item.dirURL,
                 remoteURL: booksDirURL.appendingPathComponent(item.archiveName),
-                needHeadCheck: remoteFiles == nil
+                needHeadCheck: !forceOverwrite && remoteFiles == nil
             )
             if ok {
                 uploaded += 1

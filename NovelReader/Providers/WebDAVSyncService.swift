@@ -150,6 +150,7 @@ struct WebDAVSyncService: Sendable {
                     baseFraction: booksBase,
                     spanFraction: 0.98 - booksBase,
                     completedStages: completedStages,
+                    forceOverwrite: forceOverwrite,
                     onProgress: emit
                 )
                 completedStages.append("本地书籍（上传 \(bookResult.uploadedCount) 本 / 已有 \(bookResult.skippedExistingCount) 本）")

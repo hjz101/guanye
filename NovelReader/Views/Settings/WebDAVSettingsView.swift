@@ -20,6 +20,7 @@ struct WebDAVSettingsView: View {
     @State private var activeTask: Task<Void, Never>?
     @State private var statusMessage: String?
     @State private var hasConflictError = false
+    @State private var showForceOverwriteConfirm = false
     @State private var lastTestPassed: Bool?
     @State private var showAccountSheet = false
     @State private var localBooksBytesSummary: String = ""
@@ -71,11 +72,12 @@ struct WebDAVSettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     heroCloudCard
                     bentoActionGrid
-                    backupScopeCard
 
                     if isBusy || statusMessage != nil || !configStore.lastAutoSyncStatus.isEmpty {
                         statusFeedbackCard
                     }
+
+                    backupScopeCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
@@ -94,6 +96,14 @@ struct WebDAVSettingsView: View {
             accountConfigSheet
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("强制上传覆盖云端？", isPresented: $showForceOverwriteConfirm, titleVisibility: .visible) {
+            Button("确认强制覆盖云端", role: .destructive) {
+                startAction("backup") { await runBackup(forceOverwrite: true) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将跳过云端 ETag 版本比对，直接用当前设备的进度、主题与本地书籍覆盖云端备份。")
         }
         .task(id: localShelfBooks.count) {
             let bookIDs = localShelfBooks.map(\.id)
@@ -500,12 +510,14 @@ struct WebDAVSettingsView: View {
     // MARK: - Floating Liquid Glass Bottom Action Dock
 
     private var floatingBottomActionDock: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 startAction("backup") { await runBackup() }
             } label: {
                 Label("立即备份", systemImage: "icloud.and.arrow.up")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(palette.primaryButtonFg)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(palette.primaryButtonBg, in: Capsule())
@@ -514,10 +526,29 @@ struct WebDAVSettingsView: View {
             .disabled(isBusy)
 
             Button {
+                showForceOverwriteConfirm = true
+            } label: {
+                Label("强制覆盖", systemImage: "arrow.up.to.line.circle")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .foregroundStyle(palette.accent)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(palette.accent.opacity(0.12), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(palette.accent.opacity(0.35), lineWidth: 0.8)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            Button {
                 startAction("restore") { await runRestore() }
             } label: {
                 Label("云端恢复", systemImage: "icloud.and.arrow.down")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(palette.inkPrimary)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(palette.cardElevated, in: Capsule())

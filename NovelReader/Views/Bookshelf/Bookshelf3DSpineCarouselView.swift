@@ -1,10 +1,144 @@
 import SwiftUI
 import UIKit
 
-/// 3D isometric archive-box bookshelf carousel ("立体书脊书架").
-/// Books stand shoulder-to-shoulder as solid matte 3D archival slipcases; dragging horizontally
-/// (or tapping any spine / `< 06 / 10 >`) glides the row smoothly with calibrated inertia and
-/// lifts the centered book upward while parting neighboring books to reveal its full angled cover.
+// MARK: - Pure 360° Circular Ring Math (Testable, Seamless Across 0 / 2π)
+
+struct Bookshelf3DRingPlacement: Equatable, Sendable {
+    let slot: Int
+    let bookIndex: Int
+    /// Signed orbit angle in [-π, +π], where 0 is front-center and ±π is rear apex.
+    let orbitTheta: Double
+    /// Box orientation angle (orbitTheta + subtle resting yaw) for solid 3D front/back/side faces.
+    let boxTheta: Double
+    let xOffset: CGFloat
+    let yOffset: CGFloat
+    let scale: CGFloat
+    let opacity: Double
+    let zIndex: Double
+    let isCenter: Bool
+    /// Normalized depth in [0, 1] (1 = front center, 0 = far back).
+    let depthNormalized: Double
+}
+
+enum Bookshelf3DRingLayout {
+    /// Caps simultaneous views on the 360° ring for steady 120fps even with large libraries.
+    static let maxVisibleRingSlots = 16
+    /// Subtle resting yaw so even the front-center book reveals sculptural 3D spine depth.
+    static let restingYawRadians: Double = 12.0 * .pi / 180.0
+
+    static func wrappedIndex(_ raw: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let mod = raw % count
+        return mod >= 0 ? mod : mod + count
+    }
+
+    static func activeIndex(scrollPosition: CGFloat, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return wrappedIndex(Int(scrollPosition.rounded()), count: count)
+    }
+
+    /// Shortest signed angular step on the ring from `scrollPosition` to bring `bookIndex` to front.
+    static func shortestTargetScrollPosition(
+        forBookIndex bookIndex: Int,
+        from scrollPosition: CGFloat,
+        count: Int
+    ) -> CGFloat {
+        guard count > 1 else { return 0 }
+        let currentIndex = wrappedIndex(Int(scrollPosition.rounded()), count: count)
+        var delta = bookIndex - currentIndex
+        let half = count / 2
+        if delta > half {
+            delta -= count
+        } else if delta < -half {
+            delta += count
+        }
+        return scrollPosition.rounded() + CGFloat(delta)
+    }
+
+    /// Produces placements for all visible ring items.
+    /// - When `count <= maxVisibleRingSlots`, every book stays permanently mounted on the closed 360° circle.
+    /// - When `count > maxVisibleRingSlots`, a 16-slot virtual ring wraps seamlessly through all `count` books
+    ///   with invisible handoff at the rear apex (`|θ| -> π`).
+    static func placements(
+        scrollPosition: CGFloat,
+        totalCount: Int,
+        stageWidth: CGFloat,
+        isFullscreen: Bool
+    ) -> [Bookshelf3DRingPlacement] {
+        guard totalCount > 0 else { return [] }
+
+        let radiusX: CGFloat = totalCount == 1
+            ? 0
+            : min(max(96, stageWidth * 0.37), isFullscreen ? 168 : 148)
+        let radiusY: CGFloat = totalCount == 1 ? 0 : (isFullscreen ? 54 : 42)
+        let focusLift: CGFloat = isFullscreen ? 14 : 10
+
+        let usesVirtualWindow = totalCount > maxVisibleRingSlots
+        let ringSlots = usesVirtualWindow ? maxVisibleRingSlots : totalCount
+        let stepAngle = (2.0 * .pi) / Double(ringSlots)
+
+        let slots: [Int]
+        if usesVirtualWindow {
+            let center = Int(scrollPosition.rounded())
+            slots = Array((center - 7)...(center + 8))
+        } else {
+            slots = Array(0..<totalCount)
+        }
+
+        return slots.map { slot in
+            let bookIdx = wrappedIndex(slot, count: totalCount)
+            let rawDelta = Double(CGFloat(slot) - scrollPosition)
+            let rawTheta = rawDelta * stepAngle
+            let sinT = sin(rawTheta)
+            let cosT = cos(rawTheta)
+            let orbitTheta = atan2(sinT, cosT)
+            let boxTheta = rawTheta + restingYawRadians
+
+            let depthNormalized = (cosT + 1.0) * 0.5
+            let focusFactor = pow(max(0.0, cosT), 6.0)
+
+            let x = CGFloat(sinT) * radiusX
+            let y = CGFloat(cosT) * radiusY - CGFloat(focusFactor) * focusLift
+            let scale = CGFloat(0.56 + 0.44 * depthNormalized + 0.04 * focusFactor)
+
+            var opacity = 0.48 + 0.52 * pow(depthNormalized, 0.7)
+            if usesVirtualWindow {
+                // Ramp down to 0 before |rawDelta| reaches 7.5 (where the virtual window advances),
+                // guaranteeing completely invisible slot handoff at the rear apex.
+                let absRawTheta = abs(rawTheta)
+                let fadeStart = 0.72 * .pi
+                let fadeEnd = 0.93 * .pi
+                if absRawTheta > fadeStart {
+                    let t = min(1.0, (absRawTheta - fadeStart) / (fadeEnd - fadeStart))
+                    opacity *= (1.0 - t)
+                }
+            }
+
+            let isCenter = totalCount == 1 || abs(orbitTheta) < (stepAngle * 0.42)
+
+            return Bookshelf3DRingPlacement(
+                slot: slot,
+                bookIndex: bookIdx,
+                orbitTheta: orbitTheta,
+                boxTheta: boxTheta,
+                xOffset: x,
+                yOffset: y,
+                scale: scale,
+                opacity: max(0.0, min(1.0, opacity)),
+                zIndex: cosT * 1000.0 + (isCenter ? 20.0 : 0.0),
+                isCenter: isCenter,
+                depthNormalized: depthNormalized
+            )
+        }
+    }
+}
+
+// MARK: - 360° Orbital 3D Archival Bookshelf
+
+/// 360° circular 3D archival bookshelf carousel ("立体书脊书架").
+/// Books orbit around a closed 360° tilted ring with real front, back, spine, and page-block faces;
+/// swiping continuously in either direction loops seamlessly from book 1 through N and back to 1
+/// with zero seam or dead end.
 struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
@@ -17,173 +151,132 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// Continuous scroll position in book-index units (can move past bounds when looping).
+    /// Continuous scroll position in book-index units (unbounded for seamless infinite 360° rotation).
     @State private var scrollPosition: CGFloat = 0
     @State private var dragStartPosition: CGFloat? = nil
     @State private var lastHapticIndex: Int = 0
 
-    private let maxFeaturedCount = 12
-    private let baseStepX: CGFloat = 29
-    /// Slightly wider than projected cover width (~102.5pt) so the right neighbor frames the lifted
-    /// book's edge cleanly without ever clipping its cover.
-    private let extraRightSpread: CGFloat = 104
-    private let liftHeight: CGFloat = 56
-    /// Baseline Y offset places tucked books comfortably low so the lifted book's top-right isometric
-    /// corner (`-108 - 37 - 2 = -147pt`) has >26pt of headroom inside the 348pt stage.
-    private let baselineYOffset: CGFloat = 54
-    private let dragPointsPerBook: CGFloat = 78
-
-    private var featuredBooks: [Book] {
-        isFullscreen ? books : Array(books.prefix(maxFeaturedCount))
-    }
-
-    private var isLooping: Bool {
-        featuredBooks.count >= 5
-    }
-
-    private func wrappedIndex(_ raw: Int) -> Int {
-        let count = featuredBooks.count
-        guard count > 0 else { return 0 }
-        let mod = raw % count
-        return mod >= 0 ? mod : mod + count
-    }
+    private var count: Int { books.count }
 
     private var activeIndex: Int {
-        let count = featuredBooks.count
-        guard count > 0 else { return 0 }
-        let rounded = Int(scrollPosition.rounded())
-        return isLooping ? wrappedIndex(rounded) : min(max(0, rounded), count - 1)
+        Bookshelf3DRingLayout.activeIndex(scrollPosition: scrollPosition, count: count)
     }
 
     private var activeBook: Book? {
-        guard featuredBooks.indices.contains(activeIndex) else { return nil }
-        return featuredBooks[activeIndex]
+        guard books.indices.contains(activeIndex) else { return nil }
+        return books[activeIndex]
     }
 
-    private var visibleSlots: [Int] {
-        let count = featuredBooks.count
-        guard count > 0 else { return [] }
-        if isLooping {
-            let center = Int(scrollPosition.rounded())
-            return Array((center - 7)...(center + 7))
-        } else {
-            return Array(0..<count)
-        }
+    private var dragPointsPerBook: CGFloat {
+        // Keep one smooth horizontal swipe feeling consistent regardless of library size.
+        count >= 12 ? 56 : 68
     }
 
     var body: some View {
-        let count = featuredBooks.count
         VStack(alignment: .leading, spacing: 14) {
-            // 3D Isometric Archive Shelf Stage (edge-to-edge with soft horizontal mask, generous top headroom)
-            ZStack {
-                ForEach(visibleSlots, id: \.self) { slot in
-                    let bookIdx = isLooping ? wrappedIndex(slot) : slot
-                    let book = featuredBooks[bookIdx]
-                    let signedDelta = CGFloat(slot) - scrollPosition
-                    let absDelta = abs(signedDelta)
-                    let liftFactor: CGFloat = absDelta < 1.0 ? 0.5 * (1.0 + cos(absDelta * .pi)) : 0.0
-                    let rightT = min(max(signedDelta, 0), 1)
-                    let smoothRight = rightT * rightT * (3 - 2 * rightT)
-                    let xOffset = signedDelta * baseStepX + smoothRight * extraRightSpread - 52
-                    let yOffset = baselineYOffset - liftFactor * liftHeight
-                    let isCenter = absDelta < 0.35
-                    let isOpeningThis = isCenter && openingBookID == book.id
-                    let extraLift: CGFloat = isOpeningThis ? 16 : 0
+            GeometryReader { proxy in
+                let stageWidth = proxy.size.width
+                let ringItems = Bookshelf3DRingLayout.placements(
+                    scrollPosition: scrollPosition,
+                    totalCount: count,
+                    stageWidth: stageWidth,
+                    isFullscreen: isFullscreen
+                )
 
-                    Archive3DBookBox(
-                        book: book,
-                        displayNumber: bookIdx + 1,
-                        isLifted: isCenter,
-                        palette: palette,
-                        isDark: colorScheme == .dark
-                    )
-                    .opacity(isOpeningThis ? 0.0 : 1.0)
-                    .offset(x: xOffset, y: yOffset - extraLift)
-                    // Strict monotonic painter's order (left -> right): every book sits cleanly in front of
-                    // the book to its left, while `extraRightSpread` parts the right neighbor past the cover.
-                    .zIndex(Double(slot))
-                    .animation(.easeOut(duration: 0.14), value: isOpeningThis)
-                    .onTapGesture {
-                        if isCenter {
-                            onOpenBook(book)
-                        } else {
-                            snap(to: CGFloat(slot))
+                ZStack {
+                    // Subtle elliptical turntable track reinforces the 360° circular ring geometry.
+                    if count > 1 {
+                        OrbitRingFloorGuide(
+                            stageWidth: stageWidth,
+                            isFullscreen: isFullscreen,
+                            palette: palette
+                        )
+                        .zIndex(-2000)
+                    }
+
+                    ForEach(ringItems, id: \.slot) { item in
+                        let book = books[item.bookIndex]
+                        let isOpeningThis = item.isCenter && openingBookID == book.id
+                        let extraLift: CGFloat = isOpeningThis ? 18 : 0
+
+                        Orbit3DArchivalBook(
+                            book: book,
+                            displayNumber: item.bookIndex + 1,
+                            boxTheta: item.boxTheta,
+                            isFocused: item.isCenter,
+                            depthNormalized: item.depthNormalized,
+                            palette: palette,
+                            isDark: colorScheme == .dark
+                        )
+                        .scaleEffect(item.scale)
+                        .opacity(isOpeningThis ? 0.0 : item.opacity)
+                        .offset(x: item.xOffset, y: item.yOffset - extraLift)
+                        .zIndex(item.zIndex)
+                        .animation(.easeOut(duration: 0.14), value: isOpeningThis)
+                        .onTapGesture {
+                            if item.isCenter {
+                                onOpenBook(book)
+                            } else if count > Bookshelf3DRingLayout.maxVisibleRingSlots {
+                                snap(to: CGFloat(item.slot))
+                            } else {
+                                let target = Bookshelf3DRingLayout.shortestTargetScrollPosition(
+                                    forBookIndex: item.bookIndex,
+                                    from: scrollPosition,
+                                    count: count
+                                )
+                                snap(to: target)
+                            }
+                        }
+                        .contextMenu {
+                            contextMenuBuilder(book)
                         }
                     }
-                    .contextMenu {
-                        contextMenuBuilder(book)
-                    }
                 }
+                .frame(width: stageWidth, height: proxy.size.height)
             }
-            .scaleEffect(isFullscreen ? 1.12 : 1.0)
             .frame(maxWidth: .infinity)
             .frame(height: isFullscreen ? 460 : 348)
-            .mask {
-                // Fade only the far left/right stage edges cleanly so solid boxes never x-ray through each other
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: .black, location: 0.06),
-                        .init(color: .black, location: 0.94),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            }
             .contentShape(Rectangle())
             .padding(.horizontal, -18)
             .highPriorityGesture(
-                DragGesture(minimumDistance: 10)
+                DragGesture(minimumDistance: 8)
                     .onChanged { value in
                         guard count > 1 else { return }
                         if dragStartPosition == nil {
-                            guard abs(value.translation.width) >= abs(value.translation.height) * 0.85 else { return }
+                            guard abs(value.translation.width) >= abs(value.translation.height) * 0.75 else { return }
                             dragStartPosition = scrollPosition
                         }
                         guard let start = dragStartPosition else { return }
-                        let rawDelta = -value.translation.width / dragPointsPerBook
-                        // Cap single continuous drag to prevent rapid multi-lap jumps that disorient the eye
-                        let deltaBooks = min(max(rawDelta, -4.5), 4.5)
-                        var nextPos = start + deltaBooks
-                        if !isLooping {
-                            let maxIdx = CGFloat(max(0, count - 1))
-                            if nextPos < 0 { nextPos *= 0.35 }
-                            if nextPos > maxIdx { nextPos = maxIdx + (nextPos - maxIdx) * 0.35 }
-                        }
-                        scrollPosition = nextPos
+                        let deltaBooks = -value.translation.width / dragPointsPerBook
+                        scrollPosition = start + deltaBooks
                         fireHapticIfIndexChanged()
                     }
                     .onEnded { value in
                         guard let start = dragStartPosition else { return }
                         dragStartPosition = nil
                         guard count > 1 else { return }
-                        let currentDelta = min(max(-value.translation.width / dragPointsPerBook, -4.5), 4.5)
-                        let velocityDelta = (-value.predictedEndTranslation.width / dragPointsPerBook) - (-value.translation.width / dragPointsPerBook)
-                        // Gentle, predictable flick momentum (at most ±1.5 extra books) for crisp control
-                        let clampedBoost = min(max(velocityDelta * 0.35, -1.5), 1.5)
-                        let rawTarget = (start + currentDelta + clampedBoost).rounded()
-                        let target: CGFloat = isLooping
-                            ? rawTarget
-                            : min(max(0, rawTarget), CGFloat(count - 1))
+                        let currentDelta = -value.translation.width / dragPointsPerBook
+                        let velocityDelta = (-value.predictedEndTranslation.width / dragPointsPerBook) - currentDelta
+                        let clampedBoost = min(max(velocityDelta * 0.35, -3.0), 3.0)
+                        let target = (start + currentDelta + clampedBoost).rounded()
                         snap(to: target)
                     }
             )
-            .onChange(of: featuredBooks.map(\.id)) { _, _ in
-                if !isLooping {
-                    let maxIdx = CGFloat(max(0, featuredBooks.count - 1))
-                    scrollPosition = min(max(0, scrollPosition), maxIdx)
+            .onChange(of: books.count) { _, newCount in
+                if newCount <= 1 {
+                    scrollPosition = 0
+                    lastHapticIndex = 0
                 }
             }
 
-            // Active Book Caption Bar + Fullscreen Toggle + Open Arrow + Pager Stepper
+            // Active Book Caption Bar + Fullscreen Toggle + Open Arrow + Seamless 360° Stepper
             if let book = activeBook {
                 BookshelfShowcaseCaptionBar(
                     book: book,
                     activeIndex: activeIndex,
                     totalCount: count,
-                    canStepBackward: isLooping || activeIndex > 0,
-                    canStepForward: isLooping || activeIndex + 1 < count,
+                    canStepBackward: count > 1,
+                    canStepForward: count > 1,
                     palette: palette,
                     zoomSourceID: "spine-\(book.id)",
                     shelfNamespace: shelfNamespace,
@@ -198,17 +291,12 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     }
 
     private func step(by delta: Int) {
-        let count = featuredBooks.count
         guard count > 1 else { return }
-        let current = scrollPosition.rounded()
-        let next: CGFloat = isLooping
-            ? current + CGFloat(delta)
-            : min(max(0, current + CGFloat(delta)), CGFloat(count - 1))
-        snap(to: next)
+        snap(to: scrollPosition.rounded() + CGFloat(delta))
     }
 
     private func snap(to target: CGFloat) {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
             scrollPosition = target
         }
         fireHapticIfIndexChanged()
@@ -222,25 +310,60 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     }
 }
 
-// MARK: - Single 3D Isometric Archival Book Slipcase
+// MARK: - Subtle 360° Orbit Floor Ring
 
-private struct Archive3DBookBox: View {
+private struct OrbitRingFloorGuide: View {
+    let stageWidth: CGFloat
+    let isFullscreen: Bool
+    let palette: AppSkinPalette
+
+    var body: some View {
+        let radiusX = min(max(96, stageWidth * 0.37), isFullscreen ? 168 : 148)
+        let radiusY: CGFloat = isFullscreen ? 54 : 42
+
+        ZStack {
+            Ellipse()
+                .strokeBorder(
+                    palette.inkMuted.opacity(0.13),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 5])
+                )
+                .frame(width: radiusX * 2.08, height: radiusY * 2.08)
+
+            Ellipse()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            palette.shelfShadow.opacity(0.16),
+                            palette.shelfShadow.opacity(0.0)
+                        ],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: 92
+                    )
+                )
+                .frame(width: 184, height: 40)
+                .offset(y: radiusY + 8)
+        }
+        .offset(y: isFullscreen ? 94 : 84)
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Solid 3D Archival Book Prism (Front, Back, Spine, Page-Block)
+
+private struct Orbit3DArchivalBook: View {
     let book: Book
     let displayNumber: Int
-    let isLifted: Bool
+    let boxTheta: Double
+    let isFocused: Bool
+    let depthNormalized: Double
     let palette: AppSkinPalette
     let isDark: Bool
 
-    private let spineWidth: CGFloat = 26
-    private let coverRawWidth: CGFloat = 122
-    private let boxHeight: CGFloat = 216
-    private let shearXScale: CGFloat = 0.84
-    private let shearYSlope: CGFloat = -0.30
+    private let coverWidth: CGFloat = 128
+    private let bookHeight: CGFloat = 198
+    private let spineThickness: CGFloat = 24
 
-    private var projectedCoverWidth: CGFloat { coverRawWidth * shearXScale }
-    private var projectedRiseY: CGFloat { coverRawWidth * abs(shearYSlope) }
-
-    /// Solid matte archival box fills derived from `AppSkinPalette` & current Light/Dark mode.
     private var spineFill: Color {
         palette.cardSurface
     }
@@ -249,17 +372,14 @@ private struct Archive3DBookBox: View {
         isDark ? palette.canvasTop : palette.cardElevated
     }
 
-    private var topCapFill: Color {
-        isDark ? palette.cardElevated : palette.cardBorder.opacity(0.45)
-    }
-
     private var edgeStroke: Color {
-        isDark ? palette.inkPrimary.opacity(isLifted ? 0.28 : 0.14) : palette.inkPrimary.opacity(isLifted ? 0.24 : 0.12)
+        let alpha = isFocused ? (isDark ? 0.30 : 0.24) : (isDark ? 0.16 : 0.13)
+        return palette.inkPrimary.opacity(alpha)
     }
 
     private var verticalTitleChars: [String] {
         let chars = Array(book.title)
-        let maxChars = 9
+        let maxChars = 8
         if chars.count > maxChars {
             return chars.prefix(maxChars).map(String.init) + ["⋮"]
         }
@@ -275,96 +395,73 @@ private struct Archive3DBookBox: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            // 1. Top Isometric Thickness Cap (Parallelogram)
-            Path { path in
-                let p0 = CGPoint(x: 0, y: 0)
-                let p1 = CGPoint(x: spineWidth, y: 0)
-                let p2 = CGPoint(x: spineWidth + projectedCoverWidth, y: -projectedRiseY)
-                let p3 = CGPoint(x: projectedCoverWidth, y: -projectedRiseY)
-                path.move(to: p0)
-                path.addLine(to: p1)
-                path.addLine(to: p2)
-                path.addLine(to: p3)
-                path.closeSubpath()
-            }
-            .fill(topCapFill)
-            .overlay {
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: 0))
-                    path.addLine(to: CGPoint(x: projectedCoverWidth, y: -projectedRiseY))
-                    path.addLine(to: CGPoint(x: spineWidth + projectedCoverWidth, y: -projectedRiseY))
-                    path.addLine(to: CGPoint(x: spineWidth, y: 0))
-                    path.closeSubpath()
+        let sinT = sin(boxTheta)
+        let cosT = cos(boxTheta)
+        let showsBack = cosT < 0
+        let showsSpine = sinT >= 0
+
+        // Exact orthographic 3D prism seam equations:
+        // Front face sits at z = +T/2, back face at z = -T/2, spine at x = -W/2, pages at x = +W/2.
+        let mainFaceAngleDeg = showsBack
+            ? atan2(-sinT, -cosT) * 180.0 / .pi
+            : atan2(sinT, cosT) * 180.0 / .pi
+        let mainFaceOffsetX = (showsBack ? -1.0 : 1.0) * (spineThickness * 0.5) * CGFloat(sinT)
+
+        let sideAngleDeg = showsSpine
+            ? atan2(-cosT, sinT) * 180.0 / .pi
+            : atan2(cosT, -sinT) * 180.0 / .pi
+        let sideOffsetX = (showsSpine ? -1.0 : 1.0) * (coverWidth * 0.5) * CGFloat(cosT)
+
+        // Atmospheric dimming on angled/rear faces adds natural 3D lighting cues.
+        let mainShadeOpacity = (1.0 - abs(cosT)) * 0.14 + (1.0 - depthNormalized) * 0.08
+        let sideShadeOpacity = (1.0 - abs(sinT)) * 0.16 + 0.04
+
+        ZStack {
+            // Side face: Left Archival Spine (when sinT >= 0) or Right Page-Block (when sinT < 0)
+            if abs(sinT) > 0.015 {
+                Group {
+                    if showsSpine {
+                        spineFace
+                    } else {
+                        pageBlockFace
+                    }
                 }
-                .stroke(edgeStroke, lineWidth: 0.8)
+                .overlay(palette.inkPrimary.opacity(sideShadeOpacity).allowsHitTesting(false))
+                .frame(width: spineThickness, height: bookHeight)
+                .rotation3DEffect(.degrees(sideAngleDeg), axis: (x: 0, y: 1, z: 0), perspective: 0)
+                .offset(x: sideOffsetX)
             }
 
-            // 2. Angled Isometric Cover Face (Right Side, anchored flush to Spine's right edge)
-            coverFace
-                .frame(width: coverRawWidth, height: boxHeight)
-                .transformEffect(CGAffineTransform(
-                    a: shearXScale,
-                    b: shearYSlope,
-                    c: 0,
-                    d: 1,
-                    tx: spineWidth,
-                    ty: 0
-                ))
-
-            // 3. Front-Left Vertical Spine Face
-            spineFace
-                .frame(width: spineWidth, height: boxHeight)
+            // Main face: Archival Front Cover (front half) or Archival Back Cover (rear half, never mirrored)
+            if abs(cosT) > 0.015 {
+                Group {
+                    if showsBack {
+                        backCoverFace
+                    } else {
+                        frontCoverFace
+                    }
+                }
+                .overlay(palette.inkPrimary.opacity(mainShadeOpacity).allowsHitTesting(false))
+                .frame(width: coverWidth, height: bookHeight)
+                .rotation3DEffect(.degrees(mainFaceAngleDeg), axis: (x: 0, y: 1, z: 0), perspective: 0)
+                .offset(x: mainFaceOffsetX)
+            }
         }
-        .frame(width: spineWidth + projectedCoverWidth, height: boxHeight, alignment: .topLeading)
+        .frame(width: coverWidth + spineThickness, height: bookHeight)
         .shadow(
-            color: isLifted ? palette.shelfShadow.opacity(0.32) : .clear,
-            radius: isLifted ? 14 : 0,
-            x: isLifted ? 3 : 0,
-            y: isLifted ? 12 : 0
+            color: isFocused ? palette.shelfShadow.opacity(0.28) : palette.shelfShadow.opacity(0.08 * depthNormalized),
+            radius: isFocused ? 14 : 6,
+            x: 0,
+            y: isFocused ? 12 : 6
         )
     }
 
-    private var spineFace: some View {
-        VStack(spacing: 0) {
-            Text(String(format: "%02d", displayNumber))
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(isLifted ? palette.accent : palette.inkMuted)
-                .padding(.top, 9)
-
-            Spacer(minLength: 8)
-
-            VStack(spacing: 1) {
-                ForEach(Array(verticalTitleChars.enumerated()), id: \.offset) { _, ch in
-                    Text(ch)
-                        .font(.system(size: 10.5, weight: isLifted ? .semibold : .medium))
-                        .foregroundStyle(isLifted ? palette.inkPrimary : palette.inkSecondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 2)
-
-            Spacer(minLength: 8)
-
-            Circle()
-                .stroke(palette.inkMuted.opacity(isLifted ? 0.7 : 0.42), lineWidth: 0.9)
-                .frame(width: 6, height: 6)
-                .padding(.bottom, 10)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(spineFill)
-        .overlay(
-            Rectangle()
-                .stroke(edgeStroke, lineWidth: 0.85)
-        )
-    }
-
-    private var coverFace: some View {
+    private var frontCoverFace: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(String(format: "NO.%03d", displayNumber))
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(palette.inkSecondary)
+                    .foregroundStyle(isFocused ? palette.accent : palette.inkSecondary)
                 Spacer(minLength: 0)
                 if book.unreadUpdateCount > 0 {
                     Circle()
@@ -393,6 +490,110 @@ private struct Archive3DBookBox: View {
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(coverFrameFill)
+        .overlay(
+            Rectangle()
+                .stroke(edgeStroke, lineWidth: 0.85)
+        )
+    }
+
+    private var backCoverFace: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(String(format: "NO.%03d", displayNumber))
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.inkMuted)
+                Spacer(minLength: 0)
+                Circle()
+                    .stroke(palette.inkMuted.opacity(0.45), lineWidth: 0.8)
+                    .frame(width: 6, height: 6)
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(spacing: 5) {
+                Text(book.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+
+                if !book.author.isEmpty {
+                    Text(book.author)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 6)
+
+            Spacer(minLength: 4)
+
+            HStack {
+                Spacer(minLength: 0)
+                Text(archiveFooterCode)
+                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.inkMuted.opacity(0.85))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(spineFill)
+        .overlay(
+            Rectangle()
+                .stroke(edgeStroke, lineWidth: 0.85)
+        )
+    }
+
+    private var spineFace: some View {
+        VStack(spacing: 0) {
+            Text(String(format: "%02d", displayNumber))
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .foregroundStyle(isFocused ? palette.accent : palette.inkMuted)
+                .padding(.top, 9)
+
+            Spacer(minLength: 6)
+
+            VStack(spacing: 1) {
+                ForEach(Array(verticalTitleChars.enumerated()), id: \.offset) { _, ch in
+                    Text(ch)
+                        .font(.system(size: 10, weight: isFocused ? .semibold : .medium))
+                        .foregroundStyle(isFocused ? palette.inkPrimary : palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 2)
+
+            Spacer(minLength: 6)
+
+            Circle()
+                .stroke(palette.inkMuted.opacity(isFocused ? 0.7 : 0.42), lineWidth: 0.9)
+                .frame(width: 6, height: 6)
+                .padding(.bottom, 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(spineFill)
+        .overlay(
+            Rectangle()
+                .stroke(edgeStroke, lineWidth: 0.85)
+        )
+    }
+
+    private var pageBlockFace: some View {
+        ZStack {
+            coverFrameFill
+
+            HStack(spacing: 2.5) {
+                ForEach(0..<6, id: \.self) { _ in
+                    Rectangle()
+                        .fill(palette.inkMuted.opacity(0.18))
+                        .frame(width: 0.6)
+                }
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 3)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(
             Rectangle()
                 .stroke(edgeStroke, lineWidth: 0.85)

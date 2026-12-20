@@ -212,6 +212,18 @@ struct WebDAVSettingsView: View {
                 )
             }
             .buttonStyle(StudyCardPressStyle())
+
+            // 5. Visual Sync Conflict & Diff Center
+            NavigationLink(destination: SyncConflictCenterView()) {
+                bentoTile(
+                    icon: "arrow.triangle.branch",
+                    iconTint: palette.accent,
+                    title: "同步冲突中心",
+                    subtitle: "逐书进度差异合并",
+                    showChevron: true
+                )
+            }
+            .buttonStyle(StudyCardPressStyle())
         }
     }
 

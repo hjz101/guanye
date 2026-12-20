@@ -726,6 +726,20 @@ private struct ThemeStudioComponentsGroupSection: View {
                     )
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    ThemeVisualRemixComposerView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeCardAppearance,
+                        title: "跨主题自由混搭",
+                        summary: "多套主题按模块拼装成新主题"
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
             }
         }
     }

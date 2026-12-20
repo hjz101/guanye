@@ -149,5 +149,33 @@ final class LocalTXTProviderTests: XCTestCase {
         let shortList = "购物清单：\n1. 苹果\n2. 香蕉\n3. 橘子\n买完回家。"
         let shortListChapters = LocalTXTProvider.splitChapters(utf8Text: shortList)
         XCTAssertEqual(shortListChapters.map(\.title), ["正文"])
+
+        // 5. Volume headers must not shadow Tier 2 compact chapters, and bare "前言：" labels must be rejected
+        let volumesWithCompactChapters = """
+        第一部
+        前言：
+        作者寄语。
+        第八卷
+        第一章母上出场
+        正文内容一。
+        前言：
+        作者注。
+        第二章送上门的依依
+        正文内容二。
+        第九卷
+        第三章坑爹的李总
+        正文内容三。
+        """
+        XCTAssertEqual(
+            LocalTXTProvider.splitChapters(utf8Text: volumesWithCompactChapters).map(\.title),
+            ["第一部", "第八卷", "第一章母上出场", "第二章送上门的依依", "第九卷", "第三章坑爹的李总"]
+        )
+
+        // 6. NBSP indentation, opening brackets after 章, and spaces inside 第 X 章
+        let epubConverted = "\u{00A0}\u{00A0}第一章 母上出场\n正文一。\n\u{00A0}\u{00A0}第二章（送上门的依依）\n正文二。\n第 3 章 坑爹的李总\n正文三。"
+        XCTAssertEqual(
+            LocalTXTProvider.splitChapters(utf8Text: epubConverted).map(\.title),
+            ["第一章 母上出场", "第二章（送上门的依依）", "第 3 章 坑爹的李总"]
+        )
     }
 }

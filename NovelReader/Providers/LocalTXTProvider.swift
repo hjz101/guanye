@@ -137,11 +137,18 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         )
     }
 
-    /// High-precision primary Chinese/English novel heading pattern (with required delimiter or standalone).
-    static let defaultHeadingPattern = #"^[\t \u3000]*(?:(?:正文(?:卷)?|VIP卷?|番外卷?|作品相关)[\t \u3000：:·•\-—]+)?(?:[☆★◆◇■□●○※=#*\-—~·•]+[\t \u3000、.]*)?[【〔\[（(]?[\t \u3000]*(?:(?:第[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[卷部篇集](?:[\t \u3000：:、.\-—·•]+[^\n]{0,24})?[\t \u3000]+)?第[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[章回节卷部篇集](?:[\t \u3000：:、.\-—·•】〕\]）)]+[^\n]{0,45}|[】〕\]）)]*)?|(?:序[章言幕]?|前言|楔子|引子|尾声|终章|大结局|后记|完本感言|番外(?:[零〇一二两三四五六七八九十百千0-9０-９]{1,4})?|卷[零〇一二两三四五六七八九十百千0-9０-９]{1,4}|[上中下][篇卷部])(?:[\t \u3000：:、.\-—·•】〕\]）)]+[^\n]{0,35}|[】〕\]）)]*)?|(?:Chapter|Part|Volume|Book|Section)[\t ]+(?:\d+|[IVXLCDM]+)(?:[\t :.\-—]+[^\n]{0,45})?|(?:Prologue|Epilogue)(?:[\t :.\-—]+[^\n]{0,40})?)$"#
+    /// High-precision primary Chinese/English novel heading pattern (with required delimiter, opening bracket, or standalone).
+    static let defaultHeadingPattern = #"^[\t \u3000]*(?:(?:正文(?:卷)?|VIP卷?|番外卷?|作品相关)[\t \u3000：:·•\-—]+)?(?:[☆★◆◇■□●○※=#*\-—~·•]+[\t \u3000、.]*)?[【〔\[（(]?[\t \u3000]*(?:(?:(?:第[\t \u3000]*[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[\t \u3000]*[卷部篇集]|卷[\t \u3000]*[零〇一二两三四五六七八九十百千0-9０-９]{1,4})(?:[\t \u3000：:、.\-—·•]+[^\n]{0,24})?[\t \u3000]+)?第[\t \u3000]*[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[\t \u3000]*[章回节卷部篇集话](?:[\t \u3000：:、.\-—·•】〕\]）)（(【〔\[《「『]+[^\n]{0,48}|[】〕\]）)]*)?|(?:序[章言幕]?|前言|楔子|引子|尾声|终章|大结局|后记|完本感言|番外(?:[零〇一二两三四五六七八九十百千0-9０-９]{1,4})?|卷[\t \u3000]*[零〇一二两三四五六七八九十百千0-9０-９]{1,4}|[上中下][篇卷部])(?:[\t \u3000：:、.\-—·•】〕\]）)（(【〔\[《「『]+[^\n]{1,35}|[】〕\]）)]*)?|(?:Chapter|Part|Volume|Book|Section)[\t ]+(?:\d+|[IVXLCDM]+)(?:[\t :.\-—]+[^\n]{0,45})?|(?:Prologue|Epilogue)(?:[\t :.\-—]+[^\n]{0,40})?)$"#
 
-    /// Tier-2 compact Chinese heading pattern (`第一章重生` without delimiter), only used when Tier 1 finds < 2 chapters.
-    static let compactChineseHeadingPattern = #"^[\t \u3000]*[【〔\[（(]?第[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[章回节卷部篇集][^\n]{1,28}$"#
+    /// Matches chapter-level headings (`第X章/回/节/话/集` or `Chapter N`) to distinguish real chapters
+    /// from volume-only / frontmatter headers so volume lines never shadow Tier 2 / Tier 3 chapter detection.
+    static let chapterLevelIndicatorRegex = try? NSRegularExpression(
+        pattern: #"(?:第[\t \u3000]*[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[\t \u3000]*[章回节话集]|Chapter[\t ]+(?:\d+|[IVXLCDM]+))"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Tier-2 compact Chinese heading pattern (`第一章重生` without space/delimiter), activated when Tier 1 finds < 2 chapter-level headings.
+    static let compactChineseHeadingPattern = #"^[\t \u3000]*[【〔\[（(]?第[\t \u3000]*[零〇一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟萬廿卅0-9０-９]{1,9}[\t \u3000]*[章回节话集][^\n]{1,32}$"#
 
     /// Tier-3 numeric / Chinese-numeral heading pattern (`001 初遇`, `1、启程`, `（一）开端`),
     /// only used when Tier 1 & Tier 2 fail AND median chapter body length confirms real chapters.

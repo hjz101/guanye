@@ -141,14 +141,18 @@ enum TXTChapterScanner {
         }
 
         let tier1Regex = LocalTXTProvider.defaultHeadingRegex
+        let chapterLevelRegex = LocalTXTProvider.chapterLevelIndicatorRegex
         let tier2Regex = LocalTXTProvider.compactChineseHeadingRegex
         let tier3Regex = LocalTXTProvider.numericHeadingRegex
 
         var tier1: [Candidate] = []
+        var tier1ChapterCount = 0
         var tier2: [Candidate] = []
         var tier3: [Candidate] = []
         var byteOffset = 0
         var overflowCount = 0
+
+        let invisibleAndSpaces = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\u{00A0}\u{200B}\u{200C}\u{200D}\u{FEFF}"))
 
         text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: [.byLines, .substringNotRequired]) { _, range, enclosing, stop in
             if cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline { stop = true; return }
@@ -157,30 +161,33 @@ enum TXTChapterScanner {
             defer { byteOffset += enclosingBytes }
 
             guard lineBytes > 0, lineBytes <= 240 else { return }
-            let line = String(text[range])
-            let title = line.trimmingCharacters(in: .whitespaces)
+            let rawLine = String(text[range])
+            let title = rawLine.trimmingCharacters(in: invisibleAndSpaces)
             guard !title.isEmpty, title.count <= 60, !isLikelyProseSentence(title) else { return }
 
-            let nsRange = NSRange(location: 0, length: line.utf16.count)
+            let nsRange = NSRange(location: 0, length: title.utf16.count)
             let lineEnd = byteOffset + lineBytes
 
-            if let tier1Regex, tier1Regex.firstMatch(in: line, range: nsRange) != nil {
+            if let tier1Regex, tier1Regex.firstMatch(in: title, range: nsRange) != nil {
                 if tier1.count < Self.maximumChapters {
                     tier1.append(Candidate(title: title, byteOffset: byteOffset, lineEndByteOffset: lineEnd))
+                    if let chapterLevelRegex, chapterLevelRegex.firstMatch(in: title, range: nsRange) != nil {
+                        tier1ChapterCount += 1
+                    }
                 } else {
                     overflowCount += 1
                 }
                 return
             }
 
-            if tier1.count < 2, title.count <= 32, let tier2Regex, tier2Regex.firstMatch(in: line, range: nsRange) != nil {
+            if tier1ChapterCount < 2, title.count <= 36, let tier2Regex, tier2Regex.firstMatch(in: title, range: nsRange) != nil {
                 if tier2.count < Self.maximumChapters {
                     tier2.append(Candidate(title: title, byteOffset: byteOffset, lineEndByteOffset: lineEnd))
                 }
                 return
             }
 
-            if tier1.count < 2, tier2.count < 2, title.count <= 40, let tier3Regex, tier3Regex.firstMatch(in: line, range: nsRange) != nil {
+            if tier1ChapterCount < 2, tier2.count < 2, title.count <= 40, let tier3Regex, tier3Regex.firstMatch(in: title, range: nsRange) != nil {
                 if tier3.count < Self.maximumChapters {
                     tier3.append(Candidate(title: title, byteOffset: byteOffset, lineEndByteOffset: lineEnd))
                 }
@@ -188,6 +195,17 @@ enum TXTChapterScanner {
         }
         try check()
         guard overflowCount == 0 else { throw TXTRepairError.tooManyChapters(tier1.count + overflowCount) }
+
+        func stripRepeatedBoilerplateLabels(_ candidates: [Candidate]) -> [Candidate] {
+            let genericLabels: Set<String> = ["序", "序言", "序章", "前言", "楔子", "引子", "后记", "完本感言"]
+            var freq: [String: Int] = [:]
+            for c in candidates where genericLabels.contains(c.title) {
+                freq[c.title, default: 0] += 1
+            }
+            let noise = Set(freq.filter { $0.value >= 3 }.keys)
+            guard !noise.isEmpty else { return candidates }
+            return candidates.filter { !noise.contains($0.title) }
+        }
 
         func stripEmptyTOCBlocks(_ candidates: [Candidate]) -> [Candidate] {
             guard candidates.count >= 4 else { return candidates }
@@ -200,7 +218,6 @@ enum TXTChapterScanner {
                 let sIdx = utf8.index(utf8.startIndex, offsetBy: bodyStart)
                 let eIdx = utf8.index(utf8.startIndex, offsetBy: nextStart)
                 let gap = utf8[sIdx..<eIdx]
-                // Check if gap contains only ASCII/UTF-8 whitespace (spaces, tabs, CR, LF, full-width space \u3000)
                 let hasNonWhitespace = String(decoding: gap, as: UTF8.self)
                     .contains { !$0.isWhitespace && !$0.isNewline }
                 isEmptyBeforeNext[i] = !hasNonWhitespace
@@ -228,22 +245,35 @@ enum TXTChapterScanner {
             return filtered.isEmpty ? candidates : filtered
         }
 
-        let cleanedTier1 = stripEmptyTOCBlocks(tier1)
+        func mergeByOffset(_ lhs: [Candidate], _ rhs: [Candidate]) -> [Candidate] {
+            var seenOffsets: Set<Int> = []
+            var merged: [Candidate] = []
+            merged.reserveCapacity(lhs.count + rhs.count)
+            for item in (lhs + rhs).sorted(by: { $0.byteOffset < $1.byteOffset }) {
+                if seenOffsets.insert(item.byteOffset).inserted {
+                    merged.append(item)
+                }
+            }
+            return merged
+        }
+
+        let cleanedTier1 = stripEmptyTOCBlocks(stripRepeatedBoilerplateLabels(tier1))
         let chosen: [Candidate]
-        if cleanedTier1.count >= 2 {
+        if tier1ChapterCount >= 2 {
             chosen = cleanedTier1
         } else {
             let cleanedTier2 = stripEmptyTOCBlocks(tier2)
             if cleanedTier2.count >= 2 {
-                chosen = cleanedTier2
-            } else if !cleanedTier1.isEmpty {
-                chosen = cleanedTier1
+                // Keep legitimate volume/part headers from Tier 1 alongside Tier 2 compact chapters
+                chosen = stripEmptyTOCBlocks(mergeByOffset(cleanedTier1, cleanedTier2))
             } else {
                 let cleanedTier3 = stripEmptyTOCBlocks(tier3)
-                if cleanedTier3.count >= 3, hasSubstantialChapterBodies(cleanedTier3.map { ($0.byteOffset, $0.lineEndByteOffset) }, totalBytes: text.utf8.count) {
-                    chosen = cleanedTier3
+                if cleanedTier3.count >= 3,
+                   cleanedTier3.count > cleanedTier1.count,
+                   hasSubstantialChapterBodies(cleanedTier3.map { ($0.byteOffset, $0.lineEndByteOffset) }, totalBytes: text.utf8.count) {
+                    chosen = stripEmptyTOCBlocks(mergeByOffset(cleanedTier1, cleanedTier3))
                 } else {
-                    chosen = []
+                    chosen = cleanedTier1
                 }
             }
         }
@@ -260,8 +290,8 @@ enum TXTChapterScanner {
         guard let first = title.first, let last = title.last else { return true }
         // Dialogue lines starting with opening quotes are prose, not headings
         if "“「『\"‘".contains(first) { return true }
-        // Lines ending with Chinese period / comma / semicolon are sentences, not headings
-        if "。，；".contains(last) { return true }
+        // Lines ending with Chinese period / comma / semicolon / bare colon ("前言：") are prose or labels, not chapter headings
+        if "。，；：:".contains(last) { return true }
         // Multi-clause sentences containing both comma and sentence-ending punctuation are prose
         if title.contains("，") && (title.contains("。") || title.contains("；")) { return true }
         return false

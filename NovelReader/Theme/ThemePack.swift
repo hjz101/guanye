@@ -118,6 +118,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     enum AssetSlot: Hashable, Sendable {
         case globalLightWallpaper
         case globalDarkWallpaper
+        case themeBadge
         case tabWallpaperLight(tabKey: String)
         case tabWallpaperDark(tabKey: String)
         case settingsCardTexture
@@ -143,7 +144,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
                 return .wallpaper
             case .settingsCardTexture, .settingsCardNineSliceLight, .settingsCardNineSliceDark:
                 return .texture
-            case .icon:
+            case .icon, .themeBadge:
                 return .icon
             }
         }
@@ -152,6 +153,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             switch self {
             case .globalLightWallpaper: return "全局浅色壁纸"
             case .globalDarkWallpaper: return "全局深色壁纸"
+            case .themeBadge: return "主题徽章封面图"
             case .tabWallpaperLight(let tabKey): return "分页(\(tabKey))浅色壁纸"
             case .tabWallpaperDark(let tabKey): return "分页(\(tabKey))深色壁纸"
             case .settingsCardTexture: return "栏目卡片底纹"
@@ -180,6 +182,9 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         }
         if let dbg = chrome.darkBackgroundImageFilename, !dbg.isEmpty {
             refs.append(AssetReference(slot: .globalDarkWallpaper, filename: dbg))
+        }
+        if let badge = chrome.themeBadgeImageFilename, !badge.isEmpty {
+            refs.append(AssetReference(slot: .themeBadge, filename: badge))
         }
         for tabKey in chrome.tabWallpaperOverrides.keys.sorted() {
             if let ov = chrome.tabWallpaperOverrides[tabKey] {
@@ -240,6 +245,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         var copy = self
         copy.chrome.backgroundImageFilename = mapField(chrome.backgroundImageFilename, .globalLightWallpaper)
         copy.chrome.darkBackgroundImageFilename = mapField(chrome.darkBackgroundImageFilename, .globalDarkWallpaper)
+        copy.chrome.themeBadgeImageFilename = mapField(chrome.themeBadgeImageFilename, .themeBadge)
 
         var remappedTabs: [String: TabWallpaperOverride] = [:]
         for (tabKey, ov) in chrome.tabWallpaperOverrides {

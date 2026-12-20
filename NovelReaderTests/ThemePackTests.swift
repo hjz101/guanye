@@ -1619,4 +1619,31 @@ struct ThemePackTests {
             cfg.ornamentDisplayMode = .cornerPerch
         }
     }
+
+    @Test @MainActor func themeBadgeImageFilenameRoundTripsThroughArchiveAndAssetTracking() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("theme-badge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let srcAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("src", isDirectory: true))
+        let dstAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("dst", isDirectory: true))
+
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).pngData { ctx in
+            UIColor.systemRed.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        let saved = try srcAssets.saveImage(from: png)
+
+        var pack = ThemePack.builtInPacks[0]
+        pack.isBuiltIn = false
+        pack.chrome.themeBadgeImageFilename = saved
+        #expect(pack.referencedAssetFilenames.contains(saved))
+
+        let archiveURL = try ThemeArchiveService.exportArchive(pack: pack, assetStore: srcAssets)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let restored = try ThemeArchiveService.importArchive(from: archiveURL, assetStore: dstAssets)
+        let restoredBadge = try #require(restored.chrome.themeBadgeImageFilename)
+        #expect(dstAssets.fileURL(for: restoredBadge) != nil)
+    }
 }

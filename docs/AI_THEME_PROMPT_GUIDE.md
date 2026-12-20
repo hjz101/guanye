@@ -177,6 +177,7 @@
 | `darkCardBorderHex` | `String?` | `#RRGGBB` | `null` | 深色卡片描边色 |
 | `canvasGlowIntensity` | `Double` | `0.0` – `1.0` | `0.0` | **顶部混色氛围光晕强度**（右上角柔光扩散，零壁纸纯色主题推荐 `0.35`–`0.65`） |
 | `backgroundImageFilename` | `String?` | 文件名或 `null` | `null` | 浅色全局壁纸（放 `.qtheme` 的 `assets/` 下，只写文件名） |
+| `themeBadgeImageFilename` | `String?` | 文件名或 `null` | `null` | 设置页「外观与主题」左侧 1:1 专属主题徽章封面图（建议 `256×256` PNG/JPG，放 `assets/` 下；留空时自动回退为顶部裁切壁纸 + 居中 `settingsTheme` 图标） |
 | `darkBackgroundImageFilename` | `String?` | 文件名或 `null` | `null` | 深色全局壁纸（放 `assets/` 下） |
 | `backgroundBlur` | `Double` | `0` – `100` | `0` | 全局壁纸高斯模糊半径 pt |
 | `backgroundOverlayOpacity` | `Double` | `0.0` – `1.0` | `0.65` | 全局壁纸可读性遮罩不透明度 |

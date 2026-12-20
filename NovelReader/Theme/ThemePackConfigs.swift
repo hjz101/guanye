@@ -1032,6 +1032,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var darkCardBorderHex: String?
     var backgroundImageFilename: String?
     var darkBackgroundImageFilename: String?
+    /// Optional 1:1 square artwork displayed in Settings -> "外观与主题" hero tile (falls back to `.settingsTheme` icon + top-cropped wallpaper).
+    var themeBadgeImageFilename: String?
     var backgroundBlur: Double
     var backgroundOverlayOpacity: Double
     var cardCornerRadius: Double
@@ -1063,6 +1065,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkCardBorderHex: String? = nil,
         backgroundImageFilename: String? = nil,
         darkBackgroundImageFilename: String? = nil,
+        themeBadgeImageFilename: String? = nil,
         backgroundBlur: Double = 0,
         backgroundOverlayOpacity: Double = 0.65,
         cardCornerRadius: Double = 20,
@@ -1092,6 +1095,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.darkCardBorderHex = darkCardBorderHex
         self.backgroundImageFilename = backgroundImageFilename
         self.darkBackgroundImageFilename = darkBackgroundImageFilename
+        self.themeBadgeImageFilename = themeBadgeImageFilename
         self.backgroundBlur = backgroundBlur
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
         self.cardCornerRadius = cardCornerRadius
@@ -1124,6 +1128,7 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkCardBorderHex = try c.decodeIfPresent(String.self, forKey: .darkCardBorderHex)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
         darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
+        themeBadgeImageFilename = try c.decodeIfPresent(String.self, forKey: .themeBadgeImageFilename)
         backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)
         backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
         cardCornerRadius = clampedThemeDouble(c, key: .cardCornerRadius, fallback: 20, max: 100)

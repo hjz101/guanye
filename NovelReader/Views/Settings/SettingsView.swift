@@ -613,25 +613,32 @@ struct SettingsView: View {
     private var themeBentoTile: some View {
         let pack = activePack
         let packPalette = palette
+        let badgeFilename = pack.chrome.themeBadgeImageFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasDedicatedBadge = (badgeFilename?.isEmpty == false)
         let bgFilename = pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
 
         return HStack(spacing: 14) {
             ZStack {
                 LinearGradient(
                     colors: [
-                        packPalette.accent.opacity(0.75),
                         packPalette.canvasTop,
-                        packPalette.accent.opacity(0.35)
+                        packPalette.accent.opacity(0.18),
+                        packPalette.canvasBottom
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                SettingsThemeTileThumbnailView(
-                    filename: bgFilename,
-                    assetStore: themeManager.assetStore
-                ) {
-                    ThemeSlotIconView(slot: .settingsTheme, size: 18, weight: .semibold, customImageSize: 28, explicitPack: pack)
-                        .foregroundStyle(packPalette.accent)
+
+                if hasDedicatedBadge, let badgeFilename {
+                    SettingsThemeTileThumbnailView(
+                        filename: badgeFilename,
+                        assetStore: themeManager.assetStore,
+                        cropAlignment: .center
+                    ) {
+                        themeFallbackPlanABadge(pack: pack, bgFilename: bgFilename, packPalette: packPalette)
+                    }
+                } else {
+                    themeFallbackPlanABadge(pack: pack, bgFilename: bgFilename, packPalette: packPalette)
                 }
             }
             .frame(width: 54, height: 54)
@@ -674,6 +681,49 @@ struct SettingsView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .groupedStudyCard(palette)
+    }
+
+    private func themeFallbackPlanABadge(
+        pack: ThemePack,
+        bgFilename: String?,
+        packPalette: AppSkinPalette
+    ) -> some View {
+        ZStack {
+            if let bgFilename, !bgFilename.isEmpty {
+                SettingsThemeTileThumbnailView(
+                    filename: bgFilename,
+                    assetStore: themeManager.assetStore,
+                    cropAlignment: .top
+                ) {
+                    Color.clear
+                }
+                .opacity(0.78)
+            }
+
+            ThemeSlotIconView(
+                slot: .settingsTheme,
+                size: 22,
+                weight: .semibold,
+                customImageSize: 34,
+                explicitPack: pack
+            )
+            .foregroundStyle(packPalette.accent)
+            .shadow(color: packPalette.canvasTop.opacity(0.65), radius: 3, y: 1)
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    Circle()
+                        .fill(packPalette.accent)
+                        .frame(width: 6.5, height: 6.5)
+                        .overlay(
+                            Circle().strokeBorder(packPalette.cardSurface.opacity(0.9), lineWidth: 1)
+                        )
+                        .padding(5)
+                }
+            }
+        }
     }
 
     private static func chapterCacheOptionTitle(_ count: Int) -> String {
@@ -796,6 +846,7 @@ struct SettingsCompactRow: View {
 private struct SettingsThemeTileThumbnailView<Placeholder: View>: View {
     let filename: String?
     let assetStore: ThemeAssetStore
+    var cropAlignment: Alignment = .center
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var loadedImage: UIImage?
@@ -816,7 +867,7 @@ private struct SettingsThemeTileThumbnailView<Placeholder: View>: View {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: cropAlignment)
                         .clipped()
                 }
             } else {

@@ -163,8 +163,44 @@ struct ThemeStudioView: View {
     }
 
     var body: some View {
-        // Stack guard: keeps ThemeStudioView.Body < 8 KB for iOS 1 MB main-thread stack.
-        AnyView(baseContent)
+        // Stack guard: isolate modal presentation modifiers into child stages so ThemeStudioView.Body stays < 2 KB.
+        AnyView(presentationPrimaryStage)
+            .confirmationDialog(
+                "删除主题「\(packPendingDelete?.name ?? "")」",
+                isPresented: Binding(
+                    get: { packPendingDelete != nil },
+                    set: { if !$0 { packPendingDelete = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: packPendingDelete
+            ) { pack in
+                let assetCount = themeManager.associatedAssetsSummary(for: pack).totalCount
+                if assetCount > 0 {
+                    Button("仅删除主题（保留 \(assetCount) 项素材）") {
+                        performDelete(pack, deleteImportedAssets: false, assetCount: assetCount)
+                    }
+                    Button("删除主题并清理 \(assetCount) 项素材", role: .destructive) {
+                        performDelete(pack, deleteImportedAssets: true, assetCount: assetCount)
+                    }
+                } else {
+                    Button("删除主题", role: .destructive) {
+                        performDelete(pack, deleteImportedAssets: false, assetCount: 0)
+                    }
+                }
+                Button("取消", role: .cancel) { packPendingDelete = nil }
+            } message: { pack in
+                let assetCount = themeManager.associatedAssetsSummary(for: pack).totalCount
+                if assetCount > 0 {
+                    Text("主题「\(pack.name)」关联了 \(assetCount) 项导入素材（壁纸、图标、样式或动效）。可选择是否一并删除；被其他主题引用的素材会自动保留。")
+                } else {
+                    Text("主题「\(pack.name)」将被永久移除。")
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var presentationPrimaryStage: some View {
+        AnyView(presentationSecondaryStage)
             .sheet(item: $editorPresentation.pack, onDismiss: {
                 finishEditing()
             }) { pack in
@@ -188,6 +224,11 @@ struct ThemeStudioView: View {
                     initialIsDark: colorScheme == .dark
                 )
             }
+    }
+
+    @ViewBuilder
+    private var presentationSecondaryStage: some View {
+        AnyView(baseContent)
             .sheet(item: $packPendingExport, onDismiss: {
                 if let pending = pendingExportItem {
                     pendingExportItem = nil
@@ -237,37 +278,6 @@ struct ThemeStudioView: View {
             .onChange(of: exportItem) { previous, current in
                 if let previous, previous.id != current?.id {
                     ThemeArchiveService.cleanupExportedArchive(at: previous.url)
-                }
-            }
-            .confirmationDialog(
-                "删除主题「\(packPendingDelete?.name ?? "")」",
-                isPresented: Binding(
-                    get: { packPendingDelete != nil },
-                    set: { if !$0 { packPendingDelete = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: packPendingDelete
-            ) { pack in
-                let assetCount = themeManager.associatedAssetsSummary(for: pack).totalCount
-                if assetCount > 0 {
-                    Button("仅删除主题（保留 \(assetCount) 项素材）") {
-                        performDelete(pack, deleteImportedAssets: false, assetCount: assetCount)
-                    }
-                    Button("删除主题并清理 \(assetCount) 项素材", role: .destructive) {
-                        performDelete(pack, deleteImportedAssets: true, assetCount: assetCount)
-                    }
-                } else {
-                    Button("删除主题", role: .destructive) {
-                        performDelete(pack, deleteImportedAssets: false, assetCount: 0)
-                    }
-                }
-                Button("取消", role: .cancel) { packPendingDelete = nil }
-            } message: { pack in
-                let assetCount = themeManager.associatedAssetsSummary(for: pack).totalCount
-                if assetCount > 0 {
-                    Text("主题「\(pack.name)」关联了 \(assetCount) 项导入素材（壁纸、图标、样式或动效）。可选择是否一并删除；被其他主题引用的素材会自动保留。")
-                } else {
-                    Text("主题「\(pack.name)」将被永久移除。")
                 }
             }
     }

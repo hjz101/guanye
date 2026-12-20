@@ -1,0 +1,557 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+// MARK: - Tolerant decoding helpers for untrusted theme manifests
+
+/// `decodeIfPresent(Enum.self)` throws on an unknown rawValue. Reading a raw string first
+/// keeps one third-party enum value from wiping every custom theme on disk.
+func decodeLenientEnum<K: CodingKey, E: RawRepresentable & Decodable>(
+    _ type: E.Type,
+    _ c: KeyedDecodingContainer<K>,
+    key: K,
+    fallback: E
+) -> E where E.RawValue: Decodable {
+    guard let _ = try? c.decodeIfPresent(E.RawValue.self, forKey: key) else { return fallback }
+    return (try? c.decode(type, forKey: key)) ?? fallback
+}
+
+/// Theme JSON is user-editable and third-party packs are common. Clamp finite numbers to
+/// sane bounds so malformed values cannot trap Swift integer conversions or CoreImage filters.
+func clampedThemeDouble<K: CodingKey>(
+    _ c: KeyedDecodingContainer<K>,
+    key: K,
+    fallback: Double,
+    min: Double = 0,
+    max: Double = 100
+) -> Double {
+    guard let raw = try? c.decodeIfPresent(Double.self, forKey: key), raw.isFinite else { return fallback }
+    return Swift.max(min, Swift.min(max, raw))
+}
+
+func clampedThemePercentage<K: CodingKey>(
+    _ c: KeyedDecodingContainer<K>,
+    key: K,
+    fallback: Double
+) -> Double {
+    guard let raw = try? c.decodeIfPresent(Double.self, forKey: key), raw.isFinite else { return fallback }
+    return Swift.max(0, Swift.min(1, raw))
+}
+
+// MARK: - Appearance & Paper Texture Enums
+
+enum AppAppearanceMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "始终浅色"
+        case .dark: return "始终深色"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+enum ReaderPaperTexture: String, CaseIterable, Identifiable, Codable, Sendable {
+    case none
+    case xuanPaper
+    case kraft
+    case parchment
+    case gridJournal
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "无纹理"
+        case .xuanPaper: return "宣纸纤维"
+        case .kraft: return "牛皮纸"
+        case .parchment: return "羊皮古卷"
+        case .gridJournal: return "护眼方格"
+        }
+    }
+
+    var deterministicSeed: UInt64 {
+        switch self {
+        case .none: return 1
+        case .xuanPaper: return 0xA11CE501
+        case .kraft: return 0xB00C2A47
+        case .parchment: return 0xC4A917E3
+        case .gridJournal: return 0xD77F0091
+        }
+    }
+}
+
+// MARK: - Sub-Configs
+
+enum ChapterTitleAlignment: String, CaseIterable, Identifiable, Codable, Sendable {
+    case left
+    case center
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .left: return "左对齐"
+        case .center: return "居中"
+        }
+    }
+
+    var nsTextAlignment: NSTextAlignment {
+        self == .center ? .center : .left
+    }
+}
+
+enum ChapterTitleDecoration: String, CaseIterable, Identifiable, Codable, Sendable {
+    case none
+    case thinLine
+    case doubleBookLine
+    case cinnabarStamp
+    case bannerTint
+    case diamondOrnament
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "无装饰"
+        case .thinLine: return "极简细线"
+        case .doubleBookLine: return "古籍双线"
+        case .cinnabarStamp: return "朱砂印记"
+        case .bannerTint: return "淡底色带"
+        case .diamondOrnament: return "居中菱纹"
+        }
+    }
+}
+
+enum TTSHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case tintPill
+    case underline
+    case leftBar
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .tintPill: return "柔光底块"
+        case .underline: return "底部细线"
+        case .leftBar: return "左侧墨条"
+        }
+    }
+}
+
+enum DialogueHighlightStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case textColor
+    case liquidGlassBubbles
+    case bookQuoteBar
+    case highlighterBand
+    case lightNovelBox
+    case stageScript
+    case magazineInterview
+    case cinemaSubtitle
+    case xuanPaperSeal
+    case mangaWireframe
+    case speakerColorRail
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .textColor: return "文字染色"
+        case .liquidGlassBubbles: return "微信液态气泡"
+        case .bookQuoteBar: return "书卷引文条"
+        case .highlighterBand: return "手账荧光划亮"
+        case .lightNovelBox: return "轻小说台词框"
+        case .stageScript: return "舞台剧本式"
+        case .magazineInterview: return "杂志访谈式"
+        case .cinemaSubtitle: return "电影字幕风"
+        case .xuanPaperSeal: return "宣纸朱印风"
+        case .mangaWireframe: return "轻漫分镜框"
+        case .speakerColorRail: return "极简色道轨"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .textColor: return "保留正文流 · 仅对话文字染色"
+        case .liquidGlassBubbles: return "左右错落 · 液态玻璃聊天气泡"
+        case .bookQuoteBar: return "左侧细竖线 · 暖纸淡底零出戏"
+        case .highlighterBand: return "下半字荧光笔刷 · 原位零重排"
+        case .lightNovelBox: return "通栏轻玻璃框 · 悬浮角色胶囊"
+        case .stageScript: return "左栏角色名 · 「」台词缩进"
+        case .magazineInterview: return "细描边轻错落 · 极简刊物留白"
+        case .cinemaSubtitle: return "居中暖光晕 · 电影台词呼吸感"
+        case .xuanPaperSeal: return "行首朱砂小圆印 · 古籍宣纸韵"
+        case .mangaWireframe: return "细线漫框尖角 · 轻漫分镜节奏"
+        case .speakerColorRail: return "页边角色色点轨 · 纯书版不移位"
+        }
+    }
+
+    /// Whether this style promotes dialogue paragraphs into dedicated visual containers/blocks
+    /// via `ReaderImmersiveBlockClassifier` (all styles except inline `.textColor` & `.highlighterBand`).
+    var usesBlockContainer: Bool {
+        switch self {
+        case .textColor, .highlighterBand:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// Whether stripping outer quotation marks (`“”`) makes sense for this style.
+    var supportsStripQuotes: Bool {
+        switch self {
+        case .liquidGlassBubbles, .lightNovelBox, .stageScript, .magazineInterview, .cinemaSubtitle, .mangaWireframe:
+            return true
+        case .textColor, .bookQuoteBar, .highlighterBand, .xuanPaperSeal, .speakerColorRail:
+            return false
+        }
+    }
+}
+
+/// Optional Liquid Glass contextual typesetting enhancements for immersive novel reading.
+struct ImmersiveReadingEffectsConfig: Codable, Hashable, Sendable {
+    var thoughtBubblesEnabled: Bool
+    var systemAndLetterCardsEnabled: Bool
+    var poetryCardsEnabled: Bool
+    var sceneTransitionDividersEnabled: Bool
+    var hotParagraphGlowBarEnabled: Bool
+    var emotionVolumeEnabled: Bool
+
+    init(
+        thoughtBubblesEnabled: Bool = false,
+        systemAndLetterCardsEnabled: Bool = false,
+        poetryCardsEnabled: Bool = false,
+        sceneTransitionDividersEnabled: Bool = false,
+        hotParagraphGlowBarEnabled: Bool = false,
+        emotionVolumeEnabled: Bool = false
+    ) {
+        self.thoughtBubblesEnabled = thoughtBubblesEnabled
+        self.systemAndLetterCardsEnabled = systemAndLetterCardsEnabled
+        self.poetryCardsEnabled = poetryCardsEnabled
+        self.sceneTransitionDividersEnabled = sceneTransitionDividersEnabled
+        self.hotParagraphGlowBarEnabled = hotParagraphGlowBarEnabled
+        self.emotionVolumeEnabled = emotionVolumeEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thoughtBubblesEnabled = try c.decodeIfPresent(Bool.self, forKey: .thoughtBubblesEnabled) ?? false
+        systemAndLetterCardsEnabled = try c.decodeIfPresent(Bool.self, forKey: .systemAndLetterCardsEnabled) ?? false
+        poetryCardsEnabled = try c.decodeIfPresent(Bool.self, forKey: .poetryCardsEnabled) ?? false
+        sceneTransitionDividersEnabled = try c.decodeIfPresent(Bool.self, forKey: .sceneTransitionDividersEnabled) ?? false
+        hotParagraphGlowBarEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotParagraphGlowBarEnabled) ?? false
+        emotionVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .emotionVolumeEnabled) ?? false
+    }
+
+    var anyEnabled: Bool {
+        thoughtBubblesEnabled || systemAndLetterCardsEnabled || poetryCardsEnabled
+            || sceneTransitionDividersEnabled || hotParagraphGlowBarEnabled || emotionVolumeEnabled
+    }
+
+    var allEnabled: Bool {
+        thoughtBubblesEnabled && systemAndLetterCardsEnabled && poetryCardsEnabled
+            && sceneTransitionDividersEnabled && hotParagraphGlowBarEnabled && emotionVolumeEnabled
+    }
+
+    static let `default` = ImmersiveReadingEffectsConfig()
+    static let allOn = ImmersiveReadingEffectsConfig(
+        thoughtBubblesEnabled: true,
+        systemAndLetterCardsEnabled: true,
+        poetryCardsEnabled: true,
+        sceneTransitionDividersEnabled: true,
+        hotParagraphGlowBarEnabled: true,
+        emotionVolumeEnabled: true
+    )
+}
+
+enum LiquidGlassMaterialStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case clear
+    case regular
+    case frosted
+    case solid
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .clear: return "清透无底玻璃"
+        case .regular: return "标准液态玻璃"
+        case .frosted: return "柔雾磨砂"
+        case .solid: return "实体高对比"
+        }
+    }
+}
+
+enum ThemeTitleFontStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case systemModern
+    case bookSerif
+    case rounded
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .systemModern: return "现代无衬线"
+        case .bookSerif: return "书房宋体"
+        case .rounded: return "圆润柔和"
+        }
+    }
+}
+
+enum ThemeListDensity: String, CaseIterable, Identifiable, Codable, Sendable {
+    case compact
+    case standard
+    case airy
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .compact: return "紧凑"
+        case .standard: return "标准"
+        case .airy: return "舒展"
+        }
+    }
+
+    var rowVerticalPadding: CGFloat {
+        switch self {
+        case .compact: return 9
+        case .standard: return 13
+        case .airy: return 16
+        }
+    }
+}
+
+enum ReaderHeaderFooterStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case minimal
+    case glassCapsule
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .minimal: return "极简无框"
+        case .glassCapsule: return "液态微胶囊"
+        }
+    }
+}
+
+enum ReaderProgressBarStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case hairline
+    case chapterTicks
+    case hidden
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .hairline: return "发丝细线"
+        case .chapterTicks: return "章节刻度"
+        case .hidden: return "隐藏"
+        }
+    }
+}
+
+enum ReaderTextAlignmentMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case justified
+    case leading
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .justified: return "两端对齐"
+        case .leading: return "左对齐"
+        }
+    }
+
+    var nsTextAlignment: NSTextAlignment {
+        self == .leading ? .left : .justified
+    }
+}
+
+enum ReaderMarginSlot: String, CaseIterable, Identifiable, Codable, Sendable {
+    case none
+    case bookTitle
+    case chapterTitle
+    case progressPercent
+    case pageNumber
+    case time
+    case battery
+    case timeAndBattery
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "留空"
+        case .bookTitle: return "书名"
+        case .chapterTitle: return "章节名"
+        case .progressPercent: return "进度 %"
+        case .pageNumber: return "页码"
+        case .time: return "时间"
+        case .battery: return "电量"
+        case .timeAndBattery: return "时间+电量"
+        }
+    }
+}
+
+struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
+    var headerLeft: ReaderMarginSlot
+    var headerCenter: ReaderMarginSlot
+    var headerRight: ReaderMarginSlot
+    var footerLeft: ReaderMarginSlot
+    var footerCenter: ReaderMarginSlot
+    var footerRight: ReaderMarginSlot
+    var fontSize: Double
+    var opacity: Double
+    var showHeaderDivider: Bool
+    var chromeStyle: ReaderHeaderFooterStyle
+    var progressBarStyle: ReaderProgressBarStyle
+
+    init(
+        headerLeft: ReaderMarginSlot = .chapterTitle,
+        headerCenter: ReaderMarginSlot = .none,
+        headerRight: ReaderMarginSlot = .none,
+        footerLeft: ReaderMarginSlot = .progressPercent,
+        footerCenter: ReaderMarginSlot = .timeAndBattery,
+        footerRight: ReaderMarginSlot = .pageNumber,
+        fontSize: Double = 11.5,
+        opacity: Double = 0.55,
+        showHeaderDivider: Bool = false,
+        chromeStyle: ReaderHeaderFooterStyle = .minimal,
+        progressBarStyle: ReaderProgressBarStyle = .hairline
+    ) {
+        self.headerLeft = headerLeft
+        self.headerCenter = headerCenter
+        self.headerRight = headerRight
+        self.footerLeft = footerLeft
+        self.footerCenter = footerCenter
+        self.footerRight = footerRight
+        self.fontSize = fontSize
+        self.opacity = opacity
+        self.showHeaderDivider = showHeaderDivider
+        self.chromeStyle = chromeStyle
+        self.progressBarStyle = progressBarStyle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        headerLeft = decodeLenientEnum(ReaderMarginSlot.self, c, key: .headerLeft, fallback: .chapterTitle)
+        headerCenter = decodeLenientEnum(ReaderMarginSlot.self, c, key: .headerCenter, fallback: .none)
+        headerRight = decodeLenientEnum(ReaderMarginSlot.self, c, key: .headerRight, fallback: .none)
+        footerLeft = decodeLenientEnum(ReaderMarginSlot.self, c, key: .footerLeft, fallback: .progressPercent)
+        footerCenter = decodeLenientEnum(ReaderMarginSlot.self, c, key: .footerCenter, fallback: .timeAndBattery)
+        footerRight = decodeLenientEnum(ReaderMarginSlot.self, c, key: .footerRight, fallback: .pageNumber)
+        fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 11.5, min: 6, max: 24)
+        opacity = clampedThemePercentage(c, key: .opacity, fallback: 0.55)
+        showHeaderDivider = try c.decodeIfPresent(Bool.self, forKey: .showHeaderDivider) ?? false
+        chromeStyle = decodeLenientEnum(ReaderHeaderFooterStyle.self, c, key: .chromeStyle, fallback: .minimal)
+        progressBarStyle = decodeLenientEnum(ReaderProgressBarStyle.self, c, key: .progressBarStyle, fallback: .hairline)
+    }
+
+    static let `default` = ReaderHeaderFooterConfig()
+}
+
+/// Optional reader typography bundle stored inside a `ThemePack` so switching or sharing a theme
+/// can also replicate font, size, spacing, margins, and indentation in one tap.
+struct ThemeTypographyPreset: Codable, Hashable, Sendable {
+    var fontFamily: ReaderFontFamily
+    var customFontPostScriptName: String?
+    var fontSize: Double
+    var lineSpacing: Double
+    var paragraphSpacing: Double
+    var horizontalMargin: Double
+    var leftMargin: Double?
+    var rightMargin: Double?
+    var firstLineIndentEnabled: Bool
+    var letterSpacing: Double
+    var verticalMarginTop: Double
+    var verticalMarginBottom: Double
+    var textAlignment: ReaderTextAlignmentMode
+
+    var resolvedLeftMargin: Double { leftMargin ?? horizontalMargin }
+    var resolvedRightMargin: Double { rightMargin ?? horizontalMargin }
+
+    init(
+        fontFamily: ReaderFontFamily = .songti,
+        customFontPostScriptName: String? = nil,
+        fontSize: Double = 19,
+        lineSpacing: Double = 10,
+        paragraphSpacing: Double = 14,
+        horizontalMargin: Double = 22,
+        leftMargin: Double? = nil,
+        rightMargin: Double? = nil,
+        firstLineIndentEnabled: Bool = true,
+        letterSpacing: Double = 0.4,
+        verticalMarginTop: Double = 14,
+        verticalMarginBottom: Double = 14,
+        textAlignment: ReaderTextAlignmentMode = .justified
+    ) {
+        self.fontFamily = fontFamily
+        self.customFontPostScriptName = customFontPostScriptName
+        self.fontSize = fontSize
+        self.lineSpacing = lineSpacing
+        self.paragraphSpacing = paragraphSpacing
+        self.horizontalMargin = horizontalMargin
+        self.leftMargin = leftMargin
+        self.rightMargin = rightMargin
+        self.firstLineIndentEnabled = firstLineIndentEnabled
+        self.letterSpacing = letterSpacing
+        self.verticalMarginTop = verticalMarginTop
+        self.verticalMarginBottom = verticalMarginBottom
+        self.textAlignment = textAlignment
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontFamily = decodeLenientEnum(ReaderFontFamily.self, c, key: .fontFamily, fallback: .songti)
+        if let rawPS = try? c.decodeIfPresent(String.self, forKey: .customFontPostScriptName) {
+            let trimmed = rawPS.trimmingCharacters(in: .whitespacesAndNewlines)
+            customFontPostScriptName = trimmed.isEmpty ? nil : trimmed
+        } else {
+            customFontPostScriptName = nil
+        }
+        fontSize = clampedThemeDouble(c, key: .fontSize, fallback: 19, min: 12, max: 40)
+        lineSpacing = clampedThemeDouble(c, key: .lineSpacing, fallback: 10, max: 40)
+        paragraphSpacing = clampedThemeDouble(c, key: .paragraphSpacing, fallback: 14, max: 60)
+        horizontalMargin = clampedThemeDouble(c, key: .horizontalMargin, fallback: 22, min: 8, max: 100)
+        if let rawLeft = try? c.decodeIfPresent(Double.self, forKey: .leftMargin), rawLeft.isFinite {
+            leftMargin = min(max(rawLeft, 8), 100)
+        } else {
+            leftMargin = nil
+        }
+        if let rawRight = try? c.decodeIfPresent(Double.self, forKey: .rightMargin), rawRight.isFinite {
+            rightMargin = min(max(rawRight, 8), 100)
+        } else {
+            rightMargin = nil
+        }
+        firstLineIndentEnabled = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndentEnabled) ?? true
+        letterSpacing = clampedThemeDouble(c, key: .letterSpacing, fallback: 0.4, min: -1, max: 8)
+        verticalMarginTop = clampedThemeDouble(c, key: .verticalMarginTop, fallback: 14, min: 0, max: 64)
+        verticalMarginBottom = clampedThemeDouble(c, key: .verticalMarginBottom, fallback: 14, min: 0, max: 64)
+        textAlignment = decodeLenientEnum(ReaderTextAlignmentMode.self, c, key: .textAlignment, fallback: .justified)
+    }
+}
+

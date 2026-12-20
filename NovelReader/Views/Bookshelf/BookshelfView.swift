@@ -35,24 +35,14 @@ struct BookshelfView: View {
     @State var openingBookRequest: BookOpeningRequest? = nil
     @State var errorMessage: String?
     @State var isProcessingImport = false
-    @State var showWebArticleImport = false
     @State var searchText = ""
     @State var showSearchBar = false
     @State var selectedGroup: String = "全部"
     @State var selectedMediaFilter: BookMediaCategory? = nil
     @State var isMediaFilterExpanded = false
     @State var groupingBook: Book?
-    @State var repairingBook: Book?
-    @State var completionCardBook: Book?
-    @State var crossMediaLinkBook: Book?
-    @State var showUpdateCalendar = false
-    @State var showShelfHealthCheck = false
-    @State var showBlindBox = false
-    @State var showBookCollections = false
-    @State var showFattenGoalManager = false
-    @State var showGlobalFullTextSearch = false
     @State var privateShelfStore = PrivateBookshelfStore.shared
-    @State var showPrivateBookshelf = false
+    @State var sheetRouter: BookshelfSheetRouter
     @State var jumpToChapterForActiveBook: Int? = nil
     @State var groupInputText = ""
     @State var updateBanner: String?
@@ -72,14 +62,12 @@ struct BookshelfView: View {
         let url: URL
     }
 
-    @State var exportedFileItem: ExportedFileItem?
-    @State var deluxeEPUBExportBook: Book?
     @State var isExportingBook = false
     /// Persisted so the legacy-delta migration runs once per install, not once per launch.
     @AppStorage("bookshelf.didRecomputeUnreadChapters") private var didRecomputeUnreadChapters = false
 
     init(initialExportURL: URL? = nil, updateRadar: BookshelfUpdateRadar = .shared) {
-        _exportedFileItem = State(initialValue: initialExportURL.map { ExportedFileItem(url: $0) })
+        _sheetRouter = State(initialValue: BookshelfSheetRouter(initialExportURL: initialExportURL))
         _updateRadar = State(initialValue: updateRadar)
     }
 
@@ -350,82 +338,10 @@ struct BookshelfView: View {
                     .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
             }
-            .sheet(item: $exportedFileItem) { item in
-                BookExportShareSheet(url: item.url) {
-                    if exportedFileItem?.id == item.id { exportedFileItem = nil }
-                }
-            }
-            .sheet(item: $repairingBook) { book in
-                TXTTOCRepairView(book: book)
-            }
-            .sheet(item: $completionCardBook) { book in
-                BookCompletionCardSheet(book: book)
-            }
-            .sheet(item: $crossMediaLinkBook) { book in
-                CrossMediaLinkSheet(sourceBook: book, allBooks: books) { partner in
-                    openBook(partner, zoomSourceID: "crossmedia-\(partner.id)")
-                }
-            }
-            .sheet(isPresented: $showUpdateCalendar) {
-                UpdateCalendarSheet(books: books) { bookID in
-                    if let target = book(withID: bookID) {
-                        openBook(target, zoomSourceID: "calendar-\(bookID)")
-                    }
-                }
-            }
-            .sheet(isPresented: $showShelfHealthCheck) {
-                BookshelfHealthCheckSheet(books: books)
-            }
-            .sheet(isPresented: $showBlindBox) {
-                ReadingBlindBoxSheet(books: books) { book in
-                    openBook(book, zoomSourceID: "blindbox-\(book.id)")
-                }
-            }
-            .sheet(isPresented: $showBookCollections) {
-                BookCollectionSheet(books: books) { book in
-                    openBook(book, zoomSourceID: "collection-\(book.id)")
-                }
-            }
-            .sheet(isPresented: $showFattenGoalManager) {
-                FattenGoalManagerSheet(books: books) { book in
-                    openBook(book, zoomSourceID: "hero-\(book.id)")
-                }
-            }
-            .sheet(isPresented: $showGlobalFullTextSearch) {
-                GlobalFullTextSearchSheet(books: books) { book, chapterIndex in
-                    jumpToChapterForActiveBook = chapterIndex
-                    activeZoomSourceID = "hero-\(book.id)"
-                    activeBook = book
-                }
-            }
-            .sheet(isPresented: $showWebArticleImport) {
-                WebArticleImportSheet { importedBook in
-                    activeBook = importedBook
-                }
-            }
-            .sheet(isPresented: $showPrivateBookshelf) {
-                PrivateBookshelfSheet(
-                    privateBooks: privateBooks,
-                    onOpenBook: { book in
-                        openBook(book, zoomSourceID: "private-\(book.id)")
-                    },
-                    onRestoreBook: { book in
-                        privateShelfStore.unhide(book.id)
-                    },
-                    onDeleteBook: { book in
-                        deleteBook(book)
-                    }
-                )
-            }
-            .sheet(item: $deluxeEPUBExportBook) { targetBook in
-                DeluxeEPUBExportSheet(book: targetBook) { url in
-                    exportedFileItem = ExportedFileItem(url: url)
-                }
-            }
-            .onChange(of: exportedFileItem) { previous, current in
-                if let previous, previous.id != current?.id {
-                    BookExportService.cleanupExportedFile(at: previous.url)
-                }
+            .sheet(item: $sheetRouter.activeSheet, onDismiss: {
+                sheetRouter.handleSheetDismissed()
+            }) { route in
+                bookshelfSheetContent(for: route)
             }
             .modifier(ReadingWidgetSnapshotModifier(
                 books: books,

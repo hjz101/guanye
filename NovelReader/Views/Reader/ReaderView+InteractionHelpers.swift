@@ -19,7 +19,7 @@ extension ReaderView {
 
     func dismissAllReaderOverlays() {
         withAnimation(.easeInOut(duration: 0.2)) {
-            showSettings = false
+            sheetRouter.dismissSettingsIfNeeded()
             showHUD = false
             selectedParagraph = nil
             selectedText = nil
@@ -28,8 +28,8 @@ extension ReaderView {
 
     func toggleOrDismissHUD() {
         withAnimation(.easeInOut(duration: 0.22)) {
-            if showSettings || showHUD || selectedParagraph != nil || selectedText != nil {
-                showSettings = false
+            if sheetRouter.isSettingsPresented || showHUD || selectedParagraph != nil || selectedText != nil {
+                sheetRouter.dismissSettingsIfNeeded()
                 showHUD = false
                 selectedParagraph = nil
                 selectedText = nil
@@ -259,8 +259,7 @@ extension ReaderView {
         stopAutoPaging()
         if BookCompletionSummary.isLikelyCompletedBook(book) {
             showHUD = false
-            showSettings = false
-            showCompletionCard = true
+            sheetRouter.present(.completionCard)
         } else {
             serialEndBannerTask?.cancel()
             withAnimation(AppMotion.snappy) {

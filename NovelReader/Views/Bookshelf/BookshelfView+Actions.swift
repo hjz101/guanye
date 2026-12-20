@@ -197,7 +197,7 @@ extension BookshelfView {
                     )
                 }
             }.value
-            exportedFileItem = ExportedFileItem(url: url)
+            sheetRouter.present(.exportedFile(ExportedFileItem(url: url)))
         } catch {
             errorMessage = error.localizedDescription
         }

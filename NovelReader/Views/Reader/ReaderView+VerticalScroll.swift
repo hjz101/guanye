@@ -112,7 +112,7 @@ extension ReaderView {
                 isDark: settings.effectiveIsDark
             ) {
                 vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                activeCommentSelection = vm.commentSelection(for: chapterAnchor)
+                sheetRouter.present(.comments(vm.commentSelection(for: chapterAnchor)))
             }
             .padding(.top, 14)
 
@@ -271,7 +271,7 @@ extension ReaderView {
             }
         } else if !vm.chapters.isEmpty {
             Button {
-                showCompletionCard = true
+                sheetRouter.present(.completionCard)
             } label: {
                 Text("已读至末章 · 查看阅读纪念卡 ›")
                     .font(.subheadline.weight(.semibold))
@@ -470,7 +470,7 @@ extension ReaderView {
                                     onTapBubble: isLastSeg ? activeInlineAnchor.map { active in
                                         {
                                             vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                                            activeCommentSelection = vm.commentSelection(for: active)
+                                            sheetRouter.present(.comments(vm.commentSelection(for: active)))
                                         }
                                     } : nil,
                                     onTapBody: { toggleOrDismissHUD() }
@@ -624,7 +624,7 @@ extension ReaderView {
                             onTapBubble: activeInlineAnchor.map { active in
                                 {
                                     vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                                    activeCommentSelection = vm.commentSelection(for: active)
+                                    sheetRouter.present(.comments(vm.commentSelection(for: active)))
                                 }
                             },
                             onTapBody: { toggleOrDismissHUD() }
@@ -648,7 +648,7 @@ extension ReaderView {
                 ForEach(gods) { god in
                     Button {
                         vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                        activeCommentSelection = vm.commentSelection(for: god)
+                        sheetRouter.present(.comments(vm.commentSelection(for: god)))
                     } label: {
                         ReaderCSSGodCommentCardView(
                             text: god.previewText,
@@ -820,20 +820,18 @@ extension ReaderView {
                     }
                 }
                 Button {
-                    vocabularySeedTerm = String(para.prefix(40))
-                    vocabularySeedContext = para
-                    showVocabularySheet = true
+                    sheetRouter.present(.vocabulary(term: String(para.prefix(40)), context: para))
                 } label: {
                     Label("翻译并收入生词本", systemImage: "character.book.closed")
                 }
                 Button {
-                    quoteCardParagraph = SelectedParagraph(index: idx, text: para)
+                    sheetRouter.present(.quoteCard(SelectedParagraph(index: idx, text: para)))
                 } label: {
                     Label("生成金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
                 }
                 Button {
                     vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                    activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))
+                    sheetRouter.present(.comments(vm.commentSelection(for: vm.paragraphCommentAnchor(for: idx, paragraphText: para))))
                 } label: {
                     Label("写段评 / 查看批注", systemImage: "text.bubble")
                 }
@@ -862,7 +860,7 @@ extension ReaderView {
     ) -> some View {
         Button {
             vm.activateScrolledVerticalChapter(to: segmentIndex)
-            activeCommentSelection = vm.commentSelection(for: anchor)
+            sheetRouter.present(.comments(vm.commentSelection(for: anchor)))
         } label: {
             ReaderCSSCommentBubbleView(
                 count: anchor.count,

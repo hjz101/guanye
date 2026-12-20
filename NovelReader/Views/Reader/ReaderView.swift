@@ -47,47 +47,18 @@ struct ReaderView: View {
     @State var restoreChapterSyncOnAppear = false
     @State private var deferredInitialBootstrap = false
     @State var showHUD = false
-    @State var showTOC = false
-    @State var showSettings = false
-    @State var showSourceSwitch = false
-    @State var autoSwitchSourceOnOpen = false
-    @State var showInBookSearch = false
+    @State var sheetRouter = ReaderSheetRouter()
     @State var showAudioPlayer = false
     @State var showMangaReader = false
     @State var showVideoPlayer = false
-    @State var showAICompanion = false
-    @State var showVocabularySheet = false
-    @State var vocabularySeedTerm: String = ""
-    @State var vocabularySeedContext: String = ""
-    @State var showForeshadowingSheet = false
-    @State var foreshadowingSeedExcerpt: String = ""
     @State var showSplitCompanionSidebar = false
-    @State var showIllustrationGallery = false
-    @State var illustrationURLs: [URL] = []
-    @State var showHighlightRules = false
-    @State var showContextualTypesetting = false
-    @State var showCompletionCard = false
     @State var showSerialEndBanner = false
     @State var serialEndBannerTask: Task<Void, Never>? = nil
-    @State var aiCompanionInitialQuery: String = ""
-    @State var activeCommentSelection: ReaderViewModel.CommentSelection?
     @State var selectedParagraph: SelectedParagraph? = nil
     @State var selectedText: SelectedText? = nil
-    @State var inlineCorrectionTarget: String? = nil
     @State var dictionaryTerm: String? = nil
-    @State var spoilerFreeRecallTerm: String? = nil
     @State var characterLookupRequest: CharacterLookupRequest? = nil
-    @State var showCharacterGraph = false
-    @State var quoteCardParagraph: SelectedParagraph? = nil
-    @State var showImmersionTools = false
-    @State var showRSVPSpeedReader = false
     @State var inlineTranslationText: String? = nil
-    @State var showWorldbuildingCodex = false
-    @State var showStoryPacingRadar = false
-    @State var showChapterDiff = false
-    @State var showPhysicalBookBridge = false
-    @State var showFocusRitualSetup = false
-    @State var showSpacedRepetition = false
     @State var chapterQualityIssue: ChapterQualityIssue? = nil
 
     struct CharacterLookupRequest: Equatable, Identifiable {
@@ -269,13 +240,7 @@ struct ReaderView: View {
     private var readerCoreCanvas: some View {
         let shouldCaptureHardwareKeys = isReaderVisible
             && !appPrivacyLocked
-            && !showTOC
-            && !showSettings
-            && !showInBookSearch
-            && !showAICompanion
-            && !showSourceSwitch
-            && activeCommentSelection == nil
-            && spoilerFreeRecallTerm == nil
+            && !sheetRouter.hasActiveSheet
         return ZStack {
             ReaderPaperBackdropLayer().ignoresSafeArea()
             if let vm = viewModel {
@@ -399,10 +364,10 @@ struct ReaderView: View {
             }
         case .openTOC:
             showHUD = false
-            showTOC = true
+            sheetRouter.present(.toc)
         case .openSearch:
             showHUD = false
-            showInBookSearch = true
+            sheetRouter.present(.inBookSearch)
         case .none:
             break
         }
@@ -491,8 +456,7 @@ struct ReaderView: View {
                         }
                         if book.isOnlineNovel {
                             Button("智能换源") {
-                                autoSwitchSourceOnOpen = true
-                                showSourceSwitch = true
+                                sheetRouter.present(.sourceSwitch(autoSwitchBest: true))
                             }
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(palette.accent)
@@ -628,9 +592,9 @@ struct ReaderView: View {
             syncVolumeMonitor(vm: vm)
         }
         switch initialPresentation {
-        case .toc: showTOC = true
-        case .settings: showSettings = true
-        case .search: showInBookSearch = true
+        case .toc: sheetRouter.present(.toc)
+        case .settings: sheetRouter.present(.settings)
+        case .search: sheetRouter.present(.inBookSearch)
         case .body, .hud: break
         }
         onReaderReady?()
@@ -707,7 +671,7 @@ struct ReaderView: View {
                                 onSelectCommentAnchor: { anchorID in
                                     selectedParagraph = nil
                                     if let anchor = vm.chapterComments.anchor(withID: anchorID) {
-                                        activeCommentSelection = vm.commentSelection(for: anchor)
+                                        sheetRouter.present(.comments(vm.commentSelection(for: anchor)))
                                     }
                                 },
                                 onLongPressParagraph: { paraIdx in
@@ -715,7 +679,7 @@ struct ReaderView: View {
                                     guard paras.indices.contains(paraIdx) else { return }
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                                         showHUD = false
-                                        showSettings = false
+                                        sheetRouter.dismissSettingsIfNeeded()
                                         selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
                                     }
                                 },
@@ -729,9 +693,8 @@ struct ReaderView: View {
                                     toggleThemeFromTapZone()
                                 },
                                 onShowAICompanion: {
-                                    aiCompanionInitialQuery = ""
                                     showHUD = false
-                                    showAICompanion = true
+                                    sheetRouter.present(.aiCompanion(initialQuery: ""))
                                 },
                                 onChangeBrightness: { delta in
                                     setBrightness(Double(UIScreen.main.brightness) + delta)
@@ -788,7 +751,7 @@ struct ReaderView: View {
                                 onSelectCommentAnchor: { anchorID in
                                     selectedParagraph = nil
                                     if let anchor = vm.chapterComments.anchor(withID: anchorID) {
-                                        activeCommentSelection = vm.commentSelection(for: anchor)
+                                        sheetRouter.present(.comments(vm.commentSelection(for: anchor)))
                                     }
                                 },
                                 onLongPressParagraph: { paraIdx in
@@ -796,7 +759,7 @@ struct ReaderView: View {
                                     guard paras.indices.contains(paraIdx) else { return }
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                                         showHUD = false
-                                        showSettings = false
+                                        sheetRouter.dismissSettingsIfNeeded()
                                         selectedParagraph = SelectedParagraph(index: paraIdx, text: paras[paraIdx])
                                     }
                                 },
@@ -810,9 +773,8 @@ struct ReaderView: View {
                                     toggleThemeFromTapZone()
                                 },
                                 onShowAICompanion: {
-                                    aiCompanionInitialQuery = ""
                                     showHUD = false
-                                    showAICompanion = true
+                                    sheetRouter.present(.aiCompanion(initialQuery: ""))
                                 },
                                 onChangeBrightness: { delta in
                                     setBrightness(Double(UIScreen.main.brightness) + delta)

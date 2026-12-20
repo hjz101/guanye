@@ -17,7 +17,7 @@ extension BookshelfView {
                 Spacer(minLength: 8)
                 DailyDigestRadarTriggerPill(books: books, palette: palette)
                 Button("追更日历") {
-                    showUpdateCalendar = true
+                    sheetRouter.present(.updateCalendar)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
@@ -27,7 +27,7 @@ extension BookshelfView {
                 .buttonStyle(.plain)
 
                 Button("养肥提醒") {
-                    showFattenGoalManager = true
+                    sheetRouter.present(.fattenGoalManager)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
@@ -230,7 +230,7 @@ extension BookshelfView {
                         Label("从文件导入书籍 / 主题 / 书源", systemImage: "folder.badge.plus")
                     }
                     Button {
-                        showWebArticleImport = true
+                        sheetRouter.present(.webArticleImport)
                     } label: {
                         Label("收录网页长文（稍后阅读）", systemImage: "globe.badge.chevron.backward")
                     }
@@ -254,7 +254,7 @@ extension BookshelfView {
                     }
 
                     Button {
-                        showGlobalFullTextSearch = true
+                        sheetRouter.present(.globalFullTextSearch)
                     } label: {
                         Label("全书库正文与笔记全文检索", systemImage: "text.magnifyingglass")
                     }
@@ -336,25 +336,25 @@ extension BookshelfView {
                     }
 
                     Button {
-                        showBookCollections = true
+                        sheetRouter.present(.bookCollections)
                     } label: {
                         Label("作品合集 · 宇宙时间线", systemImage: "books.vertical")
                     }
 
                     Button {
-                        showBlindBox = true
+                        sheetRouter.present(.blindBox)
                     } label: {
                         Label("书荒盲盒 · 今日抽书", systemImage: "sparkles")
                     }
 
                     Button {
-                        showShelfHealthCheck = true
+                        sheetRouter.present(.shelfHealthCheck)
                     } label: {
                         Label("书架一键体检（去重与分组）", systemImage: "wand.and.stars")
                     }
 
                     Button {
-                        showFattenGoalManager = true
+                        sheetRouter.present(.fattenGoalManager)
                     } label: {
                         Label("养肥开宰阈值提醒", systemImage: "hourglass.badge.plus")
                     }
@@ -372,7 +372,7 @@ extension BookshelfView {
                         Task {
                             let ok = await privateShelfStore.authenticate()
                             if ok {
-                                showPrivateBookshelf = true
+                                sheetRouter.present(.privateBookshelf)
                             }
                         }
                     } label: {
@@ -562,7 +562,7 @@ extension BookshelfView {
     @ViewBuilder
     func bookContextMenu(for book: Book) -> some View {
         if book.sourceType == .localTXT {
-            Button { repairingBook = book } label: {
+            Button { sheetRouter.present(.tocRepair(book)) } label: {
                 Label("修复目录", systemImage: "list.bullet.clipboard")
             }
         }
@@ -594,7 +594,7 @@ extension BookshelfView {
                 }
             }
             Button {
-                crossMediaLinkBook = book
+                sheetRouter.present(.crossMediaLink(book))
             } label: {
                 Label(
                     CrossMediaLinkStore.shared.link(for: book.id) != nil ? "管理看听接力绑定" : "绑定看听无缝接力",
@@ -731,7 +731,7 @@ extension BookshelfView {
             }
 
             Button {
-                completionCardBook = book
+                sheetRouter.present(.completionCard(book))
             } label: {
                 Label("阅读纪念卡", systemImage: "bookmark.circle")
             }
@@ -743,7 +743,7 @@ extension BookshelfView {
                     Label("导出为标准 TXT", systemImage: "doc.plaintext")
                 }
                 Button {
-                    deluxeEPUBExportBook = book
+                    sheetRouter.present(.deluxeEPUBExport(book))
                 } label: {
                     Label("导出精装 EPUB 电子书…", systemImage: "book.closed.fill")
                 }

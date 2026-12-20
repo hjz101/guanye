@@ -68,20 +68,16 @@ extension ReaderView {
                 showQuickToast(vm.isCurrentPositionBookmarked ? "已添加书签" : "已移除书签")
             },
             onOpenAICompanion: {
-                aiCompanionInitialQuery = ""
                 showHUD = false
-                showAICompanion = true
+                sheetRouter.present(.aiCompanion(initialQuery: ""))
             },
             onOpenVocabulary: {
-                vocabularySeedTerm = ""
-                vocabularySeedContext = ""
                 showHUD = false
-                showVocabularySheet = true
+                sheetRouter.present(.vocabulary(term: "", context: ""))
             },
             onOpenForeshadowing: {
-                foreshadowingSeedExcerpt = ""
                 showHUD = false
-                showForeshadowingSheet = true
+                sheetRouter.present(.foreshadowing(seedExcerpt: ""))
             },
             canToggleSplitCompanion: true,
             isSplitCompanionOpen: showSplitCompanionSidebar,
@@ -90,30 +86,30 @@ extension ReaderView {
                     showSplitCompanionSidebar.toggle()
                 }
             },
-            onOpenSourceSwitch: { showSourceSwitch = true },
+            onOpenSourceSwitch: { sheetRouter.present(.sourceSwitch(autoSwitchBest: false)) },
             onOpenInBookSearch: {
                 showHUD = false
-                showInBookSearch = true
+                sheetRouter.present(.inBookSearch)
             },
             onOpenHighlightRules: {
                 showHUD = false
-                showHighlightRules = true
+                sheetRouter.present(.highlightRules)
             },
             onOpenContextualTypesetting: {
                 showHUD = false
-                showContextualTypesetting = true
+                sheetRouter.present(.contextualTypesetting)
             },
             onWorkshopAction: { action in
                 showHUD = false
                 switch action {
-                case .immersionTools: showImmersionTools = true
-                case .rsvpSpeedReader: showRSVPSpeedReader = true
-                case .worldbuildingCodex: showWorldbuildingCodex = true
-                case .storyPacingRadar: showStoryPacingRadar = true
-                case .chapterDiff: showChapterDiff = true
-                case .physicalBookBridge: showPhysicalBookBridge = true
-                case .focusRitual: showFocusRitualSetup = true
-                case .spacedRepetition: showSpacedRepetition = true
+                case .immersionTools: sheetRouter.present(.immersionTools)
+                case .rsvpSpeedReader: sheetRouter.present(.rsvpSpeedReader)
+                case .worldbuildingCodex: sheetRouter.present(.worldbuildingCodex)
+                case .storyPacingRadar: sheetRouter.present(.storyPacingRadar)
+                case .chapterDiff: sheetRouter.present(.chapterDiff)
+                case .physicalBookBridge: sheetRouter.present(.physicalBookBridge)
+                case .focusRitual: sheetRouter.present(.focusRitualSetup)
+                case .spacedRepetition: sheetRouter.present(.spacedRepetition)
                 case .panicScreen:
                     withAnimation(.easeInOut(duration: 0.16)) {
                         PanicScreenStore.shared.isActive = true
@@ -123,12 +119,12 @@ extension ReaderView {
             onOpenEPUBIllustrations: {
                 let sorted = book.sortedChapters
                 let chapter = sorted.indices.contains(vm.currentChapterIndex) ? sorted[vm.currentChapterIndex] : nil
-                illustrationURLs = chapter.map {
+                let urls = chapter.map {
                     LocalEPUBProvider().illustrationURLs(for: book.id, chapter: $0.meta)
                 } ?? []
-                if !illustrationURLs.isEmpty {
+                if !urls.isEmpty {
                     showHUD = false
-                    showIllustrationGallery = true
+                    sheetRouter.present(.illustrationGallery(urls))
                 }
             },
             onTriggerSourceCustomButton: (legadoProvider?.supportsCustomButtonAction == true) ? {
@@ -197,10 +193,10 @@ extension ReaderView {
                 }
             },
             onDismissOverlays: { dismissAllReaderOverlays() },
-            onOpenTOC: { showTOC = true },
+            onOpenTOC: { sheetRouter.present(.toc) },
             onOpenComments: {
                 showHUD = false
-                activeCommentSelection = vm.commentSelection(for: vm.chapterCommentAnchor())
+                sheetRouter.present(.comments(vm.commentSelection(for: vm.chapterCommentAnchor())))
             },
             onOpenTTS: {
                 let listening = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
@@ -229,7 +225,7 @@ extension ReaderView {
             },
             onOpenSettings: {
                 showHUD = false
-                showSettings = true
+                sheetRouter.present(.settings)
             },
             onQuickAction: { action in
                 executeQuickAction(action, vm: vm)
@@ -248,19 +244,19 @@ extension ReaderView {
             ReadingEnhancementStore.shared.readingRulerEnabled.toggle()
             showQuickToast(ReadingEnhancementStore.shared.readingRulerEnabled ? "已开启阅读标尺" : "已关闭阅读标尺")
         case .rsvpSpeedReader:
-            showRSVPSpeedReader = true
+            sheetRouter.present(.rsvpSpeedReader)
         case .worldbuildingCodex:
-            showWorldbuildingCodex = true
+            sheetRouter.present(.worldbuildingCodex)
         case .storyPacingRadar:
-            showStoryPacingRadar = true
+            sheetRouter.present(.storyPacingRadar)
         case .chapterDiff:
-            showChapterDiff = true
+            sheetRouter.present(.chapterDiff)
         case .focusRitual:
-            showFocusRitualSetup = true
+            sheetRouter.present(.focusRitualSetup)
         case .physicalBookOCR:
-            showPhysicalBookBridge = true
+            sheetRouter.present(.physicalBookBridge)
         case .spacedRepetition:
-            showSpacedRepetition = true
+            sheetRouter.present(.spacedRepetition)
         case .inlineBilingual:
             let nextMode = ChapterBilingualStore.shared.cycleMode()
             showQuickToast("双语模式：\(nextMode.displayName)")
@@ -271,8 +267,7 @@ extension ReaderView {
             }
             vm.applyTypographyChange()
         case .aiCompanion:
-            aiCompanionInitialQuery = ""
-            showAICompanion = true
+            sheetRouter.present(.aiCompanion(initialQuery: ""))
         case .ttsAudio:
             let listening = ttsPlayer.isActive && ttsPlayer.activeBook?.id == book.id
             if !listening {
@@ -280,9 +275,9 @@ extension ReaderView {
             }
             showAudioPlayer = true
         case .characterGraph:
-            showCharacterGraph = true
+            sheetRouter.present(.characterGraph)
         case .highlightRules:
-            showHighlightRules = true
+            sheetRouter.present(.highlightRules)
         case .nightMode:
             withAnimation(.easeInOut(duration: 0.2)) {
                 settings.theme = settings.effectiveIsDark ? .paper : .dark
@@ -370,7 +365,7 @@ extension ReaderView {
                     Button {
                         let target = para
                         selectedParagraph = nil
-                        quoteCardParagraph = target
+                        sheetRouter.present(.quoteCard(target))
                     } label: {
                         Label("金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
                             .font(.caption2.weight(.semibold))
@@ -399,7 +394,7 @@ extension ReaderView {
 
                     paragraphActionPill(title: "写段评", icon: "text.bubble") {
                         selectedParagraph = nil
-                        activeCommentSelection = vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))
+                        sheetRouter.present(.comments(vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))))
                     }
 
                     paragraphActionPill(title: "人物", icon: "person.text.rectangle") {
@@ -407,9 +402,9 @@ extension ReaderView {
                     }
 
                     paragraphActionPill(title: "记伏笔", icon: "sparkle.magnifyingglass") {
-                        foreshadowingSeedExcerpt = para.text
+                        let excerpt = para.text
                         selectedParagraph = nil
-                        showForeshadowingSheet = true
+                        sheetRouter.present(.foreshadowing(seedExcerpt: excerpt))
                     }
 
                     paragraphActionPill(title: "译文", icon: "translate") {
@@ -457,7 +452,7 @@ extension ReaderView {
         let fallback: String? = (trimmed.count <= 10 && !trimmed.isEmpty) ? trimmed : nil
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             showHUD = false
-            showSettings = false
+            sheetRouter.dismissSettingsIfNeeded()
             selectedParagraph = nil
             selectedText = nil
             characterLookupRequest = CharacterLookupRequest(
@@ -494,15 +489,16 @@ extension ReaderView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         paragraphActionPill(title: "AI 伴读", icon: "sparkles", accent: true) {
-                            aiCompanionInitialQuery = ReaderTextSelectionResolver.context(
+                            let query = ReaderTextSelectionResolver.context(
                                 in: selection.pageText, around: selection.range
                             )
                             selectedText = nil
-                            showAICompanion = true
+                            sheetRouter.present(.aiCompanion(initialQuery: query))
                         }
                         paragraphActionPill(title: "纠错", icon: "wand.and.stars") {
-                            inlineCorrectionTarget = selection.text
+                            let target = selection.text
                             selectedText = nil
+                            sheetRouter.present(.inlineCorrection(target))
                         }
                         paragraphActionPill(title: "人物", icon: "person.text.rectangle") {
                             openCharacterQuickLookup(for: selection.text, vm: vm)
@@ -534,17 +530,17 @@ extension ReaderView {
                             inlineTranslationText = target
                         }
                         paragraphActionPill(title: "生词", icon: "character.book.closed") {
-                            vocabularySeedTerm = selection.text
-                            vocabularySeedContext = ReaderTextSelectionResolver.context(
+                            let term = selection.text
+                            let ctx = ReaderTextSelectionResolver.context(
                                 in: selection.pageText, around: selection.range
                             )
                             selectedText = nil
-                            showVocabularySheet = true
+                            sheetRouter.present(.vocabulary(term: term, context: ctx))
                         }
                         paragraphActionPill(title: "溯源", icon: "clock.arrow.circlepath") {
                             let term = selection.text
                             selectedText = nil
-                            spoilerFreeRecallTerm = term
+                            sheetRouter.present(.spoilerFreeRecall(term))
                         }
                         paragraphActionPill(title: "复制", icon: "doc.on.doc") {
                             UIPasteboard.general.string = selection.text

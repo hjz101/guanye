@@ -991,7 +991,7 @@ private struct ReaderHUDBottomDeckView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if vm.chapters.count > 1 {
+            if vm.chapters.count > 1 || vm.pageSlices.count > 1 {
                 ReaderHUDChapterSliderView(
                     vm: vm,
                     palette: palette,
@@ -1105,22 +1105,44 @@ private struct ReaderHUDChapterSliderView: View {
     @Binding var draggingChapterIndex: Double?
 
     var body: some View {
-        let maxChapterIndex = Double(max(1, vm.chapters.count - 1))
+        let pageCount = max(1, vm.pageSlices.count)
+        let hasMultiplePages = pageCount > 1
+        let maxPageIndex = Double(max(1, pageCount - 1))
+        let isDragging = draggingChapterIndex != nil
+        let displayedPageIndex: Int = {
+            guard hasMultiplePages else { return 0 }
+            let raw = draggingChapterIndex ?? Double(vm.currentPageIndex)
+            return min(max(0, Int(raw.rounded())), pageCount - 1)
+        }()
         let focusTimer = ReadingFocusTimer.shared
+
         VStack(spacing: 4) {
-            HStack(spacing: 8) {
-                if !vm.pageSlices.isEmpty {
-                    Text("第 \(vm.currentPageIndex + 1)/\(vm.pageSlices.count) 页")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.inkMuted)
-                }
-                let eta = vm.chapterRemainingETAText
-                if !eta.isEmpty {
-                    Text("· \(eta)")
+            HStack(spacing: 6) {
+                if !vm.currentChapterTitle.isEmpty {
+                    Text(vm.currentChapterTitle)
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
+
                 Spacer(minLength: 4)
+
+                HStack(spacing: 4) {
+                    if !vm.pageSlices.isEmpty {
+                        Text("第 \(displayedPageIndex + 1)/\(pageCount) 页")
+                            .font(.caption2.monospacedDigit().weight(isDragging ? .semibold : .regular))
+                            .foregroundStyle(isDragging ? palette.accent : palette.inkMuted)
+                    }
+                    let eta = vm.chapterRemainingETAText
+                    if !eta.isEmpty, !isDragging {
+                        Text("· \(eta)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                }
+                .layoutPriority(1)
+
                 if let focusText = focusTimer.formattedRemaining {
                     Button {
                         focusTimer.stop()
@@ -1144,6 +1166,7 @@ private struct ReaderHUDChapterSliderView: View {
 
             HStack(spacing: 10) {
                 Button {
+                    draggingChapterIndex = nil
                     Task { await vm.goToPreviousChapter(jumpToLastPage: false) }
                 } label: {
                     Image(systemName: "chevron.left")
@@ -1159,25 +1182,32 @@ private struct ReaderHUDChapterSliderView: View {
                 Slider(
                     value: Binding(
                         get: {
-                            let raw = draggingChapterIndex ?? Double(vm.currentChapterIndex)
-                            return min(max(0, raw), maxChapterIndex)
+                            guard hasMultiplePages else { return 0 }
+                            let raw = draggingChapterIndex ?? Double(vm.currentPageIndex)
+                            return min(max(0, raw), maxPageIndex)
                         },
-                        set: { draggingChapterIndex = min(max(0, $0), maxChapterIndex) }
+                        set: { newValue in
+                            guard hasMultiplePages else { return }
+                            draggingChapterIndex = min(max(0, newValue), maxPageIndex)
+                        }
                     ),
-                    in: 0...maxChapterIndex,
+                    in: 0...maxPageIndex,
                     step: 1,
                     onEditingChanged: { editing in
                         guard !editing, let pending = draggingChapterIndex else { return }
-                        let idx = Int(pending.rounded())
+                        let targetPage = min(max(0, Int(pending.rounded())), pageCount - 1)
                         draggingChapterIndex = nil
-                        if idx != vm.currentChapterIndex {
-                            Task { await vm.loadChapter(at: idx) }
+                        if targetPage != vm.currentPageIndex {
+                            vm.jumpToPage(targetPage)
                         }
                     }
                 )
                 .tint(palette.accent)
+                .disabled(!hasMultiplePages)
+                .accessibilityLabel("当前章节页码进度")
 
                 Button {
+                    draggingChapterIndex = nil
                     Task { await vm.goToNextChapter() }
                 } label: {
                     Image(systemName: "chevron.right")
@@ -1190,6 +1220,9 @@ private struct ReaderHUDChapterSliderView: View {
                 .disabled(vm.currentChapterIndex + 1 >= vm.chapters.count)
                 .accessibilityLabel("下一章")
             }
+        }
+        .onChange(of: vm.currentChapterIndex) { _, _ in
+            draggingChapterIndex = nil
         }
     }
 }

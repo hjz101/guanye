@@ -182,20 +182,12 @@ extension ReaderSettingsSheet {
                         }
 
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
+                            LazyHStack(spacing: 10) {
                                 ForEach(orderedThemePacks) { pack in
                                     let isDedicatedSelected = (dedicatedReaderPack?.id == pack.id)
-                                    let isEffectiveSelected = (dedicatedReaderPack == nil && activePack.id == pack.id)
-                                    let isSelected = isDedicatedSelected || isEffectiveSelected
+                                    let isSelected = (activePack.id == pack.id)
                                     Button {
-                                        withAnimation(AppMotion.snappy) {
-                                            themeManager.selectReaderPack(pack.id)
-                                            if pack.readerPaper.linkPaperColors {
-                                                settings.followThemePaperColors = true
-                                            }
-                                            settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
-                                            onTypographyChanged()
-                                        }
+                                        applyReaderThemeSelection(pack: pack, isDarkMode: isDarkMode)
                                     } label: {
                                         readerThemeMiniCard(
                                             pack: pack,
@@ -207,12 +199,7 @@ extension ReaderSettingsSheet {
                                     .buttonStyle(StudyCardPressStyle(pressedScale: 0.96))
                                     .contextMenu {
                                         Button {
-                                            themeManager.selectReaderPack(pack.id)
-                                            if pack.readerPaper.linkPaperColors {
-                                                settings.followThemePaperColors = true
-                                            }
-                                            settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
-                                            onTypographyChanged()
+                                            applyReaderThemeSelection(pack: pack, isDarkMode: isDarkMode)
                                         } label: {
                                             Label("设为阅读主题", systemImage: "paintpalette")
                                         }
@@ -220,7 +207,7 @@ extension ReaderSettingsSheet {
                                         if let bookID {
                                             Button {
                                                 themeManager.bindTheme(pack.id, for: bookID)
-                                                if pack.readerPaper.linkPaperColors {
+                                                if pack.readerPaper.linkPaperColors || pack.readerPaper.resolvedPaperHexPair(isDark: isDarkMode) != nil {
                                                     settings.followThemePaperColors = true
                                                 }
                                                 settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
@@ -418,18 +405,29 @@ extension ReaderSettingsSheet {
         .buttonStyle(.plain)
     }
 
+    /// Applies a reader theme selection immediately without animating heavy repagination,
+    /// clearing any per-book override or F14 auto-switch rule that would otherwise shadow the choice.
+    private func applyReaderThemeSelection(pack: ThemePack, isDarkMode: Bool) {
+        if let bookID, themeManager.boundThemePackID(for: bookID) != nil {
+            themeManager.bindTheme(nil, for: bookID)
+        }
+        themeManager.selectReaderPack(pack.id)
+        if pack.readerPaper.linkPaperColors || pack.readerPaper.resolvedPaperHexPair(isDark: isDarkMode) != nil {
+            settings.followThemePaperColors = true
+        }
+        settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
+        onTypographyChanged()
+    }
+
     private func readerThemeMiniCard(
         pack: ThemePack,
         isDark: Bool,
         isSelected: Bool,
         isDedicated: Bool
     ) -> some View {
-        let packPalette = themeManager.compiledSnapshot(for: pack).appearance(for: isDark ? .dark : .light).palette
-        let paperPair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark)
-        let cardBg = paperPair.flatMap { UIColor(hexString: $0.backgroundHex) }.map(Color.init(uiColor:))
-            ?? packPalette.cardSurface
-        let cardFg = paperPair.flatMap { UIColor(hexString: $0.textHex) }.map(Color.init(uiColor:))
-            ?? packPalette.inkPrimary
+        let swatch = AppSkinPalette.lightweightSwatchColors(for: pack, isDark: isDark)
+        let cardBg = swatch.paperBackground
+        let cardFg = swatch.paperInk
         let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
             ?? (isDark ? pack.chrome.darkBackgroundImageFilename : pack.chrome.backgroundImageFilename)
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -454,7 +452,7 @@ extension ReaderSettingsSheet {
                         .foregroundStyle(cardFg)
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(packPalette.accent)
+                            .fill(swatch.accent)
                             .frame(width: 6, height: 6)
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(cardFg.opacity(0.42))

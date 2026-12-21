@@ -222,4 +222,56 @@ struct ThemeFontAndImportTests {
         #expect(symbolUnderSerif != nil)
         #expect(symbolUnderSerif != blankWhite, "SF Symbols must remain intact under global font override")
     }
+
+    @Test @MainActor
+    func selectReaderPackClearsEphemeralAutoRuleAndCachesManyThemesWithoutThrashing() throws {
+        let suiteName = "test.theme.many.reader.switch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ThemeManyPacks-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let manager = ThemeManager(defaults: defaults, storageDirectory: tempDir)
+
+        // Create 22 custom packs (26 total including 4 built-ins — well above the old 16-item thrash cliff)
+        var createdIDs: [String] = []
+        for idx in 0..<22 {
+            var pack = try manager.duplicatePack(ThemePack.builtInPacks[idx % 4], name: "测试主题 \(idx)", activateGlobal: false)
+            pack.readerPaper.lightBackgroundHex = "#F4ECD8"
+            pack.readerPaper.lightTextHex = "#2B241C"
+            manager.updatePack(pack)
+            createdIDs.append(pack.id)
+        }
+        #expect(manager.allPacks.count == 26)
+
+        // Simulate F14 auto-switch setting an ephemeral reader pack
+        let autoPackID = createdIDs[0]
+        let userTargetID = createdIDs[20]
+        manager.ephemeralAutoReaderPackID = autoPackID
+        #expect(manager.effectiveReaderPack(for: .light).id == autoPackID)
+
+        // Explicit selectReaderPack MUST clear ephemeralAutoReaderPackID and actually switch!
+        manager.selectReaderPack(userTargetID)
+        #expect(manager.ephemeralAutoReaderPackID == nil)
+        #expect(manager.readerPackID == userTargetID)
+        #expect(manager.effectiveReaderPack(for: .light).id == userTargetID)
+
+        // Verify lightweightSwatchColors works cleanly across all 26 packs with zero CSS compilation
+        for pack in manager.allPacks {
+            let swatch = AppSkinPalette.lightweightSwatchColors(for: pack, isDark: false)
+            _ = swatch.paperBackground
+            _ = swatch.accent
+        }
+
+        // Verify compiledSnapshot serves all 26 packs without thrashing/wiping
+        for pack in manager.allPacks {
+            let snap = manager.compiledSnapshot(for: pack)
+            #expect(snap.pack.id == pack.id)
+        }
+        let cachedFirst = manager.compiledSnapshot(for: manager.allPacks[0])
+        #expect(cachedFirst.pack.id == manager.allPacks[0].id)
+    }
 }

@@ -199,7 +199,7 @@ struct ThemeSwitcherGridView: View {
 
     private func swatchTile(_ pack: ThemePack) -> some View {
         let isSelected = (activeSlotPackID == pack.id)
-        let tilePalette = AppSkinPalette.palette(for: pack, colorScheme: previewDark ? .dark : .light)
+        let tilePalette = AppSkinPalette.lightweightSwatchColors(for: pack, isDark: previewDark)
         let isReaderBound = (themeManager.readerPackID == pack.id)
         let isPinned = themeManager.isPackPinned(pack.id)
 

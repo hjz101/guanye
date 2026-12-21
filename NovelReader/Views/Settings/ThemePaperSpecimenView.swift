@@ -13,36 +13,19 @@ struct ThemePaperSpecimenView: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var previewPalette: AppSkinPalette {
-        AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
-    }
-
-    private var paperBackground: Color {
-        if let pair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark),
-           let ui = UIColor(hexString: pair.backgroundHex) {
-            return Color(uiColor: ui)
-        }
-        return previewPalette.canvasTop
-    }
-
-    private var paperInk: Color {
-        if let pair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark),
-           let ui = UIColor(hexString: pair.textHex) {
-            return Color(uiColor: ui)
-        }
-        return previewPalette.inkPrimary
-    }
-
-    private var titleColor: Color {
-        pack.chapterTitle.colorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) } ?? paperInk
-    }
-
     var body: some View {
+        let compiled = ThemeManager.shared.compiledSnapshot(for: pack).appearance(for: colorScheme)
+        let previewPalette = compiled.palette
+        let paperPair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark)
+        let paperBackground = paperPair.flatMap { UIColor(hexString: $0.backgroundHex) }.map(Color.init(uiColor:))
+            ?? previewPalette.canvasTop
+        let paperInk = paperPair.flatMap { UIColor(hexString: $0.textHex) }.map(Color.init(uiColor:))
+            ?? previewPalette.inkPrimary
         let accent = previewPalette.accent
         let accentUI = UIColor(accent)
         let paperBgUI = UIColor(paperBackground)
         let paperInkUI = UIColor(paperInk)
-        let css = pack.resolvedReaderCSS(isDark: isDark)
+        let css = compiled.readerCSS
         let bgFilename = pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
             ?? pack.chrome.resolvedBackgroundImageFilename(isDark: isDark)
 

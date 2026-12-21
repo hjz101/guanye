@@ -201,6 +201,65 @@ struct AppSkinPalette {
         return min(max(base * scale, 4), 28)
     }
 
+    /// Ultra-lightweight color-only palette for theme thumbnails, reader strip mini-cards,
+    /// and 4-column swatch grids. Skips `CompiledCardSurfaceStyle` / CSS / base64 sticker parsing
+    /// so rendering 20–100+ imported themes stays O(1) and 120Hz hitch-free.
+    struct ThemeSwatchColors: Sendable {
+        let canvasTop: Color
+        let cardSurface: Color
+        let accent: Color
+        let inkPrimary: Color
+        let inkSecondary: Color
+        let inkMuted: Color
+        let cardBorder: Color
+        let paperBackground: Color
+        let paperInk: Color
+    }
+
+    static func lightweightSwatchColors(for pack: ThemePack, isDark: Bool) -> ThemeSwatchColors {
+        let base = palette(for: pack.baseSkin, colorScheme: isDark ? .dark : .light)
+        let accentHex = isDark ? (pack.chrome.darkAccentHex ?? pack.chrome.accentHex) : pack.chrome.accentHex
+        let accent = accentHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? base.accent
+
+        let canvasHex = isDark ? pack.chrome.darkCanvasTintHex : pack.chrome.canvasTintHex
+        let canvasUI = canvasHex.flatMap { UIColor(hexString: $0) }
+        let canvasTop = canvasUI.map(Color.init(uiColor:)) ?? base.canvasTop
+
+        let cardHex = isDark ? pack.chrome.darkCardSurfaceHex : pack.chrome.cardSurfaceHex
+        let cardSurface: Color = {
+            if let hex = cardHex, let ui = UIColor(hexString: hex) { return Color(uiColor: ui) }
+            if let canvasUI {
+                return Color(uiColor: ThemeColorExtractor.blend(canvasUI, with: .white, ratio: isDark ? 0.08 : 0.72))
+            }
+            return base.cardSurface
+        }()
+
+        let borderHex = isDark ? pack.chrome.darkCardBorderHex : pack.chrome.cardBorderHex
+        let cardBorder = borderHex.flatMap { UIColor(hexString: $0) }.map(Color.init(uiColor:)) ?? base.cardBorder
+
+        let inkHex = isDark ? pack.chrome.darkInkPrimaryHex : pack.chrome.inkPrimaryHex
+        let customInkUI = inkHex.flatMap { UIColor(hexString: $0) }
+        let inkPrimary = customInkUI.map(Color.init(uiColor:)) ?? base.inkPrimary
+        let inkSecondary = customInkUI.map { Color(uiColor: $0).opacity(0.68) } ?? base.inkSecondary
+        let inkMuted = customInkUI.map { Color(uiColor: $0).opacity(0.50) } ?? base.inkMuted
+
+        let paperPair = pack.readerPaper.resolvedPaperHexPair(isDark: isDark)
+        let paperBackground = paperPair.flatMap { UIColor(hexString: $0.backgroundHex) }.map(Color.init(uiColor:)) ?? cardSurface
+        let paperInk = paperPair.flatMap { UIColor(hexString: $0.textHex) }.map(Color.init(uiColor:)) ?? inkPrimary
+
+        return ThemeSwatchColors(
+            canvasTop: canvasTop,
+            cardSurface: cardSurface,
+            accent: accent,
+            inkPrimary: inkPrimary,
+            inkSecondary: inkSecondary,
+            inkMuted: inkMuted,
+            cardBorder: cardBorder,
+            paperBackground: paperBackground,
+            paperInk: paperInk
+        )
+    }
+
     static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
         let isDark = (colorScheme == .dark)

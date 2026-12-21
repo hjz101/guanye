@@ -214,6 +214,7 @@ struct ReaderView: View {
                     }
                     .onChange(of: themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id) { _, newPackID in
                         AmbientSoundPlayer.shared.setActiveThemePackID(newPackID)
+                        viewModel?.applyTypographyChange()
                     }
                     .onChange(of: viewModel?.reachedBookEndSignal) { _, signal in
                         guard signal != nil, !appPrivacyLocked else { return }
@@ -809,6 +810,7 @@ struct ReaderView: View {
         @Environment(ReaderSettingsStore.self) private var settings
         @Environment(ThemeManager.self) private var themeManager
         @State private var loadedImage: UIImage?
+        @State private var loadedKey: String = ""
 
         var body: some View {
             let isDark = settings.effectiveIsDark
@@ -816,8 +818,12 @@ struct ReaderView: View {
             let pack = themeManager.effectiveReaderPack(for: isDark ? .dark : .light)
             let bgFilename = eInkPaper ? nil : pack.readerPaper.resolvedBackgroundImageFilename(isDark: isDark)
             let blurRadius = pack.readerPaper.backgroundBlur
-            let displayImage = loadedImage
-                ?? ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius)
+            let taskKey = "\(bgFilename ?? "")_b\(Int(blurRadius.rounded()))"
+            let displayImage: UIImage? = {
+                guard let bgFilename, !bgFilename.isEmpty else { return nil }
+                if loadedKey == taskKey, let loadedImage { return loadedImage }
+                return ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius)
+            }()
             let activeTexture: ReaderPaperTexture = eInkPaper ? .xuanPaper : pack.readerPaper.texture
             let activeTextureIntensity = eInkPaper ? 0.14 : pack.readerPaper.textureIntensity
             ZStack {
@@ -847,12 +853,14 @@ struct ReaderView: View {
                     )
                 }
             }
-            .task(id: "\(bgFilename ?? "")_b\(Int(blurRadius.rounded()))") {
+            .task(id: taskKey) {
                 guard let bgFilename, !bgFilename.isEmpty else {
+                    loadedKey = taskKey
                     loadedImage = nil
                     return
                 }
                 if let hit = ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius) {
+                    loadedKey = taskKey
                     loadedImage = hit
                     return
                 }
@@ -862,6 +870,7 @@ struct ReaderView: View {
                     from: ThemeAssetStore.shared
                 )
                 if !Task.isCancelled {
+                    loadedKey = taskKey
                     loadedImage = img
                 }
             }

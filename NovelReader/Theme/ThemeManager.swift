@@ -189,6 +189,7 @@ final class ThemeManager {
     @ObservationIgnored private var cachedGlobalRoutes: [ColorScheme: CachedResolvedRoute] = [:]
     @ObservationIgnored private var cachedReaderRoutes: [ColorScheme: CachedResolvedRoute] = [:]
     @ObservationIgnored private var compiledSnapshotCache: [String: CompiledThemeSnapshot] = [:]
+    @ObservationIgnored private var compiledSnapshotLRU: [String] = []
     @ObservationIgnored private var pendingPersistTask: Task<Void, Never>?
     @ObservationIgnored private var lastScheduledScheme: ColorScheme?
 
@@ -536,6 +537,10 @@ final class ThemeManager {
     }
 
     func selectReaderPack(_ id: String?) {
+        // Explicit user selection always supersedes any transient F14 auto-switch rule.
+        if ephemeralAutoReaderPackID != nil {
+            ephemeralAutoReaderPackID = nil
+        }
         guard let id, !id.isEmpty else {
             readerPackID = nil
             return
@@ -909,15 +914,24 @@ final class ThemeManager {
     // MARK: - Compiled Theme Snapshot & Palette Resolution
 
     /// Returns an immutable precompiled snapshot (Light + Dark palettes, card surface styles, and reader CSS) for `pack`.
+    /// Uses a 64-entry single-key LRU eviction policy (never wipes the whole cache) so libraries with 20–60+ themes never thrash.
     func compiledSnapshot(for pack: ThemePack) -> CompiledThemeSnapshot {
         if let cached = compiledSnapshotCache[pack.id], cached.pack == pack {
+            if compiledSnapshotLRU.last != pack.id {
+                compiledSnapshotLRU.removeAll(where: { $0 == pack.id })
+                compiledSnapshotLRU.append(pack.id)
+            }
             return cached
         }
         let snapshot = CompiledThemeSnapshot(pack: pack)
-        if compiledSnapshotCache.count > 16 {
-            compiledSnapshotCache.removeAll(keepingCapacity: true)
+        if compiledSnapshotCache[pack.id] == nil, compiledSnapshotCache.count >= 64,
+           let oldestKey = compiledSnapshotLRU.first {
+            compiledSnapshotLRU.removeFirst()
+            compiledSnapshotCache.removeValue(forKey: oldestKey)
         }
         compiledSnapshotCache[pack.id] = snapshot
+        compiledSnapshotLRU.removeAll(where: { $0 == pack.id })
+        compiledSnapshotLRU.append(pack.id)
         return snapshot
     }
 

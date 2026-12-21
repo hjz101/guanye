@@ -64,9 +64,15 @@ struct ThemeAssetThumbnailView: View {
     var placeholderColor: Color = Color.gray.opacity(0.12)
 
     @State private var loadedImage: UIImage?
+    @State private var loadedKey: String = ""
+
+    private var taskKey: String {
+        "\(filename ?? "")_\(maxPixelSize)"
+    }
 
     private var displayImage: UIImage? {
-        if let loadedImage { return loadedImage }
+        guard let filename, !filename.isEmpty else { return nil }
+        if loadedKey == taskKey, let loadedImage { return loadedImage }
         return assetStore.cachedThumbnail(named: filename, maxPixelSize: maxPixelSize)
     }
 
@@ -90,12 +96,14 @@ struct ThemeAssetThumbnailView: View {
                 placeholderColor
             }
         }
-        .task(id: "\(filename ?? "")_\(maxPixelSize)") {
+        .task(id: taskKey) {
             guard let filename, !filename.isEmpty else {
+                loadedKey = taskKey
                 loadedImage = nil
                 return
             }
             if let hit = assetStore.cachedThumbnail(named: filename, maxPixelSize: maxPixelSize) {
+                loadedKey = taskKey
                 loadedImage = hit
                 return
             }
@@ -105,6 +113,7 @@ struct ThemeAssetThumbnailView: View {
                 from: assetStore
             )
             if !Task.isCancelled {
+                loadedKey = taskKey
                 loadedImage = decoded
             }
         }
@@ -123,13 +132,19 @@ struct ThemeBlurredBackdropView: View {
     var liveGPUBlur: Bool = false
 
     @State private var loadedImage: UIImage?
+    @State private var loadedKey: String = ""
 
     private var effectiveFetchRadius: Double {
         liveGPUBlur ? 0 : blurRadius
     }
 
+    private var taskKey: String {
+        "\(filename ?? "")_b\(Int(effectiveFetchRadius.rounded()))"
+    }
+
     private var displayImage: UIImage? {
-        if let loadedImage { return loadedImage }
+        guard let filename, !filename.isEmpty else { return nil }
+        if loadedKey == taskKey, let loadedImage { return loadedImage }
         return assetStore.cachedBlurredImage(named: filename, radius: effectiveFetchRadius)
     }
 
@@ -151,12 +166,14 @@ struct ThemeBlurredBackdropView: View {
                     .clipped()
             }
         }
-        .task(id: "\(filename ?? "")_b\(Int(effectiveFetchRadius.rounded()))") {
+        .task(id: taskKey) {
             guard let filename, !filename.isEmpty else {
+                loadedKey = taskKey
                 loadedImage = nil
                 return
             }
             if let hit = assetStore.cachedBlurredImage(named: filename, radius: effectiveFetchRadius) {
+                loadedKey = taskKey
                 loadedImage = hit
                 return
             }
@@ -166,6 +183,7 @@ struct ThemeBlurredBackdropView: View {
                 from: assetStore
             )
             if !Task.isCancelled {
+                loadedKey = taskKey
                 loadedImage = img
             }
         }

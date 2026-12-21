@@ -11,7 +11,7 @@ extension ThemeStudioView {
         let isReaderDedicated = (themeManager.readerPack?.id == pack.id)
         let isScopeActive = (selectedScope == .global) ? isGlobalActive : (activeReaderPack.id == pack.id)
         let isExpanded = (expandedCardPackID == pack.id)
-        let cardPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        let cardPalette = themeManager.compiledSnapshot(for: pack).appearance(for: colorScheme).palette
         let bgFilename = pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
 
         return ZStack {
@@ -245,7 +245,7 @@ extension ThemeStudioView {
         let isReaderDedicated = (themeManager.readerPack?.id == pack.id)
         let isScopeActive = (selectedScope == .global) ? isGlobalActive : (activeReaderPack.id == pack.id)
         let isPinned = themeManager.isPackPinned(pack.id)
-        let cardPalette = AppSkinPalette.palette(for: pack, colorScheme: colorScheme)
+        let cardPalette = themeManager.compiledSnapshot(for: pack).appearance(for: colorScheme).palette
 
         return VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topTrailing) {

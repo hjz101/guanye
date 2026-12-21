@@ -1,4 +1,5 @@
 import SwiftData
+import SwiftSoup
 import SwiftUI
 import UIKit
 import WebKit
@@ -243,6 +244,182 @@ private struct BookDetailOfflineWebView: UIViewRepresentable {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
+            }
+        }
+    }
+}
+
+// MARK: - `<useweb>` Book-Info HTML Card Support (Offline Sandboxed, Zero-JS)
+
+enum BookDetailUseWebIntroHelper {
+    private static let openTagRegex = try? NSRegularExpression(pattern: #"(?i)<\s*useweb\b[^>]*>"#)
+    private static let closeTagRegex = try? NSRegularExpression(pattern: #"(?i)</\s*useweb\s*>"#)
+    private static let scriptBlockRegex = try? NSRegularExpression(pattern: #"(?is)<\s*script\b[^>]*>[\s\S]*?</\s*script\s*>"#)
+    private static let inlineEventRegex = try? NSRegularExpression(pattern: #"(?i)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#)
+
+    static func isUseWeb(_ raw: String) -> Bool {
+        raw.range(of: "<useweb", options: [.caseInsensitive]) != nil
+    }
+
+    static func unwrapInnerHTML(_ raw: String) -> String {
+        var html = raw
+        if let open = openTagRegex {
+            html = open.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+        if let close = closeTagRegex {
+            html = close.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+        if let script = scriptBlockRegex {
+            html = script.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+        if let events = inlineEventRegex {
+            html = events.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+        return html.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func plainText(from raw: String) -> String {
+        guard isUseWeb(raw) else { return raw }
+        let inner = unwrapInnerHTML(raw)
+        guard !inner.isEmpty else { return "" }
+        if let body = try? SwiftSoup.parseBodyFragment(inner).body(),
+           let text = try? LegadoRuleEngine.extractStructuredPlainText(from: body, removingSelectors: "script, style"),
+           !text.isEmpty {
+            return text
+        }
+        return inner
+            .replacingOccurrences(of: #"(?is)<style\b[^>]*>[\s\S]*?</style>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func buildSandboxedDocument(
+        raw: String,
+        palette: AppSkinPalette,
+        isDark: Bool
+    ) -> String {
+        let inner = unwrapInnerHTML(raw)
+        let inkHex = hexString(from: palette.inkPrimary, fallback: isDark ? "#ECECEC" : "#1D1D1F")
+        let accentHex = hexString(from: palette.accent, fallback: "#A65242")
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+        <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            background: transparent !important;
+            color: \(inkHex);
+            -webkit-text-size-adjust: 100%;
+            overflow-x: hidden;
+        }
+        .card { padding: 2px 0 !important; }
+        .section + .section { margin-top: 10px; }
+        .section h3::before { background: \(accentHex) !important; }
+        </style>
+        </head>
+        <body>\(inner)</body>
+        </html>
+        """
+    }
+
+    private static func hexString(from color: Color, fallback: String) -> String {
+        let ui = UIColor(color)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return fallback }
+        return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+    }
+}
+
+struct BookDetailUseWebIntroView: View {
+    let rawIntro: String
+    let palette: AppSkinPalette
+    let isDark: Bool
+
+    @State private var contentHeight: CGFloat = 240
+
+    var body: some View {
+        let document = BookDetailUseWebIntroHelper.buildSandboxedDocument(
+            raw: rawIntro,
+            palette: palette,
+            isDark: isDark
+        )
+        AutoSizingOfflineIntroWebView(htmlDocument: document, measuredHeight: $contentHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: max(120, min(contentHeight, 960)))
+    }
+}
+
+private struct AutoSizingOfflineIntroWebView: UIViewRepresentable {
+    let htmlDocument: String
+    @Binding var measuredHeight: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator(measuredHeight: $measuredHeight) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        let prefs = WKWebpagePreferences()
+        prefs.allowsContentJavaScript = false
+        config.defaultWebpagePreferences = prefs
+        config.websiteDataStore = .nonPersistent()
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.isUserInteractionEnabled = false
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        guard context.coordinator.lastLoadedHTML != htmlDocument else { return }
+        context.coordinator.lastLoadedHTML = htmlDocument
+        uiView.loadHTMLString(htmlDocument, baseURL: nil)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastLoadedHTML: String = ""
+        @Binding var measuredHeight: CGFloat
+
+        init(measuredHeight: Binding<CGFloat>) {
+            self._measuredHeight = measuredHeight
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            let url = navigationAction.request.url
+            if url == nil || url?.scheme?.lowercased() == "about" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.evaluateJavaScript(
+                "Math.ceil(Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement ? document.documentElement.scrollHeight : 0))",
+                in: nil,
+                in: .defaultClient
+            ) { [weak self] result in
+                guard case .success(let value) = result,
+                      let num = value as? NSNumber else { return }
+                let h = CGFloat(num.doubleValue)
+                if h >= 60 {
+                    DispatchQueue.main.async {
+                        self?.measuredHeight = h + 6
+                    }
+                }
             }
         }
     }

@@ -958,8 +958,33 @@ extension LegadoRuleEngine {
     }
 
     private func looksLikeSelectorExtractor(_ expr: String) -> Bool {
+        let unquoted = Self.stripQuotedSegments(expr)
         let extractors = ["@text", "@ownText", "@html", "@href", "@src", "@tag.", "@class.", "@id."]
-        return extractors.contains { expr.contains($0) }
+        return extractors.contains { unquoted.contains($0) }
+    }
+
+    private static func stripQuotedSegments(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count)
+        var quote: Character?
+        var escaped = false
+        for ch in text {
+            if escaped {
+                escaped = false
+                continue
+            }
+            if let q = quote {
+                if ch == "\\" { escaped = true }
+                else if ch == q { quote = nil }
+                continue
+            }
+            if ch == "'" || ch == "\"" || ch == "`" {
+                quote = ch
+                continue
+            }
+            out.append(ch)
+        }
+        return out
     }
 
     private func hasUnambiguousJSToken(_ expr: String) -> Bool {

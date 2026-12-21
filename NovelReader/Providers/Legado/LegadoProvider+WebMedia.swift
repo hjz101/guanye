@@ -30,14 +30,16 @@ extension LegadoProvider {
 
             let response = try await LegadoNetwork.fetch(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
                                                         sourceHeaderJSON: header, store: store, session: session,
-                                                        sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar)
+                                                        sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar,
+                                                        concurrentRate: source.concurrentRate)
             finalURL = response.finalURL
             statusCode = response.statusCode
             extracted = response.body
             let snapshot = LegadoJSBookSnapshot(id: book.id.uuidString, name: book.title, bookUrl: book.bookURL,
                                                tocUrl: book.tocURL, durChapterIndex: chapter.index, durChapterTitle: chapter.title)
             let engine = LegadoRuleEngine(config: LegadoJSContextConfig(source: source, baseUrl: finalURL, book: snapshot,
-                                                                        chapterIndex: chapter.index, resolvedHeaderJSON: header,
+                                                                        chapterIndex: chapter.index, chapterTitle: chapter.title,
+                                                                        chapterUrl: chapter.url, resolvedHeaderJSON: header,
                                                                         store: store, session: session))
             do {
                 if !contentRule.isEmpty { extracted = try await engine.evaluateStringAsync(rule: contentRule, in: response.body) }

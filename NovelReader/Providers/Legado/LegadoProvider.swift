@@ -826,9 +826,18 @@ struct LegadoProvider: BookContentProvider, Sendable {
             return Self.applyReplaceRegex(replaceRegex, using: engine, to: raw)
         }
 
-        var fragments = [cleanFragment(try await engine.evaluateStringAsync(rule: ruleContent.content, in: resp.body), engine: engine)]
+        let firstFragment = cleanFragment(try await engine.evaluateStringAsync(rule: ruleContent.content, in: resp.body), engine: engine)
+        var fragments = [firstFragment]
 
-        if let nextRule = ruleContent.nextContentUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+        // Video/audio sources sometimes place the next episode's play page in `nextContentUrl`
+        // for auto-play rather than multi-page prose continuation; never concatenate episodes.
+        let isDirectMediaEpisode = source.isVideoSource
+            || source.isAudioSource
+            || Self.detectVideoStreamContent(firstFragment, baseUrl: resp.finalURL, forceVideo: false) != nil
+            || Self.detectAudioStreamContent(firstFragment, baseUrl: resp.finalURL) != nil
+
+        if !isDirectMediaEpisode,
+           let nextRule = ruleContent.nextContentUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
            !nextRule.isEmpty {
             // 分页正文：对每页响应重新求值 `nextContentUrl`（相对于该页重定向后的实际 URL）
             // 并将各页正文按段落拼合；未完整取回则抛错，避免半章被当作完整章写入缓存。

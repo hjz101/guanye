@@ -230,7 +230,22 @@ extension LegadoRuleEngine {
         }
 
         let (core, index) = splitTrailingIndex(step)
-        return (core, index, excludeIndices)
+        return (Self.normalizeQuotedContainsPseudoSelectors(core), index, excludeIndices)
+    }
+
+    private static let quotedContainsPseudoRegex = try? NSRegularExpression(
+        pattern: #":(contains|containsOwn|containsData)\(\s*(['"])((?:\\.|(?!\2).)*)\2\s*\)"#,
+        options: []
+    )
+
+    /// SwiftSoup / jSoup `:contains(text)` treats surrounding quotes literally, whereas jQuery/源阅 rules
+    /// often write `:contains('年份')` or `:contains("导演")`. Strip outer quotes before querying SwiftSoup.
+    private static func normalizeQuotedContainsPseudoSelectors(_ selector: String) -> String {
+        guard selector.contains(":contains"), let regex = Self.quotedContainsPseudoRegex else {
+            return selector
+        }
+        let nsRange = NSRange(selector.startIndex..., in: selector)
+        return regex.stringByReplacingMatches(in: selector, range: nsRange, withTemplate: ":$1($3)")
     }
 
     /// Finds Legado's trailing `!<index>([:,]<index>)*` exclusion modifier only outside `[...]` / `(...)` / quotes,

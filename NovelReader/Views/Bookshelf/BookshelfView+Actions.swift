@@ -19,8 +19,15 @@ extension BookshelfView {
                 || LegadoProvider.isMangaBookURL(book.tocURL)
                 || LegadoProvider.isMangaBookURL(firstChapterURL)
         )
+        let linkedSourceIsVideo: Bool = {
+            guard book.sourceType == .legadoSource, !book.sourceIdentifier.isEmpty else { return false }
+            let sourceURL = book.sourceIdentifier
+            let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
+            return (try? modelContext.fetch(query).first)?.parsedSource?.isVideoSource == true
+        }()
         let isVideo = !isAudio && !isManga && (
             book.isVideoBook
+                || linkedSourceIsVideo
                 || LegadoProvider.isVideoBookURL(book.bookURL)
                 || LegadoProvider.isVideoBookURL(book.tocURL)
                 || LegadoProvider.isVideoBookURL(firstChapterURL)

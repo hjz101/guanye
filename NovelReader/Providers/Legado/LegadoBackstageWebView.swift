@@ -32,13 +32,23 @@ final class LegadoConcurrentRateLimiter: @unchecked Sendable {
             }
             guard parts.count == 2,
                   let count = Int(parts[0]),
-                  let windowMs = Int(parts[1]),
-                  count > 0, windowMs > 0 else {
+                  count > 0 else {
+                return nil
+            }
+            let windowMs: Int
+            if parts[1].contains("."), let seconds = Double(parts[1]), seconds > 0 {
+                windowMs = max(1, Int((seconds * 1000.0).rounded()))
+            } else if let ms = Int(parts[1]), ms > 0 {
+                windowMs = ms
+            } else {
                 return nil
             }
             return RateSpec(maxRequests: min(count, 100), windowMilliseconds: min(windowMs, 60_000))
         }
 
+        if trimmed.contains("."), let seconds = Double(trimmed), seconds > 0 {
+            return RateSpec(maxRequests: 1, windowMilliseconds: min(max(1, Int((seconds * 1000.0).rounded())), 60_000))
+        }
         if let intervalMs = Int(trimmed), intervalMs > 0 {
             return RateSpec(maxRequests: 1, windowMilliseconds: min(intervalMs, 60_000))
         }

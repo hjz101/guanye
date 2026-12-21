@@ -196,7 +196,7 @@ struct BookDetailView: View {
             sourceCount: "\(discoveredSources.count)个书源",
             rankBadge: detailRankBadge ?? "",
             tags: detailKindTags,
-            intro: activeResult.intro,
+            intro: BookDetailUseWebIntroHelper.plainText(from: activeResult.intro),
             coverDataURL: ""
         )
     }
@@ -658,14 +658,15 @@ struct BookDetailView: View {
     }
 
     private func introModuleCard(style: ResolvedBookDetailStyle) -> some View {
-        styledCardContainer {
+        let isUseWeb = BookDetailUseWebIntroHelper.isUseWeb(activeResult.intro)
+        return styledCardContainer {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("简介")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
-                    if activeResult.intro.count > 72 {
+                    if !isUseWeb && activeResult.intro.count > 72 {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
                         } label: {
@@ -683,16 +684,24 @@ struct BookDetailView: View {
                     }
                 }
 
-                Text(activeResult.intro)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineSpacing(5)
-                    .lineLimit(introExpanded ? nil : style.introLineLimit)
-                    .onTapGesture {
-                        if activeResult.intro.count > 72 {
-                            withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
+                if isUseWeb {
+                    BookDetailUseWebIntroView(
+                        rawIntro: activeResult.intro,
+                        palette: palette,
+                        isDark: colorScheme == .dark
+                    )
+                } else {
+                    Text(activeResult.intro)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineSpacing(5)
+                        .lineLimit(introExpanded ? nil : style.introLineLimit)
+                        .onTapGesture {
+                            if activeResult.intro.count > 72 {
+                                withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
+                            }
                         }
-                    }
+                }
             }
         }
     }
@@ -1602,9 +1611,10 @@ struct BookDetailView: View {
             book.author = activeResult.author
             didMutate = true
         }
+        let persistedIntro = BookDetailUseWebIntroHelper.plainText(from: activeResult.intro)
         if book.intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           !activeResult.intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            book.intro = activeResult.intro
+           !persistedIntro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            book.intro = persistedIntro
             didMutate = true
         }
         if (book.coverRemoteURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
@@ -1624,7 +1634,7 @@ struct BookDetailView: View {
         let book = Book(
             title: activeResult.title,
             author: activeResult.author,
-            intro: activeResult.intro,
+            intro: BookDetailUseWebIntroHelper.plainText(from: activeResult.intro),
             sourceType: resolvedTargetSourceType,
             sourceIdentifier: activeResult.sourceIdentifier,
             bookURL: activeResult.bookURL,

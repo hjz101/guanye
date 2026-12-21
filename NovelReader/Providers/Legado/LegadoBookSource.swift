@@ -37,16 +37,16 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         bookSourceType == 2
     }
 
-    /// Legado 3.0 `bookSourceType == 3` indicates a video/short-drama source.
+    /// Legado 3.0 / 源阅 `bookSourceType == 3` or `4` indicates a video/short-drama source.
     var isVideoSource: Bool {
-        bookSourceType == 3
+        bookSourceType == 3 || bookSourceType == 4
     }
 
     var preferredBookSourceType: BookSourceType {
         switch bookSourceType {
         case 1: return .legadoAudio
         case 2: return .legadoManga
-        case 3: return .legadoVideo
+        case 3, 4: return .legadoVideo
         default: return .legadoSource
         }
     }
@@ -55,7 +55,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
         switch bookSourceType {
         case 1: return "听书"
         case 2: return "漫画"
-        case 3: return "短剧"
+        case 3, 4: return "短剧"
         default: return "小说"
         }
     }

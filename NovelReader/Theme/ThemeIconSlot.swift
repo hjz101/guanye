@@ -82,13 +82,14 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsPrivacy
     case settingsLogs
 
-    // Theme Studio Directory Rows (10)
+    // Theme Studio Directory Rows (11)
     case themeSwitcher
     case themeReaderStyle
     case themeTabIcons
     case themeBookshelfCover
     case themePageWallpaper
     case themeCardAppearance
+    case themeGlobalFont
     case themeAssetLibrary
     case themePhotoWizard
     case themeImportPack
@@ -117,7 +118,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
              .settingsDownloads, .settingsChapterCache, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
         case .themeSwitcher, .themeReaderStyle, .themeTabIcons, .themeBookshelfCover,
-             .themePageWallpaper, .themeCardAppearance, .themeAssetLibrary,
+             .themePageWallpaper, .themeCardAppearance, .themeGlobalFont, .themeAssetLibrary,
              .themePhotoWizard, .themeImportPack, .themeAIGuide:
             return .themeStudio
         }
@@ -192,6 +193,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .themeBookshelfCover: return "书架与封面"
         case .themePageWallpaper: return "页面壁纸"
         case .themeCardAppearance: return "卡片九宫格"
+        case .themeGlobalFont: return "全局字体"
         case .themeAssetLibrary: return "主题素材库"
         case .themePhotoWizard: return "照片生成主题"
         case .themeImportPack: return "导入主题包"
@@ -268,6 +270,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .themeBookshelfCover: return "books.vertical"
         case .themePageWallpaper: return "photo.on.rectangle.angled"
         case .themeCardAppearance: return "rectangle.3.group"
+        case .themeGlobalFont: return "textformat"
         case .themeAssetLibrary: return "photo.stack"
         case .themePhotoWizard: return "wand.and.stars"
         case .themeImportPack: return "square.and.arrow.down"
@@ -411,6 +414,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["photo.on.rectangle.angled", "photo.fill", "sparkles.rectangle.stack", "sun.max"]
         case .themeCardAppearance:
             return ["rectangle.3.group", "rectangle.split.3x3", "square.on.square", "rectangle.roundedtop"]
+        case .themeGlobalFont:
+            return ["textformat", "textformat.abc", "character", "a.circle.fill", "textformat.size"]
         case .themeAssetLibrary:
             return ["photo.stack", "folder.fill", "tray.full.fill", "square.stack.3d.up"]
         case .themePhotoWizard:

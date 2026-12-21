@@ -22,7 +22,7 @@ Reader, and Settings in real time.
 
 1. **Inspect current state**:
    - Call `guanye_get_theme()` to read the active `ThemePack` JSON and `appearanceMode`.
-   - For exact Schema v5 keys (surface tokens, 71 icon slots, CSS box rules, book detail templates), consult [AI_THEME_PROMPT_GUIDE.md](../../../NovelReader/Resources/AI_THEME_PROMPT_GUIDE.md) only when needed.
+   - For exact Schema v5 keys (surface tokens, 72 icon slots, CSS box rules, book detail templates), consult [AI_THEME_PROMPT_GUIDE.md](../../../NovelReader/Resources/AI_THEME_PROMPT_GUIDE.md) only when needed.
 
 2. **Design & validate BEFORE pushing**:
    - Always design both **Light** (`canvasTintHex`, `cardSurfaceHex`, `inkPrimaryHex`, `accentHex`, `readerPaper.backgroundHex`, `readerPaper.textHex`) and **Dark** (`darkCanvasTintHex`, `darkCardSurfaceHex`, `darkInkPrimaryHex`, `darkAccentHex`, `readerPaper.darkBackgroundHex`, `readerPaper.darkTextHex`) tokens.

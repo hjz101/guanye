@@ -391,7 +391,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        systemImage: "textformat",
+                        slot: .themeGlobalFont,
                         title: "全局字体",
                         summary: AppGlobalFontStore.shared.currentDisplayName
                     )

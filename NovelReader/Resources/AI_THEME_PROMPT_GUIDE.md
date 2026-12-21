@@ -373,7 +373,7 @@
 | | `audioAmbient` | 听书控制台 · 伴读白噪音 | `waveform` |
 | | `audioSleepTimer` | 听书控制台 · 睡眠定时 | `moon.zzz` |
 | | `audioTOC` | 听书控制台 · 剧集/目录 | `list.bullet` |
-| **4. 设置功能入口（23）** | `settingsTheme` | 外观与主题 | `paintpalette` |
+| **4. 设置功能入口（24）** | `settingsTheme` | 外观与主题 | `paintpalette` |
 | | `settingsSources` | 开源书源 3.0 | `doc.text.magnifyingglass` |
 | | `settingsAPI` | 自有后端 API | `server.rack` |
 | | `settingsOPDS` | 私有书库 OPDS | `books.vertical.circle` |
@@ -692,7 +692,10 @@
 ```
 
 - **素材库自动归类**：导入后所有壁纸、底纹、透明图标、SVG 与 CSS（含 `ornamentCSS` / `iconBadgeCSS`）均自动按主题名归档到「外观与主题 → 主题素材库」独立折叠组。
-- **4 种导入入口**：① **系统「文件」App / 微信 / QQ 直接共享至「观页」**（自动按内容与魔数识别 `.qtheme` / `.qthemeset` / `.red` / `.qitheme` / `.qipreset` / `.styles` / `.css` / `.svg` / `.guanyesplash` / `.guanyeloader` / `.guanyewidget` / `.json` / `.zip` / 电子书 / 书源，并在页面顶部弹出液态玻璃识别结果横幅）；②「外观与主题 → 导入主题包」选文件导入；③「外观与主题 → 右上角菜单 → 粘贴主题口令 / AI JSON」（自动剥离 Markdown 代码围栏）；④ 局域网 Wi-Fi 传书。
+- **自带字体与导入预览行为（v0.3.1+）**：
+  - 切换主题**不会覆盖**用户已选定的阅读正文字体；「外观与主题 → 全局字体」与阅读器正文字体完全独立。
+  - `.qtheme` 中打包进 `fonts/*.ttf/.otf/.ttc` 的字体会在导入预览弹窗中自动展示「主题自带字体」卡片，用户可直接勾选设为**阅读字体**和/或**全局字体**，也可选择「**仅导入**」（只入库不切换当前主题）或「**导入并应用**」。
+- **4 种导入入口**（另支持「外观与主题 → AI 实时主题联调」通过局域网 MCP 热更新）：① **系统「文件」App / 微信 / QQ 直接共享至「观页」**（自动按内容与魔数识别 `.qtheme` / `.qthemeset` / `.red` / `.qitheme` / `.qipreset` / `.styles` / `.css` / `.svg` / `.guanyesplash` / `.guanyeloader` / `.guanyewidget` / `.json` / `.zip` / 电子书 / 书源，并在页面顶部弹出液态玻璃识别结果横幅）；②「外观与主题 → 导入主题包」选文件导入；③「外观与主题 → 右上角菜单 → 粘贴主题口令 / AI JSON」（自动剥离 Markdown 代码围栏）；④ 局域网 Wi-Fi 传书。
 
 ### 7.2 AI 打包透明 PNG 贴纸的推荐脚本步骤
 

@@ -723,30 +723,52 @@ extension ThemeStudioView {
         }
     }
 
-    func commitStagedImport(_ staged: ThemeManager.StagedThemeImport, customName: String) {
+    func commitStagedImport(_ staged: ThemeManager.StagedThemeImport, options: ThemeImportCommitOptions) {
         do {
+            let shouldActivateGlobal = options.applyThemeNow && selectedScope != .reader
             let imported = try themeManager.commitStagedImport(
                 staged,
-                customName: customName,
-                activateGlobal: selectedScope != .reader
+                customName: options.customName,
+                activateGlobal: shouldActivateGlobal
             )
-            if !staged.importedFontNames.isEmpty {
+            if !staged.importedFontNames.isEmpty || !staged.importedFonts.isEmpty {
                 settings.refreshImportedFonts()
+                AppGlobalFontStore.shared.refreshImportedFonts()
             }
-            if selectedScope == .reader {
-                themeManager.selectReaderPack(imported.id)
-            } else {
-                settings.appSkin = imported.baseSkin
+            if options.applyThemeNow {
+                if selectedScope == .reader {
+                    themeManager.selectReaderPack(imported.id)
+                } else {
+                    settings.appSkin = imported.baseSkin
+                }
+                settings.applyTypographyPresetIfAllowed(imported.typographyPreset, includeFont: false)
+                centeredPackID = imported.id
             }
-            if let preset = imported.typographyPreset {
-                settings.applyTypographyPreset(preset)
+
+            var fontChanges: [String] = []
+            if let readerPS = options.applyFontToReaderPSName, !readerPS.isEmpty {
+                settings.customFontPostScriptName = readerPS
+                fontChanges.append("阅读字体")
             }
-            centeredPackID = imported.id
+            if let globalPS = options.applyFontToGlobalPSName, !globalPS.isEmpty {
+                AppGlobalFontStore.shared.selectCustomFont(postScriptName: globalPS)
+                fontChanges.append("全局字体")
+            }
+
             storageBytes = themeManager.assetStorageBytes()
-            if let extras = staged.extrasSummaryText {
-                statusBanner = "已保存并启用主题包「\(imported.name)」（含 \(extras)）"
+            let fontSuffix = fontChanges.isEmpty ? "" : "，已应用为\(fontChanges.joined(separator: "与"))"
+            if options.applyThemeNow {
+                if let extras = staged.extrasSummaryText {
+                    statusBanner = "已保存并启用主题包「\(imported.name)」（含 \(extras)）\(fontSuffix)"
+                } else {
+                    statusBanner = "已保存并启用主题「\(imported.name)」\(fontSuffix)"
+                }
             } else {
-                statusBanner = "已保存并启用主题「\(imported.name)」"
+                if let extras = staged.extrasSummaryText {
+                    statusBanner = "已仅导入主题包「\(imported.name)」（未启用，含 \(extras)）\(fontSuffix)"
+                } else {
+                    statusBanner = "已仅导入主题「\(imported.name)」（未启用）\(fontSuffix)"
+                }
             }
         } catch {
             statusBanner = "主题入库失败：\(error.localizedDescription)"

@@ -9,6 +9,7 @@ enum ThemePackagePipeline {
         var pack: ThemePack
         let extrasSummaryText: String?
         let importedFontNames: [String]
+        let importedFonts: [ImportedFont]
         let sourceLabel: String
         let newlyAddedAssets: Set<String>
 
@@ -16,6 +17,7 @@ enum ThemePackagePipeline {
             pack: ThemePack,
             extrasSummaryText: String? = nil,
             importedFontNames: [String] = [],
+            importedFonts: [ImportedFont] = [],
             sourceLabel: String,
             newlyAddedAssets: Set<String> = []
         ) {
@@ -23,6 +25,7 @@ enum ThemePackagePipeline {
             self.pack = pack
             self.extrasSummaryText = extrasSummaryText
             self.importedFontNames = importedFontNames
+            self.importedFonts = importedFonts
             self.sourceLabel = sourceLabel
             self.newlyAddedAssets = newlyAddedAssets
         }
@@ -160,6 +163,7 @@ enum ThemePackagePipeline {
             pack: result.pack,
             extrasSummaryText: result.extrasSummaryText,
             importedFontNames: result.importedFontNames,
+            importedFonts: result.importedFonts,
             sourceLabel: ".qtheme 主题包",
             newlyAddedAssets: newlyAdded
         )

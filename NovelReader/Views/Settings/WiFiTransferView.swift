@@ -319,13 +319,12 @@ struct WiFiTransferView: View {
 
             case "qtheme":
                 let result = try themeManager.importPackArchiveBundle(from: uploaded.tempFileURL)
-                if !result.importedFontNames.isEmpty {
+                if !result.importedFontNames.isEmpty || !result.importedFonts.isEmpty {
                     settings.refreshImportedFonts()
+                    AppGlobalFontStore.shared.refreshImportedFonts()
                 }
                 settings.appSkin = result.pack.baseSkin
-                if let preset = result.pack.typographyPreset {
-                    settings.applyTypographyPreset(preset)
-                }
+                settings.applyTypographyPresetIfAllowed(result.pack.typographyPreset, includeFont: false)
                 let msg = if let extras = result.extrasSummaryText {
                     "已导入完整主题包「\(result.pack.name)」（含 \(extras)）"
                 } else {

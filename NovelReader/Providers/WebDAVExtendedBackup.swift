@@ -50,6 +50,8 @@ struct ReaderSettingsBackupDTO: Codable, Sendable, Equatable {
     var verticalWritingEnabled: Bool?
     var verticalWritingStandardTapDirection: Bool?
     var autoSilentSourceFailover: Bool?
+    var globalFontPresetRaw: String? = nil
+    var globalCustomFontPostScriptName: String? = nil
 }
 
 struct ContextualTypesettingBackupDTO: Codable, Sendable, Equatable {

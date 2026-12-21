@@ -259,8 +259,8 @@ struct ThemeStudioView: View {
             .sheet(item: $stagedImport) { staged in
                 ThemeImportPreviewSheet(
                     staged: staged,
-                    onCommit: { finalName in
-                        commitStagedImport(staged, customName: finalName)
+                    onCommit: { options in
+                        commitStagedImport(staged, options: options)
                         stagedImport = nil
                     },
                     onCancel: {
@@ -383,6 +383,20 @@ struct ThemeStudioView: View {
                     )
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
+                    ThemeGlobalFontView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        systemImage: "textformat",
+                        title: "全局字体",
+                        summary: AppGlobalFontStore.shared.currentDisplayName
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
             }
         }
     }
@@ -495,8 +509,8 @@ struct ThemeStudioView: View {
             }
             let affectsReader = (themeManager.readerPackID == saved.id)
                 || (themeManager.readerPackID == nil && themeManager.activePackID == saved.id)
-            if affectsReader, let preset = saved.typographyPreset {
-                settings.applyTypographyPreset(preset)
+            if affectsReader {
+                settings.applyTypographyPresetIfAllowed(saved.typographyPreset, includeFont: false)
             }
         }
         storageBytes = themeManager.assetStorageBytes()

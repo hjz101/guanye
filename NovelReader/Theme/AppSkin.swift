@@ -520,16 +520,34 @@ struct AppSkinPalette {
     }
 }
 
-/// Thread-safe bridge keeping `Font.bookSerif(...)` globally synchronized with the active theme's `titleFontStyle`.
+/// Thread-safe bridge keeping `Font.bookSerif(...)` and `Font.appTitle(...)` globally synchronized
+/// with both the active theme's `titleFontStyle` and the user's independent `AppGlobalFontStore`.
 enum ThemeDisplayFontBridge {
-    private static let lock = OSAllocatedUnfairLock<ThemeTitleFontStyle>(initialState: .systemModern)
+    struct State: Sendable {
+        var themeStyle: ThemeTitleFontStyle = .systemModern
+        var globalPreset: AppGlobalFontPreset = .followTheme
+        var globalCustomPostScriptName: String? = nil
+    }
+
+    private static let lock = OSAllocatedUnfairLock<State>(initialState: State())
 
     static var current: ThemeTitleFontStyle {
+        lock.withLock { $0.themeStyle }
+    }
+
+    static var currentState: State {
         lock.withLock { $0 }
     }
 
     static func set(_ style: ThemeTitleFontStyle) {
-        lock.withLock { $0 = style }
+        lock.withLock { $0.themeStyle = style }
+    }
+
+    static func setGlobalOverride(preset: AppGlobalFontPreset, customPostScriptName: String?) {
+        lock.withLock {
+            $0.globalPreset = preset
+            $0.globalCustomPostScriptName = customPostScriptName
+        }
     }
 }
 
@@ -548,8 +566,27 @@ extension Font {
         return .system(size: size, weight: weight, design: .serif)
     }
 
-    /// Global display heading font honoring the active theme pack's `titleFontStyle` across all screens.
+    private static func resolvedGlobalOverrideFont(size: CGFloat, weight: Font.Weight) -> Font? {
+        let state = ThemeDisplayFontBridge.currentState
+        if state.globalPreset == .followTheme { return nil }
+        if let customPS = state.globalCustomPostScriptName, !customPS.isEmpty {
+            return .custom(customPS, size: size)
+        }
+        switch state.globalPreset {
+        case .followTheme: return nil
+        case .systemDefault: return .system(size: size, weight: weight, design: .default)
+        case .rounded: return .system(size: size, weight: weight, design: .rounded)
+        case .serif, .kai, .fangsong: return .literalSerif(size: size, weight: weight)
+        case .monospaced: return .system(size: size, weight: weight, design: .monospaced)
+        case .custom: return nil
+        }
+    }
+
+    /// Global display heading font honoring the user's independent global UI font or active theme's `titleFontStyle`.
     static func bookSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        if let override = resolvedGlobalOverrideFont(size: size, weight: weight) {
+            return override
+        }
         switch ThemeDisplayFontBridge.current {
         case .systemModern:
             return .system(size: size, weight: weight, design: .default)
@@ -560,8 +597,11 @@ extension Font {
         }
     }
 
-    /// Theme-aware title font honoring an explicit `AppSkinPalette`'s `ThemeTitleFontStyle`.
+    /// Theme-aware title font honoring the user's independent global UI font or an explicit `AppSkinPalette`'s `ThemeTitleFontStyle`.
     static func appTitle(size: CGFloat, weight: Font.Weight = .bold, palette: AppSkinPalette) -> Font {
+        if let override = resolvedGlobalOverrideFont(size: size, weight: weight) {
+            return override
+        }
         switch palette.titleFontStyle {
         case .systemModern:
             return .system(size: size, weight: weight, design: .default)

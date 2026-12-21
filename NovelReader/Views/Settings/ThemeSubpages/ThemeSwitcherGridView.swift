@@ -421,9 +421,7 @@ struct ThemeSwitcherGridView: View {
         } else {
             themeManager.selectPack(pack.id)
             settings.appSkin = pack.baseSkin
-            if settings.applyThemeTypographyOnSwitch, let preset = pack.typographyPreset {
-                settings.applyTypographyPreset(preset)
-            }
+            settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
             statusBanner = "已应用全局主题「\(pack.name)」"
         }
     }

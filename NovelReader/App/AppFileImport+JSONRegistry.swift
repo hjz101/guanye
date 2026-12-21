@@ -92,9 +92,7 @@ extension AppFileImport {
                 guard looksLikeTheme else { return nil }
                 let pack = try ctx.themeManager.importPackJSON(ctx.data)
                 ctx.settings.appSkin = pack.baseSkin
-                if let preset = pack.typographyPreset {
-                    ctx.settings.applyTypographyPreset(preset)
-                }
+                ctx.settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
                 return (.theme, "已导入并启用主题「\(pack.name)」")
             },
             JSONImportHandler(id: "customPackage") { ctx in
@@ -189,9 +187,7 @@ extension AppFileImport {
                     return nil
                 }
                 ctx.settings.appSkin = pack.baseSkin
-                if let preset = pack.typographyPreset {
-                    ctx.settings.applyTypographyPreset(preset)
-                }
+                ctx.settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
                 return (.theme, "已导入并启用主题「\(pack.name)」")
             }
         ]

@@ -495,12 +495,14 @@ enum ExternalThemeImportAdapter {
 
         // Optional bundled fonts
         var importedFontNames: [String] = []
+        var importedFonts: [ImportedFont] = []
         if let fontFiles = leaflow.fontFiles {
             for rel in fontFiles.prefix(4) {
                 let url = rootDir.appendingPathComponent(rel)
                 if isSafeFile(url, inside: extractDir),
                    let imported = try? CustomFontManager.importFont(from: url, directory: fontDirectory, defaults: fontDefaults) {
                     importedFontNames.append(imported.displayName)
+                    importedFonts.append(imported)
                 }
             }
         }
@@ -532,7 +534,8 @@ enum ExternalThemeImportAdapter {
         return ThemeArchiveImportResult(
             pack: pack,
             importedSplashName: importedSplashName,
-            importedFontNames: importedFontNames
+            importedFontNames: importedFontNames,
+            importedFonts: importedFonts
         )
     }
 

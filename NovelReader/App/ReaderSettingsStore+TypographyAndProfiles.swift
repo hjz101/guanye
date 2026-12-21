@@ -52,7 +52,9 @@ extension ReaderSettingsStore {
             landscapeDualColumnEnabled: defaults.object(forKey: Keys.landscapeDualColumn) as? Bool,
             verticalWritingEnabled: defaults.object(forKey: Keys.verticalWritingEnabled) as? Bool,
             verticalWritingStandardTapDirection: defaults.object(forKey: Keys.verticalWritingStandardTapDirection) as? Bool,
-            autoSilentSourceFailover: defaults.object(forKey: Keys.autoSilentSourceFailover) as? Bool
+            autoSilentSourceFailover: defaults.object(forKey: Keys.autoSilentSourceFailover) as? Bool,
+            globalFontPresetRaw: defaults.string(forKey: AppGlobalFontStore.Keys.preset),
+            globalCustomFontPostScriptName: defaults.string(forKey: AppGlobalFontStore.Keys.customFontPSName)
         )
     }
 
@@ -103,6 +105,8 @@ extension ReaderSettingsStore {
         if let v = dto.verticalWritingEnabled { defaults.set(v, forKey: Keys.verticalWritingEnabled) }
         if let v = dto.verticalWritingStandardTapDirection { defaults.set(v, forKey: Keys.verticalWritingStandardTapDirection) }
         if let v = dto.autoSilentSourceFailover { defaults.set(v, forKey: Keys.autoSilentSourceFailover) }
+        if let v = dto.globalFontPresetRaw { defaults.set(v, forKey: AppGlobalFontStore.Keys.preset) }
+        if let v = dto.globalCustomFontPostScriptName { defaults.set(v, forKey: AppGlobalFontStore.Keys.customFontPSName) }
     }
 
     func reloadSyncedPreferencesFromDefaults() {
@@ -173,6 +177,7 @@ extension ReaderSettingsStore {
            bookProfiles != decodedProfiles {
             bookProfiles = decodedProfiles
         }
+        AppGlobalFontStore.shared.reloadFromDefaults()
     }
 
     // MARK: - Per-Book Reading Profile Management
@@ -529,19 +534,19 @@ extension ReaderSettingsStore {
         )
     }
 
-    func applyTypographyPresetIfAllowed(_ preset: ThemeTypographyPreset?) {
+    func applyTypographyPresetIfAllowed(_ preset: ThemeTypographyPreset?, includeFont: Bool = false) {
         guard applyThemeTypographyOnSwitch, let preset else { return }
-        applyTypographyPreset(preset)
+        applyTypographyPreset(preset, includeFont: includeFont)
     }
 
-    func applyTypographyPreset(_ preset: ThemeTypographyPreset) {
-        fontFamily = preset.fontFamily
-        if let psName = preset.customFontPostScriptName,
-           !psName.isEmpty,
-           importedFonts.contains(where: { $0.postScriptName == psName }) {
-            customFontPostScriptName = psName
-        } else {
-            customFontPostScriptName = ""
+    func applyTypographyPreset(_ preset: ThemeTypographyPreset, includeFont: Bool = true) {
+        if includeFont {
+            fontFamily = preset.fontFamily
+            if let psName = preset.customFontPostScriptName,
+               !psName.isEmpty,
+               importedFonts.contains(where: { $0.postScriptName == psName }) {
+                customFontPostScriptName = psName
+            }
         }
         fontSize = min(max(preset.fontSize, 13), 32)
         lineSpacing = min(max(preset.lineSpacing, 4), 24)

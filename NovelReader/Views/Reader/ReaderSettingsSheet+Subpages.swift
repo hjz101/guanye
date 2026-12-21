@@ -193,9 +193,7 @@ extension ReaderSettingsSheet {
                                             if pack.readerPaper.linkPaperColors {
                                                 settings.followThemePaperColors = true
                                             }
-                                            if let preset = pack.typographyPreset {
-                                                settings.applyTypographyPreset(preset)
-                                            }
+                                            settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
                                             onTypographyChanged()
                                         }
                                     } label: {
@@ -213,9 +211,7 @@ extension ReaderSettingsSheet {
                                             if pack.readerPaper.linkPaperColors {
                                                 settings.followThemePaperColors = true
                                             }
-                                            if let preset = pack.typographyPreset {
-                                                settings.applyTypographyPreset(preset)
-                                            }
+                                            settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
                                             onTypographyChanged()
                                         } label: {
                                             Label("设为阅读主题", systemImage: "paintpalette")
@@ -227,9 +223,7 @@ extension ReaderSettingsSheet {
                                                 if pack.readerPaper.linkPaperColors {
                                                     settings.followThemePaperColors = true
                                                 }
-                                                if let preset = pack.typographyPreset {
-                                                    settings.applyTypographyPreset(preset)
-                                                }
+                                                settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
                                                 onTypographyChanged()
                                             } label: {
                                                 Label("设为本书专属主题", systemImage: "book.pages")
@@ -271,9 +265,7 @@ extension ReaderSettingsSheet {
                                     if pack.readerPaper.linkPaperColors {
                                         settings.followThemePaperColors = true
                                     }
-                                    if let preset = pack.typographyPreset {
-                                        settings.applyTypographyPreset(preset)
-                                    }
+                                    settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
                                     onTypographyChanged()
                                 } label: {
                                     HStack {

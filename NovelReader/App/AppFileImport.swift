@@ -199,13 +199,12 @@ enum AppFileImport {
 
         case "qtheme", "red", "qitheme", "qipreset":
             let result = try themeManager.importPackArchiveBundle(from: localURL)
-            if !result.importedFontNames.isEmpty {
+            if !result.importedFontNames.isEmpty || !result.importedFonts.isEmpty {
                 settings.refreshImportedFonts()
+                AppGlobalFontStore.shared.refreshImportedFonts()
             }
             settings.appSkin = result.pack.baseSkin
-            if let preset = result.pack.typographyPreset {
-                settings.applyTypographyPreset(preset)
-            }
+            settings.applyTypographyPresetIfAllowed(result.pack.typographyPreset, includeFont: false)
             if let extras = result.extrasSummaryText {
                 return (.theme, "已导入完整主题包「\(result.pack.name)」（含 \(extras)）")
             }
@@ -340,13 +339,12 @@ enum AppFileImport {
 
         if prepared.zipIsThemeBundle, let stagedURL = prepared.stagedFileURL {
             let result = try themeManager.importPackArchiveBundle(from: stagedURL)
-            if !result.importedFontNames.isEmpty {
+            if !result.importedFontNames.isEmpty || !result.importedFonts.isEmpty {
                 settings.refreshImportedFonts()
+                AppGlobalFontStore.shared.refreshImportedFonts()
             }
             settings.appSkin = result.pack.baseSkin
-            if let preset = result.pack.typographyPreset {
-                settings.applyTypographyPreset(preset)
-            }
+            settings.applyTypographyPresetIfAllowed(result.pack.typographyPreset, includeFont: false)
             if let extras = result.extrasSummaryText {
                 return ExternalImportOutcome(category: .theme, message: "已导入完整主题包「\(result.pack.name)」（含 \(extras)）", importedBooksCount: 0)
             }

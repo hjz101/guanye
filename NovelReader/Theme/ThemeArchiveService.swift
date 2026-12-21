@@ -42,6 +42,7 @@ struct ThemeArchiveImportResult: Sendable {
     var importedAmbientName: String? = nil
     var importedWidgetNames: [String] = []
     var importedFontNames: [String] = []
+    var importedFonts: [ImportedFont] = []
 
     var extrasSummaryText: String? {
         var parts: [String] = []
@@ -311,6 +312,7 @@ enum ThemeArchiveService {
         var importedAmbientName: String?
         var importedWidgetNames: [String] = []
         var importedFontNames: [String] = []
+        var importedFonts: [ImportedFont] = []
 
         guard let bundleRoot = extracted.bundleRoot, let extractDir = extracted.extractDir else {
             return ThemeArchiveImportResult(pack: pack)
@@ -338,6 +340,7 @@ enum ThemeArchiveService {
             }
             if let imported = try? CustomFontManager.importFont(from: fontURL, directory: fontDirectory, defaults: fontDefaults) {
                 importedFontNames.append(imported.displayName)
+                importedFonts.append(imported)
                 if firstImportedFontPSName == nil {
                     firstImportedFontPSName = imported.postScriptName
                 }
@@ -448,7 +451,8 @@ enum ThemeArchiveService {
             importedLoaderName: importedLoaderName,
             importedAmbientName: importedAmbientName,
             importedWidgetNames: importedWidgetNames,
-            importedFontNames: importedFontNames
+            importedFontNames: importedFontNames,
+            importedFonts: importedFonts
         )
     }
 

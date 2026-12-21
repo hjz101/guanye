@@ -1,7 +1,30 @@
+import CoreText
 import Foundation
 import Observation
+import os
 import SwiftUI
 import UIKit
+
+/// Thread-safe, nonisolated `Observable` revision beacon so ANY SwiftUI `View.body` calling
+/// `.font(.subheadline)` / `.font(.system(...))` automatically subscribes to global font updates
+/// in place (without recreating `MainTabView` or popping `NavigationStack`).
+final class AppGlobalFontSignal: Observable, @unchecked Sendable {
+    static let shared = AppGlobalFontSignal()
+
+    private let registrar = ObservationRegistrar()
+    private let lock = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+    var revision: Int {
+        registrar.access(self, keyPath: \.revision)
+        return lock.withLock { $0 }
+    }
+
+    func bump() {
+        registrar.withMutation(of: self, keyPath: \.revision) {
+            lock.withLock { $0 &+= 1 }
+        }
+    }
+}
 
 /// Built-in and custom font choices for the **application UI chrome** (navigation bars, tabs,
 /// bookshelf cards, settings, discover, and modals).
@@ -35,12 +58,23 @@ enum AppGlobalFontPreset: String, CaseIterable, Identifiable, Codable, Sendable 
         switch self {
         case .followTheme: return "随当前主题的标题字体风格自动切换"
         case .systemDefault: return "iOS 原生苹方 / SF Pro，清爽利落"
-        case .rounded: return "温和圆角字形，轻松柔和"
-        case .serif: return "书卷衬线韵味，沉稳耐看"
-        case .kai: return "温润楷书笔意，古典雅致"
-        case .fangsong: return "清瘦仿宋排版，文雅克制"
+        case .rounded: return "华文圆体 / 圆角字形，温和轻松"
+        case .serif: return "宋体 / 冬青明朝衬线，书卷耐看"
+        case .kai: return "苹果系统楷体（首次选中自动下载）"
+        case .fangsong: return "苹果系统仿宋（首次选中自动下载）"
         case .monospaced: return "等宽对齐数字与标签，工整利落"
         case .custom: return "使用已导入或主题自带的外部字体"
+        }
+    }
+
+    /// Apple official downloadable Chinese PostScript font names (regular, optional bold).
+    var downloadableAppleFontNames: [String] {
+        switch self {
+        case .rounded: return ["STYuanti-SC-Regular", "STYuanti-SC-Bold"]
+        case .serif: return ["STSongti-SC-Regular", "STSongti-SC-Bold"]
+        case .kai: return ["STKaitiSC-Regular", "STKaitiSC-Bold"]
+        case .fangsong: return ["STFangsong"]
+        case .followTheme, .systemDefault, .monospaced, .custom: return []
         }
     }
 
@@ -68,6 +102,7 @@ final class AppGlobalFontStore {
             defaults.set(preset.rawValue, forKey: Keys.preset)
             revision &+= 1
             syncGlobalBridges()
+            ensureAppleDownloadableFontIfNeeded(for: preset)
         }
     }
 
@@ -82,6 +117,8 @@ final class AppGlobalFontStore {
 
     private(set) var importedFonts: [ImportedFont] = []
     private(set) var revision: Int = 0
+    private(set) var isDownloadingSystemFont: Bool = false
+    private(set) var downloadStatusMessage: String?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -95,6 +132,9 @@ final class AppGlobalFontStore {
             self.customFontPostScriptName = ""
         }
         syncGlobalBridges()
+        if !self.preset.downloadableAppleFontNames.isEmpty {
+            ensureAppleDownloadableFontIfNeeded(for: self.preset)
+        }
     }
 
     func refreshImportedFonts() {
@@ -105,18 +145,22 @@ final class AppGlobalFontStore {
             customFontPostScriptName = ""
         }
         revision &+= 1
+        syncGlobalBridges()
     }
 
     func selectPreset(_ newPreset: AppGlobalFontPreset) {
+        downloadStatusMessage = nil
         if newPreset != .custom {
             customFontPostScriptName = ""
         }
         preset = newPreset
+        ensureAppleDownloadableFontIfNeeded(for: newPreset)
     }
 
     func selectCustomFont(postScriptName: String) {
         let trimmed = postScriptName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        downloadStatusMessage = nil
         refreshImportedFonts()
         customFontPostScriptName = trimmed
         preset = .custom
@@ -145,28 +189,67 @@ final class AppGlobalFontStore {
         return preset.displayName
     }
 
-    /// Resolved PostScript name for custom/CJK system font overrides, or `nil` when using `Font.Design`.
+    /// Whether a built-in CJK preset already has its primary typeface installed on this iOS device.
+    func isBuiltInPresetInstalledLocally(_ candidate: AppGlobalFontPreset) -> Bool {
+        guard let primary = candidate.downloadableAppleFontNames.first else { return true }
+        return UIFont(name: primary, size: 16) != nil
+    }
+
+    /// Resolved regular PostScript name for custom/CJK system font overrides, or `nil` when using system design.
     var resolvedCustomPostScriptName: String? {
-        switch preset {
-        case .followTheme, .systemDefault, .rounded, .monospaced:
-            return nil
+        Self.resolvedPostScriptNames(for: preset, customPS: customFontPostScriptName).regular
+    }
+
+    var resolvedBoldPostScriptName: String? {
+        Self.resolvedPostScriptNames(for: preset, customPS: customFontPostScriptName).bold
+    }
+
+    static func resolvedPostScriptNames(
+        for candidate: AppGlobalFontPreset,
+        customPS: String
+    ) -> (regular: String?, bold: String?) {
+        switch candidate {
+        case .followTheme, .systemDefault, .monospaced:
+            return (nil, nil)
+        case .rounded:
+            if UIFont(name: "STYuanti-SC-Regular", size: 16) != nil {
+                let bold = UIFont(name: "STYuanti-SC-Bold", size: 16) != nil ? "STYuanti-SC-Bold" : nil
+                return ("STYuanti-SC-Regular", bold)
+            }
+            return (nil, nil)
         case .serif:
-            return UIFont(name: "STSongti-SC-Regular", size: 16) != nil ? "STSongti-SC-Regular" : nil
+            if UIFont(name: "STSongti-SC-Regular", size: 16) != nil {
+                let bold = UIFont(name: "STSongti-SC-Bold", size: 16) != nil ? "STSongti-SC-Bold" : nil
+                return ("STSongti-SC-Regular", bold)
+            }
+            // Preinstalled on every iOS device: genuine CJK Ming/Song serif fallback
+            if UIFont(name: "HiraMinProN-W3", size: 16) != nil {
+                let bold = UIFont(name: "HiraMinProN-W6", size: 16) != nil ? "HiraMinProN-W6" : nil
+                return ("HiraMinProN-W3", bold)
+            }
+            return (nil, nil)
         case .kai:
-            if UIFont(name: "STKaitiSC-Regular", size: 16) != nil { return "STKaitiSC-Regular" }
-            if UIFont(name: "Kaiti SC", size: 16) != nil { return "Kaiti SC" }
-            return nil
+            if UIFont(name: "STKaitiSC-Regular", size: 16) != nil {
+                let bold = UIFont(name: "STKaitiSC-Bold", size: 16) != nil ? "STKaitiSC-Bold" : nil
+                return ("STKaitiSC-Regular", bold)
+            }
+            if UIFont(name: "Kaiti SC", size: 16) != nil {
+                return ("Kaiti SC", nil)
+            }
+            return (nil, nil)
         case .fangsong:
-            if UIFont(name: "STFangsong", size: 16) != nil { return "STFangsong" }
-            return nil
+            if UIFont(name: "STFangsong", size: 16) != nil {
+                return ("STFangsong", nil)
+            }
+            return (nil, nil)
         case .custom:
-            let trimmed = customFontPostScriptName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, UIFont(name: trimmed, size: 16) != nil else { return nil }
-            return trimmed
+            let trimmed = customPS.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, UIFont(name: trimmed, size: 16) != nil else { return (nil, nil) }
+            return (trimmed, nil)
         }
     }
 
-    /// SwiftUI `.fontDesign(...)` cascaded onto the root window so every dynamic text style updates natively.
+    /// SwiftUI `.fontDesign(...)` cascaded onto the root window.
     var resolvedFontDesign: Font.Design? {
         switch preset {
         case .followTheme: return nil
@@ -186,70 +269,122 @@ final class AppGlobalFontStore {
         return nil
     }
 
+    /// Renders a sample font strictly for `candidate` (bypassing global override so font picker rows stay distinct).
     func previewFont(for candidate: AppGlobalFontPreset, size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let isBold = (weight == .bold || weight == .semibold || weight == .heavy || weight == .black)
+        let names = Self.resolvedPostScriptNames(for: candidate, customPS: customFontPostScriptName)
+        if isBold, let bold = names.bold {
+            return .custom(bold, size: size)
+        }
+        if let regular = names.regular {
+            return .custom(regular, size: size).weight(weight)
+        }
         switch candidate {
-        case .followTheme, .systemDefault:
-            return .system(size: size, weight: weight, design: .default)
+        case .followTheme, .systemDefault, .custom:
+            return Font.systemUnoverridden(size: size, weight: weight, design: .default)
         case .rounded:
-            return .system(size: size, weight: weight, design: .rounded)
-        case .serif:
-            return .literalSerif(size: size, weight: weight)
-        case .kai:
-            if UIFont(name: "STKaitiSC-Regular", size: size) != nil {
-                return .custom("STKaitiSC-Regular", size: size)
-            }
-            return .system(size: size, weight: weight, design: .serif)
-        case .fangsong:
-            if UIFont(name: "STFangsong", size: size) != nil {
-                return .custom("STFangsong", size: size)
-            }
-            return .system(size: size, weight: weight, design: .serif)
+            return Font.systemUnoverridden(size: size, weight: weight, design: .rounded)
+        case .serif, .kai, .fangsong:
+            return Font.literalSerif(size: size, weight: weight)
         case .monospaced:
-            return .system(size: size, weight: weight, design: .monospaced)
-        case .custom:
-            if !customFontPostScriptName.isEmpty {
-                return .custom(customFontPostScriptName, size: size)
+            return Font.systemUnoverridden(size: size, weight: weight, design: .monospaced)
+        }
+    }
+
+    /// Downloads Apple's official on-demand Chinese system fonts (`STKaitiSC`, `STSongti-SC`, `STFangsong`, `STYuanti-SC`)
+    /// when selected on a real iOS device where they are not preinstalled in the OS image.
+    func ensureAppleDownloadableFontIfNeeded(for targetPreset: AppGlobalFontPreset) {
+        let missingNames = targetPreset.downloadableAppleFontNames.filter { UIFont(name: $0, size: 16) == nil }
+        guard !missingNames.isEmpty else { return }
+
+        isDownloadingSystemFont = true
+        downloadStatusMessage = "正在从苹果字体库下载「\(targetPreset.displayName)」…"
+
+        Self.startCoreTextFontDownload(postScriptNames: missingNames) { [weak self] event in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch event {
+                case .progress(let percent):
+                    guard self.preset == targetPreset else { return }
+                    self.isDownloadingSystemFont = true
+                    self.downloadStatusMessage = "正在下载「\(targetPreset.displayName)」 \(Int(percent))%…"
+                case .finished:
+                    self.isDownloadingSystemFont = false
+                    self.revision &+= 1
+                    self.syncGlobalBridges()
+                    if self.preset == targetPreset {
+                        if self.isBuiltInPresetInstalledLocally(targetPreset) {
+                            self.downloadStatusMessage = "「\(targetPreset.displayName)」已下载并应用到全软件"
+                        } else {
+                            self.downloadStatusMessage = "当前设备无法获取系统「\(targetPreset.displayName)」，请检查网络或导入本地 .ttf/.otf 字体"
+                        }
+                    }
+                case .failed:
+                    self.isDownloadingSystemFont = false
+                    if self.preset == targetPreset {
+                        self.downloadStatusMessage = "下载「\(targetPreset.displayName)」失败，请联网重试或导入本地 .ttf/.otf 字体"
+                    }
+                }
             }
-            return .system(size: size, weight: weight, design: .default)
+        }
+    }
+
+    private enum FontDownloadEvent: Sendable {
+        case progress(Double)
+        case finished
+        case failed
+    }
+
+    /// Runs `CTFontDescriptorMatchFontDescriptorsWithProgressHandler` in a `nonisolated` context so
+    /// CoreText's background queue callback never triggers Swift 6 `@MainActor` isolation assertions.
+    nonisolated private static func startCoreTextFontDownload(
+        postScriptNames: [String],
+        onEvent: @escaping @Sendable (FontDownloadEvent) -> Void
+    ) {
+        let descriptors: [CTFontDescriptor] = postScriptNames.map { psName in
+            CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: psName] as CFDictionary)
+        }
+        CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors as CFArray, nil) { state, progressInfo in
+            let dict = progressInfo as NSDictionary
+            let percent = (dict[kCTFontDescriptorMatchingPercentage] as? Double) ?? 0
+            switch state {
+            case .downloading:
+                onEvent(.progress(percent))
+            case .didFinish:
+                onEvent(.finished)
+            case .didFailWithError:
+                onEvent(.failed)
+            default:
+                break
+            }
+            return true
         }
     }
 
     func syncGlobalBridges() {
+        let names = Self.resolvedPostScriptNames(for: preset, customPS: customFontPostScriptName)
         ThemeDisplayFontBridge.setGlobalOverride(
             preset: preset,
-            customPostScriptName: resolvedCustomPostScriptName
+            customPostScriptName: names.regular,
+            boldPostScriptName: names.bold
         )
-        applyUIKitChromeAppearance()
+        applyUIKitChromeAppearance(regularPS: names.regular, boldPS: names.bold)
     }
 
-    private func applyUIKitChromeAppearance() {
+    private func applyUIKitChromeAppearance(regularPS: String?, boldPS: String?) {
         let navTitleFont: UIFont?
         let largeTitleFont: UIFont?
         let tabFont: UIFont?
 
-        if let psName = resolvedCustomPostScriptName {
-            navTitleFont = UIFont(name: psName, size: 17)
-            largeTitleFont = UIFont(name: psName, size: 32)
-            tabFont = UIFont(name: psName, size: 11)
+        if let regularPS {
+            navTitleFont = UIFont(name: boldPS ?? regularPS, size: 17) ?? UIFont(name: regularPS, size: 17)
+            largeTitleFont = UIFont(name: boldPS ?? regularPS, size: 32) ?? UIFont(name: regularPS, size: 32)
+            tabFont = UIFont(name: regularPS, size: 11)
         } else if let design = resolvedFontDesign {
-            let uiDesign: UIFontDescriptor.SystemDesign = {
-                switch design {
-                case .rounded: return .rounded
-                case .serif: return .serif
-                case .monospaced: return .monospaced
-                default: return .default
-                }
-            }()
-            func makeSystem(_ size: CGFloat, weight: UIFont.Weight) -> UIFont {
-                let base = UIFont.systemFont(ofSize: size, weight: weight)
-                if let desc = base.fontDescriptor.withDesign(uiDesign) {
-                    return UIFont(descriptor: desc, size: size)
-                }
-                return base
-            }
-            navTitleFont = makeSystem(17, weight: .semibold)
-            largeTitleFont = makeSystem(32, weight: .bold)
-            tabFont = makeSystem(11, weight: .medium)
+            let uiDesign = Self.uiFontDesign(from: design)
+            navTitleFont = Self.makeSystemUIFont(size: 17, weight: .semibold, design: uiDesign)
+            largeTitleFont = Self.makeSystemUIFont(size: 32, weight: .bold, design: uiDesign)
+            tabFont = Self.makeSystemUIFont(size: 11, weight: .medium, design: uiDesign)
         } else {
             navTitleFont = nil
             largeTitleFont = nil
@@ -257,9 +392,30 @@ final class AppGlobalFontStore {
         }
 
         let navBar = UINavigationBar.appearance()
-        if let navTitleFont {
+        Self.applyNavBarFonts(to: navBar, titleFont: navTitleFont, largeTitleFont: largeTitleFont)
+
+        let tabBarItem = UITabBarItem.appearance()
+        if let tabFont {
+            tabBarItem.setTitleTextAttributes([.font: tabFont], for: .normal)
+            tabBarItem.setTitleTextAttributes([.font: tabFont], for: .selected)
+        } else {
+            tabBarItem.setTitleTextAttributes(nil, for: .normal)
+            tabBarItem.setTitleTextAttributes(nil, for: .selected)
+        }
+
+        // Also update already-mounted UINavigationBar / UITabBar instances immediately.
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        for window in windows {
+            Self.refreshMountedBars(in: window, titleFont: navTitleFont, largeTitleFont: largeTitleFont, tabFont: tabFont)
+        }
+    }
+
+    private static func applyNavBarFonts(to navBar: UINavigationBar, titleFont: UIFont?, largeTitleFont: UIFont?) {
+        if let titleFont {
             var attrs = navBar.titleTextAttributes ?? [:]
-            attrs[.font] = navTitleFont
+            attrs[.font] = titleFont
             navBar.titleTextAttributes = attrs
         } else {
             navBar.titleTextAttributes?.removeValue(forKey: .font)
@@ -271,14 +427,224 @@ final class AppGlobalFontStore {
         } else {
             navBar.largeTitleTextAttributes?.removeValue(forKey: .font)
         }
+    }
 
-        let tabBarItem = UITabBarItem.appearance()
-        if let tabFont {
-            tabBarItem.setTitleTextAttributes([.font: tabFont], for: .normal)
-            tabBarItem.setTitleTextAttributes([.font: tabFont], for: .selected)
-        } else {
-            tabBarItem.setTitleTextAttributes(nil, for: .normal)
-            tabBarItem.setTitleTextAttributes(nil, for: .selected)
+    private static func refreshMountedBars(
+        in view: UIView,
+        titleFont: UIFont?,
+        largeTitleFont: UIFont?,
+        tabFont: UIFont?
+    ) {
+        if let navBar = view as? UINavigationBar {
+            applyNavBarFonts(to: navBar, titleFont: titleFont, largeTitleFont: largeTitleFont)
+            for appearance in [navBar.standardAppearance, navBar.scrollEdgeAppearance, navBar.compactAppearance].compactMap({ $0 }) {
+                if let titleFont {
+                    appearance.titleTextAttributes[.font] = titleFont
+                } else {
+                    appearance.titleTextAttributes.removeValue(forKey: .font)
+                }
+                if let largeTitleFont {
+                    appearance.largeTitleTextAttributes[.font] = largeTitleFont
+                } else {
+                    appearance.largeTitleTextAttributes.removeValue(forKey: .font)
+                }
+            }
+            navBar.setNeedsLayout()
+        } else if let tabBar = view as? UITabBar {
+            for item in tabBar.items ?? [] {
+                if let tabFont {
+                    item.setTitleTextAttributes([.font: tabFont], for: .normal)
+                    item.setTitleTextAttributes([.font: tabFont], for: .selected)
+                } else {
+                    item.setTitleTextAttributes(nil, for: .normal)
+                    item.setTitleTextAttributes(nil, for: .selected)
+                }
+            }
+            tabBar.setNeedsLayout()
+        }
+        for subview in view.subviews {
+            refreshMountedBars(in: subview, titleFont: titleFont, largeTitleFont: largeTitleFont, tabFont: tabFont)
         }
     }
+
+    nonisolated static func uiFontDesign(from design: Font.Design) -> UIFontDescriptor.SystemDesign {
+        switch design {
+        case .rounded: return .rounded
+        case .serif: return .serif
+        case .monospaced: return .monospaced
+        default: return .default
+        }
+    }
+
+    nonisolated static func uiFontWeight(from weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+
+    nonisolated static func makeSystemUIFont(
+        size: CGFloat,
+        weight: UIFont.Weight,
+        design: UIFontDescriptor.SystemDesign
+    ) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        if design != .default, let desc = base.fontDescriptor.withDesign(design) {
+            return UIFont(descriptor: desc, size: size)
+        }
+        return base
+    }
 }
+
+// MARK: - App-Wide SwiftUI Font Interception (UI Chrome Only; Reader CoreText Stays Isolated)
+
+extension Font {
+    /// Native system font builder that bypasses `AppGlobalFontStore` overrides (zero recursion).
+    static func systemUnoverridden(
+        size: CGFloat,
+        weight: Font.Weight = .regular,
+        design: Font.Design = .default
+    ) -> Font {
+        let uiFont = AppGlobalFontStore.makeSystemUIFont(
+            size: size,
+            weight: AppGlobalFontStore.uiFontWeight(from: weight),
+            design: AppGlobalFontStore.uiFontDesign(from: design)
+        )
+        return Font(uiFont as CTFont)
+    }
+
+    private static func styleMetrics(for style: Font.TextStyle) -> (baseSize: CGFloat, uiStyle: UIFont.TextStyle, defaultBold: Bool) {
+        switch style {
+        case .largeTitle: return (34, .largeTitle, false)
+        case .title: return (28, .title1, false)
+        case .title2: return (22, .title2, false)
+        case .title3: return (20, .title3, false)
+        case .headline: return (17, .headline, true)
+        case .subheadline: return (15, .subheadline, false)
+        case .body: return (17, .body, false)
+        case .callout: return (16, .callout, false)
+        case .footnote: return (13, .footnote, false)
+        case .caption: return (12, .caption1, false)
+        case .caption2: return (11, .caption2, false)
+        @unknown default: return (17, .body, false)
+        }
+    }
+
+    private static func isBoldWeight(_ weight: Font.Weight?) -> Bool {
+        guard let weight else { return false }
+        return weight == .semibold || weight == .bold || weight == .heavy || weight == .black
+    }
+
+    static func system(
+        size: CGFloat,
+        weight: Font.Weight? = nil,
+        design: Font.Design? = nil
+    ) -> Font {
+        // Explicit monospaced callers (hex colors, logs, counters) preserve monospace alignment.
+        if design == .monospaced {
+            return Font.systemUnoverridden(size: size, weight: weight ?? .regular, design: .monospaced)
+        }
+
+        _ = AppGlobalFontSignal.shared.revision
+        let state = ThemeDisplayFontBridge.currentState
+        let bold = isBoldWeight(weight)
+
+        if state.globalPreset != .followTheme,
+           let psName = state.resolvedPostScriptName(isBold: bold) {
+            var custom = Font.custom(psName, size: size)
+            if let weight { custom = custom.weight(weight) }
+            return custom
+        }
+
+        let effectiveDesign: Font.Design = {
+            switch state.globalPreset {
+            case .rounded: return .rounded
+            case .monospaced: return .monospaced
+            case .serif, .kai, .fangsong: return .serif
+            case .followTheme, .systemDefault, .custom: return design ?? .default
+            }
+        }()
+        return Font.systemUnoverridden(size: size, weight: weight ?? .regular, design: effectiveDesign)
+    }
+
+    static func system(
+        _ style: Font.TextStyle,
+        design: Font.Design? = nil,
+        weight: Font.Weight? = nil
+    ) -> Font {
+        let metrics = styleMetrics(for: style)
+        if design == .monospaced {
+            let preferred = UIFont.preferredFont(forTextStyle: metrics.uiStyle)
+            return Font.systemUnoverridden(
+                size: preferred.pointSize,
+                weight: weight ?? (metrics.defaultBold ? .semibold : .regular),
+                design: .monospaced
+            )
+        }
+
+        _ = AppGlobalFontSignal.shared.revision
+        let state = ThemeDisplayFontBridge.currentState
+        let bold = weight.map { isBoldWeight($0) } ?? metrics.defaultBold
+
+        if state.globalPreset != .followTheme,
+           let psName = state.resolvedPostScriptName(isBold: bold) {
+            var custom = Font.custom(psName, size: metrics.baseSize, relativeTo: style)
+            if let weight {
+                custom = custom.weight(weight)
+            } else if metrics.defaultBold {
+                custom = custom.weight(.semibold)
+            }
+            return custom
+        }
+
+        let preferred = UIFont.preferredFont(forTextStyle: metrics.uiStyle)
+        let effectiveDesign: Font.Design = {
+            switch state.globalPreset {
+            case .rounded: return .rounded
+            case .monospaced: return .monospaced
+            case .serif, .kai, .fangsong: return .serif
+            case .followTheme, .systemDefault, .custom: return design ?? .default
+            }
+        }()
+        let resolvedWeight = weight ?? (metrics.defaultBold ? .semibold : .regular)
+        return Font.systemUnoverridden(size: preferred.pointSize, weight: resolvedWeight, design: effectiveDesign)
+    }
+
+    static var largeTitle: Font { system(.largeTitle) }
+    static var title: Font { system(.title) }
+    static var title2: Font { system(.title2) }
+    static var title3: Font { system(.title3) }
+    static var headline: Font { system(.headline) }
+    static var subheadline: Font { system(.subheadline) }
+    static var body: Font { system(.body) }
+    static var callout: Font { system(.callout) }
+    static var footnote: Font { system(.footnote) }
+    static var caption: Font { system(.caption) }
+    static var caption2: Font { system(.caption2) }
+}
+
+#if DEBUG
+/// Helper views compiled inside the `NovelReader` module so unit tests can pixel-verify
+/// that standard `.font(.subheadline)` / `.font(.system(...))` calls obey `AppGlobalFontStore`.
+enum AppGlobalFontTestHarness {
+    static func subheadlineText(_ string: String, bold: Bool = false) -> some View {
+        Text(string)
+            .font(bold ? .subheadline.weight(.bold) : .subheadline)
+            .foregroundStyle(.black)
+    }
+
+    static func symbolIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(.black)
+    }
+}
+#endif

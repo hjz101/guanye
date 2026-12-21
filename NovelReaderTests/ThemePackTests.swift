@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 72 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
-        #expect(ThemeIconSlot.allCases.count == 72)
+        // All 74 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
+        #expect(ThemeIconSlot.allCases.count == 74)
         for group in ThemeIconGroup.allCases {
             #expect(!ThemeIconSlot.slots(in: group).isEmpty)
         }

@@ -527,6 +527,17 @@ enum ThemeDisplayFontBridge {
         var themeStyle: ThemeTitleFontStyle = .systemModern
         var globalPreset: AppGlobalFontPreset = .followTheme
         var globalCustomPostScriptName: String? = nil
+        var globalBoldPostScriptName: String? = nil
+
+        func resolvedPostScriptName(isBold: Bool) -> String? {
+            if isBold, let bold = globalBoldPostScriptName, !bold.isEmpty {
+                return bold
+            }
+            if let regular = globalCustomPostScriptName, !regular.isEmpty {
+                return regular
+            }
+            return nil
+        }
     }
 
     private static let lock = OSAllocatedUnfairLock<State>(initialState: State())
@@ -543,41 +554,56 @@ enum ThemeDisplayFontBridge {
         lock.withLock { $0.themeStyle = style }
     }
 
-    static func setGlobalOverride(preset: AppGlobalFontPreset, customPostScriptName: String?) {
+    static func setGlobalOverride(
+        preset: AppGlobalFontPreset,
+        customPostScriptName: String?,
+        boldPostScriptName: String? = nil
+    ) {
         lock.withLock {
             $0.globalPreset = preset
             $0.globalCustomPostScriptName = customPostScriptName
+            $0.globalBoldPostScriptName = boldPostScriptName
         }
+        AppGlobalFontSignal.shared.bump()
     }
 }
 
 extension Font {
-    private static let hasSongtiBold: Bool = UIFont(name: "STSongti-SC-Bold", size: 16) != nil
-    private static let hasSongtiRegular: Bool = UIFont(name: "STSongti-SC-Regular", size: 16) != nil
-
-    /// Explicit literary Songti serif font (used where true book serif is required, such as quote postcards).
+    /// Explicit literary Songti / Mincho serif font (used where true book serif is required, such as quote postcards).
     static func literalSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        let isBold = (weight == .bold || weight == .semibold || weight == .heavy)
-        if isBold, hasSongtiBold {
-            return .custom("STSongti-SC-Bold", size: size)
-        } else if !isBold, hasSongtiRegular {
-            return .custom("STSongti-SC-Regular", size: size)
+        let isBold = (weight == .bold || weight == .semibold || weight == .heavy || weight == .black)
+        if isBold {
+            if UIFont(name: "STSongti-SC-Bold", size: size) != nil {
+                return .custom("STSongti-SC-Bold", size: size)
+            }
+            if UIFont(name: "HiraMinProN-W6", size: size) != nil {
+                return .custom("HiraMinProN-W6", size: size)
+            }
+        } else {
+            if UIFont(name: "STSongti-SC-Regular", size: size) != nil {
+                return .custom("STSongti-SC-Regular", size: size)
+            }
+            if UIFont(name: "HiraMinProN-W3", size: size) != nil {
+                return .custom("HiraMinProN-W3", size: size)
+            }
         }
-        return .system(size: size, weight: weight, design: .serif)
+        return Font.systemUnoverridden(size: size, weight: weight, design: .serif)
     }
 
     private static func resolvedGlobalOverrideFont(size: CGFloat, weight: Font.Weight) -> Font? {
+        _ = AppGlobalFontSignal.shared.revision
         let state = ThemeDisplayFontBridge.currentState
         if state.globalPreset == .followTheme { return nil }
-        if let customPS = state.globalCustomPostScriptName, !customPS.isEmpty {
-            return .custom(customPS, size: size)
+        let isBold = (weight == .bold || weight == .semibold || weight == .heavy || weight == .black)
+        if let customPS = state.resolvedPostScriptName(isBold: isBold) {
+            return .custom(customPS, size: size).weight(weight)
         }
         switch state.globalPreset {
         case .followTheme: return nil
-        case .systemDefault: return .system(size: size, weight: weight, design: .default)
-        case .rounded: return .system(size: size, weight: weight, design: .rounded)
+        case .systemDefault: return Font.systemUnoverridden(size: size, weight: weight, design: .default)
+        case .rounded: return Font.systemUnoverridden(size: size, weight: weight, design: .rounded)
         case .serif, .kai, .fangsong: return .literalSerif(size: size, weight: weight)
-        case .monospaced: return .system(size: size, weight: weight, design: .monospaced)
+        case .monospaced: return Font.systemUnoverridden(size: size, weight: weight, design: .monospaced)
         case .custom: return nil
         }
     }
@@ -589,9 +615,9 @@ extension Font {
         }
         switch ThemeDisplayFontBridge.current {
         case .systemModern:
-            return .system(size: size, weight: weight, design: .default)
+            return Font.systemUnoverridden(size: size, weight: weight, design: .default)
         case .rounded:
-            return .system(size: size, weight: weight, design: .rounded)
+            return Font.systemUnoverridden(size: size, weight: weight, design: .rounded)
         case .bookSerif:
             return .literalSerif(size: size, weight: weight)
         }
@@ -604,9 +630,9 @@ extension Font {
         }
         switch palette.titleFontStyle {
         case .systemModern:
-            return .system(size: size, weight: weight, design: .default)
+            return Font.systemUnoverridden(size: size, weight: weight, design: .default)
         case .rounded:
-            return .system(size: size, weight: weight, design: .rounded)
+            return Font.systemUnoverridden(size: size, weight: weight, design: .rounded)
         case .bookSerif:
             return .literalSerif(size: size, weight: weight)
         }

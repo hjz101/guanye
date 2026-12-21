@@ -37,7 +37,7 @@ struct StudyWallpaperCacheTests {
                         VStack(alignment: .leading, spacing: 16) {
                             Text("暖灯书房").font(.bookSerif(size: 30, weight: .bold)).foregroundStyle(palette.inkPrimary)
                             Text("夜读长安 · 第七章").foregroundStyle(palette.inkSecondary)
-                            Text("读到 70%").font(.system(.body, design: .monospaced)).foregroundStyle(palette.inkMuted)
+                            Text("读到 70%").font(Font.systemUnoverridden(size: 17, design: .monospaced)).foregroundStyle(palette.inkMuted)
                             Text("灯火映着书页，窗外的风声渐渐远了。").foregroundStyle(palette.inkPrimary).padding(16).studyCard(palette)
                             Spacer()
                         }.padding(24)

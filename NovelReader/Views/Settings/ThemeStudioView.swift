@@ -456,7 +456,7 @@ struct ThemeStudioView: View {
                 } label: {
                     ThemeDirectoryNavRow(
                         palette: palette,
-                        slot: .themeAIGuide,
+                        slot: .themeLiveBridge,
                         title: "AI 实时主题联调",
                         summary: ThemeLiveBridgeCoordinator.shared.isRunning ? "运行中" : "MCP 热更新"
                     )

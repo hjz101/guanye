@@ -457,7 +457,7 @@ struct SettingsView: View {
             } label: {
                 SettingsCompactRow(
                     palette: palette,
-                    systemImage: "clock.arrow.circlepath",
+                    slot: .settingsTimeMachine,
                     title: "本地时光机快照",
                     badge: ".guanyebackup"
                 )

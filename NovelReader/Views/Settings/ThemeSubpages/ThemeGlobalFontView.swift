@@ -20,14 +20,21 @@ struct ThemeGlobalFontView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     livePreviewCard
-                    if let statusBanner {
-                        Text(statusBanner)
-                            .font(.caption)
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .studyCard(palette, cornerRadius: 12, showOrnament: false)
+                    if let activeBanner = globalFont.downloadStatusMessage ?? statusBanner {
+                        HStack(spacing: 8) {
+                            if globalFont.isDownloadingSystemFont {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(palette.accent)
+                            }
+                            Text(activeBanner)
+                                .font(.caption)
+                                .foregroundStyle(palette.accent)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studyCard(palette, cornerRadius: 12, showOrnament: false)
                     }
                     builtInPresetsSection
                     importedFontsSection
@@ -97,9 +104,19 @@ struct ThemeGlobalFontView: View {
                     } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.displayName)
-                                    .font(globalFont.previewFont(for: item, size: 15, weight: .semibold))
-                                    .foregroundStyle(palette.inkPrimary)
+                                HStack(spacing: 6) {
+                                    Text(item.displayName)
+                                        .font(globalFont.previewFont(for: item, size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if !item.downloadableAppleFontNames.isEmpty && !globalFont.isBuiltInPresetInstalledLocally(item) {
+                                        Text("联网下载")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(palette.cardElevated, in: Capsule())
+                                    }
+                                }
                                 Text(item.previewSubtitle)
                                     .font(.caption2)
                                     .foregroundStyle(palette.inkMuted)

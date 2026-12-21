@@ -57,7 +57,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case audioSleepTimer
     case audioTOC
 
-    // Settings Rows (all Level-1 entries independently themeable, 23)
+    // Settings Rows (all Level-1 entries independently themeable, 24)
     case settingsTheme
     case settingsSources
     case settingsAPI
@@ -75,6 +75,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsSmartFormat
     case settingsICloud
     case settingsWebDAV
+    case settingsTimeMachine
     case settingsWiFi
     case settingsDownloads
     case settingsChapterCache
@@ -82,7 +83,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsPrivacy
     case settingsLogs
 
-    // Theme Studio Directory Rows (11)
+    // Theme Studio Directory Rows (12)
     case themeSwitcher
     case themeReaderStyle
     case themeTabIcons
@@ -93,6 +94,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case themeAssetLibrary
     case themePhotoWizard
     case themeImportPack
+    case themeLiveBridge
     case themeAIGuide
 
     var id: String { rawValue }
@@ -114,12 +116,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
              .settingsTypography, .settingsEyeCare, .settingsSceneAutomation, .settingsLaunchAnimation,
              .settingsTTS, .settingsAI, .settingsNotes,
              .settingsReplace, .settingsHighlight, .settingsContextualTypesetting, .settingsSmartFormat,
-             .settingsICloud, .settingsWebDAV, .settingsWiFi,
+             .settingsICloud, .settingsWebDAV, .settingsTimeMachine, .settingsWiFi,
              .settingsDownloads, .settingsChapterCache, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
         case .themeSwitcher, .themeReaderStyle, .themeTabIcons, .themeBookshelfCover,
              .themePageWallpaper, .themeCardAppearance, .themeGlobalFont, .themeAssetLibrary,
-             .themePhotoWizard, .themeImportPack, .themeAIGuide:
+             .themePhotoWizard, .themeImportPack, .themeLiveBridge, .themeAIGuide:
             return .themeStudio
         }
     }
@@ -181,6 +183,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsSmartFormat: return "网文智能排版"
         case .settingsICloud: return "iCloud 同步"
         case .settingsWebDAV: return "WebDAV 备份"
+        case .settingsTimeMachine: return "本地时光机快照"
         case .settingsWiFi: return "Wi-Fi 传书"
         case .settingsDownloads: return "离线下载"
         case .settingsChapterCache: return "章节缓存"
@@ -197,7 +200,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .themeAssetLibrary: return "主题素材库"
         case .themePhotoWizard: return "照片生成主题"
         case .themeImportPack: return "导入主题包"
-        case .themeAIGuide: return "AI 主题文档"
+        case .themeLiveBridge: return "AI 实时主题联调"
+        case .themeAIGuide: return "AI 主题创作指南"
         }
     }
 
@@ -258,6 +262,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsSmartFormat: return "text.alignleft"
         case .settingsICloud: return "icloud.fill"
         case .settingsWebDAV: return "externaldrive.badge.icloud"
+        case .settingsTimeMachine: return "clock.arrow.circlepath"
         case .settingsWiFi: return "wifi"
         case .settingsDownloads: return "arrow.down.circle"
         case .settingsChapterCache: return "square.stack.3d.down.right"
@@ -274,6 +279,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .themeAssetLibrary: return "photo.stack"
         case .themePhotoWizard: return "wand.and.stars"
         case .themeImportPack: return "square.and.arrow.down"
+        case .themeLiveBridge: return "antenna.radiowaves.left.and.right"
         case .themeAIGuide: return "doc.richtext"
         }
     }
@@ -390,6 +396,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["icloud.fill", "icloud", "arrow.triangle.2.circlepath.icloud.fill", "cloud.fill"]
         case .settingsWebDAV:
             return ["externaldrive.badge.icloud", "icloud.fill", "arrow.triangle.2.circlepath.icloud.fill", "folder.fill", "archivebox.fill"]
+        case .settingsTimeMachine:
+            return ["clock.arrow.circlepath", "clock.arrow.2.circlepath", "archivebox.fill", "tray.full.fill", "externaldrive.fill"]
         case .settingsWiFi:
             return ["wifi", "wifi.circle.fill", "laptopcomputer.and.iphone", "arrow.up.arrow.down.circle.fill", "antenna.radiowaves.left.and.right"]
         case .settingsDownloads:
@@ -422,6 +430,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["wand.and.stars", "photo.badge.plus", "eyedropper.halffull", "sparkles"]
         case .themeImportPack:
             return ["square.and.arrow.down", "tray.and.arrow.down", "shippingbox", "doc.badge.plus"]
+        case .themeLiveBridge:
+            return ["antenna.radiowaves.left.and.right", "dot.radiowaves.left.and.right", "bolt.horizontal.circle", "wand.and.stars", "network"]
         case .themeAIGuide:
             return ["doc.richtext", "sparkles.rectangle.stack", "doc.text.fill", "wand.and.stars"]
         }

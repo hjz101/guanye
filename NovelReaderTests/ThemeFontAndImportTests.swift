@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import NovelReader
 
 struct ThemeFontAndImportTests {
@@ -172,5 +174,52 @@ struct ThemeFontAndImportTests {
         #expect(globalFont.customFontPostScriptName == "BundledGlobalFont-Medium")
         // Reader font remains on its own independent choice
         #expect(settings.customFontPostScriptName == "BundledThemeFont-Regular")
+    }
+
+    @Test @MainActor
+    func globalFontOverrideVisuallyChangesSwiftUITextWhilePreservingWeightsAndSFSymbols() {
+        let originalState = ThemeDisplayFontBridge.currentState
+        defer {
+            ThemeDisplayFontBridge.setGlobalOverride(
+                preset: originalState.globalPreset,
+                customPostScriptName: originalState.globalCustomPostScriptName,
+                boldPostScriptName: originalState.globalBoldPostScriptName
+            )
+        }
+
+        func render<V: View>(_ view: V, size: CGSize = CGSize(width: 220, height: 48)) -> Data? {
+            let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height).background(Color.white))
+            renderer.scale = 2.0
+            return renderer.uiImage?.pngData()
+        }
+
+        // 1. Default system font rendering
+        ThemeDisplayFontBridge.setGlobalOverride(preset: .systemDefault, customPostScriptName: nil, boldPostScriptName: nil)
+        let defaultRegular = render(AppGlobalFontTestHarness.subheadlineText("观页开源书源设置", bold: false))
+        let defaultBold = render(AppGlobalFontTestHarness.subheadlineText("观页开源书源设置", bold: true))
+        #expect(defaultRegular != nil)
+        #expect(defaultBold != nil)
+        #expect(defaultRegular != defaultBold, "Bold weight modifier must visually thicken system text")
+
+        // 2. Switching global font to serif (preinstalled HiraMinProN-W3 / STSongti-SC) MUST visually change .font(.subheadline)
+        let serifNames = AppGlobalFontStore.resolvedPostScriptNames(for: .serif, customPS: "")
+        #expect(serifNames.regular != nil, "Preinstalled iOS serif fallback must exist")
+        ThemeDisplayFontBridge.setGlobalOverride(
+            preset: .serif,
+            customPostScriptName: serifNames.regular,
+            boldPostScriptName: serifNames.bold
+        )
+        let serifRegular = render(AppGlobalFontTestHarness.subheadlineText("观页开源书源设置", bold: false))
+        #expect(serifRegular != nil)
+        #expect(serifRegular != defaultRegular, "Global font override must actually change rendered pixels of SwiftUI .font(.subheadline)")
+
+        // 3. SF Symbols must still render visibly under custom global font
+        let blankWhite = render(Color.white, size: CGSize(width: 44, height: 44))
+        let symbolUnderSerif = render(
+            AppGlobalFontTestHarness.symbolIcon("gearshape.fill"),
+            size: CGSize(width: 44, height: 44)
+        )
+        #expect(symbolUnderSerif != nil)
+        #expect(symbolUnderSerif != blankWhite, "SF Symbols must remain intact under global font override")
     }
 }

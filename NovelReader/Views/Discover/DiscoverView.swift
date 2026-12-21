@@ -29,6 +29,24 @@ struct DiscoverView: View {
 
         var id: String { rawValue }
 
+        var mediaCategory: BookMediaCategory {
+            switch self {
+            case .novel: return .novel
+            case .audio: return .audio
+            case .manga: return .manga
+            case .video: return .video
+            }
+        }
+
+        init(mediaCategory: BookMediaCategory) {
+            switch mediaCategory {
+            case .novel: self = .novel
+            case .audio: self = .audio
+            case .manga: self = .manga
+            case .video: self = .video
+            }
+        }
+
         static func match(label: String) -> AggregatedMediaMode? {
             let lower = label.lowercased()
             if lower.contains("短剧") || lower.contains("视频") || lower.contains("影视") || lower.contains("video") || lower.contains("drama") {

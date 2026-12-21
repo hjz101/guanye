@@ -54,6 +54,44 @@ final class SevenFeaturesRegressionTests: XCTestCase {
         XCTAssertTrue(SourceSearchMediaFilter.matches(videoResult, category: nil))
         XCTAssertTrue(SourceSearchMediaFilter.matches(videoResult, category: .video))
         XCTAssertFalse(SourceSearchMediaFilter.matches(videoResult, category: .novel))
+
+        // Multi-mode aggregate source with cached explore mode selector matches all its media tabs
+        let aggregateWithKinds = LegadoBookSource(
+            bookSourceUrl: "https://agg-kinds.test",
+            bookSourceName: "云端聚合",
+            bookSourceType: 0
+        )
+        let modeKinds = [
+            LegadoExploreKind(
+                id: "mode",
+                title: "模式",
+                url: "",
+                isHeader: false,
+                kindType: "select",
+                options: ["小说", "漫画", "短剧", "听书"],
+                selectedValue: "小说",
+                action: "source.setVariable(JSON.stringify({find_tab: result}))"
+            )
+        ]
+        XCTAssertTrue(SourceSearchMediaFilter.isMultiMediaAggregate(aggregateWithKinds, cachedKinds: modeKinds))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(aggregateWithKinds, category: .novel, cachedKinds: modeKinds))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(aggregateWithKinds, category: .manga, cachedKinds: modeKinds))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(aggregateWithKinds, category: .video, cachedKinds: modeKinds))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(aggregateWithKinds, category: .audio, cachedKinds: modeKinds))
+
+        // Cold-start aggregate source before Discover caches exploreKinds still exposes manga/video/audio
+        let coldAggregate = LegadoBookSource(
+            bookSourceUrl: "https://agg-cold.test",
+            bookSourceName: "UXX聚合",
+            bookSourceType: 0,
+            exploreUrl: "@js: java.ajax('https://agg-cold.test/tabs')"
+        )
+        XCTAssertTrue(SourceSearchMediaFilter.isMultiMediaAggregate(coldAggregate))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(coldAggregate, category: .manga))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(coldAggregate, category: .video))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(coldAggregate, category: .audio))
+        XCTAssertFalse(SourceSearchMediaFilter.isMultiMediaAggregate(novelSrc))
+        XCTAssertFalse(SourceSearchMediaFilter.matches(hintedDrama, category: .novel))
     }
 
     // MARK: - 5. Reading Journal Heatmaps & Custom Layout

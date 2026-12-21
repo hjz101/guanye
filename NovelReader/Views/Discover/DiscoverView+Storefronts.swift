@@ -313,7 +313,7 @@ extension DiscoverView {
         AggregatedMediaMode.match(label: label) != nil
     }
 
-    private static func matchingModeControl(
+    nonisolated static func matchingModeControl(
         in kinds: [LegadoExploreKind],
         for targetMode: AggregatedMediaMode
     ) -> (filter: LegadoExploreKind, option: String, allFilters: [LegadoExploreKind])? {
@@ -355,7 +355,7 @@ extension DiscoverView {
         }
     }
 
-    static func isModeSwitchButton(_ kind: LegadoExploreKind) -> Bool {
+    nonisolated static func isModeSwitchButton(_ kind: LegadoExploreKind) -> Bool {
         guard kind.kindType == "button", let action = kind.action, !action.isEmpty else { return false }
         let act = action.lowercased()
         guard act.contains("setvariable") || act.contains("refreshexplore") else { return false }

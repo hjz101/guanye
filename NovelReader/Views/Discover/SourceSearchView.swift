@@ -5,30 +5,137 @@ import SwiftUI
 enum SourceSearchMediaFilter {
     static let orderedCategories: [BookMediaCategory] = [.novel, .manga, .video, .audio]
 
-    static func category(for source: LegadoBookSource) -> BookMediaCategory {
+    /// Returns every media category a book source supports.
+    /// Dedicated single-media sources (`bookSourceType` 1/2/3/4) return their exact category;
+    /// multi-mode aggregate sources (`bookSourceType == 0`, e.g. UXX聚合 / 云端聚合 / 书山聚合 / 魔丸)
+    /// return all supported media modes so they remain selectable and searchable under 漫画/短剧/听书 too.
+    static func supportedCategories(
+        for source: LegadoBookSource,
+        cachedKinds: [LegadoExploreKind] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> Set<BookMediaCategory> {
+        if source.bookSourceType != 0 {
+            return [source.preferredBookSourceType.mediaCategory]
+        }
+
+        var categories: Set<BookMediaCategory> = []
+
+        // 1. Cached explore kinds (authoritative when Discover or Search has fetched exploreUrl)
+        var discoveredControlCategories: Set<BookMediaCategory> = []
+        if !cachedKinds.isEmpty {
+            for mode in DiscoverView.AggregatedMediaMode.allCases {
+                if DiscoverView.matchingModeControl(in: cachedKinds, for: mode) != nil {
+                    discoveredControlCategories.insert(mode.mediaCategory)
+                }
+            }
+            categories.formUnion(discoveredControlCategories)
+        }
+
+        // 2. Active runtime mode stored in source variable / login map
+        if LegadoProvider.isSourceInVideoMode(sourceURL: source.bookSourceUrl, store: store) {
+            categories.insert(.video)
+        }
+        if LegadoProvider.isSourceInMangaMode(sourceURL: source.bookSourceUrl, store: store) {
+            categories.insert(.manga)
+        }
+        if LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl, store: store) {
+            categories.insert(.audio)
+        }
+
+        // 3. Static multi-mode aggregate detection (handles cold launch before Discover caches exploreKinds)
+        let nameGroup = "\(source.bookSourceName) \(source.bookSourceGroup ?? "")".lowercased()
+        let metaText = "\(nameGroup) \(source.bookSourceComment ?? "")".lowercased()
+        let rulesText = [
+            source.exploreUrl ?? "",
+            source.loginUi ?? "",
+            source.searchUrl ?? "",
+            source.jsLib ?? ""
+        ].joined(separator: "\n").lowercased()
+
+        let aggregateNameMarkers = ["聚合", "融合", "全能", "多端"]
+        let aggregateRuleMarkers = [
+            "find_tab", "discover_mode", "currentmode", "uxt=", "/type/1/", "/type/2/", "/type/3/",
+            "\"type\":\"select\"", "\"type\": \"select\"", "refreshexplore"
+        ]
+        let looksLikeAggregate = !discoveredControlCategories.isEmpty
+            || aggregateNameMarkers.contains(where: { metaText.contains($0) })
+            || aggregateRuleMarkers.contains(where: { rulesText.contains($0) })
+
+        if looksLikeAggregate && discoveredControlCategories.isEmpty {
+            let fullBlob = "\(metaText)\n\(rulesText)"
+            if fullBlob.contains("小说") || fullBlob.contains("novel") || fullBlob.contains("文本") {
+                categories.insert(.novel)
+            }
+            if fullBlob.contains("漫画") || fullBlob.contains("manga") || fullBlob.contains("comic")
+                || fullBlob.contains("uxt=2") || fullBlob.contains("/type/2/") {
+                categories.insert(.manga)
+            }
+            if fullBlob.contains("短剧") || fullBlob.contains("视频") || fullBlob.contains("影视")
+                || fullBlob.contains("drama") || fullBlob.contains("video")
+                || fullBlob.contains("uxt=1") || fullBlob.contains("/type/1/") {
+                categories.insert(.video)
+            }
+            if fullBlob.contains("听书") || fullBlob.contains("有声") || fullBlob.contains("audio")
+                || fullBlob.contains("uxt=3") || fullBlob.contains("/type/3/") {
+                categories.insert(.audio)
+            }
+            // Remote-JS aggregate sources (e.g. `exploreUrl: @js:...`) may fetch their mode tabs dynamically
+            // from the server; expose all 4 modes until `cachedKinds` populates the exact set.
+            let hasDynamicExplore = (source.exploreUrl?.contains("@js:") == true || source.exploreUrl?.contains("<js>") == true)
+            if categories.count <= 1 && hasDynamicExplore && aggregateNameMarkers.contains(where: { nameGroup.contains($0) }) {
+                categories.formUnion(orderedCategories)
+            }
+        }
+
+        if !categories.isEmpty {
+            return categories
+        }
+
+        // 4. Single-category type-0 fallback by name/group hint
+        if nameGroup.contains("短剧") || nameGroup.contains("影视") || nameGroup.contains("视频") || nameGroup.contains("drama") {
+            return [.video]
+        }
+        if nameGroup.contains("漫画") || nameGroup.contains("comic") || nameGroup.contains("manga") {
+            return [.manga]
+        }
+        if nameGroup.contains("听书") || nameGroup.contains("有声") || nameGroup.contains("audio") {
+            return [.audio]
+        }
+        return [.novel]
+    }
+
+    static func isMultiMediaAggregate(
+        _ source: LegadoBookSource,
+        cachedKinds: [LegadoExploreKind] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
+        supportedCategories(for: source, cachedKinds: cachedKinds, store: store).count > 1
+    }
+
+    static func category(
+        for source: LegadoBookSource,
+        cachedKinds: [LegadoExploreKind] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> BookMediaCategory {
         if source.bookSourceType != 0 {
             return source.preferredBookSourceType.mediaCategory
         }
-        // Multi-mode aggregate sources report type 0 but may be switched to a media mode.
-        if LegadoProvider.isSourceInVideoMode(sourceURL: source.bookSourceUrl) { return .video }
-        if LegadoProvider.isSourceInMangaMode(sourceURL: source.bookSourceUrl) { return .manga }
-        if LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl) { return .audio }
-        let hint = "\(source.bookSourceName) \(source.bookSourceGroup ?? "")".lowercased()
-        if hint.contains("短剧") || hint.contains("影视") || hint.contains("视频") || hint.contains("drama") {
-            return .video
-        }
-        if hint.contains("漫画") || hint.contains("comic") || hint.contains("manga") {
-            return .manga
-        }
-        if hint.contains("听书") || hint.contains("有声") || hint.contains("audio") {
-            return .audio
-        }
+        if LegadoProvider.isSourceInVideoMode(sourceURL: source.bookSourceUrl, store: store) { return .video }
+        if LegadoProvider.isSourceInMangaMode(sourceURL: source.bookSourceUrl, store: store) { return .manga }
+        if LegadoProvider.isSourceInAudioMode(sourceURL: source.bookSourceUrl, store: store) { return .audio }
+        let cats = supportedCategories(for: source, cachedKinds: cachedKinds, store: store)
+        if cats.count == 1, let only = cats.first { return only }
         return .novel
     }
 
-    static func matches(_ source: LegadoBookSource, category target: BookMediaCategory?) -> Bool {
+    static func matches(
+        _ source: LegadoBookSource,
+        category target: BookMediaCategory?,
+        cachedKinds: [LegadoExploreKind] = [],
+        store: LegadoRuntimeStore = .shared
+    ) -> Bool {
         guard let target else { return true }
-        return category(for: source) == target
+        return supportedCategories(for: source, cachedKinds: cachedKinds, store: store).contains(target)
     }
 
     static func matches(_ result: SearchBookResult, category target: BookMediaCategory?) -> Bool {
@@ -80,6 +187,7 @@ struct SourceSearchView: View {
     @State private var activeSearchTask: Task<Void, Never>?
     @State private var localService = LocalLibrarySearchService()
     @State private var localHits: [LocalLibraryHit] = []
+    @State private var exploreCache = DiscoverExploreCache.shared
     @State private var cachedSourceFilter: (signature: String, sources: [LegadoBookSource])?
     @State private var comparingGroup: AggregatedSearchBook?
     @FocusState private var isSearchFieldFocused: Bool
@@ -90,7 +198,7 @@ struct SourceSearchView: View {
 
     private var sourceFilterSignature: String {
         let newest = enabledBookSources.max(by: { $0.updatedAt < $1.updatedAt })?.updatedAt.timeIntervalSince1970 ?? 0
-        return "\(enabledBookSources.count)|\(newest)|\(selectedMediaCategory?.rawValue ?? "all")"
+        return "\(enabledBookSources.count)|\(newest)|\(selectedMediaCategory?.rawValue ?? "all")|\(exploreCache.revision)"
     }
 
     private var parsedSources: [LegadoBookSource] {
@@ -103,7 +211,11 @@ struct SourceSearchView: View {
             return cached.sources
         }
         return enabledBookSources.compactMap(\.parsedSource).filter {
-            SourceSearchMediaFilter.matches($0, category: selectedMediaCategory)
+            SourceSearchMediaFilter.matches(
+                $0,
+                category: selectedMediaCategory,
+                cachedKinds: exploreCache.kindsBySource[$0.bookSourceUrl] ?? []
+            )
         }
     }
 
@@ -254,7 +366,11 @@ struct SourceSearchView: View {
                 let sig = sourceFilterSignature
                 if cachedSourceFilter?.signature != sig {
                     let matched = enabledBookSources.compactMap(\.parsedSource).filter {
-                        SourceSearchMediaFilter.matches($0, category: selectedMediaCategory)
+                        SourceSearchMediaFilter.matches(
+                            $0,
+                            category: selectedMediaCategory,
+                            cachedKinds: exploreCache.kindsBySource[$0.bookSourceUrl] ?? []
+                        )
                     }
                     cachedSourceFilter = (sig, matched)
                 }
@@ -380,7 +496,11 @@ struct SourceSearchView: View {
         selectedMediaCategory = category
         if case .legadoSource(let url) = scope,
            let src = parsedSources.first(where: { $0.bookSourceUrl == url }),
-           !SourceSearchMediaFilter.matches(src, category: category) {
+           !SourceSearchMediaFilter.matches(
+                src,
+                category: category,
+                cachedKinds: exploreCache.kindsBySource[src.bookSourceUrl] ?? []
+           ) {
             scope = .all
         } else if scope == .customAPI, category != nil && category != .novel {
             scope = .all
@@ -743,14 +863,20 @@ struct SourceSearchView: View {
 
         enum SearchJob: Sendable {
             case customAPI
-            case legado(LegadoBookSource, BookMediaCategory)
+            case legado(LegadoBookSource, BookMediaCategory, [LegadoExploreKind], Bool)
         }
         var jobs: [SearchJob] = []
         if shouldSearchAPI && !trimmedKey.isEmpty {
             jobs.append(.customAPI)
         }
         if !trimmedKey.isEmpty {
-            jobs.append(contentsOf: targetLegadoSources.map { .legado($0, SourceSearchMediaFilter.category(for: $0)) })
+            let kindsSnapshot = exploreCache.kindsBySource
+            jobs.append(contentsOf: targetLegadoSources.map { src in
+                let kinds = kindsSnapshot[src.bookSourceUrl] ?? []
+                let cat = SourceSearchMediaFilter.category(for: src, cachedKinds: kinds)
+                let multi = SourceSearchMediaFilter.isMultiMediaAggregate(src, cachedKinds: kinds)
+                return .legado(src, cat, kinds, multi)
+            })
         }
 
         let maxConcurrentSources = 8
@@ -761,7 +887,7 @@ struct SourceSearchView: View {
         var metricsBySourceID: [String: AggregatedSourceMetrics] = [:]
         let healthSnapshot = BookSourceHealthStore.shared.records
 
-        await withTaskGroup(of: (String, String, BookMediaCategory?, Int, Bool, Result<[SearchBookResult], Error>).self) { group in
+        await withTaskGroup(of: (String, String, BookMediaCategory?, Bool, Int, Bool, Result<[SearchBookResult], Error>).self) { group in
             func enqueueNextJob() {
                 guard nextJobIndex < jobs.count else { return }
                 let job = jobs[nextJobIndex]
@@ -775,12 +901,12 @@ struct SourceSearchView: View {
                                 try await CustomAPIProvider(config: apiSnapshot).search(keyword: trimmedKey)
                             }
                             let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
-                            return ("自有 API", apiSnapshot.baseURL, nil, elapsedMs, false, .success(items))
+                            return ("自有 API", apiSnapshot.baseURL, nil, false, elapsedMs, false, .success(items))
                         } catch {
                             let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
-                            return ("自有 API", apiSnapshot.baseURL, nil, elapsedMs, false, .failure(error))
+                            return ("自有 API", apiSnapshot.baseURL, nil, false, elapsedMs, false, .failure(error))
                         }
-                    case .legado(let source, let sourceCategory):
+                    case .legado(let source, let sourceCategory, let cachedKinds, let isMultiMedia):
                         let supportsComments = SourceComparisonRanker.inferSupportsComments(
                             sourceName: source.bookSourceName,
                             group: source.bookSourceGroup,
@@ -788,13 +914,69 @@ struct SourceSearchView: View {
                         )
                         do {
                             let items = try await Self.runWithSourceTimeout(seconds: perSourceTimeoutSeconds) {
-                                try await LegadoProvider(source: source).search(keyword: trimmedKey)
+                                let provider = LegadoProvider(source: source)
+                                var didSwitchMode = false
+                                if let activeCategory, source.bookSourceType == 0, isMultiMedia {
+                                    let targetMode = DiscoverView.AggregatedMediaMode(mediaCategory: activeCategory)
+                                    var kinds = cachedKinds
+                                    if kinds.isEmpty && source.hasExploreRules {
+                                        kinds = (try? await provider.fetchExploreKinds()) ?? []
+                                        if !kinds.isEmpty {
+                                            let fetchedKinds = kinds
+                                            await MainActor.run {
+                                                DiscoverExploreCache.shared.storeKinds(fetchedKinds, for: source.bookSourceUrl)
+                                            }
+                                        }
+                                    }
+                                    if let matched = DiscoverView.matchingModeControl(in: kinds, for: targetMode) {
+                                        let currentCat = SourceSearchMediaFilter.category(for: source, cachedKinds: kinds)
+                                        if currentCat != activeCategory {
+                                            _ = try? await provider.executeExploreFilterAction(
+                                                kind: matched.filter,
+                                                selectedOption: matched.option,
+                                                allFilters: matched.allFilters,
+                                                executionTimeout: 6
+                                            )
+                                        }
+                                        didSwitchMode = true
+                                    }
+                                }
+                                let rawItems = try await provider.search(keyword: trimmedKey)
+                                if didSwitchMode, let activeCategory, activeCategory != .novel {
+                                    let promotedType: BookSourceType = {
+                                        switch activeCategory {
+                                        case .manga: return .legadoManga
+                                        case .video: return .legadoVideo
+                                        case .audio: return .legadoAudio
+                                        case .novel: return .legadoSource
+                                        }
+                                    }()
+                                    return rawItems.map { item in
+                                        guard item.sourceType == .legadoSource else { return item }
+                                        return SearchBookResult(
+                                            id: item.id,
+                                            title: item.title,
+                                            author: item.author,
+                                            intro: item.intro,
+                                            coverURL: item.coverURL,
+                                            bookURL: item.bookURL,
+                                            tocURL: item.tocURL,
+                                            latestChapter: item.latestChapter,
+                                            sourceName: item.sourceName,
+                                            sourceIdentifier: item.sourceIdentifier,
+                                            sourceType: promotedType,
+                                            wordCount: item.wordCount,
+                                            kind: item.kind
+                                        )
+                                    }
+                                }
+                                return rawItems
                             }
                             let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
-                            return (source.bookSourceName, source.bookSourceUrl, sourceCategory, elapsedMs, supportsComments, .success(items))
+                            return (source.bookSourceName, source.bookSourceUrl, sourceCategory, isMultiMedia, elapsedMs, supportsComments, .success(items))
                         } catch {
                             let elapsedMs = max(1, Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000))
-                            return (source.bookSourceName, source.bookSourceUrl, sourceCategory, elapsedMs, supportsComments, .failure(error))
+                            return (source.bookSourceName, source.bookSourceUrl, sourceCategory, isMultiMedia, elapsedMs, supportsComments, .failure(error))
                         }
                     }
                 }
@@ -804,7 +986,7 @@ struct SourceSearchView: View {
                 enqueueNextJob()
             }
 
-            for await (name, sourceID, sourceCategory, elapsedMs, supportsComments, outcome) in group {
+            for await (name, sourceID, sourceCategory, isMultiMedia, elapsedMs, supportsComments, outcome) in group {
                 if Task.isCancelled || searchGeneration != generation {
                     group.cancelAll()
                     break
@@ -826,7 +1008,7 @@ struct SourceSearchView: View {
                     }
                     let matching = items.filter {
                         SourceSearchMediaFilter.matches($0, category: activeCategory)
-                            || ($0.sourceType == .legadoSource && sourceCategory != nil && sourceCategory == activeCategory)
+                            || (!isMultiMedia && $0.sourceType == .legadoSource && sourceCategory != nil && sourceCategory == activeCategory)
                     }
                     if !matching.isEmpty {
                         collected.append(contentsOf: matching)

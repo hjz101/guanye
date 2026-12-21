@@ -82,7 +82,11 @@ struct BookSourceManagerView: View {
         if let mediaFilter = selectedMediaCategory {
             list = list.filter { record in
                 guard let parsed = record.parsedSource else { return mediaFilter == .novel }
-                return SourceSearchMediaFilter.matches(parsed, category: mediaFilter)
+                return SourceSearchMediaFilter.matches(
+                    parsed,
+                    category: mediaFilter,
+                    cachedKinds: DiscoverExploreCache.shared.kindsBySource[parsed.bookSourceUrl] ?? []
+                )
             }
         }
         if selectedGroup != "全部" {

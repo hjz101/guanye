@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""
+Guanye (观页) Live Theme Studio MCP Server (stdio JSON-RPC 2.0, zero third-party deps).
+Connects any MCP client (Antigravity / Claude Desktop / Cursor / Codex) to the iOS app's
+LAN ThemeLiveBridgeServer for real-time theme patching, asset uploads, contrast checks, and .qtheme export.
+"""
+
+import base64
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from typing import Any, Dict, List, Optional, Tuple
+
+SERVER_NAME = "guanye-theme"
+SERVER_VERSION = "1.0.0"
+PROTOCOL_VERSION = "2024-11-05"
+
+STATE: Dict[str, str] = {
+    "url": os.environ.get("GUANYE_LIVE_URL", "").strip().rstrip("/"),
+    "token": os.environ.get("GUANYE_LIVE_TOKEN", "").strip(),
+}
+
+HEX_RE = re.compile(r"^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+
+
+# MARK: - WCAG Contrast & Schema Validation
+
+def parse_hex_rgb(raw: Optional[str]) -> Optional[Tuple[int, int, int]]:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    m = HEX_RE.match(s)
+    if not m:
+        return None
+    h = m.group(1)
+    # 6-digit RRGGBB or 8-digit RRGGBBAA (Swift Color hex convention in NovelReader)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def relative_luminance(rgb: Tuple[int, int, int]) -> float:
+    def channel(c: int) -> float:
+        v = c / 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = rgb
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast_ratio(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> float:
+    l1 = relative_luminance(c1)
+    l2 = relative_luminance(c2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def validate_theme_pack(pack: Dict[str, Any]) -> Dict[str, Any]:
+    errors: List[str] = []
+    warnings: List[str] = []
+    metrics: Dict[str, float] = {}
+
+    if not isinstance(pack, dict):
+        return {"valid": False, "errors": ["Theme payload must be a JSON object"], "warnings": [], "metrics": {}}
+
+    chrome = pack.get("chrome") if isinstance(pack.get("chrome"), dict) else {}
+    paper = pack.get("readerPaper") if isinstance(pack.get("readerPaper"), dict) else {}
+
+    hex_fields = [
+        ("chrome.accentHex", chrome.get("accentHex")),
+        ("chrome.canvasTintHex", chrome.get("canvasTintHex")),
+        ("chrome.cardSurfaceHex", chrome.get("cardSurfaceHex")),
+        ("chrome.inkPrimaryHex", chrome.get("inkPrimaryHex")),
+        ("chrome.darkAccentHex", chrome.get("darkAccentHex")),
+        ("chrome.darkCanvasTintHex", chrome.get("darkCanvasTintHex")),
+        ("chrome.darkCardSurfaceHex", chrome.get("darkCardSurfaceHex")),
+        ("chrome.darkInkPrimaryHex", chrome.get("darkInkPrimaryHex")),
+        ("readerPaper.backgroundHex", paper.get("backgroundHex")),
+        ("readerPaper.textHex", paper.get("textHex")),
+        ("readerPaper.darkBackgroundHex", paper.get("darkBackgroundHex")),
+        ("readerPaper.darkTextHex", paper.get("darkTextHex")),
+    ]
+    for field_name, value in hex_fields:
+        if value is not None and value != "" and parse_hex_rgb(value) is None:
+            errors.append(f"Invalid hex color in {field_name}: {value!r}")
+
+    def check_pair(label: str, fg_raw: Optional[str], bg_raw: Optional[str], min_ratio: float = 4.5):
+        fg = parse_hex_rgb(fg_raw)
+        bg = parse_hex_rgb(bg_raw)
+        if fg and bg:
+            ratio = round(contrast_ratio(fg, bg), 2)
+            metrics[label] = ratio
+            if ratio < min_ratio:
+                warnings.append(
+                    f"Low contrast {label}: {ratio}:1 (< {min_ratio}:1) between {fg_raw} and {bg_raw}"
+                )
+
+    check_pair("light.ink_on_canvas", chrome.get("inkPrimaryHex"), chrome.get("canvasTintHex"), 4.5)
+    check_pair("light.ink_on_card", chrome.get("inkPrimaryHex"), chrome.get("cardSurfaceHex"), 4.5)
+    check_pair("dark.ink_on_canvas", chrome.get("darkInkPrimaryHex"), chrome.get("darkCanvasTintHex"), 4.5)
+    check_pair("dark.ink_on_card", chrome.get("darkInkPrimaryHex"), chrome.get("darkCardSurfaceHex"), 4.5)
+    check_pair("reader.light_text", paper.get("textHex"), paper.get("backgroundHex"), 4.5)
+    check_pair("reader.dark_text", paper.get("darkTextHex"), paper.get("darkBackgroundHex"), 4.5)
+    check_pair("light.accent_on_card", chrome.get("accentHex"), chrome.get("cardSurfaceHex"), 3.0)
+    check_pair("dark.accent_on_card", chrome.get("darkAccentHex"), chrome.get("darkCardSurfaceHex"), 3.0)
+
+    return {
+        "valid": len(errors) == 0,
+        "wcagPass": len(errors) == 0 and len(warnings) == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": metrics,
+    }
+
+
+# MARK: - HTTP Client to iOS App LAN Bridge
+
+def require_connection() -> Tuple[str, str]:
+    url = STATE["url"].strip().rstrip("/")
+    token = STATE["token"].strip()
+    if not url or not token:
+        raise ValueError(
+            "Not connected to Guanye iOS app. Ask the user to enable '主题工坊 -> AI 实时主题联调' "
+            "and call guanye_connect(url, token) first."
+        )
+    return url, token
+
+
+def bridge_request(
+    method: str,
+    path: str,
+    payload: Optional[Dict[str, Any]] = None,
+    raw_bytes: bool = False,
+    url_override: Optional[str] = None,
+    token_override: Optional[str] = None,
+) -> Any:
+    if url_override and token_override:
+        base_url = url_override.strip().rstrip("/")
+        token = token_override.strip()
+    else:
+        base_url, token = require_connection()
+
+    full_url = f"{base_url}{path}"
+    data = None
+    headers = {"Authorization": f"Bearer {token}"}
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+
+    req = urllib.request.Request(full_url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read()
+            if raw_bytes:
+                return body
+            return json.loads(body.decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(err_body)
+            msg = parsed.get("error", err_body)
+        except Exception:
+            msg = err_body or str(e)
+        raise RuntimeError(f"HTTP {e.code}: {msg}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Cannot reach Guanye iOS app at {base_url}: {e.reason}")
+
+
+def collect_referenced_assets(pack: Dict[str, Any]) -> List[str]:
+    names: List[str] = []
+    seen = set()
+
+    def add(val: Any):
+        if isinstance(val, str):
+            leaf = os.path.basename(val.strip())
+            if leaf and leaf not in seen:
+                seen.add(leaf)
+                names.append(leaf)
+
+    chrome = pack.get("chrome") if isinstance(pack.get("chrome"), dict) else {}
+    add(chrome.get("backgroundImageFilename"))
+    add(chrome.get("darkBackgroundImageFilename"))
+    sc = chrome.get("settingsCard") if isinstance(chrome.get("settingsCard"), dict) else {}
+    add(sc.get("backgroundImageFilename"))
+
+    paper = pack.get("readerPaper") if isinstance(pack.get("readerPaper"), dict) else {}
+    add(paper.get("backgroundImageFilename"))
+    add(paper.get("darkBackgroundImageFilename"))
+
+    icons = pack.get("iconOverrides") if isinstance(pack.get("iconOverrides"), dict) else {}
+    for ov in icons.values():
+        if isinstance(ov, dict):
+            add(ov.get("imageFilename"))
+    return names
+
+
+# MARK: - MCP Tool Definitions & Handlers
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "guanye_connect",
+        "description": "Connect and authenticate to the Guanye (观页) iOS app LAN live theme bridge using the URL and 6-digit pairing token shown in '主题工坊 -> AI 实时主题联调'.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "LAN server URL shown in app, e.g. http://192.168.1.25:8765"},
+                "token": {"type": "string", "description": "6-digit pairing token shown in app"},
+            },
+            "required": ["url", "token"],
+        },
+    },
+    {
+        "name": "guanye_get_theme",
+        "description": "Read the currently active ThemePack JSON and appearance mode (light/dark/system) from the connected Guanye iOS app.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "guanye_validate_theme",
+        "description": "Validate a ThemePack JSON or patch offline for hex syntax and WCAG 2.1 light/dark contrast ratios (>= 4.5:1 text, >= 3.0:1 accent) before applying to device.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pack_json": {
+                    "type": "object",
+                    "description": "Full ThemePack or partial patch object containing chrome / readerPaper color fields.",
+                }
+            },
+            "required": ["pack_json"],
+        },
+    },
+    {
+        "name": "guanye_apply_theme_patch",
+        "description": "Hot-reload a partial JSON patch (or full ThemePack) live onto the connected Guanye iOS app (<50ms). Automatically forks built-in themes into an editable live draft.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "patch_json": {
+                    "type": "object",
+                    "description": "Partial ThemePack JSON to deep-merge into active theme (e.g. {\"chrome\":{\"accentHex\":\"#A65242\",\"glassStyle\":\"clear\"}}).",
+                },
+                "full_pack_json": {
+                    "type": "object",
+                    "description": "Optional complete ThemePack JSON to replace instead of patching.",
+                },
+                "name": {"type": "string", "description": "Optional theme display name"},
+                "activate": {"type": "boolean", "description": "Whether to activate immediately (default true)"},
+            },
+        },
+    },
+    {
+        "name": "guanye_upload_asset",
+        "description": "Upload a local PNG/JPG/WebP image file to the connected Guanye iOS app and bind it live to a wallpaper, paper texture, settings card cover, or icon slot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slot": {
+                    "type": "string",
+                    "description": "Target slot: chrome_bg, chrome_dark_bg, reader_bg, reader_dark_bg, settings_card_bg, or icon:<ThemeIconSlotKey>",
+                },
+                "file_path": {"type": "string", "description": "Absolute local file path to the image on Mac"},
+            },
+            "required": ["slot", "file_path"],
+        },
+    },
+    {
+        "name": "guanye_set_appearance",
+        "description": "Switch the connected Guanye iOS app live between light, dark, or system appearance mode to verify dual-mode visual contrast.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["light", "dark", "system"]},
+            },
+            "required": ["mode"],
+        },
+    },
+    {
+        "name": "guanye_save_theme",
+        "description": "Finalize and persist the current live-edited theme on the connected Guanye iOS app with its final name and author.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Final theme name"},
+                "author": {"type": "string", "description": "Optional author name"},
+            },
+        },
+    },
+    {
+        "name": "guanye_export_qtheme",
+        "description": "Save the current theme on device and export a complete standalone .qtheme archive (theme.json + all referenced wallpapers/icons) to a local Mac path.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "output_path": {"type": "string", "description": "Absolute .qtheme destination path on Mac"},
+                "name": {"type": "string", "description": "Optional final theme name before export"},
+                "author": {"type": "string", "description": "Optional author name"},
+            },
+            "required": ["output_path"],
+        },
+    },
+]
+
+
+def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if name == "guanye_connect":
+        url = str(args.get("url", "")).strip().rstrip("/")
+        token = str(args.get("token", "")).strip()
+        if not url.startswith(("http://", "https://")):
+            url = "http://" + url
+        res = bridge_request("GET", "/api/ping", url_override=url, token_override=token)
+        STATE["url"] = url
+        STATE["token"] = token
+        return {"connected": True, "url": url, "device": res}
+
+    if name == "guanye_get_theme":
+        return bridge_request("GET", "/api/theme/current")
+
+    if name == "guanye_validate_theme":
+        return validate_theme_pack(args.get("pack_json", {}))
+
+    if name == "guanye_apply_theme_patch":
+        body: Dict[str, Any] = {"activate": bool(args.get("activate", True))}
+        if args.get("name"):
+            body["name"] = str(args["name"])
+        if isinstance(args.get("full_pack_json"), dict):
+            validation = validate_theme_pack(args["full_pack_json"])
+            body["pack"] = args["full_pack_json"]
+        elif isinstance(args.get("patch_json"), dict):
+            validation = validate_theme_pack(args["patch_json"])
+            body["patch"] = args["patch_json"]
+        else:
+            raise ValueError("Provide either patch_json or full_pack_json")
+        if not validation["valid"]:
+            raise ValueError("Theme validation failed: " + "; ".join(validation["errors"]))
+        res = bridge_request("POST", "/api/theme/apply", payload=body)
+        res["validation"] = validation
+        return res
+
+    if name == "guanye_upload_asset":
+        slot = str(args.get("slot", "")).strip()
+        file_path = os.path.expanduser(str(args.get("file_path", "")).strip())
+        if not os.path.isfile(file_path):
+            raise ValueError(f"Image file not found: {file_path}")
+        with open(file_path, "rb") as f:
+            raw = f.read()
+        if len(raw) > 12 * 1024 * 1024:
+            raise ValueError("Asset exceeds 12MB limit")
+        payload = {
+            "slot": slot,
+            "filename": os.path.basename(file_path),
+            "dataBase64": base64.b64encode(raw).decode("ascii"),
+        }
+        return bridge_request("POST", "/api/theme/asset", payload=payload)
+
+    if name == "guanye_set_appearance":
+        mode = str(args.get("mode", "")).strip().lower()
+        return bridge_request("POST", "/api/theme/appearance", payload={"mode": mode})
+
+    if name == "guanye_save_theme":
+        payload = {}
+        if args.get("name"):
+            payload["name"] = str(args["name"])
+        if args.get("author"):
+            payload["author"] = str(args["author"])
+        return bridge_request("POST", "/api/theme/save", payload=payload)
+
+    if name == "guanye_export_qtheme":
+        out_path = os.path.expanduser(str(args.get("output_path", "")).strip())
+        if not out_path:
+            raise ValueError("output_path is required")
+        if not out_path.endswith(".qtheme"):
+            out_path += ".qtheme"
+        if args.get("name") or args.get("author"):
+            save_payload = {}
+            if args.get("name"):
+                save_payload["name"] = str(args["name"])
+            if args.get("author"):
+                save_payload["author"] = str(args["author"])
+            bridge_request("POST", "/api/theme/save", payload=save_payload)
+        current = bridge_request("GET", "/api/theme/current")
+        pack = current.get("pack", {})
+        assets = collect_referenced_assets(pack)
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        packed_assets: List[str] = []
+        with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("theme.json", json.dumps(pack, ensure_ascii=False, indent=2).encode("utf-8"))
+            for fname in assets:
+                try:
+                    q = urllib.parse.urlencode({"name": fname})
+                    raw = bridge_request("GET", f"/api/theme/asset?{q}", raw_bytes=True)
+                    zf.writestr(f"assets/{fname}", raw)
+                    packed_assets.append(fname)
+                except Exception:
+                    continue
+        return {
+            "ok": True,
+            "output_path": out_path,
+            "packName": pack.get("name", ""),
+            "assetCount": len(packed_assets),
+            "assets": packed_assets,
+        }
+
+    raise ValueError(f"Unknown tool: {name}")
+
+
+# MARK: - Stdio JSON-RPC 2.0 Loop
+
+def write_message(msg: Dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    method = req.get("method")
+    req_id = req.get("id")
+    params = req.get("params") or {}
+
+    if method == "notifications/initialized" or req_id is None:
+        return None
+
+    if method == "initialize":
+        client_proto = params.get("protocolVersion") or PROTOCOL_VERSION
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": client_proto,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            },
+        }
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+
+    if method == "tools/call":
+        tool_name = params.get("name", "")
+        tool_args = params.get("arguments") or {}
+        try:
+            result = handle_tool_call(tool_name, tool_args)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=2)}],
+                    "isError": False,
+                },
+            }
+        except Exception as e:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)}],
+                    "isError": True,
+                },
+            }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+def main() -> None:
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as e:
+            write_message({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(e)}})
+            continue
+        resp = handle_rpc(req)
+        if resp is not None:
+            write_message(resp)
+
+
+if __name__ == "__main__":
+    main()

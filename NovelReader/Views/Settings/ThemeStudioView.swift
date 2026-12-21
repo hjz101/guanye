@@ -438,6 +438,20 @@ struct ThemeStudioView: View {
                 Divider().opacity(0.28).padding(.leading, 56)
 
                 NavigationLink {
+                    ThemeLiveBridgeView()
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeAIGuide,
+                        title: "AI 实时主题联调",
+                        summary: ThemeLiveBridgeCoordinator.shared.isRunning ? "运行中" : "MCP 热更新"
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                NavigationLink {
                     ThemeAIGuideView()
                 } label: {
                     ThemeDirectoryNavRow(

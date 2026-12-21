@@ -188,6 +188,61 @@ final class ShortDramaSourceAdaptationTests: XCTestCase {
         XCTAssertEqual(raw, "https://cdn.example.com/ep1/index.m3u8")
         XCTAssertEqual(ShortDramaMockURLProtocol.requestedURLs, [play1URL])
     }
+
+    func testDramaSeriesSeasonMatcherParsesAndOrdersMultiSeasonDramas() {
+        let p1 = DramaSeriesSeasonMatcher.parse("临夏的陆凛第一季AI短剧")
+        XCTAssertEqual(p1.baseTitle, "临夏的陆凛")
+        XCTAssertEqual(p1.seasonNumber, 1)
+
+        let p2 = DramaSeriesSeasonMatcher.parse("蛮荒假千金:执掌部落(第二季)")
+        XCTAssertEqual(p2.baseTitle, "蛮荒假千金:执掌部落")
+        XCTAssertEqual(p2.seasonNumber, 2)
+
+        let p3 = DramaSeriesSeasonMatcher.parse("列车求生,我有无数彩色符文科技 第三季")
+        XCTAssertEqual(p3.baseTitle, "列车求生,我有无数彩色符文科技")
+        XCTAssertEqual(p3.seasonNumber, 3)
+
+        let p4 = DramaSeriesSeasonMatcher.parse("深情诱引2")
+        XCTAssertEqual(p4.baseTitle, "深情诱引")
+        XCTAssertEqual(p4.seasonNumber, 2)
+
+        XCTAssertTrue(LegadoProvider.isVideoBookURL("https://www.hongguostudio.com/voddetail/62404.html"))
+        XCTAssertTrue(LegadoProvider.isVideoBookURL("https://www.hongguostudio.com/vodplay/62404-1-1.html"))
+
+        let s1 = SearchBookResult(
+            id: "s1", title: "国师定大明第一季", author: "未知", intro: "", coverURL: nil,
+            bookURL: "https://www.hongguostudio.com/voddetail/101.html",
+            tocURL: "https://www.hongguostudio.com/voddetail/101.html",
+            latestChapter: "全集", sourceName: "红果短剧",
+            sourceIdentifier: "https://www.hongguostudio.com", sourceType: .legadoVideo
+        )
+        let s3 = SearchBookResult(
+            id: "s3", title: "国师定大明第三季", author: "未知", intro: "", coverURL: nil,
+            bookURL: "https://www.hongguostudio.com/voddetail/103.html",
+            tocURL: "https://www.hongguostudio.com/voddetail/103.html",
+            latestChapter: "全集", sourceName: "红果短剧",
+            sourceIdentifier: "https://www.hongguostudio.com", sourceType: .legadoVideo
+        )
+        let s2 = SearchBookResult(
+            id: "s2", title: "国师定大明(第二季)", author: "未知", intro: "", coverURL: nil,
+            bookURL: "https://www.hongguostudio.com/voddetail/102.html",
+            tocURL: "https://www.hongguostudio.com/voddetail/102.html",
+            latestChapter: "全集", sourceName: "红果短剧",
+            sourceIdentifier: "https://www.hongguostudio.com", sourceType: .legadoVideo
+        )
+        let unrelated = SearchBookResult(
+            id: "u1", title: "大明风华第一季", author: "未知", intro: "", coverURL: nil,
+            bookURL: "https://www.hongguostudio.com/voddetail/999.html",
+            tocURL: "https://www.hongguostudio.com/voddetail/999.html",
+            latestChapter: "全集", sourceName: "红果短剧",
+            sourceIdentifier: "https://www.hongguostudio.com", sourceType: .legadoVideo
+        )
+
+        let seasons = DramaSeriesSeasonMatcher.extractRelatedSeasons(for: s1, from: [s3, unrelated, s2, s1])
+        XCTAssertEqual(seasons.map(\.displayLabel), ["第1季", "第2季", "第3季"])
+        XCTAssertEqual(seasons.map(\.isCurrent), [true, false, false])
+        XCTAssertEqual(seasons.map(\.result.bookURL), [s1.bookURL, s2.bookURL, s3.bookURL])
+    }
 }
 
 private final class ShortDramaMockURLProtocol: URLProtocol, @unchecked Sendable {

@@ -44,7 +44,6 @@ enum SourceSearchMediaFilter {
 
         // 3. Static multi-mode aggregate detection (handles cold launch before Discover caches exploreKinds)
         let nameGroup = "\(source.bookSourceName) \(source.bookSourceGroup ?? "")".lowercased()
-        let metaText = "\(nameGroup) \(source.bookSourceComment ?? "")".lowercased()
         let rulesText = [
             source.exploreUrl ?? "",
             source.loginUi ?? "",
@@ -52,38 +51,33 @@ enum SourceSearchMediaFilter {
             source.jsLib ?? ""
         ].joined(separator: "\n").lowercased()
 
-        let aggregateNameMarkers = ["聚合", "融合", "全能", "多端"]
         let aggregateRuleMarkers = [
             "find_tab", "discover_mode", "currentmode", "uxt=", "/type/1/", "/type/2/", "/type/3/",
-            "\"type\":\"select\"", "\"type\": \"select\"", "refreshexplore"
+            "\"type\":\"select\"", "\"type\": \"select\"", "refreshexplore", "setvariable"
         ]
         let looksLikeAggregate = !discoveredControlCategories.isEmpty
-            || aggregateNameMarkers.contains(where: { metaText.contains($0) })
             || aggregateRuleMarkers.contains(where: { rulesText.contains($0) })
 
         if looksLikeAggregate && discoveredControlCategories.isEmpty {
-            let fullBlob = "\(metaText)\n\(rulesText)"
-            if fullBlob.contains("小说") || fullBlob.contains("novel") || fullBlob.contains("文本") {
+            if rulesText.contains("小说") || rulesText.contains("novel") {
                 categories.insert(.novel)
             }
-            if fullBlob.contains("漫画") || fullBlob.contains("manga") || fullBlob.contains("comic")
-                || fullBlob.contains("uxt=2") || fullBlob.contains("/type/2/") {
+            if rulesText.contains("\"漫画\"") || rulesText.contains("'漫画'") || rulesText.contains("tab=漫画")
+                || rulesText.contains("uxt=2") || rulesText.contains("/type/2/")
+                || rulesText.contains("\"manga\"") || rulesText.contains("\"comic\"") {
                 categories.insert(.manga)
             }
-            if fullBlob.contains("短剧") || fullBlob.contains("视频") || fullBlob.contains("影视")
-                || fullBlob.contains("drama") || fullBlob.contains("video")
-                || fullBlob.contains("uxt=1") || fullBlob.contains("/type/1/") {
+            if rulesText.contains("\"短剧\"") || rulesText.contains("'短剧'") || rulesText.contains("tab=短剧")
+                || rulesText.contains("\"视频\"") || rulesText.contains("'视频'")
+                || rulesText.contains("uxt=1") || rulesText.contains("/type/1/")
+                || rulesText.contains("\"video\"") || rulesText.contains("\"drama\"") {
                 categories.insert(.video)
             }
-            if fullBlob.contains("听书") || fullBlob.contains("有声") || fullBlob.contains("audio")
-                || fullBlob.contains("uxt=3") || fullBlob.contains("/type/3/") {
+            if rulesText.contains("\"听书\"") || rulesText.contains("'听书'") || rulesText.contains("tab=听书")
+                || rulesText.contains("\"有声\"") || rulesText.contains("'有声'")
+                || rulesText.contains("uxt=3") || rulesText.contains("/type/3/")
+                || rulesText.contains("\"audio\"") {
                 categories.insert(.audio)
-            }
-            // Remote-JS aggregate sources (e.g. `exploreUrl: @js:...`) may fetch their mode tabs dynamically
-            // from the server; expose all 4 modes until `cachedKinds` populates the exact set.
-            let hasDynamicExplore = (source.exploreUrl?.contains("@js:") == true || source.exploreUrl?.contains("<js>") == true)
-            if categories.count <= 1 && hasDynamicExplore && aggregateNameMarkers.contains(where: { nameGroup.contains($0) }) {
-                categories.formUnion(orderedCategories)
             }
         }
 
@@ -140,7 +134,24 @@ enum SourceSearchMediaFilter {
 
     static func matches(_ result: SearchBookResult, category target: BookMediaCategory?) -> Bool {
         guard let target else { return true }
+        if target != .novel,
+           LegadoRuleEngine.looksLikeNovelChannelItem(
+               latestChapter: result.latestChapter,
+               intro: result.intro,
+               kind: result.kind,
+               bookURL: result.bookURL
+           ) {
+            return false
+        }
         return result.sourceType.mediaCategory == target
+    }
+
+    /// True when a type-0 aggregate source's search pipeline reads runtime mode variables
+    /// (as opposed to novel-only search endpoints that ignore Discover's `find_tab`).
+    static func searchUsesRuntimeMode(_ source: LegadoBookSource) -> Bool {
+        let searchBlob = "\(source.searchUrl ?? "")\n\(source.ruleSearch?.bookList ?? "")\n\(source.jsLib ?? "")".lowercased()
+        let markers = ["getvariable", "find_tab", "discover_mode", "currentmode", "logininfo", "infomap"]
+        return markers.contains(where: { searchBlob.contains($0) })
     }
 }
 
@@ -915,8 +926,8 @@ struct SourceSearchView: View {
                         do {
                             let items = try await Self.runWithSourceTimeout(seconds: perSourceTimeoutSeconds) {
                                 let provider = LegadoProvider(source: source)
-                                var didSwitchMode = false
-                                if let activeCategory, source.bookSourceType == 0, isMultiMedia {
+                                if let activeCategory, source.bookSourceType == 0, isMultiMedia,
+                                   SourceSearchMediaFilter.searchUsesRuntimeMode(source) {
                                     let targetMode = DiscoverView.AggregatedMediaMode(mediaCategory: activeCategory)
                                     var kinds = cachedKinds
                                     if kinds.isEmpty && source.hasExploreRules {
@@ -938,36 +949,21 @@ struct SourceSearchView: View {
                                                 executionTimeout: 6
                                             )
                                         }
-                                        didSwitchMode = true
                                     }
                                 }
-                                let rawItems = try await provider.search(keyword: trimmedKey)
-                                if didSwitchMode, let activeCategory, activeCategory != .novel {
-                                    let promotedType: BookSourceType = {
-                                        switch activeCategory {
-                                        case .manga: return .legadoManga
-                                        case .video: return .legadoVideo
-                                        case .audio: return .legadoAudio
-                                        case .novel: return .legadoSource
+                                var rawItems = try await provider.search(keyword: trimmedKey)
+                                // Multi-season short-drama expansion: if user searched e.g. "国师定大明第一季",
+                                // also search the base series title ("国师定大明") on video sources so Season 2/3 appear too.
+                                let parsedQuery = DramaSeriesSeasonMatcher.parse(trimmedKey)
+                                if parsedQuery.hasExplicitSeasonSuffix,
+                                   parsedQuery.normalizedBaseKey.count >= 2,
+                                   (source.isVideoSource || activeCategory == .video) {
+                                    if let baseItems = try? await provider.search(keyword: parsedQuery.baseTitle),
+                                       !baseItems.isEmpty {
+                                        var seenURLs = Set(rawItems.map(\.bookURL))
+                                        for item in baseItems where seenURLs.insert(item.bookURL).inserted {
+                                            rawItems.append(item)
                                         }
-                                    }()
-                                    return rawItems.map { item in
-                                        guard item.sourceType == .legadoSource else { return item }
-                                        return SearchBookResult(
-                                            id: item.id,
-                                            title: item.title,
-                                            author: item.author,
-                                            intro: item.intro,
-                                            coverURL: item.coverURL,
-                                            bookURL: item.bookURL,
-                                            tocURL: item.tocURL,
-                                            latestChapter: item.latestChapter,
-                                            sourceName: item.sourceName,
-                                            sourceIdentifier: item.sourceIdentifier,
-                                            sourceType: promotedType,
-                                            wordCount: item.wordCount,
-                                            kind: item.kind
-                                        )
                                     }
                                 }
                                 return rawItems

@@ -384,6 +384,7 @@ extension LegadoProvider {
             "tab=短剧", "tab=视频", "tab=%e7%9f%ad%e5%89%a7", "tab=%e8%a7%86%e9%a2%91",
             "tab=video", "tab=drama", "mode=video", "mode=drama",
             "type=video", "type=drama",
+            "/voddetail/", "/vodplay/",
             "?uxt=1", "&uxt=1", "/type/1/"
         ]
         if videoMarkers.contains(where: { lower.contains($0) }) {

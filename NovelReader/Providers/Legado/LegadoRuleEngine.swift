@@ -634,17 +634,30 @@ struct LegadoRuleEngine: Sendable {
                 let latest = try? evalField(rule.lastChapter, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
                 let wordCount = try? evalField(rule.wordCount, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
                 let kind = try? evalField(rule.kind, itemRaw: itemRaw, parsedJSON: parsedJSON, isURL: false)
-                let isAudio = sourceInAudioMode || LegadoProvider.isAudioBookURL(bookUrl)
+                let explicitAudioURL = LegadoProvider.isAudioBookURL(bookUrl)
+                let explicitMangaURL = LegadoProvider.isMangaBookURL(bookUrl)
+                let explicitVideoURL = LegadoProvider.isVideoBookURL(bookUrl)
+                let looksLikeTextNovelChannel = Self.looksLikeNovelChannelItem(
+                    latestChapter: latest,
+                    intro: intro,
+                    kind: kind,
+                    bookURL: bookUrl
+                )
+                let isAudio = engineCopy.config.source?.isAudioSource == true
+                    || explicitAudioURL
+                    || (sourceInAudioMode && !looksLikeTextNovelChannel)
                 let resolvedType: BookSourceType = {
                     if isAudio { return .legadoAudio }
                     if engineCopy.config.source?.isMangaSource == true
-                        || LegadoProvider.isMangaBookURL(bookUrl)
-                        || LegadoProvider.isSourceInMangaMode(sourceURL: sourceIdentifier, store: engineCopy.config.store) {
+                        || explicitMangaURL
+                        || (!looksLikeTextNovelChannel
+                            && LegadoProvider.isSourceInMangaMode(sourceURL: sourceIdentifier, store: engineCopy.config.store)) {
                         return .legadoManga
                     }
                     if engineCopy.config.source?.isVideoSource == true
-                        || LegadoProvider.isVideoBookURL(bookUrl)
-                        || LegadoProvider.isSourceInVideoMode(sourceURL: sourceIdentifier, store: engineCopy.config.store) {
+                        || explicitVideoURL
+                        || (!looksLikeTextNovelChannel
+                            && LegadoProvider.isSourceInVideoMode(sourceURL: sourceIdentifier, store: engineCopy.config.store)) {
                         return .legadoVideo
                     }
                     return .legadoSource
@@ -985,5 +998,39 @@ struct LegadoRuleEngine: Sendable {
             return arr.map { stringifyJSONValue($0) }
         }
         return trimmed.isEmpty ? [] : [trimmed]
+    }
+
+    /// Detects novel-only channel records emitted by novel aggregators (e.g. `大灰狼聚合` returning
+    /// 番茄 / 百度 / 七猫 / 起点 prose novels) so multi-mode fallback flags never misclassify them as comics/videos.
+    static func looksLikeNovelChannelItem(
+        latestChapter: String?,
+        intro: String?,
+        kind: String?,
+        bookURL: String
+    ) -> Bool {
+        if LegadoProvider.isMangaBookURL(bookURL)
+            || LegadoProvider.isVideoBookURL(bookURL)
+            || LegadoProvider.isAudioBookURL(bookURL) {
+            return false
+        }
+        let kindLower = (kind ?? "").lowercased()
+        let nonNovelKindMarkers = ["漫画", "漫剧", "短剧", "视频", "影视", "有声", "听书", "manga", "comic", "video", "drama", "audio"]
+        if nonNovelKindMarkers.contains(where: { kindLower.contains($0) }) {
+            return false
+        }
+        let latestClean = (latestChapter ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let novelChannelPrefixes = [
+            "番茄", "百度", "七猫", "起点", "晋江", "笔趣阁", "纵横", "刺猬猫", "飞卢",
+            "阅文", "书旗", "得间", "米读", "免费小说", "svip_"
+        ]
+        if !latestClean.isEmpty && novelChannelPrefixes.contains(where: { latestClean == $0 || latestClean.hasPrefix($0) }) {
+            return true
+        }
+        let introClean = (intro ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if introClean.hasPrefix("第一章") || introClean.hasPrefix("第1章")
+            || introClean.hasPrefix("楔子") || introClean.hasPrefix("序章") {
+            return true
+        }
+        return false
     }
 }

@@ -79,17 +79,39 @@ final class SevenFeaturesRegressionTests: XCTestCase {
         XCTAssertTrue(SourceSearchMediaFilter.matches(aggregateWithKinds, category: .video, cachedKinds: modeKinds))
         XCTAssertTrue(SourceSearchMediaFilter.matches(aggregateWithKinds, category: .audio, cachedKinds: modeKinds))
 
-        // Cold-start aggregate source before Discover caches exploreKinds still exposes manga/video/audio
-        let coldAggregate = LegadoBookSource(
+        // Cold-start multi-mode aggregate source declaring explicit manga/video/audio mode rules matches them
+        let coldMultiAggregate = LegadoBookSource(
             bookSourceUrl: "https://agg-cold.test",
             bookSourceName: "UXX聚合",
             bookSourceType: 0,
-            exploreUrl: "@js: java.ajax('https://agg-cold.test/tabs')"
+            searchUrl: "@js: source.getVariable() + '/search?key=' + key",
+            exploreUrl: #"[{"title":"模式","type":"select","chars":["小说","漫画","短剧","听书"]}]"#
         )
-        XCTAssertTrue(SourceSearchMediaFilter.isMultiMediaAggregate(coldAggregate))
-        XCTAssertTrue(SourceSearchMediaFilter.matches(coldAggregate, category: .manga))
-        XCTAssertTrue(SourceSearchMediaFilter.matches(coldAggregate, category: .video))
-        XCTAssertTrue(SourceSearchMediaFilter.matches(coldAggregate, category: .audio))
+        XCTAssertTrue(SourceSearchMediaFilter.isMultiMediaAggregate(coldMultiAggregate))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(coldMultiAggregate, category: .manga))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(coldMultiAggregate, category: .video))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(coldMultiAggregate, category: .audio))
+
+        // Novel-only aggregator (like 大灰狼聚合) must NOT pollute 漫画 / 短剧
+        let novelOnlyAggregator = LegadoBookSource(
+            bookSourceUrl: "https://wolf-agg.test",
+            bookSourceName: "大灰狼聚合",
+            bookSourceType: 0,
+            exploreUrl: "@js: java.ajax('https://wolf-agg.test/novel-ranks')"
+        )
+        XCTAssertFalse(SourceSearchMediaFilter.matches(novelOnlyAggregator, category: .manga))
+        XCTAssertFalse(SourceSearchMediaFilter.matches(novelOnlyAggregator, category: .video))
+        XCTAssertTrue(SourceSearchMediaFilter.matches(novelOnlyAggregator, category: .novel))
+
+        // Novel channel records (e.g. 番茄/百度 prose) are rejected under 漫画 even if sourceType was mistagged
+        let leakedNovelResult = SearchBookResult(
+            id: "n1", title: "日月同错", author: "浪啊浪啊",
+            intro: "第一章：破碎的星轨观星崖上", coverURL: nil,
+            bookURL: "https://wolf-agg.test/book/123", tocURL: "https://wolf-agg.test/book/123",
+            latestChapter: "番茄", sourceName: "大灰狼聚合",
+            sourceIdentifier: "https://wolf-agg.test", sourceType: .legadoManga
+        )
+        XCTAssertFalse(SourceSearchMediaFilter.matches(leakedNovelResult, category: .manga))
         XCTAssertFalse(SourceSearchMediaFilter.isMultiMediaAggregate(novelSrc))
         XCTAssertFalse(SourceSearchMediaFilter.matches(hintedDrama, category: .novel))
     }

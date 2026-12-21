@@ -40,6 +40,9 @@ struct BookDetailView: View {
     @State private var aiErrorMessage: String?
     @State private var tocLoadTask: Task<Void, Never>?
     @State private var tocLoadGeneration = UUID()
+    @State private var relatedSeasons: [DramaSeasonItem] = []
+    @State private var isLoadingSeasons = false
+    @State private var seasonSearchTask: Task<Void, Never>?
 
     init(result: SearchBookResult, alternateSources: [SearchBookResult] = []) {
         self.result = result
@@ -103,6 +106,7 @@ struct BookDetailView: View {
 
     private var isAudioTarget: Bool {
         activeResult.sourceType.isAudio
+            || matchingLegadoSource?.isAudioSource == true
             || existingBook?.isAudioBook == true
             || LegadoProvider.isAudioBookResult(activeResult, chapters: chapters)
     }
@@ -110,6 +114,7 @@ struct BookDetailView: View {
     private var isMangaTarget: Bool {
         !isAudioTarget && (
             activeResult.sourceType.isManga
+                || matchingLegadoSource?.isMangaSource == true
                 || existingBook?.isMangaBook == true
                 || LegadoProvider.isMangaBookResult(activeResult, chapters: chapters)
         )
@@ -118,6 +123,7 @@ struct BookDetailView: View {
     private var isVideoTarget: Bool {
         !isAudioTarget && !isMangaTarget && (
             activeResult.sourceType.isVideo
+                || matchingLegadoSource?.isVideoSource == true
                 || existingBook?.isVideoBook == true
                 || LegadoProvider.isVideoBookResult(activeResult, chapters: chapters)
         )
@@ -190,7 +196,7 @@ struct BookDetailView: View {
             author: activeResult.author.isEmpty ? "佚名" : activeResult.author,
             wordCount: detailWordCount ?? "",
             status: detailStatus ?? mediaKindLabel,
-            chapterCount: chapters.isEmpty ? "" : "\(chapters.count)章",
+            chapterCount: chapters.isEmpty ? "" : "\(chapters.count)\(expectedMediaCategory.unitLabel)",
             latestChapter: latestChapterDisplay,
             sourceName: activeResult.sourceName,
             sourceCount: "\(discoveredSources.count)个书源",
@@ -246,6 +252,7 @@ struct BookDetailView: View {
                 aiErrorMessage = nil
                 tocLoadTask?.cancel()
                 tocLoadTask = nil
+                discoverRelatedSeasonsIfNeeded()
                 if let existing = existingBook, !existing.chapters.isEmpty {
                     tocLoadGeneration = UUID()
                     isLoadingChapters = false
@@ -262,6 +269,8 @@ struct BookDetailView: View {
             .onDisappear {
                 tocLoadTask?.cancel()
                 tocLoadTask = nil
+                seasonSearchTask?.cancel()
+                seasonSearchTask = nil
             }
         )
 
@@ -401,6 +410,9 @@ struct BookDetailView: View {
             }
 
         case .toc:
+            if isVideoTarget && relatedSeasons.count > 1 {
+                relatedSeasonsCard
+            }
             tocModuleCard(style: style)
 
         case .comments:
@@ -717,11 +729,11 @@ struct BookDetailView: View {
                     }
                 } label: {
                     HStack(spacing: 8) {
-                        Text("目录")
+                        Text(isVideoTarget ? "选集" : "目录")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.inkPrimary)
                         if !chapters.isEmpty {
-                            Text("共 \(chapters.count) 章")
+                            Text("共 \(chapters.count) \(expectedMediaCategory.unitLabel)")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(palette.inkMuted)
                         }
@@ -975,6 +987,109 @@ struct BookDetailView: View {
                         .foregroundStyle(palette.inkMuted)
                 }
             }
+        }
+    }
+
+    private var relatedSeasonsCard: some View {
+        styledCardContainer(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("同系列选季（共 \(relatedSeasons.count) 季）", systemImage: "film.stack")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    if isLoadingSeasons {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(relatedSeasons) { season in
+                            Button {
+                                guard !season.isCurrent else { return }
+                                switchToSeason(season.result)
+                            } label: {
+                                Text(season.isCurrent ? "\(season.displayLabel) · 当前" : season.displayLabel)
+                                    .font(.caption.weight(season.isCurrent ? .semibold : .medium))
+                                    .foregroundStyle(season.isCurrent ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 34)
+                                    .background(
+                                        season.isCurrent ? palette.primaryButtonBg : palette.cardElevated,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            season.isCurrent ? .clear : palette.cardBorder,
+                                            lineWidth: 0.7
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func switchToSeason(_ seasonResult: SearchBookResult) {
+        let normalized = SearchBookResult(
+            id: seasonResult.id,
+            title: seasonResult.title,
+            author: seasonResult.author,
+            intro: seasonResult.intro,
+            coverURL: seasonResult.coverURL,
+            bookURL: seasonResult.bookURL,
+            tocURL: seasonResult.tocURL,
+            latestChapter: seasonResult.latestChapter,
+            sourceName: seasonResult.sourceName,
+            sourceIdentifier: seasonResult.sourceIdentifier,
+            sourceType: seasonResult.sourceType.isVideo ? seasonResult.sourceType : resolvedTargetSourceType,
+            wordCount: seasonResult.wordCount,
+            kind: seasonResult.kind
+        )
+        activeResult = normalized
+        chapters = []
+        errorMessage = nil
+        shelfFeedback = nil
+        relatedSeasons = relatedSeasons.map { item in
+            DramaSeasonItem(
+                id: item.id,
+                result: item.result,
+                parsed: item.parsed,
+                isCurrent: item.result.sourceIdentifier == normalized.sourceIdentifier
+                    && item.result.bookURL == normalized.bookURL
+            )
+        }
+    }
+
+    private func discoverRelatedSeasonsIfNeeded() {
+        seasonSearchTask?.cancel()
+        guard isVideoTarget else {
+            relatedSeasons = []
+            return
+        }
+        let target = activeResult
+        let parsed = DramaSeriesSeasonMatcher.parse(target.title)
+        guard parsed.normalizedBaseKey.count >= 2,
+              let provider = matchingLegadoProvider else {
+            return
+        }
+        if let first = relatedSeasons.first,
+           first.parsed.normalizedBaseKey == parsed.normalizedBaseKey,
+           relatedSeasons.contains(where: { $0.result.bookURL == target.bookURL && $0.result.sourceIdentifier == target.sourceIdentifier }) {
+            return
+        }
+        isLoadingSeasons = true
+        seasonSearchTask = Task {
+            defer { isLoadingSeasons = false }
+            let candidates = (try? await provider.search(keyword: parsed.baseTitle)) ?? []
+            guard !Task.isCancelled,
+                  activeResult.bookURL == target.bookURL,
+                  activeResult.sourceIdentifier == target.sourceIdentifier else { return }
+            relatedSeasons = DramaSeriesSeasonMatcher.extractRelatedSeasons(for: target, from: candidates)
         }
     }
 
@@ -1536,7 +1651,7 @@ struct BookDetailView: View {
                     latestChapter: mergedLatest,
                     sourceName: activeResult.sourceName,
                     sourceIdentifier: activeResult.sourceIdentifier,
-                    sourceType: activeResult.sourceType
+                    sourceType: resolvedTargetSourceType
                 )
                 if let words = info.wordCount, !words.isEmpty {
                     detailWordCount = words
@@ -1599,6 +1714,10 @@ struct BookDetailView: View {
         let targetType = resolvedTargetSourceType
         if targetType != book.sourceType && targetType != .legadoSource {
             book.sourceType = targetType
+            didMutate = true
+        }
+        if book.sourceType == .legadoSource && resolvedTargetSourceType != .legadoSource {
+            book.sourceType = resolvedTargetSourceType
             didMutate = true
         }
         if book.tocURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

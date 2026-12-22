@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import SwiftSoup
+import WebKit
 
 enum CommentAnchorKind: String, Codable, Sendable {
     case paragraph
@@ -169,6 +170,32 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
             nativeComments: items
         )
         return ChapterCommentsBundle(anchors: updated)
+    }
+
+    /// Returns a new bundle with truncated god-comment preview texts replaced by their full fetched content.
+    func withExpandedGodComments(_ expandedByAnchorID: [String: String]) -> ChapterCommentsBundle {
+        guard !expandedByAnchorID.isEmpty else { return self }
+        var changed = false
+        let updated = anchors.map { anchor -> CommentAnchor in
+            guard anchor.kind == .godComment,
+                  let fullText = expandedByAnchorID[anchor.id],
+                  !fullText.isEmpty,
+                  fullText != anchor.previewText else {
+                return anchor
+            }
+            changed = true
+            return CommentAnchor(
+                id: anchor.id,
+                paragraphIndex: anchor.paragraphIndex,
+                kind: .godComment,
+                count: anchor.count,
+                previewText: fullText,
+                remoteURL: anchor.remoteURL,
+                title: anchor.title,
+                nativeComments: anchor.nativeComments
+            )
+        }
+        return changed ? ChapterCommentsBundle(anchors: updated) : self
     }
 }
 
@@ -641,6 +668,13 @@ enum RemoteChapterCommentFetcher {
         cache.object(forKey: urlString as NSString)?.items
     }
 
+    static func storeCachedComments(_ items: [ChapterCommentItem], for urlString: String) {
+        guard !items.isEmpty else { return }
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        cache.setObject(CachedCommentBox(items), forKey: trimmed as NSString)
+    }
+
     static func fetchChapterComments(
         urlString: String,
         sourceKey: String?,
@@ -650,7 +684,7 @@ enum RemoteChapterCommentFetcher {
         guard trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") else {
             return []
         }
-        if let hit = cachedComments(for: trimmed) {
+        if let hit = cachedComments(for: trimmed), !hit.isEmpty {
             return Array(hit.prefix(limit))
         }
         guard let url = URL(string: trimmed) else { return [] }
@@ -662,6 +696,7 @@ enum RemoteChapterCommentFetcher {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
+        var looksLikeJSSPA = false
         do {
             let (data, response) = try await LegadoNetwork.session.data(for: request)
             guard !Task.isCancelled else { return [] }
@@ -671,11 +706,29 @@ enum RemoteChapterCommentFetcher {
             let payload = String(data: data, encoding: .utf8)
                 ?? String(decoding: data, as: UTF8.self)
             let parsed = parseComments(from: payload, limit: max(limit, 8))
-            cache.setObject(CachedCommentBox(parsed), forKey: trimmed as NSString)
-            return Array(parsed.prefix(limit))
+            if !parsed.isEmpty {
+                storeCachedComments(parsed, for: trimmed)
+                return Array(parsed.prefix(limit))
+            }
+            let lower = payload.lowercased()
+            looksLikeJSSPA = lower.contains("<script") && (lower.contains("<html") || lower.contains("<div"))
         } catch {
             return []
         }
+
+        // Fallback for JS-rendered SPA comment pages (e.g. Qidian/Fanqie/Legado cloud `/reviews` & `/comment`).
+        if looksLikeJSSPA, !Task.isCancelled {
+            let webItems = await HeadlessCommentWebExtractor.extractComments(
+                urlString: trimmed,
+                sourceKey: sourceKey,
+                limit: max(limit, 8)
+            )
+            if !webItems.isEmpty {
+                storeCachedComments(webItems, for: trimmed)
+                return Array(webItems.prefix(limit))
+            }
+        }
+        return []
     }
 
     /// Parses real chapter comments from either JSON API responses or mobile HTML review pages.
@@ -895,5 +948,116 @@ enum RemoteChapterCommentFetcher {
             return text
         }
         return raw.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+    }
+}
+
+/// Lightweight hidden WKWebView extractor for JS-rendered Legado comment SPA pages.
+@MainActor
+private enum HeadlessCommentWebExtractor {
+    private static let extractJS = """
+    (function() {
+      var results = [];
+      var seen = {};
+      function clean(s) { return (s || '').replace(/\\s+/g, ' ').trim(); }
+      function pushItem(author, content, likes) {
+        content = clean(content);
+        if (!content || content.length < 2 || content.length > 400) return;
+        if (/^(加载中|正在加载|暂无评论|还没有评论|展开全部|写评论|发表评论|返回|关闭|刷新|登录|全部评论|热门|最新)$/.test(content)) return;
+        var key = content.slice(0, 40).toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        results.push({ author: clean(author) || '书友', content: content, likes: likes || 0 });
+      }
+      var selectors = [
+        '.comment-item', '.review-item', '.cmt-item', '.comment-card', '.review-card',
+        '[class*="comment-item"]', '[class*="review-item"]', '[class*="cmt-item"]',
+        '[class*="comment_item"]', '[class*="review_item"]', '.comment-list > li',
+        '.review-list > li', '.list > .item', 'article'
+      ];
+      for (var s = 0; s < selectors.length; s++) {
+        var nodes = document.querySelectorAll(selectors[s]);
+        if (!nodes || nodes.length === 0) continue;
+        for (var i = 0; i < nodes.length && results.length < 10; i++) {
+          var n = nodes[i];
+          var bodyEl = n.querySelector('.comment-content,.review-content,.cmt-content,.content,.text,.body,.desc,p');
+          var bodyText = bodyEl ? bodyEl.innerText : n.innerText;
+          var authorEl = n.querySelector('.author,.nickname,.nick,.user-name,.username,.user,.name');
+          var authorText = authorEl ? authorEl.innerText : '';
+          var likeEl = n.querySelector('.like-count,.likes,.digg,.agree,.up,[class*="like"],[class*="agree"]');
+          var likeNum = likeEl ? parseInt((likeEl.innerText || '').replace(/[^0-9]/g, ''), 10) || 0 : 0;
+          pushItem(authorText, bodyText, likeNum);
+        }
+        if (results.length > 0) break;
+      }
+      if (results.length === 0) {
+        var ps = document.querySelectorAll('p, .content, [class*="content"], [class*="text"]');
+        for (var j = 0; j < ps.length && results.length < 10; j++) {
+          var el = ps[j];
+          if (el.closest('header,nav,footer,button,a')) continue;
+          var t = clean(el.innerText);
+          if (t.length >= 4 && t.length <= 320) pushItem('书友', t, 0);
+        }
+      }
+      return JSON.stringify(results);
+    })();
+    """
+
+    static func extractComments(
+        urlString: String,
+        sourceKey: String?,
+        limit: Int
+    ) async -> [ChapterCommentItem] {
+        guard let url = URL(string: urlString) else { return [] }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 640), configuration: config)
+        webView.customUserAgent = LegadoNetwork.defaultUserAgent
+        defer {
+            webView.stopLoading()
+            webView.loadHTMLString("", baseURL: nil)
+        }
+
+        let cookieStore = config.websiteDataStore.httpCookieStore
+        if let key = sourceKey, !key.isEmpty {
+            for cookie in LegadoRuntimeStore.shared.allCookies(sourceKey: key) where !cookie.isHTTPOnly {
+                await cookieStore.setCookie(cookie)
+            }
+        }
+        guard !Task.isCancelled else { return [] }
+
+        var request = URLRequest(url: url, timeoutInterval: 6)
+        request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        let cookieHeader = LegadoRuntimeStore.shared.getCookie(for: urlString, sourceKey: sourceKey)
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        webView.load(request)
+
+        // Poll DOM up to ~4.5s for async SPA fetch completion.
+        for attempt in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 550 : 350))
+            guard !Task.isCancelled else { return [] }
+            guard let jsonStr = try? await webView.evaluateJavaScript(extractJS) as? String,
+                  let data = jsonStr.data(using: .utf8),
+                  let raw = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+                  !raw.isEmpty else {
+                continue
+            }
+            let items: [ChapterCommentItem] = raw.prefix(limit).enumerated().compactMap { idx, obj in
+                guard let content = obj["content"] as? String, !content.isEmpty else { return nil }
+                let author = (obj["author"] as? String) ?? "书友"
+                let likes = (obj["likes"] as? Int) ?? 0
+                return ChapterCommentItem(
+                    id: "spa-\(idx)-\(content.prefix(12).hashValue)",
+                    author: author.isEmpty ? "书友" : author,
+                    content: content,
+                    likes: max(0, likes)
+                )
+            }
+            if !items.isEmpty {
+                return items
+            }
+        }
+        return []
     }
 }

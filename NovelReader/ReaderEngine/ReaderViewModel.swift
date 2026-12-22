@@ -802,7 +802,7 @@ final class ReaderViewModel {
             schedulePreloadAndAdjacentPages(around: index)
             scheduleRemoteChapterCommentPrefetch(
                 forChapterIndex: index,
-                chapterAnchor: layout.baseComments.chapterAnchor
+                commentsBundle: layout.baseComments
             )
             return generation
         } catch {

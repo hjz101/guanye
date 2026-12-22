@@ -905,7 +905,9 @@ struct ThemeEditorView: View {
         if themeManager.activePackID == session.draft.id {
             settings.appSkin = session.draft.baseSkin
         }
-        let affectsReader = (themeManager.readerPackID == session.draft.id)
+        let activeReaderID = themeManager.effectiveReaderPack(for: settings.baseIsDark ? .dark : .light).id
+        let affectsReader = (activeReaderID == session.draft.id)
+            || (themeManager.readerPackID == session.draft.id)
             || (themeManager.readerPackID == nil && themeManager.activePackID == session.draft.id)
         if affectsReader, let preset = session.draft.typographyPreset {
             settings.applyTypographyPreset(preset)

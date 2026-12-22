@@ -413,7 +413,7 @@ extension ReaderViewModel {
             schedulePreloadAndAdjacentPages(around: nextIndex)
             scheduleRemoteChapterCommentPrefetch(
                 forChapterIndex: nextIndex,
-                chapterAnchor: baseComments.chapterAnchor,
+                commentsBundle: baseComments,
                 cancellingPrevious: false
             )
         } catch {

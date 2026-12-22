@@ -549,6 +549,8 @@ extension ReaderSettingsStore {
                !psName.isEmpty,
                importedFonts.contains(where: { $0.postScriptName == psName }) {
                 customFontPostScriptName = psName
+            } else {
+                customFontPostScriptName = ""
             }
         }
         fontSize = min(max(preset.fontSize, 13), 32)

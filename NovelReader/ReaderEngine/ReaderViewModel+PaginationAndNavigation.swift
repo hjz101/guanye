@@ -37,6 +37,7 @@ extension ReaderViewModel {
         }
         prepaginatedNeighbors.removeAll()
         scheduleBackgroundRepagination(debounceMilliseconds: 90)
+        scheduleRemoteChapterCommentPrefetch(forChapterIndex: currentChapterIndex, commentsBundle: baseChapterComments)
     }
 
     private func scheduleBackgroundRepagination(debounceMilliseconds: Int) {

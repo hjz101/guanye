@@ -216,8 +216,8 @@ struct ReaderView: View {
                     .onChange(of: settings.readerPalette.accent) { _, _ in
                         viewModel?.applyTypographyChange()
                     }
-                    .onChange(of: themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id) { _, newPackID in
-                        AmbientSoundPlayer.shared.setActiveThemePackID(newPackID)
+                    .onChange(of: themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light)) { _, newPack in
+                        AmbientSoundPlayer.shared.setActiveThemePackID(newPack.id)
                         viewModel?.applyTypographyChange()
                     }
                     .onChange(of: viewModel?.reachedBookEndSignal) { _, signal in

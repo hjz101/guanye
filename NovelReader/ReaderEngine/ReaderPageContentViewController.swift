@@ -353,8 +353,8 @@ final class ReaderPageContentViewController: UIViewController {
                         if isProgress, let hex = hf.progressBarFillColorHex, let ui = UIColor(hexString: hex) {
                             return ui
                         }
-                        if isProgress && hf.progressBarStyle == .glowCapsule {
-                            return config.resolvedAccentUIColor.withAlphaComponent(0.88)
+                        if isProgress {
+                            return config.resolvedAccentUIColor.withAlphaComponent(hf.progressBarStyle == .glowCapsule ? 0.90 : 0.82)
                         }
                         return config.resolvedTextUIColor.withAlphaComponent(
                             min(1.0, (hf.progressBarStyle == .chapterTicks ? 0.52 : 0.40) * widgetOpacity / 0.55)
@@ -487,10 +487,7 @@ final class ReaderPageContentViewController: UIViewController {
                     if let hex = hf.progressBarFillColorHex, let ui = UIColor(hexString: hex) {
                         return ui
                     }
-                    if hf.progressBarStyle == .glowCapsule {
-                        return config.resolvedAccentUIColor.withAlphaComponent(0.88)
-                    }
-                    return config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
+                    return config.resolvedAccentUIColor.withAlphaComponent(hf.progressBarStyle == .glowCapsule ? 0.90 : 0.82)
                 }()
                 let track = UIView()
                 track.backgroundColor = trackColor
@@ -723,8 +720,15 @@ final class ReaderPageContentViewController: UIViewController {
                         height: max(fitted.height, targetView.bounds.height)
                     )
                 }
+                var effectiveWidget = entry.widget
+                if entry.widget.kind == .progressBar {
+                    let customRatio = min(max(hf.progressBarWidthRatio, 0.2), 1.0)
+                    if abs(customRatio - 1.0) > 0.01 {
+                        effectiveWidget.widthRatio = customRatio
+                    }
+                }
                 let placed = ReaderMarginLayoutEngine.placement(
-                    for: entry.widget,
+                    for: effectiveWidget,
                     naturalSize: naturalSize,
                     in: canvasMetrics
                 )

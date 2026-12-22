@@ -69,7 +69,7 @@ enum ReaderSheetRoute: Identifiable {
 
     var needsTypographyRefreshOnDismiss: Bool {
         switch self {
-        case .highlightRules, .contextualTypesetting:
+        case .settings, .highlightRules, .contextualTypesetting:
             return true
         default:
             return false

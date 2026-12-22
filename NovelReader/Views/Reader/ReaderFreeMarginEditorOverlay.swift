@@ -123,7 +123,8 @@ private enum MarginWidgetSwiftUIRenderer {
         context: ReaderMarginDisplayContext,
         snapshot: ReaderStatusTicker.Snapshot,
         placed: ReaderMarginLayoutEngine.PlacedGeometry,
-        textColor: Color
+        textColor: Color,
+        accentColor: Color? = nil
     ) -> some View {
         let opacity = min(max(widget.opacity ?? headerFooter.opacity, 0.15), 1.0)
         let fontSize = CGFloat(min(max(widget.fontSize ?? headerFooter.fontSize, 8), 22))
@@ -145,6 +146,9 @@ private enum MarginWidgetSwiftUIRenderer {
             let fillColor: Color = {
                 if isProgress, let hex = headerFooter.progressBarFillColorHex, let ui = UIColor(hexString: hex) {
                     return Color(uiColor: ui)
+                }
+                if isProgress, let accentColor {
+                    return accentColor.opacity(headerFooter.progressBarStyle == .glowCapsule ? 0.90 : 0.82)
                 }
                 return textColor.opacity(min(1.0, 0.48 * opacity / 0.55))
             }()
@@ -267,18 +271,29 @@ struct ReaderMarginStatusOverlay: View {
                             snapshot: clock.snapshot,
                             metrics: metrics
                         )
+                        let effectiveWidget: ReaderFreeMarginWidget = {
+                            var copy = widget
+                            if widget.kind == .progressBar {
+                                let customRatio = min(max(headerFooter.progressBarWidthRatio, 0.2), 1.0)
+                                if abs(customRatio - 1.0) > 0.01 {
+                                    copy.widthRatio = customRatio
+                                }
+                            }
+                            return copy
+                        }()
                         let placed = ReaderMarginLayoutEngine.placement(
-                            for: widget,
+                            for: effectiveWidget,
                             naturalSize: natural,
                             in: metrics
                         )
                         MarginWidgetSwiftUIRenderer.contentView(
-                            widget: widget,
+                            widget: effectiveWidget,
                             headerFooter: headerFooter,
                             context: liveContext,
                             snapshot: clock.snapshot,
                             placed: placed,
-                            textColor: textColor
+                            textColor: textColor,
+                            accentColor: Color.accentColor
                         )
                         .rotationEffect(.degrees(widget.rotationDegrees))
                         .position(placed.center)
@@ -728,20 +743,28 @@ struct ReaderFreeMarginEditorOverlay: View {
             snapshot: clock.snapshot,
             metrics: metrics
         )
+        var effectiveWidget = widget
+        if widget.kind == .progressBar {
+            let customRatio = min(max(draft.progressBarWidthRatio, 0.2), 1.0)
+            if abs(customRatio - 1.0) > 0.01 {
+                effectiveWidget.widthRatio = customRatio
+            }
+        }
         let placed = ReaderMarginLayoutEngine.placement(
-            for: widget,
+            for: effectiveWidget,
             naturalSize: natural,
             in: metrics
         )
 
         return ZStack {
             MarginWidgetSwiftUIRenderer.contentView(
-                widget: widget,
+                widget: effectiveWidget,
                 headerFooter: draft,
                 context: context,
                 snapshot: clock.snapshot,
                 placed: placed,
-                textColor: textColor
+                textColor: textColor,
+                accentColor: palette.accent
             )
             .rotationEffect(.degrees(widget.rotationDegrees))
         }

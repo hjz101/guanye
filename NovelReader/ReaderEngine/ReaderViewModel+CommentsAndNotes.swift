@@ -382,39 +382,82 @@ extension ReaderViewModel {
     }
 
     /// Background-fetches real chapter comments ("本章说") from a Legado `remoteURL`
-    /// when `nativeComments` are not yet embedded, then refreshes the chapter-end glass bar in place.
+    /// AND expands source-truncated (`...`) god-comment previews when multi-line display is enabled,
+    /// then refreshes the chapter-end glass bar / pagination in place.
     func scheduleRemoteChapterCommentPrefetch(
         forChapterIndex targetChapterIndex: Int,
-        chapterAnchor: CommentAnchor?,
+        commentsBundle: ChapterCommentsBundle,
         cancellingPrevious: Bool = true
     ) {
-        guard let anchor = chapterAnchor,
-              anchor.kind == .chapter,
-              anchor.nativeComments.isEmpty,
-              let remoteURL = anchor.remoteURL,
-              !remoteURL.isEmpty else { return }
+        let chapterAnchor = commentsBundle.chapterAnchor
+        let needsChapterFetch = (chapterAnchor?.kind == .chapter)
+            && (chapterAnchor?.nativeComments.isEmpty ?? false)
+            && !(chapterAnchor?.remoteURL?.isEmpty ?? true)
+        let maxGodLines = settings.typographyConfig(forBookID: book.id, bookTitle: book.title).commentStyle.godCommentMaxLines
+        let truncatedGodAnchors: [CommentAnchor] = (maxGodLines != 1)
+            ? Array(commentsBundle.anchors.filter { anchor in
+                anchor.kind == .godComment
+                    && !(anchor.remoteURL?.isEmpty ?? true)
+                    && (anchor.previewText.hasSuffix("...") || anchor.previewText.hasSuffix("…"))
+            }.prefix(3))
+            : []
+
+        guard needsChapterFetch || !truncatedGodAnchors.isEmpty else { return }
 
         if cancellingPrevious {
             remoteChapterCommentTask?.cancel()
         }
         let privacyEpoch = currentPrivacyGeneration()
         let sourceKey = book.sourceIdentifier
+        let chapterRemoteURL = needsChapterFetch ? chapterAnchor?.remoteURL : nil
+
         let task = Task { @MainActor [weak self] in
-            let fetched = await RemoteChapterCommentFetcher.fetchChapterComments(
-                urlString: remoteURL,
-                sourceKey: sourceKey,
-                limit: 8
-            )
+            var fetchedChapterItems: [ChapterCommentItem] = []
+            if let remoteURL = chapterRemoteURL {
+                fetchedChapterItems = await RemoteChapterCommentFetcher.fetchChapterComments(
+                    urlString: remoteURL,
+                    sourceKey: sourceKey,
+                    limit: 8
+                )
+            }
+
+            var expandedGodTexts: [String: String] = [:]
+            for god in truncatedGodAnchors {
+                guard !Task.isCancelled else { break }
+                guard let url = god.remoteURL else { continue }
+                let items = await RemoteChapterCommentFetcher.fetchChapterComments(
+                    urlString: url,
+                    sourceKey: sourceKey,
+                    limit: 3
+                )
+                let rawStem = god.previewText
+                    .replacingOccurrences(of: "...", with: "")
+                    .replacingOccurrences(of: "…", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let matchPrefix = String(rawStem.prefix(min(10, rawStem.count)))
+                if let matched = items.first(where: { !matchPrefix.isEmpty && $0.content.contains(matchPrefix) && $0.content.count > rawStem.count })
+                    ?? items.first(where: { $0.content.count > rawStem.count + 4 }) {
+                    expandedGodTexts[god.id] = matched.content
+                }
+            }
+
             guard let self,
                   !Task.isCancelled,
-                  !fetched.isEmpty,
+                  (!fetchedChapterItems.isEmpty || !expandedGodTexts.isEmpty),
                   self.canContinue(privacyGeneration: privacyEpoch) else { return }
 
             if self.currentChapterIndex == targetChapterIndex {
-                self.baseChapterComments = self.baseChapterComments.withInjectedChapterComments(fetched)
+                var updatedBase = self.baseChapterComments
+                if !fetchedChapterItems.isEmpty {
+                    updatedBase = updatedBase.withInjectedChapterComments(fetchedChapterItems)
+                }
+                if !expandedGodTexts.isEmpty {
+                    updatedBase = updatedBase.withExpandedGodComments(expandedGodTexts)
+                }
+                self.baseChapterComments = updatedBase
                 let state = self.localNotesAndComments(
                     chapterIndex: targetChapterIndex,
-                    baseComments: self.baseChapterComments
+                    baseComments: updatedBase
                 )
                 self.chapterComments = state.comments
                 self.syncVerticalSegmentNotesAndHighlights(
@@ -429,7 +472,13 @@ extension ReaderViewModel {
                 }
             } else if let idx = self.verticalTailSegments.firstIndex(where: { $0.chapterIndex == targetChapterIndex }) {
                 let seg = self.verticalTailSegments[idx]
-                let updatedBase = seg.baseComments.withInjectedChapterComments(fetched)
+                var updatedBase = seg.baseComments
+                if !fetchedChapterItems.isEmpty {
+                    updatedBase = updatedBase.withInjectedChapterComments(fetchedChapterItems)
+                }
+                if !expandedGodTexts.isEmpty {
+                    updatedBase = updatedBase.withExpandedGodComments(expandedGodTexts)
+                }
                 let state = self.localNotesAndComments(chapterIndex: targetChapterIndex, baseComments: updatedBase)
                 self.verticalTailSegments[idx] = VerticalScrollChapterSegment(
                     chapterIndex: seg.chapterIndex,

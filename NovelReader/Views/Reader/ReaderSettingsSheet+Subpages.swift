@@ -716,6 +716,23 @@ extension ReaderSettingsSheet {
                 .padding(12)
                 .studyCard(palette, cornerRadius: 16)
 
+                if let onOpenFreeMarginEditor {
+                    let hf = settings.readerActivePack.headerFooter
+                    Button {
+                        onOpenFreeMarginEditor()
+                    } label: {
+                        appearanceActionRow(
+                            icon: "hand.draw",
+                            title: "页眉页脚自由拖拽排版",
+                            value: hf.layoutMode == .freeCanvas
+                                ? "自由 · \(hf.freeWidgets.count) 项"
+                                : "经典六宫格"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .studyCard(palette, cornerRadius: 16)
+                }
+
                 VStack(spacing: 12) {
                     Toggle("段首缩进两字符", isOn: $settings.firstLineIndentEnabled)
                         .font(.subheadline)
@@ -1214,6 +1231,28 @@ extension ReaderSettingsSheet {
                 .studyCard(palette, cornerRadius: 16)
 
                 VStack(spacing: 10) {
+                    if let onOpenFreeMarginEditor {
+                        let hf = settings.readerActivePack.headerFooter
+                        Button {
+                            onOpenFreeMarginEditor()
+                        } label: {
+                            HStack {
+                                Label("页眉页脚自由拖拽排版", systemImage: "hand.draw")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.inkPrimary)
+                                Spacer()
+                                Text(hf.layoutMode == .freeCanvas ? "自由 · \(hf.freeWidgets.count) 项" : "去排版")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(palette.accent)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Divider().opacity(0.35)
+                    }
                     Toggle("页脚显示实时时间与电量", isOn: $settings.showFooterTimeAndBattery)
                         .onChange(of: settings.showFooterTimeAndBattery) { _, _ in onTypographyChanged() }
                     Divider().opacity(0.35)

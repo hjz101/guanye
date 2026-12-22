@@ -229,6 +229,13 @@ extension ReaderView {
                 onOpenInBookSearch: {
                     sheetRouter.present(.inBookSearch)
                 },
+                onOpenFreeMarginEditor: {
+                    sheetRouter.dismiss()
+                    showHUD = false
+                    withAnimation(AppMotion.snappy) {
+                        isEditingFreeMargins = true
+                    }
+                },
                 canBatchCache: book.sourceType == .customAPI || book.sourceType == .legadoSource,
                 isBatchCaching: viewModel?.isBatchCaching ?? false,
                 batchCacheCompleted: viewModel?.batchCacheCompleted ?? 0,

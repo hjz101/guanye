@@ -15,6 +15,7 @@ struct ReaderSettingsSheet: View {
     var isAutoPaging: Bool = false
     var onToggleAutoPaging: (() -> Void)? = nil
     var onOpenInBookSearch: (() -> Void)? = nil
+    var onOpenFreeMarginEditor: (() -> Void)? = nil
     var canBatchCache: Bool = false
     var isBatchCaching: Bool = false
     var batchCacheCompleted: Int = 0

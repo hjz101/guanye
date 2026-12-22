@@ -209,6 +209,38 @@ enum ThemeSubpagePackMutator {
         return target
     }
 
+    /// Mutates the effective *reader* pack (respecting a dedicated reader theme if active,
+    /// otherwise falling back to `mutateEffectivePack`), transparently forking built-in packs.
+    @discardableResult
+    static func mutateEffectiveReaderPack(
+        themeManager: ThemeManager,
+        colorScheme: ColorScheme,
+        deferDiskWrite: Bool = false,
+        _ edit: (inout ThemePack) -> Void
+    ) -> ThemePack? {
+        guard themeManager.readerPackID != nil else {
+            return mutateEffectivePack(
+                themeManager: themeManager,
+                colorScheme: colorScheme,
+                deferDiskWrite: deferDiskWrite,
+                edit
+            )
+        }
+        var target = themeManager.effectiveReaderPack(for: colorScheme)
+        if target.isBuiltIn {
+            guard let forked = try? themeManager.duplicatePack(
+                target,
+                name: "\(target.name) · 自定义",
+                activateGlobal: false
+            ) else { return nil }
+            themeManager.selectReaderPack(forked.id)
+            target = forked
+        }
+        edit(&target)
+        _ = themeManager.updatePack(target, pruneOrphans: false, deferDiskWrite: deferDiskWrite)
+        return target
+    }
+
     static func flush(themeManager: ThemeManager) {
         themeManager.flushPendingPackPersistence()
     }

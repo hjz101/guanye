@@ -54,6 +54,7 @@ struct ReaderView: View {
     @State var showSplitCompanionSidebar = false
     @State var showSidebarTOC = false
     @State var showSettingsPopover = false
+    @State var isEditingFreeMargins = false
     @State var showSerialEndBanner = false
     @State var serialEndBannerTask: Task<Void, Never>? = nil
     @State var selectedParagraph: SelectedParagraph? = nil
@@ -253,6 +254,7 @@ struct ReaderView: View {
         let shouldCaptureHardwareKeys = isReaderVisible
             && !appPrivacyLocked
             && !sheetRouter.hasActiveSheet
+            && !isEditingFreeMargins
         return ZStack {
             ReaderPaperBackdropLayer().ignoresSafeArea()
             if let vm = viewModel {
@@ -275,11 +277,64 @@ struct ReaderView: View {
 
                     ZStack {
                         AnyView(readerMainContent(vm: vm))
-                        AnyView(readerOverlayStack(vm: vm))
+                        if !isEditingFreeMargins {
+                            AnyView(readerOverlayStack(vm: vm))
+                        }
+                        if isEditingFreeMargins {
+                            AnyView(
+                                ReaderFreeMarginEditorOverlay(
+                                    initialConfig: vm.activeTypographyConfig.headerFooterStyle,
+                                    bookTitle: book.title,
+                                    chapterTitle: vm.currentChapterTitle,
+                                    progressText: vm.chapterProgressText,
+                                    pageNumberText: "\(vm.currentPageIndex + 1) / \(max(1, vm.pageSlices.count))",
+                                    progressFraction: Double(vm.currentPageIndex + 1) / Double(max(1, vm.pageSlices.count)),
+                                    textColor: settings.effectiveTextColor,
+                                    palette: palette,
+                                    leftMargin: CGFloat(settings.leftMargin),
+                                    rightMargin: CGFloat(settings.rightMargin),
+                                    onCommit: { updated in
+                                        let targetScheme: ColorScheme = settings.baseIsDark ? .dark : .light
+                                        ThemeSubpagePackMutator.mutateEffectiveReaderPack(
+                                            themeManager: themeManager,
+                                            colorScheme: targetScheme
+                                        ) { pack in
+                                            pack.headerFooter = updated
+                                        }
+                                        ThemeSubpagePackMutator.flush(themeManager: themeManager)
+                                        withAnimation(AppMotion.snappy) {
+                                            isEditingFreeMargins = false
+                                        }
+                                        vm.applyTypographyChange()
+                                        showQuickToast(
+                                            updated.layoutMode == .freeCanvas
+                                                ? "已保存自由页眉页脚排版（\(updated.freeWidgets.count) 项）"
+                                                : "已切回经典六宫格页眉页脚"
+                                        )
+                                    },
+                                    onCancel: {
+                                        withAnimation(AppMotion.snappy) {
+                                            isEditingFreeMargins = false
+                                        }
+                                    }
+                                )
+                                .transition(.opacity)
+                            )
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .popover(isPresented: $showSettingsPopover, arrowEdge: .bottom) {
-                        ReaderSettingsSheet(bookID: book.id, bookTitle: book.title) {
+                        ReaderSettingsSheet(
+                            bookID: book.id,
+                            bookTitle: book.title,
+                            onOpenFreeMarginEditor: {
+                                showSettingsPopover = false
+                                showHUD = false
+                                withAnimation(AppMotion.snappy) {
+                                    isEditingFreeMargins = true
+                                }
+                            }
+                        ) {
                             vm.applyTypographyChange()
                         }
                         .frame(width: 400, height: 560)

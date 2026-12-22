@@ -215,6 +215,22 @@ extension ReaderView {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .overlay {
+                if !isEditingFreeMargins {
+                    ReaderMarginStatusOverlay(
+                        headerFooter: cfg.headerFooterStyle,
+                        bookTitle: book.title,
+                        chapterTitle: vm.currentChapterTitle,
+                        progressText: vm.chapterProgressText,
+                        pageNumberText: "\(vm.currentPageIndex + 1) / \(max(1, vm.pageSlices.count))",
+                        progressFraction: Double(vm.currentPageIndex + 1) / Double(max(1, vm.pageSlices.count)),
+                        textColor: settings.effectiveTextColor,
+                        leftMargin: CGFloat(settings.leftMargin),
+                        rightMargin: CGFloat(settings.rightMargin),
+                        showTimeAndBattery: settings.showFooterTimeAndBattery
+                    )
+                }
+            }
         }
     }
 

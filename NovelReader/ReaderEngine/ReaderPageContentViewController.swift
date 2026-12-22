@@ -58,7 +58,7 @@ private final class ReaderBatteryIconView: UIView {
 /// Shared clock & battery status source so creating a page VC never performs `UIDevice` IPC
 /// or allocates a per-page `Timer`.
 @MainActor
-private final class ReaderStatusTicker {
+final class ReaderStatusTicker {
     static let shared = ReaderStatusTicker()
 
     struct Snapshot {
@@ -158,6 +158,7 @@ final class ReaderPageContentViewController: UIViewController {
     private var pendingTTSSpokenParagraphIndex: Int?
 
     // Frame-laid-out margin bar views (zero AutoLayout overhead per page)
+    private var marginChromeContainer: UIView?
     private var headerLeftView: UIView?
     private var headerCenterView: UIView?
     private var headerRightView: UIView?
@@ -167,6 +168,12 @@ final class ReaderPageContentViewController: UIViewController {
     private var footerRightView: UIView?
     private var footerProgressTrackView: UIView?
     private var footerProgressFillView: UIView?
+    private struct FreeWidgetViewEntry {
+        let widget: ReaderFreeMarginWidget
+        let view: UIView
+        let progressFill: UIView?
+    }
+    private var freeWidgetEntries: [FreeWidgetViewEntry] = []
     private var timeLabels: [UILabel] = []
     private var batteryIcons: [ReaderBatteryIconView] = []
     private var registeredWithTicker = false
@@ -202,12 +209,15 @@ final class ReaderPageContentViewController: UIViewController {
     }
 
     deinit {
-        if registeredWithTicker {
-            let id = ObjectIdentifier(self)
-            Task { @MainActor in
-                ReaderStatusTicker.shared.unregisterByID(id)
-            }
+        NotificationCenter.default.removeObserver(self)
+        let id = ObjectIdentifier(self)
+        Task { @MainActor in
+            ReaderStatusTicker.shared.unregisterByID(id)
         }
+    }
+
+    @objc private func handleMarginEditorVisibilityDidChange() {
+        marginChromeContainer?.isHidden = ReaderMarginEditorSession.isActive
     }
 
     override func viewDidLoad() {
@@ -224,43 +234,92 @@ final class ReaderPageContentViewController: UIViewController {
         view.addSubview(imageView)
         self.pageImageView = imageView
 
+        let chromeContainer = UIView(frame: view.bounds)
+        chromeContainer.backgroundColor = .clear
+        chromeContainer.isUserInteractionEnabled = false
+        chromeContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        chromeContainer.isHidden = ReaderMarginEditorSession.isActive
+        view.addSubview(chromeContainer)
+        self.marginChromeContainer = chromeContainer
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMarginEditorVisibilityDidChange),
+            name: ReaderMarginEditorSession.visibilityDidChangeNotification,
+            object: nil
+        )
+
         let hf = config.headerFooterStyle
-        let marginColor = config.resolvedTextUIColor.withAlphaComponent(CGFloat(min(max(hf.opacity, 0.2), 0.95)))
-        let marginFontSize = CGFloat(min(max(hf.fontSize, 9), 15))
+        if hf.layoutMode == .freeCanvas {
+            for widget in hf.freeWidgets {
+                let widgetOpacity = CGFloat(min(max(widget.opacity ?? hf.opacity, 0.15), 1.0))
+                let widgetColor = config.resolvedTextUIColor.withAlphaComponent(widgetOpacity)
+                let widgetFontSize = CGFloat(min(max(widget.fontSize ?? hf.fontSize, 8), 22))
+                if widget.kind == .progressBar {
+                    let track = UIView()
+                    track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.12 * widgetOpacity / 0.55)
+                    track.layer.cornerRadius = 1.5
+                    track.isUserInteractionEnabled = false
+                    let fill = UIView()
+                    fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(
+                        min(1.0, (hf.progressBarStyle == .chapterTicks ? 0.52 : 0.40) * widgetOpacity / 0.55)
+                    )
+                    fill.layer.cornerRadius = 1.5
+                    fill.isUserInteractionEnabled = false
+                    track.addSubview(fill)
+                    chromeContainer.addSubview(track)
+                    freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: track, progressFill: fill))
+                } else if let slot = widget.kind.marginSlot {
+                    let align: NSTextAlignment = switch widget.anchor {
+                    case .leading: .left
+                    case .center: .center
+                    case .trailing: .right
+                    }
+                    if let slotView = makeMarginSlotView(slot, alignment: align, fontSize: widgetFontSize, color: widgetColor) {
+                        slotView.isUserInteractionEnabled = false
+                        chromeContainer.addSubview(slotView)
+                        freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: slotView, progressFill: nil))
+                    }
+                }
+            }
+        } else {
+            let marginColor = config.resolvedTextUIColor.withAlphaComponent(CGFloat(min(max(hf.opacity, 0.2), 0.95)))
+            let marginFontSize = CGFloat(min(max(hf.fontSize, 9), 15))
 
-        headerLeftView = makeMarginSlotView(hf.headerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
-        headerCenterView = makeMarginSlotView(hf.headerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
-        headerRightView = makeMarginSlotView(hf.headerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
-        footerLeftView = makeMarginSlotView(hf.footerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
-        footerCenterView = makeMarginSlotView(hf.footerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
-        footerRightView = makeMarginSlotView(hf.footerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
+            headerLeftView = makeMarginSlotView(hf.headerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
+            headerCenterView = makeMarginSlotView(hf.headerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
+            headerRightView = makeMarginSlotView(hf.headerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
+            footerLeftView = makeMarginSlotView(hf.footerLeft, alignment: .left, fontSize: marginFontSize, color: marginColor)
+            footerCenterView = makeMarginSlotView(hf.footerCenter, alignment: .center, fontSize: marginFontSize, color: marginColor)
+            footerRightView = makeMarginSlotView(hf.footerRight, alignment: .right, fontSize: marginFontSize, color: marginColor)
 
-        for v in [headerLeftView, headerCenterView, headerRightView, footerLeftView, footerCenterView, footerRightView].compactMap({ $0 }) {
-            v.isUserInteractionEnabled = false
-            view.addSubview(v)
-        }
+            for v in [headerLeftView, headerCenterView, headerRightView, footerLeftView, footerCenterView, footerRightView].compactMap({ $0 }) {
+                v.isUserInteractionEnabled = false
+                chromeContainer.addSubview(v)
+            }
 
-        if hf.showHeaderDivider {
-            let divider = UIView()
-            divider.backgroundColor = marginColor.withAlphaComponent(0.28)
-            divider.isUserInteractionEnabled = false
-            view.addSubview(divider)
-            self.headerDividerView = divider
-        }
+            if hf.showHeaderDivider {
+                let divider = UIView()
+                divider.backgroundColor = marginColor.withAlphaComponent(0.28)
+                divider.isUserInteractionEnabled = false
+                chromeContainer.addSubview(divider)
+                self.headerDividerView = divider
+            }
 
-        if hf.progressBarStyle != .hidden {
-            let track = UIView()
-            track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.10)
-            track.layer.cornerRadius = 1
-            track.isUserInteractionEnabled = false
-            let fill = UIView()
-            fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
-            fill.layer.cornerRadius = 1
-            fill.isUserInteractionEnabled = false
-            track.addSubview(fill)
-            view.addSubview(track)
-            self.footerProgressTrackView = track
-            self.footerProgressFillView = fill
+            if hf.progressBarStyle != .hidden {
+                let track = UIView()
+                track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.10)
+                track.layer.cornerRadius = 1
+                track.isUserInteractionEnabled = false
+                let fill = UIView()
+                fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
+                fill.layer.cornerRadius = 1
+                fill.isUserInteractionEnabled = false
+                track.addSubview(fill)
+                chromeContainer.addSubview(track)
+                self.footerProgressTrackView = track
+                self.footerProgressFillView = fill
+            }
         }
 
         if !timeLabels.isEmpty || !batteryIcons.isEmpty {
@@ -357,10 +416,12 @@ final class ReaderPageContentViewController: UIViewController {
     }
 
     private func applyTickerSnapshot(_ snap: ReaderStatusTicker.Snapshot) {
+        var needsRelayout = false
         for label in timeLabels {
             if label.text != snap.timeText {
                 label.text = snap.timeText
                 label.sizeToFit()
+                needsRelayout = true
             }
         }
         for icon in batteryIcons {
@@ -368,6 +429,9 @@ final class ReaderPageContentViewController: UIViewController {
                 icon.level = snap.batteryLevel
                 icon.isCharging = snap.isCharging
             }
+        }
+        if needsRelayout && config.headerFooterStyle.layoutMode == .freeCanvas {
+            layoutMarginBars()
         }
     }
 
@@ -397,6 +461,52 @@ final class ReaderPageContentViewController: UIViewController {
         )
         let leftMargin = margins.left
         let rightMargin = margins.right
+        if config.headerFooterStyle.layoutMode == .freeCanvas {
+            let canvasMetrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
+                boundsSize: bounds.size,
+                safeInsets: safeInsets,
+                leftMargin: leftMargin,
+                rightMargin: rightMargin
+            )
+            let progressFraction = CGFloat(pageIndex + 1) / CGFloat(max(1, pageCount))
+            for entry in freeWidgetEntries {
+                let targetView = entry.view
+                targetView.transform = .identity
+                let naturalSize: CGSize
+                if entry.widget.kind == .progressBar {
+                    let h: CGFloat = config.headerFooterStyle.progressBarStyle == .chapterTicks ? 3.0 : 2.0
+                    naturalSize = CGSize(width: canvasMetrics.usableWidth, height: h)
+                } else {
+                    let fitted = targetView.sizeThatFits(CGSize(width: canvasMetrics.usableWidth, height: 60))
+                    naturalSize = CGSize(
+                        width: max(fitted.width, targetView.bounds.width),
+                        height: max(fitted.height, targetView.bounds.height)
+                    )
+                }
+                let placed = ReaderMarginLayoutEngine.placement(
+                    for: entry.widget,
+                    naturalSize: naturalSize,
+                    in: canvasMetrics
+                )
+                targetView.bounds = CGRect(origin: .zero, size: placed.unrotatedSize)
+                targetView.center = placed.center
+                if abs(entry.widget.rotationDegrees) > 0.1 {
+                    targetView.transform = CGAffineTransform(
+                        rotationAngle: CGFloat(entry.widget.rotationDegrees * .pi / 180.0)
+                    )
+                }
+                if let fill = entry.progressFill {
+                    fill.frame = CGRect(
+                        x: 0,
+                        y: 0,
+                        width: max(4, placed.unrotatedSize.width * min(1, max(0, progressFraction))),
+                        height: placed.unrotatedSize.height
+                    )
+                }
+            }
+            return
+        }
+
         let contentW = max(20, bounds.width - leftMargin - rightMargin)
         let headerY = safeTop + 6
         let footerBottom = bounds.height - safeBottom - 6

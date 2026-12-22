@@ -417,6 +417,172 @@ enum ReaderMarginSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+enum ReaderMarginLayoutMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case classicGrid
+    case freeCanvas
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .classicGrid: return "经典六宫格"
+        case .freeCanvas: return "自由拖拽"
+        }
+    }
+}
+
+enum ReaderFreeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case bookTitle
+    case chapterTitle
+    case progressPercent
+    case pageNumber
+    case time
+    case battery
+    case timeAndBattery
+    case progressBar
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .bookTitle: return "书名"
+        case .chapterTitle: return "章节名"
+        case .progressPercent: return "阅读进度 %"
+        case .pageNumber: return "页码"
+        case .time: return "实时时间"
+        case .battery: return "电量图标"
+        case .timeAndBattery: return "时间+电量"
+        case .progressBar: return "阅读进度条"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .bookTitle: return "book.closed"
+        case .chapterTitle: return "text.alignleft"
+        case .progressPercent: return "percent"
+        case .pageNumber: return "number"
+        case .time: return "clock"
+        case .battery: return "battery.75percent"
+        case .timeAndBattery: return "clock.badge.checkmark"
+        case .progressBar: return "slider.horizontal.below.rectangle"
+        }
+    }
+
+    var marginSlot: ReaderMarginSlot? {
+        switch self {
+        case .bookTitle: return .bookTitle
+        case .chapterTitle: return .chapterTitle
+        case .progressPercent: return .progressPercent
+        case .pageNumber: return .pageNumber
+        case .time: return .time
+        case .battery: return .battery
+        case .timeAndBattery: return .timeAndBattery
+        case .progressBar: return nil
+        }
+    }
+
+    init?(slot: ReaderMarginSlot) {
+        switch slot {
+        case .none: return nil
+        case .bookTitle: self = .bookTitle
+        case .chapterTitle: self = .chapterTitle
+        case .progressPercent: self = .progressPercent
+        case .pageNumber: self = .pageNumber
+        case .time: self = .time
+        case .battery: self = .battery
+        case .timeAndBattery: self = .timeAndBattery
+        }
+    }
+}
+
+enum ReaderMarginHorizontalAnchor: String, Codable, CaseIterable, Identifiable, Sendable {
+    case leading
+    case center
+    case trailing
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .leading: return "左对齐"
+        case .center: return "居中"
+        case .trailing: return "右对齐"
+        }
+    }
+}
+
+/// A freely draggable header/footer widget positioned in normalized safe-area coordinates (0...1)
+/// so layouts stay anchored across iPhone, iPad, portrait, landscape, and Split View.
+struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
+    var id: UUID
+    var kind: ReaderFreeWidgetKind
+    /// 0.0 = left reading margin, 0.5 = center, 1.0 = right reading margin
+    var xRatio: Double
+    /// 0.0 = top header band, 0.5 = vertical middle, 1.0 = bottom footer band
+    var yRatio: Double
+    var anchor: ReaderMarginHorizontalAnchor
+    /// Optional per-widget font size override (nil inherits `ReaderHeaderFooterConfig.fontSize`).
+    var fontSize: Double?
+    /// Optional per-widget opacity override (nil inherits `ReaderHeaderFooterConfig.opacity`).
+    var opacity: Double?
+    /// Rotation in degrees: 0 (horizontal), -90 (vertical facing right), 90 (vertical facing left).
+    var rotationDegrees: Double
+    /// Width ratio (0.15...1.0), primarily used for `.progressBar` length or title max width.
+    var widthRatio: Double?
+
+    init(
+        id: UUID = UUID(),
+        kind: ReaderFreeWidgetKind,
+        xRatio: Double,
+        yRatio: Double,
+        anchor: ReaderMarginHorizontalAnchor = .leading,
+        fontSize: Double? = nil,
+        opacity: Double? = nil,
+        rotationDegrees: Double = 0,
+        widthRatio: Double? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.xRatio = min(max(xRatio, 0), 1)
+        self.yRatio = min(max(yRatio, 0), 1)
+        self.anchor = anchor
+        self.fontSize = fontSize.map { min(max($0, 8), 22) }
+        self.opacity = opacity.map { min(max($0, 0.15), 1.0) }
+        self.rotationDegrees = rotationDegrees
+        self.widthRatio = widthRatio.map { min(max($0, 0.15), 1.0) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        kind = decodeLenientEnum(ReaderFreeWidgetKind.self, c, key: .kind, fallback: .chapterTitle)
+        xRatio = clampedThemePercentage(c, key: .xRatio, fallback: 0.0)
+        yRatio = clampedThemePercentage(c, key: .yRatio, fallback: 0.0)
+        anchor = decodeLenientEnum(ReaderMarginHorizontalAnchor.self, c, key: .anchor, fallback: .leading)
+        if let fs = try c.decodeIfPresent(Double.self, forKey: .fontSize), fs.isFinite {
+            fontSize = min(max(fs, 8), 22)
+        } else {
+            fontSize = nil
+        }
+        if let op = try c.decodeIfPresent(Double.self, forKey: .opacity), op.isFinite {
+            opacity = min(max(op, 0.15), 1.0)
+        } else {
+            opacity = nil
+        }
+        if let rot = try c.decodeIfPresent(Double.self, forKey: .rotationDegrees), rot.isFinite {
+            rotationDegrees = min(max(rot, -180), 180)
+        } else {
+            rotationDegrees = 0
+        }
+        if let wr = try c.decodeIfPresent(Double.self, forKey: .widthRatio), wr.isFinite {
+            widthRatio = min(max(wr, 0.15), 1.0)
+        } else {
+            widthRatio = nil
+        }
+    }
+}
+
 struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     var headerLeft: ReaderMarginSlot
     var headerCenter: ReaderMarginSlot
@@ -429,6 +595,8 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     var showHeaderDivider: Bool
     var chromeStyle: ReaderHeaderFooterStyle
     var progressBarStyle: ReaderProgressBarStyle
+    var layoutMode: ReaderMarginLayoutMode
+    var freeWidgets: [ReaderFreeMarginWidget]
 
     init(
         headerLeft: ReaderMarginSlot = .chapterTitle,
@@ -441,7 +609,9 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         opacity: Double = 0.55,
         showHeaderDivider: Bool = false,
         chromeStyle: ReaderHeaderFooterStyle = .minimal,
-        progressBarStyle: ReaderProgressBarStyle = .hairline
+        progressBarStyle: ReaderProgressBarStyle = .hairline,
+        layoutMode: ReaderMarginLayoutMode = .classicGrid,
+        freeWidgets: [ReaderFreeMarginWidget] = []
     ) {
         self.headerLeft = headerLeft
         self.headerCenter = headerCenter
@@ -454,6 +624,8 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         self.showHeaderDivider = showHeaderDivider
         self.chromeStyle = chromeStyle
         self.progressBarStyle = progressBarStyle
+        self.layoutMode = layoutMode
+        self.freeWidgets = freeWidgets
     }
 
     init(from decoder: Decoder) throws {
@@ -469,6 +641,38 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         showHeaderDivider = try c.decodeIfPresent(Bool.self, forKey: .showHeaderDivider) ?? false
         chromeStyle = decodeLenientEnum(ReaderHeaderFooterStyle.self, c, key: .chromeStyle, fallback: .minimal)
         progressBarStyle = decodeLenientEnum(ReaderProgressBarStyle.self, c, key: .progressBarStyle, fallback: .hairline)
+        layoutMode = decodeLenientEnum(ReaderMarginLayoutMode.self, c, key: .layoutMode, fallback: .classicGrid)
+        freeWidgets = (try? c.decodeIfPresent([ReaderFreeMarginWidget].self, forKey: .freeWidgets)) ?? []
+    }
+
+    /// Converts the classic 6-slot configuration (plus progress bar) into normalized free-canvas widgets.
+    func seededFreeWidgetsFromClassic() -> [ReaderFreeMarginWidget] {
+        var result: [ReaderFreeMarginWidget] = []
+        let mappings: [(ReaderMarginSlot, Double, Double, ReaderMarginHorizontalAnchor)] = [
+            (headerLeft, 0.0, 0.0, .leading),
+            (headerCenter, 0.5, 0.0, .center),
+            (headerRight, 1.0, 0.0, .trailing),
+            (footerLeft, 0.0, 0.985, .leading),
+            (footerCenter, 0.5, 0.985, .center),
+            (footerRight, 1.0, 0.985, .trailing)
+        ]
+        for (slot, x, y, anchor) in mappings {
+            if let kind = ReaderFreeWidgetKind(slot: slot) {
+                result.append(ReaderFreeMarginWidget(kind: kind, xRatio: x, yRatio: y, anchor: anchor))
+            }
+        }
+        if progressBarStyle != .hidden {
+            result.append(
+                ReaderFreeMarginWidget(
+                    kind: .progressBar,
+                    xRatio: 0.5,
+                    yRatio: 1.0,
+                    anchor: .center,
+                    widthRatio: 1.0
+                )
+            )
+        }
+        return result
     }
 
     static let `default` = ReaderHeaderFooterConfig()

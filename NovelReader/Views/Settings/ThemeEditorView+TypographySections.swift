@@ -1042,6 +1042,38 @@ extension ThemeEditorView {
                     .buttonStyle(.plain)
                 }
 
+                Picker("页眉页脚排版模式", selection: Binding(
+                    get: { session.draft.headerFooter.layoutMode },
+                    set: { newMode in
+                        session.draft.headerFooter.layoutMode = newMode
+                        if newMode == .freeCanvas && session.draft.headerFooter.freeWidgets.isEmpty {
+                            session.draft.headerFooter.freeWidgets = session.draft.headerFooter.seededFreeWidgetsFromClassic()
+                        }
+                    }
+                )) {
+                    ForEach(ReaderMarginLayoutMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                if session.draft.headerFooter.layoutMode == .freeCanvas {
+                    HStack(spacing: 8) {
+                        Text("当前已保存 \(session.draft.headerFooter.freeWidgets.count) 个自由拖拽元素（可在阅读器内直接拖动摆放）")
+                            .font(.caption2)
+                            .foregroundStyle(editorChromePalette.inkSecondary)
+                        Spacer()
+                        Button("按六宫格重排") {
+                            session.draft.headerFooter.freeWidgets = session.draft.headerFooter.seededFreeWidgetsFromClassic()
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.accent)
+                        .buttonStyle(.plain)
+                    }
+                    .padding(10)
+                    .background(editorChromePalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
                 marginSlotRow("顶部左侧", selection: $session.draft.headerFooter.headerLeft)
                 Divider().opacity(0.3)
                 marginSlotRow("顶部居中", selection: $session.draft.headerFooter.headerCenter)

@@ -551,6 +551,7 @@ struct ReaderCSSGodCommentCardView: View {
     let secondaryInk: UIColor
     let paper: UIColor
     var compact: Bool = false
+    var maxLines: Int = 0
 
     var body: some View {
         let tagColor = Color(uiColor: (
@@ -574,7 +575,7 @@ struct ReaderCSSGodCommentCardView: View {
                 .font(Font(textBlock.resolvedFont(baseFont: baseFont, fallbackSize: bodySize, fallbackWeight: textBlock.fontWeight ?? .regular)))
                 .tracking(textBlock.letterSpacing ?? 0)
                 .foregroundStyle(textColor)
-                .lineLimit(compact ? 1 : nil)
+                .lineLimit(maxLines > 0 ? maxLines : nil)
                 .multilineTextAlignment(.leading)
 
             Spacer(minLength: 0)

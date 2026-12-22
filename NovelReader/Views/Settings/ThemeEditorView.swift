@@ -85,7 +85,7 @@ struct ThemeEditorView: View {
         case commentBubble = "段评气泡"
         case godComment = "神评卡片"
         case chapterBar = "本章说栏"
-        case paperAndWallpaper = "壁纸纸纹"
+        case paperAndWallpaper = "阅读壁纸"
         case colorsAndGlass = "配色玻璃"
         case settingsCards = "栏目样式"
         case icons = "全局图标"

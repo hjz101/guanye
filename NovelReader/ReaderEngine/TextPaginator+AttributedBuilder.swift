@@ -867,7 +867,21 @@ extension TextPaginator {
                         ]
                         result.append(NSAttributedString(string: "\u{FFFC}", attributes: spacerAttrs))
                     }
-                    result.append(NSAttributedString(string: god.previewText, attributes: textAttrs))
+                    let renderedGodText: String
+                    if cStyle.godCommentMaxLines > 0 {
+                        let tagWidth = (tagText as NSString).size(withAttributes: [.font: godTagFont]).width + (godTagHasBox ? (godTagPadR + 6) : 0)
+                        let cardBudgetWidth = max(180, 340 - (godParagraphStyle.headIndent + abs(godParagraphStyle.tailIndent)))
+                        renderedGodText = truncateGodCommentText(
+                            god.previewText,
+                            font: godBodyFont,
+                            firstLineUsedWidth: tagWidth,
+                            lineWidth: cardBudgetWidth,
+                            maxLines: cStyle.godCommentMaxLines
+                        )
+                    } else {
+                        renderedGodText = god.previewText
+                    }
+                    result.append(NSAttributedString(string: renderedGodText, attributes: textAttrs))
                     if !isLast || !isLastGod || chapterAnchor != nil {
                         result.append(NSAttributedString(string: "\n", attributes: textAttrs))
                     }
@@ -1014,6 +1028,48 @@ extension TextPaginator {
         }
 
         return result
+    }
+
+    /// Truncates a god-comment body cleanly to at most `maxLines` visual lines using CoreText line breaking.
+    static func truncateGodCommentText(
+        _ text: String,
+        font: UIFont,
+        firstLineUsedWidth: CGFloat,
+        lineWidth: CGFloat,
+        maxLines: Int
+    ) -> String {
+        let limit = max(1, maxLines)
+        let clean = text.replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return clean }
+
+        let attr = NSAttributedString(string: clean, attributes: [.font: font])
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+        let utf16Count = attr.length
+        var start = 0
+        var lineIndex = 0
+        var lastLineStart = 0
+
+        while start < utf16Count && lineIndex < limit {
+            let budget = lineIndex == 0 ? max(48, lineWidth - firstLineUsedWidth) : max(64, lineWidth)
+            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(budget))
+            if count <= 0 { break }
+            lastLineStart = start
+            start += count
+            lineIndex += 1
+        }
+
+        if start >= utf16Count {
+            return clean
+        }
+
+        let ns = clean as NSString
+        // Leave room for trailing ellipsis on the final allowed line.
+        let cutEnd = max(lastLineStart + 1, start - 1)
+        let prefix = ns.substring(to: min(cutEnd, utf16Count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix + "…"
     }
 
 }

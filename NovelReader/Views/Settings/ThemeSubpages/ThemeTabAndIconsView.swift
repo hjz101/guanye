@@ -19,17 +19,10 @@ struct ThemeTabAndIconsView: View {
     }
 
     private var dockPreviewSlots: [(slot: ThemeIconSlot, title: String)] {
-        if settings.tabBarFourPlusOneEnabled {
-            return [
-                (.tabBookshelf, "书架"),
-                (.tabDiscover, "发现"),
-                (.tabJournal, "手账"),
-                (.tabSettings, "设置")
-            ]
-        }
-        return [
+        [
             (.tabBookshelf, "书架"),
             (.tabDiscover, "发现"),
+            (.tabJournal, "手账"),
             (.tabSettings, "设置")
         ]
     }
@@ -38,7 +31,6 @@ struct ThemeTabAndIconsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 liveDockPreviewCard
-                dockModeCard
                 iconSlotsGridCard
             }
             .padding(.horizontal, 18)
@@ -138,29 +130,6 @@ struct ThemeTabAndIconsView: View {
         }
         .padding(14)
         .groupedStudyCard(palette)
-    }
-
-    private var dockModeCard: some View {
-        ThemeDirectoryGroupCard(palette: palette) {
-            Toggle(isOn: Binding(
-                get: { settings.tabBarFourPlusOneEnabled },
-                set: { settings.tabBarFourPlusOneEnabled = $0 }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("4+1 底栏模式（显示阅读手账）")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(palette.inkPrimary)
-                    Text(settings.tabBarFourPlusOneEnabled
-                         ? "书架 · 发现 · 手账 · 设置 + 搜索"
-                         : "精简 3+1 模式（书架 · 发现 · 设置 + 搜索）")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-            }
-            .tint(palette.accent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-        }
     }
 
     private var iconSlotsGridCard: some View {

@@ -96,9 +96,9 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
         anchors.first { $0.id == id }
     }
 
-    /// Selects up to `limit` deduplicated top hot comments for the chapter-end glass bar:
-    /// prefers native chapter comments, then inline chapter god-comment highlights, then paragraph
-    /// native comments, and finally local chapter notes.
+    /// Selects up to `limit` deduplicated top chapter comments ("本章说") for the chapter-end glass bar:
+    /// uses ONLY real chapter comments (`chapterAnchor.nativeComments`) and local chapter notes —
+    /// never falls back to inline paragraph god-comments (`godAnchors`) so 本章说 and 神评 stay strictly distinct.
     func hotCommentPreviews(limit: Int, localNotes: [String] = []) -> [ChapterHotCommentPreview] {
         guard limit > 0 else { return [] }
         var result: [ChapterHotCommentPreview] = []
@@ -123,8 +123,8 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
 
         if let chapterNative = chapterAnchor?.nativeComments, !chapterNative.isEmpty {
             let sorted = chapterNative.sorted { lhs, rhs in
-                if lhs.isGodComment != rhs.isGodComment { return lhs.isGodComment }
-                return lhs.likes > rhs.likes
+                if lhs.likes != rhs.likes { return lhs.likes > rhs.likes }
+                return lhs.isGodComment && !rhs.isGodComment
             }
             for item in sorted {
                 appendIfUnique(ChapterHotCommentPreview(
@@ -135,37 +135,6 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
                     isGodComment: item.isGodComment
                 ))
             }
-        }
-
-        let godAnchors = anchors
-            .filter { $0.kind == .godComment && !$0.previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .sorted { $0.count > $1.count }
-        for god in godAnchors {
-            let tag = god.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            appendIfUnique(ChapterHotCommentPreview(
-                id: "god-\(god.id)",
-                author: tag.isEmpty ? "热评" : tag,
-                content: god.previewText,
-                likes: god.count,
-                isGodComment: true
-            ))
-        }
-
-        let paraNative = anchors
-            .filter { $0.kind == .paragraph && !$0.nativeComments.isEmpty }
-            .flatMap(\.nativeComments)
-            .sorted { lhs, rhs in
-                if lhs.isGodComment != rhs.isGodComment { return lhs.isGodComment }
-                return lhs.likes > rhs.likes
-            }
-        for item in paraNative {
-            appendIfUnique(ChapterHotCommentPreview(
-                id: "para-\(item.id)",
-                author: item.author,
-                content: item.content,
-                likes: item.likes,
-                isGodComment: item.isGodComment
-            ))
         }
 
         for (idx, note) in localNotes.enumerated() {
@@ -179,6 +148,27 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
         }
 
         return result
+    }
+
+    /// Returns a new bundle with fetched remote chapter comments attached to `chapterAnchor`.
+    func withInjectedChapterComments(_ items: [ChapterCommentItem]) -> ChapterCommentsBundle {
+        guard !items.isEmpty,
+              let idx = anchors.firstIndex(where: { $0.kind == .chapter }) else {
+            return self
+        }
+        var updated = anchors
+        let old = updated[idx]
+        updated[idx] = CommentAnchor(
+            id: old.id,
+            paragraphIndex: old.paragraphIndex,
+            kind: .chapter,
+            count: max(old.count, items.count),
+            previewText: old.previewText,
+            remoteURL: old.remoteURL,
+            title: old.title,
+            nativeComments: items
+        )
+        return ChapterCommentsBundle(anchors: updated)
     }
 }
 
@@ -627,5 +617,283 @@ enum ChapterCommentParser {
             return texts.joined(separator: " ")
         }
         return ""
+    }
+}
+
+// MARK: - Background Remote 本章说 Preview Fetcher & Parser
+
+/// Lightweight cached fetcher that resolves real chapter comments ("本章说") from a Legado
+/// `chapterAnchor.remoteURL` (JSON API or mobile HTML review page) so the chapter-end glass bar
+/// displays real chapter comments inline without requiring the user to tap into the WebView first.
+enum RemoteChapterCommentFetcher {
+    private final class CachedCommentBox: NSObject {
+        let items: [ChapterCommentItem]
+        init(_ items: [ChapterCommentItem]) { self.items = items }
+    }
+
+    private nonisolated(unsafe) static let cache: NSCache<NSString, CachedCommentBox> = {
+        let c = NSCache<NSString, CachedCommentBox>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func cachedComments(for urlString: String) -> [ChapterCommentItem]? {
+        cache.object(forKey: urlString as NSString)?.items
+    }
+
+    static func fetchChapterComments(
+        urlString: String,
+        sourceKey: String?,
+        limit: Int = 8
+    ) async -> [ChapterCommentItem] {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") else {
+            return []
+        }
+        if let hit = cachedComments(for: trimmed) {
+            return Array(hit.prefix(limit))
+        }
+        guard let url = URL(string: trimmed) else { return [] }
+
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        let cookieHeader = LegadoRuntimeStore.shared.getCookie(for: trimmed, sourceKey: sourceKey)
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+
+        do {
+            let (data, response) = try await LegadoNetwork.session.data(for: request)
+            guard !Task.isCancelled else { return [] }
+            if let http = response as? HTTPURLResponse, !(200..<400).contains(http.statusCode) {
+                return []
+            }
+            let payload = String(data: data, encoding: .utf8)
+                ?? String(decoding: data, as: UTF8.self)
+            let parsed = parseComments(from: payload, limit: max(limit, 8))
+            cache.setObject(CachedCommentBox(parsed), forKey: trimmed as NSString)
+            return Array(parsed.prefix(limit))
+        } catch {
+            return []
+        }
+    }
+
+    /// Parses real chapter comments from either JSON API responses or mobile HTML review pages.
+    static func parseComments(from payload: String, limit: Int = 8) -> [ChapterCommentItem] {
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return [] }
+
+        // 1. Direct JSON payload
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            let fromJSON = extractCommentsFromJSON(trimmed, limit: limit)
+            if !fromJSON.isEmpty { return fromJSON }
+        }
+
+        // 2. Embedded JSON inside HTML `<script>` (e.g. `__INITIAL_STATE__`, `reviewList`, `commentList`)
+        if trimmed.contains("<") {
+            let embedded = extractCommentsFromEmbeddedScripts(trimmed, limit: limit)
+            if !embedded.isEmpty { return embedded }
+
+            // 3. Structured HTML comment DOM nodes via SwiftSoup
+            let fromHTML = extractCommentsFromHTML(trimmed, limit: limit)
+            if !fromHTML.isEmpty { return fromHTML }
+        }
+
+        return []
+    }
+
+    private static func extractCommentsFromJSON(_ jsonText: String, limit: Int) -> [ChapterCommentItem] {
+        guard let data = jsonText.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) else {
+            return []
+        }
+        var collected: [ChapterCommentItem] = []
+        var seen = Set<String>()
+        collectJSONComments(from: root, into: &collected, seen: &seen, limit: limit, depth: 0)
+        return collected
+    }
+
+    private static func collectJSONComments(
+        from node: Any,
+        into result: inout [ChapterCommentItem],
+        seen: inout Set<String>,
+        limit: Int,
+        depth: Int
+    ) {
+        guard result.count < limit, depth < 7 else { return }
+
+        if let array = node as? [Any] {
+            for item in array {
+                if result.count >= limit { break }
+                collectJSONComments(from: item, into: &result, seen: &seen, limit: limit, depth: depth + 1)
+            }
+            return
+        }
+
+        guard let dict = node as? [String: Any] else { return }
+
+        let contentKeys = ["content", "comment", "reviewContent", "commentContent", "text", "body", "msg", "message"]
+        if let rawContent = contentKeys.compactMap({ dict[$0] as? String })
+            .map({ stripHTMLTags($0).trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { $0.count >= 2 && $0.count <= 400 }) {
+            let key = String(rawContent.prefix(40)).lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                let author = extractAuthor(from: dict)
+                let likes = extractLikes(from: dict)
+                let created = (dict["createTime"] as? String)
+                    ?? (dict["createdAt"] as? String)
+                    ?? (dict["time"] as? String)
+                    ?? ""
+                let isGod = (dict["isGod"] as? Bool)
+                    ?? (dict["isHot"] as? Bool)
+                    ?? (dict["isBest"] as? Bool)
+                    ?? false
+                let id = (dict["id"] as? String)
+                    ?? (dict["commentId"] as? String)
+                    ?? (dict["reviewId"] as? String)
+                    ?? "remote-\(result.count)"
+                result.append(ChapterCommentItem(
+                    id: id,
+                    author: author.isEmpty ? "书友" : author,
+                    content: rawContent,
+                    likes: likes,
+                    isGodComment: isGod,
+                    createdAt: created
+                ))
+            }
+        }
+
+        // Recurse into known list containers first, then any nested dictionary/array values
+        let priorityKeys = ["list", "reviewList", "commentList", "comments", "reviews", "items", "data", "records", "rows", "result"]
+        for k in priorityKeys {
+            if let child = dict[k] {
+                collectJSONComments(from: child, into: &result, seen: &seen, limit: limit, depth: depth + 1)
+            }
+        }
+        if result.count < limit {
+            for (k, v) in dict where !priorityKeys.contains(k) {
+                if v is [Any] || v is [String: Any] {
+                    collectJSONComments(from: v, into: &result, seen: &seen, limit: limit, depth: depth + 1)
+                }
+            }
+        }
+    }
+
+    private static func extractAuthor(from dict: [String: Any]) -> String {
+        let directKeys = ["nickName", "nickname", "userName", "username", "author", "authorName", "user_name", "name"]
+        for k in directKeys {
+            if let s = dict[k] as? String {
+                let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty { return clean }
+            }
+        }
+        if let user = dict["user"] as? [String: Any] ?? dict["userInfo"] as? [String: Any] {
+            for k in directKeys {
+                if let s = user[k] as? String {
+                    let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty { return clean }
+                }
+            }
+        }
+        return "书友"
+    }
+
+    private static func extractLikes(from dict: [String: Any]) -> Int {
+        let likeKeys = ["likeCount", "likes", "diggCount", "agreeCount", "thumbUpCount", "praiseCount", "upCount", "voteCount"]
+        for k in likeKeys {
+            if let n = dict[k] as? Int { return max(0, n) }
+            if let d = dict[k] as? Double { return max(0, Int(d)) }
+            if let s = dict[k] as? String, let n = Int(s.filter(\.isNumber)) { return max(0, n) }
+        }
+        return 0
+    }
+
+    private static func extractCommentsFromEmbeddedScripts(_ html: String, limit: Int) -> [ChapterCommentItem] {
+        guard let doc = try? SwiftSoup.parse(html),
+              let scripts = try? doc.select("script").array() else { return [] }
+        for script in scripts {
+            let code = script.data()
+            guard code.contains("content") || code.contains("comment") || code.contains("review") else { continue }
+            if let start = code.firstIndex(of: "{"), let end = code.lastIndex(of: "}"), start < end {
+                let candidate = String(code[start...end])
+                let items = extractCommentsFromJSON(candidate, limit: limit)
+                if !items.isEmpty { return items }
+            }
+            if let start = code.firstIndex(of: "["), let end = code.lastIndex(of: "]"), start < end {
+                let candidate = String(code[start...end])
+                let items = extractCommentsFromJSON(candidate, limit: limit)
+                if !items.isEmpty { return items }
+            }
+        }
+        return []
+    }
+
+    private static func extractCommentsFromHTML(_ html: String, limit: Int) -> [ChapterCommentItem] {
+        guard let doc = try? SwiftSoup.parse(html) else { return [] }
+        _ = try? doc.select("script, style, nav, header, footer").remove()
+
+        let cardSelectors = [
+            ".comment-item", ".review-item", ".cmt-item", ".comment-card",
+            "[class*='comment-item']", "[class*='review-item']", ".comment-list li",
+            "article", ".item"
+        ]
+        var result: [ChapterCommentItem] = []
+        var seen = Set<String>()
+
+        for selector in cardSelectors {
+            guard let nodes = try? doc.select(selector).array(), !nodes.isEmpty else { continue }
+            for node in nodes {
+                if result.count >= limit { break }
+                let contentText: String = {
+                    for sel in [".comment-content", ".review-content", ".content", ".text", ".body", "p"] {
+                        if let t = try? node.select(sel).first()?.text(),
+                           !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return t.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    }
+                    return ((try? node.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                }()
+                guard contentText.count >= 2, contentText.count <= 320 else { continue }
+                let key = String(contentText.prefix(40)).lowercased()
+                guard !seen.contains(key) else { continue }
+                seen.insert(key)
+
+                let author: String = {
+                    for sel in [".author", ".nickname", ".nick", ".user-name", ".username", ".name"] {
+                        if let t = try? node.select(sel).first()?.text(),
+                           !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return t.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    }
+                    return "书友"
+                }()
+                let likes: Int = {
+                    for sel in [".like-count", ".likes", ".digg", ".agree", "[class*='like']"] {
+                        if let t = try? node.select(sel).first()?.text(),
+                           let n = Int(t.filter(\.isNumber)) {
+                            return n
+                        }
+                    }
+                    return 0
+                }()
+                result.append(ChapterCommentItem(
+                    id: "html-\(result.count)",
+                    author: author,
+                    content: contentText,
+                    likes: likes
+                ))
+            }
+            if !result.isEmpty { break }
+        }
+        return result
+    }
+
+    private static func stripHTMLTags(_ raw: String) -> String {
+        guard raw.contains("<") && raw.contains(">") else { return raw }
+        if let doc = try? SwiftSoup.parseBodyFragment(raw), let text = try? doc.text() {
+            return text
+        }
+        return raw.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
     }
 }

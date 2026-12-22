@@ -662,7 +662,7 @@ private struct ThemeStudioComponentsGroupSection: View {
 
     var body: some View {
         let iconCount = pack.iconOverrides.count
-        let dockLabel = tabBarFourPlusOneEnabled ? "4+1" : "3+1"
+        let dockLabel = "4+1"
         let coverCount = pack.chrome.defaultCoverLightFilenames.count + pack.chrome.defaultCoverDarkFilenames.count
 
         VStack(alignment: .leading, spacing: 6) {
@@ -679,7 +679,7 @@ private struct ThemeStudioComponentsGroupSection: View {
                         palette: palette,
                         slot: .themeReaderStyle,
                         title: "阅读界面",
-                        summary: "\(pack.readerPaper.texture.displayName) · \(pack.commentStyle.bubbleStyle.displayName)"
+                        summary: "\(pack.commentStyle.bubbleStyle.displayName) · \(pack.headerFooter.progressBarStyle.displayName)"
                     )
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))

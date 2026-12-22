@@ -45,7 +45,13 @@ extension ThemeEditorView {
         // Scale typography smoothly in compact strip; render 1:1 exact metrics in normal split canvas
         let scale: CGFloat = compact ? 0.78 : 1.0
         let bodyFontSize = CGFloat(typo.fontSize) * scale
-        let bodyUIFont = typo.fontFamily.uiFont(size: bodyFontSize, weight: .regular)
+        let bodyUIFont: UIFont = {
+            if let ps = typo.customFontPostScriptName, !ps.isEmpty,
+               let custom = UIFont(name: ps, size: bodyFontSize) {
+                return custom
+            }
+            return typo.fontFamily.uiFont(size: bodyFontSize, weight: .regular)
+        }()
         let lineSpace = CGFloat(typo.lineSpacing) * scale
         let paraSpace = CGFloat(typo.paragraphSpacing) * scale
         let kerning = CGFloat(typo.letterSpacing) * scale
@@ -92,13 +98,6 @@ extension ThemeEditorView {
                         tiled: session.draft.readerPaper.backgroundTileMode
                     )
                     paperBgColor.opacity(min(max(session.draft.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
-                }
-                if session.draft.readerPaper.texture != .none {
-                    ProceduralPaperTextureView(
-                        texture: session.draft.readerPaper.texture,
-                        intensity: session.draft.readerPaper.textureIntensity,
-                        isDark: previewIsDark
-                    )
                 }
             }
             .contentShape(Rectangle())
@@ -342,7 +341,7 @@ extension ThemeEditorView {
                                 jumpToModule(.godComment)
                             } label: {
                                 ReaderCSSGodCommentCardView(
-                                    text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！",
+                                    text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！这一幕既收束了前文三十章的暗线，又给下一章朱雀街风波埋下绝妙伏笔。",
                                     containerBlock: css.godComment,
                                     tagBlock: css.godCommentTag,
                                     textBlock: css.godCommentText,
@@ -351,7 +350,8 @@ extension ThemeEditorView {
                                     ink: paperTextUI,
                                     secondaryInk: secondaryInkUI,
                                     paper: paperBgUI,
-                                    compact: true
+                                    compact: true,
+                                    maxLines: session.draft.commentStyle.godCommentMaxLines
                                 )
                                 .padding(2)
                                 .hotspotHighlight(
@@ -408,14 +408,34 @@ extension ThemeEditorView {
                                     .frame(minHeight: max(16, CGFloat(hf.footerHeight) * 0.85))
 
                                     if showPreviewProgressBar {
-                                        ZStack(alignment: .leading) {
-                                            Capsule()
-                                                .fill(marginTextColor.opacity(0.22))
-                                                .frame(height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
-                                            Capsule()
-                                                .fill(defaultAccent.opacity(0.82))
-                                                .frame(width: 96, height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
+                                        let barH = max(1.0, hf.resolvedProgressBarHeight)
+                                        let barRadius = hf.resolvedProgressBarCornerRadius
+                                        let trackColor = hf.progressBarTrackColorHex
+                                            .flatMap { UIColor(hexString: $0) }
+                                            .map(Color.init(uiColor:)) ?? marginTextColor.opacity(0.22)
+                                        let fillColor = hf.progressBarFillColorHex
+                                            .flatMap { UIColor(hexString: $0) }
+                                            .map(Color.init(uiColor:)) ?? defaultAccent.opacity(0.82)
+                                        let widthRatio = CGFloat(min(max(hf.progressBarWidthRatio, 0.2), 1.0))
+                                        GeometryReader { barGeo in
+                                            let barW = max(24, barGeo.size.width * widthRatio)
+                                            ZStack(alignment: .leading) {
+                                                RoundedRectangle(cornerRadius: barRadius, style: .continuous)
+                                                    .fill(trackColor)
+                                                RoundedRectangle(cornerRadius: barRadius, style: .continuous)
+                                                    .fill(fillColor)
+                                                    .frame(width: barW * 0.42)
+                                                    .shadow(
+                                                        color: hf.progressBarStyle == .glowCapsule ? fillColor.opacity(0.55) : .clear,
+                                                        radius: 4,
+                                                        x: 0,
+                                                        y: 0
+                                                    )
+                                            }
+                                            .frame(width: barW, height: barH)
+                                            .frame(maxWidth: .infinity, alignment: .center)
                                         }
+                                        .frame(height: max(4, barH))
                                     }
                                 }
                                 .padding(.top, 2)
@@ -464,7 +484,7 @@ extension ThemeEditorView {
                 HStack(spacing: 3) {
                     Image(systemName: compact ? "arrow.down.left.and.arrow.up.right" : "photo")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text(compact ? "展开画布" : "背景/纸纹")
+                    Text(compact ? "展开画布" : "阅读壁纸")
                         .font(.system(size: 10, weight: .semibold))
                 }
                 .foregroundStyle(currentModule == .paperAndWallpaper && !compact ? previewPalette.primaryButtonFg : previewPalette.inkPrimary)

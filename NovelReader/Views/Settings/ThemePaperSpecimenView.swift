@@ -43,14 +43,6 @@ struct ThemePaperSpecimenView: View {
                 .opacity(1.0 - min(max(pack.readerPaper.backgroundOverlayOpacity * 0.65, 0.12), 0.72))
             }
 
-            if pack.readerPaper.texture != .none {
-                ProceduralPaperTextureView(
-                    texture: pack.readerPaper.texture,
-                    intensity: pack.readerPaper.textureIntensity,
-                    isDark: isDark
-                )
-            }
-
             LinearGradient(
                 colors: [
                     Color.clear,

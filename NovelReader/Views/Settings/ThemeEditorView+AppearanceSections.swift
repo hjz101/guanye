@@ -11,49 +11,7 @@ extension ThemeEditorView {
         let pickerPalette = editorChromePalette
 
         return VStack(spacing: 12) {
-            // 1. Procedural Paper Texture
-            VStack(alignment: .leading, spacing: 10) {
-                Text("内置程序化纸纹（零体积 · 120Hz 流畅）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkMuted)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 8)], spacing: 8) {
-                    ForEach(ReaderPaperTexture.allCases) { tex in
-                        let selected = (session.draft.readerPaper.texture == tex)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                session.draft.readerPaper.texture = tex
-                            }
-                        } label: {
-                            Text(tex.displayName)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(
-                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1.2)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                if session.draft.readerPaper.texture != .none {
-                    labeledSlider("纸纹清晰度", valueText: "\(themeSafeInt(session.draft.readerPaper.textureIntensity * 100))%") {
-                        Slider(value: $session.draft.readerPaper.textureIntensity, in: 0.15...1.0, step: 0.05)
-                            .tint(editorChromePalette.accent)
-                    }
-                }
-            }
-            .padding(12)
-            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            // 2. Linked Reader Paper Colors
+            // 1. Linked Reader Paper Colors
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(isOn: $session.draft.readerPaper.linkPaperColors) {
                     VStack(alignment: .leading, spacing: 2) {

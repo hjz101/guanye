@@ -411,6 +411,11 @@ extension ReaderViewModel {
             }
             verticalNextLoadState = .idle
             schedulePreloadAndAdjacentPages(around: nextIndex)
+            scheduleRemoteChapterCommentPrefetch(
+                forChapterIndex: nextIndex,
+                chapterAnchor: baseComments.chapterAnchor,
+                cancellingPrevious: false
+            )
         } catch {
             guard resetTokenBefore == verticalStreamResetToken else { return }
             if Task.isCancelled || error is CancellationError {

@@ -555,7 +555,7 @@ final class ReaderSettingsStore {
         self.verticalWritingEnabled = defaults.object(forKey: Keys.verticalWritingEnabled) as? Bool ?? false
         self.verticalWritingStandardTapDirection = defaults.object(forKey: Keys.verticalWritingStandardTapDirection) as? Bool ?? false
         self.autoSilentSourceFailover = defaults.object(forKey: Keys.autoSilentSourceFailover) as? Bool ?? true
-        self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
+        self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? true
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
         self.discoverSourceOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])

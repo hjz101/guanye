@@ -75,8 +75,6 @@ enum ThemeAIPromptHelper {
     "lightTextHex": "#1B334D",
     "darkBackgroundHex": "#0E1826",
     "darkTextHex": "#D9EAF8",
-    "texture": "xuanPaper",
-    "textureIntensity": 0.18,
     "dialogueColorHex": "#2B8AE8"
   },
   "commentStyle": {
@@ -84,7 +82,21 @@ enum ThemeAIPromptHelper {
     "bubbleHeight": 24,
     "bubbleTextSize": 10,
     "bubbleTextOffsetX": 0,
-    "bubbleTextOffsetY": 1
+    "bubbleTextOffsetY": 1,
+    "godCommentMaxLines": 3
+  },
+  "headerFooter": {
+    "fontSize": 11,
+    "opacity": 0.48,
+    "chromeStyle": "minimal",
+    "headerHeight": 28,
+    "footerHeight": 26,
+    "progressBarStyle": "glowCapsule",
+    "progressBarHeight": 3.5,
+    "progressBarCornerRadius": 2.0,
+    "progressBarWidthRatio": 0.85,
+    "progressBarFillColorHex": "#2B8AE8",
+    "progressBarTrackColorHex": "#CFE4FA"
   },
   "chapterTitleCSS": ".chapter-kicker { font-size: 12px; letter-spacing: 2.2px; color: var(--accent); text-align: center; margin-bottom: 6px; }\\n.chapter-title { font-family: kaiti; font-size: 23px; font-weight: 700; text-align: center; color: var(--ink); padding: 6px 14px 44px 14px; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 40'><path d='M72 30h36a8 8 0 0 0 1-15.8A11 11 0 0 0 88 8a9 9 0 0 0-16 22Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2' stroke-linejoin='round'/><path d='M90 15l1.8 3.6 3.8 1.6-3.8 1.6-1.8 3.6-1.8-3.6-3.8-1.6 3.8-1.6Z' fill='%23FFD966'/></svg>\\"); background-size: 168px 36px; background-position: bottom center; background-repeat: no-repeat; }",
   "commentBubbleCSS": ".comment-bubble { color: #1B3A57; font-size: 10px; font-weight: 700; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 40'><path d='M12 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 21 10a10 10 0 0 0-9 23Z' fill='%23EBF6FF' stroke='%236B5648' stroke-width='2.4' stroke-linejoin='round'/></svg>\\"); background-size: 100% 100%; background-repeat: no-repeat; }\\n.dark .comment-bubble { color: #E8F4FF; background-image: url(\\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 40'><path d='M12 33h32a10 10 0 0 0 2-19.8A13 13 0 0 0 21 10a10 10 0 0 0-9 23Z' fill='%23203A59' stroke='%236CC0FF' stroke-width='2.2' stroke-linejoin='round'/></svg>\\"); }",

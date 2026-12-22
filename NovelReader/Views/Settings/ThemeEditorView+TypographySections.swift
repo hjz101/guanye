@@ -64,9 +64,12 @@ extension ThemeEditorView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         ForEach(ReaderFontFamily.allCases) { font in
-                            let selected = (liveTypographyPreset.fontFamily == font)
+                            let selected = (liveTypographyPreset.customFontPostScriptName == nil && liveTypographyPreset.fontFamily == font)
                             Button(font.displayName) {
-                                typographyBinding(\.fontFamily).wrappedValue = font
+                                var current = session.draft.typographyPreset ?? settings.currentTypographyPreset()
+                                current.fontFamily = font
+                                current.customFontPostScriptName = nil
+                                session.draft.typographyPreset = current
                             }
                             .font(.caption.weight(selected ? .semibold : .regular))
                             .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
@@ -79,6 +82,62 @@ extension ThemeEditorView {
                             .overlay(Capsule().strokeBorder(selected ? editorChromePalette.accent : .clear, lineWidth: 1))
                             .buttonStyle(.plain)
                         }
+
+                        ForEach(settings.importedFonts) { imported in
+                            let selected = (liveTypographyPreset.customFontPostScriptName == imported.postScriptName)
+                            Button {
+                                var current = session.draft.typographyPreset ?? settings.currentTypographyPreset()
+                                current.customFontPostScriptName = imported.postScriptName
+                                session.draft.typographyPreset = current
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(imported.displayName)
+                                        .font(Font(UIFont(name: imported.postScriptName, size: 12) ?? .systemFont(ofSize: 12, weight: selected ? .semibold : .regular)))
+                                    Text("外部")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkMuted)
+                                }
+                                .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? editorChromePalette.accent.opacity(0.12) : editorChromePalette.cardElevated,
+                                    in: Capsule()
+                                )
+                                .overlay(Capsule().strokeBorder(selected ? editorChromePalette.accent : editorChromePalette.cardBorder, lineWidth: selected ? 1 : 0.6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                                guard let url = urls.first else { return }
+                                do {
+                                    let imported = try CustomFontManager.importFont(from: url)
+                                    settings.refreshImportedFonts()
+                                    var current = session.draft.typographyPreset ?? settings.currentTypographyPreset()
+                                    current.customFontPostScriptName = imported.postScriptName
+                                    session.draft.typographyPreset = current
+                                    feedbackNotice = "已导入并应用字体「\(imported.displayName)」"
+                                } catch {
+                                    feedbackNotice = error.localizedDescription
+                                }
+                            }
+                        } label: {
+                            Label("导入字体", systemImage: "plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(editorChromePalette.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(editorChromePalette.accent.opacity(0.10), in: Capsule())
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        editorChromePalette.accent.opacity(0.45),
+                                        style: StrokeStyle(lineWidth: 0.9, dash: [4, 3])
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -470,7 +529,49 @@ extension ThemeEditorView {
                 ("阴影", "box-shadow: 0 2px 6px rgba(0,0,0,0.08);")
             ]
         ) {
-            EmptyView()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("神评最多显示行数")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkPrimary)
+                    Spacer()
+                    Text(session.draft.commentStyle.godCommentMaxLines == 0
+                         ? "不限行数（全文展开）"
+                         : "最多 \(session.draft.commentStyle.godCommentMaxLines) 行")
+                        .font(.caption2.monospacedDigit().weight(.medium))
+                        .foregroundStyle(editorChromePalette.accent)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach([0, 1, 2, 3, 4, 5, 6], id: \.self) { lines in
+                            let selected = (session.draft.commentStyle.godCommentMaxLines == lines)
+                            Button(lines == 0 ? "不限" : "\(lines) 行") {
+                                withAnimation(AppMotion.snappy) {
+                                    session.draft.commentStyle.godCommentMaxLines = lines
+                                }
+                            }
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    selected ? editorChromePalette.accent : editorChromePalette.cardBorder,
+                                    lineWidth: selected ? 1.0 : 0.6
+                                )
+                            )
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -1158,18 +1259,55 @@ extension ThemeEditorView {
                     .frame(width: 176)
                 }
 
-                HStack {
-                    Text("进度条样式")
-                        .font(.subheadline)
-                        .foregroundStyle(editorChromePalette.inkPrimary)
-                    Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("底部阅读进度条")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+
                     Picker("进度条", selection: $session.draft.headerFooter.progressBarStyle) {
                         ForEach(ReaderProgressBarStyle.allCases) { style in
                             Text(style.displayName).tag(style)
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 196)
+
+                    if session.draft.headerFooter.progressBarStyle != .hidden {
+                        labeledSlider(
+                            "进度条高度",
+                            valueText: String(format: "%.1f pt", session.draft.headerFooter.progressBarHeight)
+                        ) {
+                            Slider(value: $session.draft.headerFooter.progressBarHeight, in: 1.0...8.0, step: 0.5)
+                                .tint(editorChromePalette.accent)
+                        }
+
+                        labeledSlider(
+                            "进度条圆角",
+                            valueText: String(format: "%.1f pt", session.draft.headerFooter.progressBarCornerRadius)
+                        ) {
+                            Slider(value: $session.draft.headerFooter.progressBarCornerRadius, in: 0.0...4.0, step: 0.5)
+                                .tint(editorChromePalette.accent)
+                        }
+
+                        labeledSlider(
+                            "进度条宽度比例",
+                            valueText: "\(themeSafeInt(session.draft.headerFooter.progressBarWidthRatio * 100))%"
+                        ) {
+                            Slider(value: $session.draft.headerFooter.progressBarWidthRatio, in: 0.20...1.0, step: 0.05)
+                                .tint(editorChromePalette.accent)
+                        }
+
+                        optionalColorPickerRow(
+                            title: "进度填充色",
+                            hex: $session.draft.headerFooter.progressBarFillColorHex,
+                            fallbackColor: previewPalette.accent
+                        )
+
+                        optionalColorPickerRow(
+                            title: "进度轨道底色",
+                            hex: $session.draft.headerFooter.progressBarTrackColorHex,
+                            fallbackColor: previewPalette.cardBorder
+                        )
+                    }
                 }
             }
             .padding(12)

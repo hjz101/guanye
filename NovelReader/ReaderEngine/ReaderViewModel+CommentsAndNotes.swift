@@ -381,6 +381,76 @@ extension ReaderViewModel {
         localNotesRevision &+= 1
     }
 
+    /// Background-fetches real chapter comments ("本章说") from a Legado `remoteURL`
+    /// when `nativeComments` are not yet embedded, then refreshes the chapter-end glass bar in place.
+    func scheduleRemoteChapterCommentPrefetch(
+        forChapterIndex targetChapterIndex: Int,
+        chapterAnchor: CommentAnchor?,
+        cancellingPrevious: Bool = true
+    ) {
+        guard let anchor = chapterAnchor,
+              anchor.kind == .chapter,
+              anchor.nativeComments.isEmpty,
+              let remoteURL = anchor.remoteURL,
+              !remoteURL.isEmpty else { return }
+
+        if cancellingPrevious {
+            remoteChapterCommentTask?.cancel()
+        }
+        let privacyEpoch = currentPrivacyGeneration()
+        let sourceKey = book.sourceIdentifier
+        let task = Task { @MainActor [weak self] in
+            let fetched = await RemoteChapterCommentFetcher.fetchChapterComments(
+                urlString: remoteURL,
+                sourceKey: sourceKey,
+                limit: 8
+            )
+            guard let self,
+                  !Task.isCancelled,
+                  !fetched.isEmpty,
+                  self.canContinue(privacyGeneration: privacyEpoch) else { return }
+
+            if self.currentChapterIndex == targetChapterIndex {
+                self.baseChapterComments = self.baseChapterComments.withInjectedChapterComments(fetched)
+                let state = self.localNotesAndComments(
+                    chapterIndex: targetChapterIndex,
+                    baseComments: self.baseChapterComments
+                )
+                self.chapterComments = state.comments
+                self.syncVerticalSegmentNotesAndHighlights(
+                    chapterIndex: targetChapterIndex,
+                    localNotes: state.notes,
+                    highlights: state.highlights,
+                    comments: state.comments
+                )
+                if self.settings.effectivePageTurnMode(for: self.book.id) != .vertical,
+                   self.renderedChapterIndex == targetChapterIndex {
+                    self.repaginate(preservingOffset: true)
+                }
+            } else if let idx = self.verticalTailSegments.firstIndex(where: { $0.chapterIndex == targetChapterIndex }) {
+                let seg = self.verticalTailSegments[idx]
+                let updatedBase = seg.baseComments.withInjectedChapterComments(fetched)
+                let state = self.localNotesAndComments(chapterIndex: targetChapterIndex, baseComments: updatedBase)
+                self.verticalTailSegments[idx] = VerticalScrollChapterSegment(
+                    chapterIndex: seg.chapterIndex,
+                    chapterID: seg.chapterID,
+                    title: seg.title,
+                    rawText: seg.rawText,
+                    displayText: seg.displayText,
+                    paragraphs: seg.paragraphs,
+                    baseComments: updatedBase,
+                    comments: state.comments,
+                    localNotes: state.notes,
+                    highlights: state.highlights,
+                    renderToken: seg.renderToken
+                )
+            }
+        }
+        if cancellingPrevious {
+            remoteChapterCommentTask = task
+        }
+    }
+
     func localNotesAndComments(
         chapterIndex targetChapterIndex: Int,
         baseComments: ChapterCommentsBundle

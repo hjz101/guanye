@@ -146,10 +146,8 @@ struct MainTabView: View {
             }
         }
 
-        static func primaryTabs(fourPlusOne: Bool) -> [RootTab] {
-            fourPlusOne
-                ? [.bookshelf, .discover, .journal, .settings]
-                : [.bookshelf, .discover, .settings]
+        static func primaryTabs(fourPlusOne: Bool = true) -> [RootTab] {
+            [.bookshelf, .discover, .journal, .settings]
         }
     }
 
@@ -608,7 +606,7 @@ struct MainTabView: View {
     }
 
     private var mountedTabsStage: some View {
-        let primaryTabs = RootTab.primaryTabs(fourPlusOne: settings.tabBarFourPlusOneEnabled)
+        let primaryTabs = RootTab.primaryTabs()
         let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
         let navStyle = effectiveIPadNavigationStyle
         let dockHidden = dockVisibility.isHidden(for: selectedTab)
@@ -634,11 +632,9 @@ struct MainTabView: View {
                 tabRootPage(for: .discover, active: selectedTab == .discover) {
                     DiscoverView()
                 }
-                if settings.tabBarFourPlusOneEnabled {
-                    tabRootPage(for: .journal, active: selectedTab == .journal) {
-                        NavigationStack {
-                            ReadingStatsView(isRootTab: true)
-                        }
+                tabRootPage(for: .journal, active: selectedTab == .journal) {
+                    NavigationStack {
+                        ReadingStatsView(isRootTab: true)
                     }
                 }
                 tabRootPage(for: .settings, active: selectedTab == .settings) {
@@ -758,14 +754,6 @@ struct MainTabView: View {
             }
             visitedTabs.insert(newValue)
             dockVisibility.resetScroll()
-        }
-        .onChange(of: settings.tabBarFourPlusOneEnabled) { _, enabled in
-            if !enabled && selectedTab == .journal {
-                selectedTab = .bookshelf
-            }
-            if !enabled && lastPrimaryTab == .journal {
-                lastPrimaryTab = .bookshelf
-            }
         }
     }
 
@@ -949,7 +937,7 @@ struct MainTabView: View {
         )
         if outcome.importedBooksCount > 0 {
             selectedTab = .bookshelf
-        } else if outcome.category == .widget && settings.tabBarFourPlusOneEnabled {
+        } else if outcome.category == .widget {
             selectedTab = .journal
         }
         AppDiagnosticLog.shared.info(.app, "外部文件导入完成[\(outcome.category.badgeTitle)]：\(outcome.message)")

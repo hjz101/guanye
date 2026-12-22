@@ -951,8 +951,6 @@ struct ReaderView: View {
                 if loadedKey == taskKey, let loadedImage { return loadedImage }
                 return ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius)
             }()
-            let activeTexture: ReaderPaperTexture = eInkPaper ? .xuanPaper : pack.readerPaper.texture
-            let activeTextureIntensity = eInkPaper ? 0.14 : pack.readerPaper.textureIntensity
             ZStack {
                 settings.effectiveBackgroundColor
                 if let img = displayImage {
@@ -995,13 +993,6 @@ struct ReaderView: View {
                         }
                     }
                     settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
-                }
-                if activeTexture != .none {
-                    ProceduralPaperTextureView(
-                        texture: activeTexture,
-                        intensity: activeTextureIntensity,
-                        isDark: isDark
-                    )
                 }
             }
             .task(id: taskKey) {

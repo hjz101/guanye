@@ -104,28 +104,7 @@ struct ThemeReaderStyleHubView: View {
     }
 
     private var chapterTitleAndPaperCard: some View {
-        let textureBinding = Binding<ReaderPaperTexture>(
-            get: { activePack.readerPaper.texture },
-            set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
-                    pack.readerPaper.texture = val
-                }
-            }
-        )
-        let intensityBinding = Binding<Double>(
-            get: { activePack.readerPaper.textureIntensity },
-            set: { val in
-                ThemeSubpagePackMutator.mutateEffectivePack(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    deferDiskWrite: true
-                ) { pack in
-                    pack.readerPaper.textureIntensity = val
-                }
-            }
-        )
-
-        return VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             Button {
                 showTitleDesigner = true
             } label: {
@@ -143,33 +122,6 @@ struct ThemeReaderStyleHubView: View {
                 .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-
-            Divider().opacity(0.28)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("纸面纹理")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                Picker("纸面纹理", selection: textureBinding) {
-                    ForEach(ReaderPaperTexture.allCases) { item in
-                        Text(item.displayName).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-
-            if activePack.readerPaper.texture != .none {
-                ThemeSubpageSliderRow(
-                    palette: palette,
-                    title: "纸纹浓度",
-                    valueText: "\(Int((activePack.readerPaper.textureIntensity * 100).rounded()))%",
-                    value: intensityBinding,
-                    range: 0.10...1.0,
-                    onEditingChanged: { editing in
-                        if !editing { ThemeSubpagePackMutator.flush(themeManager: themeManager) }
-                    }
-                )
-            }
         }
         .padding(14)
         .groupedStudyCard(palette)

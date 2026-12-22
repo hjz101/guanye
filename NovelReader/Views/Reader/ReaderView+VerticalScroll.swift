@@ -683,7 +683,8 @@ extension ReaderView {
                             accent: cfg.resolvedAccentUIColor,
                             ink: cfg.resolvedTextUIColor,
                             secondaryInk: cfg.resolvedSecondaryUIColor,
-                            paper: cfg.resolvedBackgroundUIColor
+                            paper: cfg.resolvedBackgroundUIColor,
+                            maxLines: cStyle.godCommentMaxLines
                         )
                     }
                     .buttonStyle(.plain)

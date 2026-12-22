@@ -103,7 +103,7 @@ private enum MarginWidgetSwiftUIRenderer {
         let capsulePadW: CGFloat = headerFooter.chromeStyle == .glassCapsule ? 16 : 0
         let capsulePadH: CGFloat = headerFooter.chromeStyle == .glassCapsule ? 5 : 0
         if widget.kind.isBarKind {
-            let h: CGFloat = widget.kind == .batteryBar ? 4 : (headerFooter.progressBarStyle == .chapterTicks ? 3 : 2)
+            let h: CGFloat = widget.kind == .batteryBar ? 4 : max(1.0, headerFooter.resolvedProgressBarHeight)
             return CGSize(width: metrics.usableWidth, height: h)
         }
         if widget.kind == .battery {
@@ -130,16 +130,38 @@ private enum MarginWidgetSwiftUIRenderer {
         let ink = textColor.opacity(opacity)
 
         if widget.kind.isBarKind {
+            let isProgress = (widget.kind == .progressBar)
             let ratio: CGFloat = widget.kind == .batteryBar
                 ? CGFloat(min(max(snapshot.batteryLevel, 0.04), 1.0))
                 : CGFloat(min(max(context.chapterProgressFraction, 0.04), 1.0))
+            let barHeight = isProgress ? max(1.0, headerFooter.resolvedProgressBarHeight) : max(3, placed.unrotatedSize.height)
+            let radius = isProgress ? headerFooter.resolvedProgressBarCornerRadius : barHeight * 0.5
+            let trackColor: Color = {
+                if isProgress, let hex = headerFooter.progressBarTrackColorHex, let ui = UIColor(hexString: hex) {
+                    return Color(uiColor: ui)
+                }
+                return textColor.opacity(0.14)
+            }()
+            let fillColor: Color = {
+                if isProgress, let hex = headerFooter.progressBarFillColorHex, let ui = UIColor(hexString: hex) {
+                    return Color(uiColor: ui)
+                }
+                return textColor.opacity(min(1.0, 0.48 * opacity / 0.55))
+            }()
             ZStack(alignment: .leading) {
-                Capsule().fill(textColor.opacity(0.14))
-                Capsule()
-                    .fill(textColor.opacity(min(1.0, 0.48 * opacity / 0.55)))
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(trackColor)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(fillColor)
                     .frame(width: max(5, placed.unrotatedSize.width * ratio))
+                    .shadow(
+                        color: (isProgress && headerFooter.progressBarStyle == .glowCapsule) ? fillColor.opacity(0.55) : .clear,
+                        radius: 4,
+                        x: 0,
+                        y: 0
+                    )
             }
-            .frame(width: placed.unrotatedSize.width, height: max(3, placed.unrotatedSize.height))
+            .frame(width: placed.unrotatedSize.width, height: barHeight)
         } else {
             let align: Alignment = switch widget.anchor {
             case .leading: .leading

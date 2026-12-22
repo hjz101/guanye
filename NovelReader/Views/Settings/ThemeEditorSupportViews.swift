@@ -358,13 +358,8 @@ struct ThemeFullscreenReaderPreview: View {
                     .ignoresSafeArea()
             }
 
-            if pack.readerPaper.texture != .none {
-                ProceduralPaperTextureView(
-                    texture: pack.readerPaper.texture,
-                    intensity: pack.readerPaper.textureIntensity,
-                    isDark: isDark
-                )
-                .ignoresSafeArea()
+            if pack.readerPaper.backgroundOverlayOpacity >= 0 {
+                EmptyView()
             }
 
             VStack(spacing: 0) {
@@ -472,7 +467,7 @@ struct ThemeFullscreenReaderPreview: View {
 
                         // Sample CSS + SVG God Comment Card
                         ReaderCSSGodCommentCardView(
-                            text: "长安夜雨配铜鱼符，这一幕的画面感绝了！",
+                            text: "长安夜雨配铜鱼符，这一幕的画面感绝了！朱雀街灯笼渐次亮起，伏笔与氛围同时拉满。",
                             containerBlock: css.godComment,
                             tagBlock: css.godCommentTag,
                             textBlock: css.godCommentText,
@@ -480,7 +475,8 @@ struct ThemeFullscreenReaderPreview: View {
                             accent: UIColor(accent),
                             ink: UIColor(paperTextColor),
                             secondaryInk: UIColor(paperTextColor).withAlphaComponent(0.62),
-                            paper: UIColor(paperBgColor)
+                            paper: UIColor(paperBgColor),
+                            maxLines: cStyle.godCommentMaxLines
                         )
                         ChapterEndCommentsGlassCard(
                             config: cStyle.chapterBar,

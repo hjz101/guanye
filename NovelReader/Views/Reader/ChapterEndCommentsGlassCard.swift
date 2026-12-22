@@ -52,8 +52,7 @@ struct ChapterEndCommentsGlassCard: View {
     }
 
     private var displayedPreviews: [ChapterHotCommentPreview] {
-        let cap = compact ? min(2, config.previewCount) : config.previewCount
-        return Array(previews.prefix(max(0, cap)))
+        Array(previews.prefix(max(0, config.previewCount)))
     }
 
     var body: some View {
@@ -269,8 +268,10 @@ struct ChapterEndCommentsGlassCard: View {
     }
 
     static let samplePreviews: [ChapterHotCommentPreview] = [
-        ChapterHotCommentPreview(id: "sample-1", author: "悬赏神评", content: "马蹄南去人北望，这一笔写尽山河气韵。", likes: 1286, isGodComment: true),
-        ChapterHotCommentPreview(id: "sample-2", author: "江上清风", content: "伏笔埋了三十章终于回收，看得起鸡皮疙瘩！", likes: 642, isGodComment: false),
-        ChapterHotCommentPreview(id: "sample-3", author: "松烟墨客", content: "张宪那句颔首太戳人了，历史感拉满。", likes: 319, isGodComment: false)
+        ChapterHotCommentPreview(id: "sample-1", author: "江上清风", content: "伏笔埋了三十章终于回收，这一章看得起鸡皮疙瘩！", likes: 1286, isGodComment: false),
+        ChapterHotCommentPreview(id: "sample-2", author: "松烟墨客", content: "张宪那句颔首太戳人了，历史厚重感一下拉满。", likes: 842, isGodComment: false),
+        ChapterHotCommentPreview(id: "sample-3", author: "长安夜行人", content: "朱雀街的灯笼和前面第十章刚好呼应上了，作者细节控。", likes: 519, isGodComment: false),
+        ChapterHotCommentPreview(id: "sample-4", author: "青衫听雨", content: "铜鱼符终于亮出来了，下一章怕是要直接摊牌！", likes: 304, isGodComment: false),
+        ChapterHotCommentPreview(id: "sample-5", author: "南山煮茶", content: "节奏张弛有度，这才是真正让人熬夜追更的章尾钩子。", likes: 187, isGodComment: false)
     ]
 }

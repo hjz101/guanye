@@ -187,6 +187,7 @@ final class ReaderViewModel {
     var typographyTask: Task<Void, Never>?
     var batchCacheTask: Task<Void, Never>?
     @ObservationIgnored var verticalAppendTask: Task<Void, Never>?
+    @ObservationIgnored var remoteChapterCommentTask: Task<Void, Never>?
     @ObservationIgnored var activeChapterLoadCancel: (() -> Void)?
     @ObservationIgnored var chapterLoadTimeoutSeconds: Double = 20
 
@@ -226,6 +227,8 @@ final class ReaderViewModel {
         typographyTask?.cancel()
         verticalAppendTask?.cancel()
         verticalAppendTask = nil
+        remoteChapterCommentTask?.cancel()
+        remoteChapterCommentTask = nil
         verticalNextLoadState = .idle
         isChapterLoadInFlight = false
         isLoading = false
@@ -797,6 +800,10 @@ final class ReaderViewModel {
             )
             saveProgress()
             schedulePreloadAndAdjacentPages(around: index)
+            scheduleRemoteChapterCommentPrefetch(
+                forChapterIndex: index,
+                chapterAnchor: layout.baseComments.chapterAnchor
+            )
             return generation
         } catch {
             guard generation == chapterLoadGeneration else { return nil }

@@ -285,6 +285,7 @@
 | `bubbleBaselineOffset` | `Double` | `-16` – `16` | `0` | 气泡相对正文基线垂直偏移 pt（正值上移） |
 | `minHotCommentCount` | `Int` | `≥ 1` | `1` | 显示热评气泡的最小评论数阈值 |
 | `godCommentStyle` | `Enum` | `"accentBar"` \| `"tintedCard"` \| `"classicBox"` | `"accentBar"` | 兜底神评卡片样式 |
+| `godCommentMaxLines` | `Int` | `0`（不限）或 `1`–`6` | `0` | 神评卡片最多显示行数（`0` 表示不限行数全文展示，`1`–`6` 截断并加省略号） |
 | `chapterBar` | `Object` | 见下表 | 默认对象 | 章末「本章说」液态玻璃热评预览栏 |
 
 #### `commentStyle.chapterBar` 字段表
@@ -307,9 +308,20 @@
 
 ### 3.6 `headerFooter` 与 `typographyPreset`
 
-- **`headerFooter`**：
-  - `headerLeft` / `headerCenter` / `headerRight`、`footerLeft` / `footerCenter` / `footerRight`：`"none"` \| `"bookTitle"` \| `"chapterTitle"` \| `"progressPercent"` \| `"pageNumber"` \| `"time"` \| `"battery"` \| `"timeAndBattery"`
-  - `fontSize`（`6`–`24`，推荐 `10.5`–`12`）、`opacity`（`0.0`–`1.0`，推荐 `0.42`–`0.58`）、`showHeaderDivider`（`Bool`）、`chromeStyle`（`"minimal"` \| `"glassCapsule"`）、`progressBarStyle`（`"hairline"` \| `"chapterTicks"` \| `"hidden"`）
+- **`headerFooter`**（支持全屏自由拖拽画布 + 底部阅读进度条自由自定义）：
+  - `layoutMode`：`"classicGrid"` \| `"freeCanvas"`（推荐 `"freeCanvas"` 自由拖拽排版）
+  - `headerHeight` / `footerHeight`（`14`–`72`，默认 `28` / `26`，控制顶/底页眉页脚区域高度 pt）
+  - `useSeparateFirstPageLayout`（`Bool`，是否开启章节首页独立页眉页脚布局）
+  - `freeWidgets` / `firstPageWidgets`（`[ReaderFreeMarginWidget]`，每项含 `kind`、`xRatio` `0`–`1`、`yRatio` `0`–`1`、`anchor` `"leading"|"center"|"trailing"`、可选 `fontSize` `8`–`22`、`opacity` `0.15`–`1.0`、`rotationDegrees` `-180`–`180`、`widthRatio` `0.15`–`1.0`、`customText`、`customDateFormat`）
+  - `headerLeft` / `headerCenter` / `headerRight`、`footerLeft` / `footerCenter` / `footerRight`（经典兼容字段）：`"none"` \| `"bookTitle"` \| `"chapterTitle"` \| `"progressPercent"` \| `"pageNumber"` \| `"time"` \| `"battery"` \| `"timeAndBattery"`
+  - `fontSize`（`6`–`24`，推荐 `10.5`–`12`）、`opacity`（`0.0`–`1.0`，推荐 `0.42`–`0.58`）、`showHeaderDivider`（`Bool`）、`chromeStyle`（`"minimal"` \| `"glassCapsule"`）
+  - **底部阅读进度条自定义字段**：
+    - `progressBarStyle`：`"hairline"`（发丝细线） \| `"chapterTicks"`（章节刻度） \| `"glowCapsule"`（柔光胶囊） \| `"hidden"`（隐藏）
+    - `progressBarHeight`（`Double`，`1.0`–`8.0` pt，默认 `2.0`）
+    - `progressBarCornerRadius`（`Double`，`0.0`–`4.0` pt，默认 `1.0`）
+    - `progressBarWidthRatio`（`Double`，`0.2`–`1.0`，默认 `1.0`，控制进度条居中宽度占比）
+    - `progressBarFillColorHex`（`String?`，`#RRGGBB`，自定义已读进度填充色，省略则自动跟随主题强调色/墨色）
+    - `progressBarTrackColorHex`（`String?`，`#RRGGBB`，自定义进度条背景轨道色，省略则自动淡隐适配）
 - **`typographyPreset`（可选）**：
   - `fontFamily`（`"system"` \| `"pingfang"` \| `"songti"` \| `"kaiti"`）、`customFontPostScriptName`（`String?`，搭配 `.qtheme` 内 `fonts/*.ttf` 自动注册绑定）、`fontSize`（`12`–`40`，推荐 `18`–`21`）、`lineSpacing`（`0`–`40`，推荐 `9`–`13`）、`paragraphSpacing`（`0`–`60`，推荐 `12`–`18`）、`horizontalMargin` / `leftMargin` / `rightMargin`（`8`–`100`，推荐 `20`–`26`）、`verticalMarginTop` / `verticalMarginBottom`（`0`–`64`，推荐 `12`–`20`）、`letterSpacing`（`-1`–`8`，推荐 `0.2`–`0.6`）、`firstLineIndentEnabled`（`Bool`）、`textAlignment`（`"justified"` \| `"leading"`）
 
@@ -830,6 +842,7 @@
     "bubbleBaselineOffset": 0,
     "minHotCommentCount": 1,
     "godCommentStyle": "tintedCard",
+    "godCommentMaxLines": 3,
     "chapterBar": {
       "isEnabled": true,
       "style": "liquidGlass",
@@ -858,7 +871,15 @@
     "opacity": 0.48,
     "showHeaderDivider": false,
     "chromeStyle": "glassCapsule",
-    "progressBarStyle": "hairline"
+    "layoutMode": "freeCanvas",
+    "headerHeight": 28,
+    "footerHeight": 26,
+    "progressBarStyle": "glowCapsule",
+    "progressBarHeight": 3.5,
+    "progressBarCornerRadius": 2.0,
+    "progressBarWidthRatio": 0.85,
+    "progressBarFillColorHex": "#2B8AE8",
+    "progressBarTrackColorHex": "#CFE4FA"
   },
   "typographyPreset": {
     "fontFamily": "pingfang",

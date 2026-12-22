@@ -360,6 +360,7 @@ enum ReaderHeaderFooterStyle: String, CaseIterable, Identifiable, Codable, Senda
 enum ReaderProgressBarStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case hairline
     case chapterTicks
+    case glowCapsule
     case hidden
 
     var id: String { rawValue }
@@ -368,6 +369,7 @@ enum ReaderProgressBarStyle: String, CaseIterable, Identifiable, Codable, Sendab
         switch self {
         case .hairline: return "发丝细线"
         case .chapterTicks: return "章节刻度"
+        case .glowCapsule: return "柔光胶囊"
         case .hidden: return "隐藏"
         }
     }
@@ -718,6 +720,16 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     var headerHeight: Double
     /// Adjustable footer band height in points (14...72, default 26).
     var footerHeight: Double
+    /// Custom bottom reading progress bar thickness in points (1.0...8.0, default 2.0).
+    var progressBarHeight: Double
+    /// Custom bottom reading progress bar corner radius in points (0.0...4.0, default 1.0).
+    var progressBarCornerRadius: Double
+    /// Custom bottom reading progress bar width ratio relative to content width (0.2...1.0, default 1.0).
+    var progressBarWidthRatio: Double
+    /// Optional hex color override for progress bar active fill (e.g. `#B83D2B`).
+    var progressBarFillColorHex: String?
+    /// Optional hex color override for progress bar background track.
+    var progressBarTrackColorHex: String?
 
     init(
         headerLeft: ReaderMarginSlot = .chapterTitle,
@@ -736,7 +748,12 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         firstPageWidgets: [ReaderFreeMarginWidget] = [],
         useSeparateFirstPageLayout: Bool = false,
         headerHeight: Double = 28,
-        footerHeight: Double = 26
+        footerHeight: Double = 26,
+        progressBarHeight: Double = 2.0,
+        progressBarCornerRadius: Double = 1.0,
+        progressBarWidthRatio: Double = 1.0,
+        progressBarFillColorHex: String? = nil,
+        progressBarTrackColorHex: String? = nil
     ) {
         self.headerLeft = headerLeft
         self.headerCenter = headerCenter
@@ -755,6 +772,11 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         self.useSeparateFirstPageLayout = useSeparateFirstPageLayout
         self.headerHeight = min(max(headerHeight, 14), 72)
         self.footerHeight = min(max(footerHeight, 14), 72)
+        self.progressBarHeight = min(max(progressBarHeight, 1.0), 8.0)
+        self.progressBarCornerRadius = min(max(progressBarCornerRadius, 0.0), 4.0)
+        self.progressBarWidthRatio = min(max(progressBarWidthRatio, 0.2), 1.0)
+        self.progressBarFillColorHex = progressBarFillColorHex
+        self.progressBarTrackColorHex = progressBarTrackColorHex
     }
 
     init(from decoder: Decoder) throws {
@@ -776,6 +798,33 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         useSeparateFirstPageLayout = try c.decodeIfPresent(Bool.self, forKey: .useSeparateFirstPageLayout) ?? false
         headerHeight = clampedThemeDouble(c, key: .headerHeight, fallback: 28, min: 14, max: 72)
         footerHeight = clampedThemeDouble(c, key: .footerHeight, fallback: 26, min: 14, max: 72)
+        progressBarHeight = clampedThemeDouble(c, key: .progressBarHeight, fallback: 2.0, min: 1.0, max: 8.0)
+        progressBarCornerRadius = clampedThemeDouble(c, key: .progressBarCornerRadius, fallback: 1.0, min: 0.0, max: 4.0)
+        progressBarWidthRatio = clampedThemeDouble(c, key: .progressBarWidthRatio, fallback: 1.0, min: 0.2, max: 1.0)
+        progressBarFillColorHex = try c.decodeIfPresent(String.self, forKey: .progressBarFillColorHex)
+        progressBarTrackColorHex = try c.decodeIfPresent(String.self, forKey: .progressBarTrackColorHex)
+    }
+
+    /// Resolved visual height for the reading progress bar (honors explicit height and style presets).
+    var resolvedProgressBarHeight: CGFloat {
+        let clamped = CGFloat(min(max(progressBarHeight, 1.0), 8.0))
+        if abs(progressBarHeight - 2.0) > 0.05 {
+            return clamped
+        }
+        switch progressBarStyle {
+        case .hairline: return 2.0
+        case .chapterTicks: return 3.0
+        case .glowCapsule: return 4.0
+        case .hidden: return 0
+        }
+    }
+
+    var resolvedProgressBarCornerRadius: CGFloat {
+        let h = resolvedProgressBarHeight
+        if progressBarStyle == .glowCapsule {
+            return h * 0.5
+        }
+        return min(CGFloat(min(max(progressBarCornerRadius, 0.0), 4.0)), h * 0.5)
     }
 
     /// Resolves the widget list to display on a given page index when in `.freeCanvas` mode.

@@ -4,7 +4,7 @@ import Observation
 /// Modules that can be selectively remixed from another existing `ThemePack` into the current draft.
 enum ThemeRemixModule: String, CaseIterable, Identifiable, Sendable {
     case colorsAndGlass = "配色与毛玻璃"
-    case paperAndWallpaper = "壁纸与纸纹"
+    case paperAndWallpaper = "阅读壁纸"
     case typography = "正文排版"
     case cssStyles = "章节与评论 CSS"
     case settingsCards = "栏目卡片样式"

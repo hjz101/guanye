@@ -1176,7 +1176,7 @@ struct ThemePackTests {
         let decoded = try JSONDecoder().decode(ThemePack.self, from: encoded)
         #expect(decoded.commentStyle.chapterBar == customBar)
 
-        // 2. Hot comment previews prioritize native chapter comments + inline god comments + deduplicate
+        // 2. Hot comment previews strictly use real chapter comments (never inline paragraph god-comments) and support up to 5 items
         let bundle = ChapterCommentsBundle(anchors: [
             CommentAnchor(
                 id: "god-1",
@@ -1195,15 +1195,48 @@ struct ThemePackTests {
                 title: "本章说",
                 nativeComments: [
                     ChapterCommentItem(author: "书友甲", content: "这一章写得太好了", likes: 88, isGodComment: false),
-                    ChapterCommentItem(author: "书友乙", content: "伏笔回收神来之笔", likes: 310, isGodComment: true)
+                    ChapterCommentItem(author: "书友乙", content: "伏笔回收神来之笔", likes: 310, isGodComment: true),
+                    ChapterCommentItem(author: "书友丙", content: "朱雀街这一段描写绝了", likes: 210, isGodComment: false),
+                    ChapterCommentItem(author: "书友丁", content: "铜鱼符终于亮相", likes: 150, isGodComment: false),
+                    ChapterCommentItem(author: "书友戊", content: "熬夜追更停不下来", likes: 64, isGodComment: false)
                 ]
             )
         ])
-        let previews = bundle.hotCommentPreviews(limit: 3)
-        #expect(previews.count == 3)
+        let previews = bundle.hotCommentPreviews(limit: 5)
+        #expect(previews.count == 5)
         #expect(previews[0].content == "伏笔回收神来之笔")
-        #expect(previews[1].content == "这一章写得太好了")
-        #expect(previews[2].content == "马蹄南去人北望，气势磅礴。")
+        #expect(previews[1].content == "朱雀街这一段描写绝了")
+        #expect(!previews.contains(where: { $0.content.contains("马蹄南去人北望") }))
+        #expect(ChapterEndCommentsGlassCard.samplePreviews.count == 5)
+
+        // 2b. Remote 本章说 JSON & HTML parser extracts real chapter comments cleanly
+        let sampleJSON = #"{"data":{"list":[{"nickName":"清风","content":"本章说第一条","likeCount":42},{"nickName":"明月","content":"本章说第二条","likeCount":18}]}}"#
+        let parsedJSON = RemoteChapterCommentFetcher.parseComments(from: sampleJSON, limit: 5)
+        #expect(parsedJSON.count == 2)
+        #expect(parsedJSON[0].author == "清风")
+        #expect(parsedJSON[0].content == "本章说第一条")
+        #expect(parsedJSON[0].likes == 42)
+
+        let sampleHTML = #"<div class="comment-list"><div class="comment-item"><span class="nickname">墨客</span><p class="comment-content">这章转折太丝滑了</p><span class="like-count">99</span></div></div>"#
+        let parsedHTML = RemoteChapterCommentFetcher.parseComments(from: sampleHTML, limit: 5)
+        #expect(parsedHTML.count == 1)
+        #expect(parsedHTML[0].author == "墨客")
+        #expect(parsedHTML[0].content == "这章转折太丝滑了")
+
+        // 2c. God comment maxLines config round-trips & truncates long text cleanly
+        pack.commentStyle.godCommentMaxLines = 2
+        let encodedGod = try JSONEncoder().encode(pack)
+        let decodedGod = try JSONDecoder().decode(ThemePack.self, from: encodedGod)
+        #expect(decodedGod.commentStyle.godCommentMaxLines == 2)
+        let truncatedGod = TextPaginator.truncateGodCommentText(
+            String(repeating: "长安夜雨配半枚铜鱼符，朱雀街灯笼渐次亮起，伏笔与氛围同时拉满。", count: 5),
+            font: UIFont.systemFont(ofSize: 13),
+            firstLineUsedWidth: 36,
+            lineWidth: 260,
+            maxLines: 1
+        )
+        #expect(truncatedGod.hasSuffix("…"))
+        #expect(truncatedGod.count < 40)
 
         // 3. TextPaginator embeds hot previews inside the customizable chapter glass bar & CoreText renders + hit-tests full box
         let config = ReaderTypographyConfig(

@@ -14,8 +14,8 @@ final class SevenFeaturesRegressionTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = ReaderSettingsStore(defaults: defaults)
-        XCTAssertFalse(store.tabBarFourPlusOneEnabled)
-        XCTAssertEqual(MainTabView.RootTab.primaryTabs(fourPlusOne: false), [.bookshelf, .discover, .settings])
+        XCTAssertTrue(store.tabBarFourPlusOneEnabled)
+        XCTAssertEqual(MainTabView.RootTab.primaryTabs(fourPlusOne: false), [.bookshelf, .discover, .journal, .settings])
         XCTAssertEqual(MainTabView.RootTab.primaryTabs(fourPlusOne: true), [.bookshelf, .discover, .journal, .settings])
 
         store.tabBarFourPlusOneEnabled = true

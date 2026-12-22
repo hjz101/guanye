@@ -1066,30 +1066,8 @@ struct ThemePreferencesMaintenanceView: View {
                     .studyCard(palette, cornerRadius: 14)
                 }
 
-                // 0. Bottom Tab Bar Mode (3+1 vs 4+1) & Theme Typography Switch
+                // 0. Theme Typography Switch
                 VStack(spacing: 12) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("4+1 底栏模式（显示阅读手账）")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                            Text(settings.tabBarFourPlusOneEnabled
-                                 ? "底栏显示 书架 · 发现 · 手账 · 设置 + 搜索"
-                                 : "当前为 3+1 模式（书架 · 发现 · 设置 + 搜索）")
-                                .font(.caption)
-                                .foregroundStyle(palette.inkMuted)
-                        }
-                        Spacer(minLength: 8)
-                        Toggle("", isOn: Binding(
-                            get: { settings.tabBarFourPlusOneEnabled },
-                            set: { settings.tabBarFourPlusOneEnabled = $0 }
-                        ))
-                        .labelsHidden()
-                        .tint(palette.accent)
-                    }
-
-                    Divider().opacity(0.3)
-
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("切换主题时应用主题自带排版")

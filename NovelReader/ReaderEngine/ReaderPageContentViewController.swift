@@ -341,15 +341,38 @@ final class ReaderPageContentViewController: UIViewController {
                 let widgetColor = config.resolvedTextUIColor.withAlphaComponent(widgetOpacity)
                 let widgetFontSize = CGFloat(min(max(widget.fontSize ?? hf.fontSize, 8), 22))
                 if widget.kind.isBarKind {
+                    let isProgress = (widget.kind == .progressBar)
+                    let radius: CGFloat = isProgress ? hf.resolvedProgressBarCornerRadius : 2.0
+                    let trackColor: UIColor = {
+                        if isProgress, let hex = hf.progressBarTrackColorHex, let ui = UIColor(hexString: hex) {
+                            return ui
+                        }
+                        return config.resolvedTextUIColor.withAlphaComponent(0.12 * widgetOpacity / 0.55)
+                    }()
+                    let fillColor: UIColor = {
+                        if isProgress, let hex = hf.progressBarFillColorHex, let ui = UIColor(hexString: hex) {
+                            return ui
+                        }
+                        if isProgress && hf.progressBarStyle == .glowCapsule {
+                            return config.resolvedAccentUIColor.withAlphaComponent(0.88)
+                        }
+                        return config.resolvedTextUIColor.withAlphaComponent(
+                            min(1.0, (hf.progressBarStyle == .chapterTicks ? 0.52 : 0.40) * widgetOpacity / 0.55)
+                        )
+                    }()
                     let track = UIView()
-                    track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.12 * widgetOpacity / 0.55)
-                    track.layer.cornerRadius = 1.5
+                    track.backgroundColor = trackColor
+                    track.layer.cornerRadius = radius
                     track.isUserInteractionEnabled = false
                     let fill = UIView()
-                    fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(
-                        min(1.0, (hf.progressBarStyle == .chapterTicks ? 0.52 : 0.40) * widgetOpacity / 0.55)
-                    )
-                    fill.layer.cornerRadius = 1.5
+                    fill.backgroundColor = fillColor
+                    fill.layer.cornerRadius = radius
+                    if isProgress && hf.progressBarStyle == .glowCapsule {
+                        fill.layer.shadowColor = fillColor.cgColor
+                        fill.layer.shadowOpacity = 0.55
+                        fill.layer.shadowRadius = 4
+                        fill.layer.shadowOffset = .zero
+                    }
                     fill.isUserInteractionEnabled = false
                     track.addSubview(fill)
                     chromeContainer.addSubview(track)
@@ -457,13 +480,31 @@ final class ReaderPageContentViewController: UIViewController {
             }
 
             if hf.progressBarStyle != .hidden {
+                let radius = hf.resolvedProgressBarCornerRadius
+                let trackColor = hf.progressBarTrackColorHex.flatMap { UIColor(hexString: $0) }
+                    ?? config.resolvedTextUIColor.withAlphaComponent(0.10)
+                let fillColor: UIColor = {
+                    if let hex = hf.progressBarFillColorHex, let ui = UIColor(hexString: hex) {
+                        return ui
+                    }
+                    if hf.progressBarStyle == .glowCapsule {
+                        return config.resolvedAccentUIColor.withAlphaComponent(0.88)
+                    }
+                    return config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
+                }()
                 let track = UIView()
-                track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.10)
-                track.layer.cornerRadius = 1
+                track.backgroundColor = trackColor
+                track.layer.cornerRadius = radius
                 track.isUserInteractionEnabled = false
                 let fill = UIView()
-                fill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(hf.progressBarStyle == .chapterTicks ? 0.50 : 0.36)
-                fill.layer.cornerRadius = 1
+                fill.backgroundColor = fillColor
+                fill.layer.cornerRadius = radius
+                if hf.progressBarStyle == .glowCapsule {
+                    fill.layer.shadowColor = fillColor.cgColor
+                    fill.layer.shadowOpacity = 0.55
+                    fill.layer.shadowRadius = 4
+                    fill.layer.shadowOffset = .zero
+                }
                 fill.isUserInteractionEnabled = false
                 track.addSubview(fill)
                 chromeContainer.addSubview(track)
@@ -673,7 +714,7 @@ final class ReaderPageContentViewController: UIViewController {
                 targetView.transform = .identity
                 let naturalSize: CGSize
                 if entry.widget.kind.isBarKind {
-                    let h: CGFloat = entry.widget.kind == .batteryBar ? 4.0 : (hf.progressBarStyle == .chapterTicks ? 3.0 : 2.0)
+                    let h: CGFloat = entry.widget.kind == .batteryBar ? 4.0 : max(1.0, hf.resolvedProgressBarHeight)
                     naturalSize = CGSize(width: canvasMetrics.usableWidth, height: h)
                 } else {
                     let fitted = targetView.sizeThatFits(CGSize(width: canvasMetrics.usableWidth, height: 60))
@@ -749,11 +790,14 @@ final class ReaderPageContentViewController: UIViewController {
             v.frame = CGRect(x: bounds.width - rightMargin - w, y: footerBottom - s.height, width: w, height: s.height)
         }
         if let track = footerProgressTrackView, let fill = footerProgressFillView {
-            let trackH: CGFloat = config.headerFooterStyle.progressBarStyle == .chapterTicks ? 2.0 : 1.5
-            let trackY = min(bounds.height - max(4, safeBottom * 0.45), footerBottom + 4)
-            track.frame = CGRect(x: leftMargin, y: trackY, width: contentW, height: trackH)
+            let trackH = max(1.0, hf.resolvedProgressBarHeight)
+            let widthRatio = CGFloat(min(max(hf.progressBarWidthRatio, 0.2), 1.0))
+            let trackW = max(24, contentW * widthRatio)
+            let trackX = leftMargin + (contentW - trackW) * 0.5
+            let trackY = min(bounds.height - max(4, safeBottom * 0.45) - trackH * 0.5, footerBottom + 4)
+            track.frame = CGRect(x: trackX, y: trackY, width: trackW, height: trackH)
             let progressFraction = CGFloat(pageIndex + 1) / CGFloat(max(1, pageCount))
-            fill.frame = CGRect(x: 0, y: 0, width: max(4, contentW * min(1, max(0, progressFraction))), height: trackH)
+            fill.frame = CGRect(x: 0, y: 0, width: max(4, trackW * min(1, max(0, progressFraction))), height: trackH)
         }
     }
 

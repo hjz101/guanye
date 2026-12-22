@@ -229,4 +229,25 @@ struct ReaderFreeMarginLayoutTests {
         )
         #expect(custom == "观页墨轩")
     }
+
+    @Test func customProgressBarFieldsRoundTripAndClampSafely() throws {
+        var cfg = ReaderHeaderFooterConfig.default
+        cfg.progressBarStyle = .glowCapsule
+        cfg.progressBarHeight = 4.5
+        cfg.progressBarCornerRadius = 2.5
+        cfg.progressBarWidthRatio = 0.75
+        cfg.progressBarFillColorHex = "#B83D2B"
+        cfg.progressBarTrackColorHex = "#E5DDD0"
+
+        let encoded = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(ReaderHeaderFooterConfig.self, from: encoded)
+        #expect(decoded.progressBarStyle == .glowCapsule)
+        #expect(decoded.progressBarHeight == 4.5)
+        #expect(decoded.progressBarCornerRadius == 2.5)
+        #expect(decoded.progressBarWidthRatio == 0.75)
+        #expect(decoded.progressBarFillColorHex == "#B83D2B")
+        #expect(decoded.progressBarTrackColorHex == "#E5DDD0")
+        #expect(decoded.resolvedProgressBarHeight == 4.5)
+        #expect(decoded.resolvedProgressBarCornerRadius == 2.25)
+    }
 }

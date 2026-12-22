@@ -788,7 +788,7 @@ enum RemoteChapterCommentFetcher {
         let contentKeys = ["content", "comment", "reviewContent", "commentContent", "text", "body", "msg", "message"]
         if let rawContent = contentKeys.compactMap({ dict[$0] as? String })
             .map({ stripHTMLTags($0).trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { $0.count >= 2 && $0.count <= 400 }) {
+            .first(where: { $0.count >= 2 && $0.count <= 400 && !isUINoiseText($0) }) {
             let key = String(rawContent.prefix(40)).lowercased()
             if !seen.contains(key) {
                 seen.insert(key)
@@ -884,7 +884,7 @@ enum RemoteChapterCommentFetcher {
 
     private static func extractCommentsFromHTML(_ html: String, limit: Int) -> [ChapterCommentItem] {
         guard let doc = try? SwiftSoup.parse(html) else { return [] }
-        _ = try? doc.select("script, style, nav, header, footer").remove()
+        _ = try? doc.select("script, style, nav, header, footer, button, [role='button'], [class*='load'], [class*='more'], [class*='btn'], [class*='empty']").remove()
 
         let cardSelectors = [
             ".comment-item", ".review-item", ".cmt-item", ".comment-card",
@@ -907,7 +907,7 @@ enum RemoteChapterCommentFetcher {
                     }
                     return ((try? node.text()) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 }()
-                guard contentText.count >= 2, contentText.count <= 320 else { continue }
+                guard contentText.count >= 2, contentText.count <= 320, !isUINoiseText(contentText) else { continue }
                 let key = String(contentText.prefix(40)).lowercased()
                 guard !seen.contains(key) else { continue }
                 seen.insert(key)
@@ -942,6 +942,37 @@ enum RemoteChapterCommentFetcher {
         return result
     }
 
+    /// Filters out SPA skeleton / button / pagination labels (e.g. "加载更多评论") so they are never mistaken for real comments.
+    static func isUINoiseText(_ raw: String) -> Bool {
+        let s = raw
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return true }
+        let exactSet: Set<String> = [
+            "加载中", "正在加载", "加载更多", "加载更多评论", "点击加载更多", "点击加载更多评论",
+            "查看更多", "查看更多评论", "没有更多", "没有更多了", "没有更多评论", "没有更多评论了",
+            "已加载全部", "已经到底了", "到底了", "暂无评论", "暂无热评", "还没有评论",
+            "展开全部", "收起", "写评论", "发表评论", "写本章说", "返回", "关闭", "刷新",
+            "登录", "重新加载", "点击重试", "全部评论", "热门", "最新", "热门评论", "最新评论",
+            "按热度", "按时间", "本章说", "本章讨论", "段评", "神评", "热评", "回复", "点赞", "举报"
+        ]
+        if exactSet.contains(s) { return true }
+        if s.count <= 18 {
+            let shortNoisePhrases = [
+                "加载更多", "正在加载", "加载中", "点击加载", "没有更多", "已加载全部",
+                "暂无评论", "暂无热评", "还没有评论", "展开全部", "点击展开查看",
+                "登录后查看", "请先登录", "加载失败", "网络错误", "点击重试", "快来抢沙发"
+            ]
+            if shortNoisePhrases.contains(where: { s.contains($0) }) {
+                return true
+            }
+            if s.range(of: #"^(?:共\s*)?\d+\s*条(?:评论|热评|回复|本章说|段评)?$"#, options: .regularExpression) != nil {
+                return true
+            }
+        }
+        return false
+    }
+
     private static func stripHTMLTags(_ raw: String) -> String {
         guard raw.contains("<") && raw.contains(">") else { return raw }
         if let doc = try? SwiftSoup.parseBodyFragment(raw), let text = try? doc.text() {
@@ -954,15 +985,69 @@ enum RemoteChapterCommentFetcher {
 /// Lightweight hidden WKWebView extractor for JS-rendered Legado comment SPA pages.
 @MainActor
 private enum HeadlessCommentWebExtractor {
+    private static let networkHookJS = """
+    (function() {
+      if (window.__guanyeNetHooked) return;
+      window.__guanyeNetHooked = true;
+      window.__guanyeNetPayloads = [];
+      function record(text) {
+        try {
+          if (typeof text !== 'string') return;
+          var t = text.trim();
+          if (t.length < 20 || t.length > 250000) return;
+          if (t[0] !== '{' && t[0] !== '[') return;
+          if (window.__guanyeNetPayloads.length < 12) {
+            window.__guanyeNetPayloads.push(t);
+          }
+        } catch (e) {}
+      }
+      if (window.fetch) {
+        var origFetch = window.fetch;
+        window.fetch = function() {
+          return origFetch.apply(this, arguments).then(function(resp) {
+            try { resp.clone().text().then(record).catch(function(){}); } catch (e) {}
+            return resp;
+          });
+        };
+      }
+      if (window.XMLHttpRequest) {
+        var origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.send = function() {
+          this.addEventListener('load', function() {
+            try {
+              if (!this.responseType || this.responseType === 'text') {
+                record(this.responseText);
+              }
+            } catch (e) {}
+          });
+          return origSend.apply(this, arguments);
+        };
+      }
+    })();
+    """
+
     private static let extractJS = """
     (function() {
       var results = [];
       var seen = {};
       function clean(s) { return (s || '').replace(/\\s+/g, ' ').trim(); }
+      function isHidden(el) {
+        try {
+          if (!el) return true;
+          var st = window.getComputedStyle(el);
+          return !st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0';
+        } catch (e) { return false; }
+      }
+      function isNoise(t) {
+        if (!t || t.length < 2 || t.length > 400) return true;
+        if (/^(加载中|正在加载|加载更多|加载更多评论|点击加载更多|查看更多|没有更多|没有更多了|没有更多评论|已加载全部|已经到底|暂无评论|暂无热评|还没有评论|展开全部|收起|写评论|发表评论|写本章说|返回|关闭|刷新|登录|重新加载|点击重试|全部评论|热门|最新|热门评论|最新评论|按热度|按时间|本章说|本章讨论|段评|神评|热评|回复|点赞|举报)$/.test(t)) return true;
+        if (t.length <= 18 && /(加载更多|正在加载|加载中|点击加载|没有更多|已加载全部|暂无评论|暂无热评|还没有评论|展开全部|点击展开|登录后查看|请先登录|加载失败|网络错误|点击重试|快来抢沙发)/.test(t)) return true;
+        if (t.length <= 18 && /^(共\\s*)?\\d+\\s*条(评论|热评|回复|本章说|段评)?$/.test(t)) return true;
+        return false;
+      }
       function pushItem(author, content, likes) {
         content = clean(content);
-        if (!content || content.length < 2 || content.length > 400) return;
-        if (/^(加载中|正在加载|暂无评论|还没有评论|展开全部|写评论|发表评论|返回|关闭|刷新|登录|全部评论|热门|最新)$/.test(content)) return;
+        if (isNoise(content)) return;
         var key = content.slice(0, 40).toLowerCase();
         if (seen[key]) return;
         seen[key] = true;
@@ -971,19 +1056,22 @@ private enum HeadlessCommentWebExtractor {
       var selectors = [
         '.comment-item', '.review-item', '.cmt-item', '.comment-card', '.review-card',
         '[class*="comment-item"]', '[class*="review-item"]', '[class*="cmt-item"]',
-        '[class*="comment_item"]', '[class*="review_item"]', '.comment-list > li',
-        '.review-list > li', '.list > .item', 'article'
+        '[class*="comment_item"]', '[class*="review_item"]', '[class*="commentCard"]',
+        '[class*="reviewCard"]', '.comment-list > li', '.review-list > li',
+        '.comment-list > div', '.review-list > div', '.list > .item', 'article'
       ];
       for (var s = 0; s < selectors.length; s++) {
         var nodes = document.querySelectorAll(selectors[s]);
         if (!nodes || nodes.length === 0) continue;
-        for (var i = 0; i < nodes.length && results.length < 10; i++) {
+        for (var i = 0; i < nodes.length && results.length < 12; i++) {
           var n = nodes[i];
-          var bodyEl = n.querySelector('.comment-content,.review-content,.cmt-content,.content,.text,.body,.desc,p');
+          if (isHidden(n) || n.closest('header,nav,footer,button,[role="button"],[class*="load"],[class*="more"],[class*="empty"]')) continue;
+          var bodyEl = n.querySelector('.comment-content,.review-content,.cmt-content,[class*="content"],[class*="text"],.body,.desc,p');
+          if (bodyEl && bodyEl.closest('button,[role="button"],[class*="load"],[class*="more"]')) bodyEl = null;
           var bodyText = bodyEl ? bodyEl.innerText : n.innerText;
-          var authorEl = n.querySelector('.author,.nickname,.nick,.user-name,.username,.user,.name');
+          var authorEl = n.querySelector('.author,.nickname,.nick,.user-name,.username,[class*="author"],[class*="nick"],[class*="user"],.name');
           var authorText = authorEl ? authorEl.innerText : '';
-          var likeEl = n.querySelector('.like-count,.likes,.digg,.agree,.up,[class*="like"],[class*="agree"]');
+          var likeEl = n.querySelector('.like-count,.likes,.digg,.agree,.up,[class*="like"],[class*="agree"],[class*="digg"]');
           var likeNum = likeEl ? parseInt((likeEl.innerText || '').replace(/[^0-9]/g, ''), 10) || 0 : 0;
           pushItem(authorText, bodyText, likeNum);
         }
@@ -991,14 +1079,17 @@ private enum HeadlessCommentWebExtractor {
       }
       if (results.length === 0) {
         var ps = document.querySelectorAll('p, .content, [class*="content"], [class*="text"]');
-        for (var j = 0; j < ps.length && results.length < 10; j++) {
+        for (var j = 0; j < ps.length && results.length < 12; j++) {
           var el = ps[j];
-          if (el.closest('header,nav,footer,button,a')) continue;
+          if (isHidden(el) || el.closest('header,nav,footer,button,a,[role="button"],[class*="load"],[class*="more"],[class*="btn"],[class*="empty"]')) continue;
           var t = clean(el.innerText);
           if (t.length >= 4 && t.length <= 320) pushItem('书友', t, 0);
         }
       }
-      return JSON.stringify(results);
+      return JSON.stringify({
+        items: results,
+        netPayloads: Array.isArray(window.__guanyeNetPayloads) ? window.__guanyeNetPayloads : []
+      });
     })();
     """
 
@@ -1010,6 +1101,9 @@ private enum HeadlessCommentWebExtractor {
         guard let url = URL(string: urlString) else { return [] }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.userContentController.addUserScript(
+            WKUserScript(source: networkHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 640), configuration: config)
         webView.customUserAgent = LegadoNetwork.defaultUserAgent
         defer {
@@ -1033,18 +1127,39 @@ private enum HeadlessCommentWebExtractor {
         }
         webView.load(request)
 
-        // Poll DOM up to ~4.5s for async SPA fetch completion.
+        var bestItems: [ChapterCommentItem] = []
+        var stablePolls = 0
+
+        // Poll DOM + intercepted fetch/XHR JSON payloads up to ~4.8s for async SPA completion.
         for attempt in 0..<12 {
-            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 550 : 350))
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 550 : 380))
             guard !Task.isCancelled else { return [] }
             guard let jsonStr = try? await webView.evaluateJavaScript(extractJS) as? String,
                   let data = jsonStr.data(using: .utf8),
-                  let raw = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-                  !raw.isEmpty else {
+                  let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 continue
             }
-            let items: [ChapterCommentItem] = raw.prefix(limit).enumerated().compactMap { idx, obj in
-                guard let content = obj["content"] as? String, !content.isEmpty else { return nil }
+
+            // 1. Prefer structured comments parsed directly from intercepted fetch/XHR JSON responses.
+            var networkItems: [ChapterCommentItem] = []
+            if let payloads = envelope["netPayloads"] as? [String] {
+                for payload in payloads {
+                    let parsed = RemoteChapterCommentFetcher.parseComments(from: payload, limit: max(limit, 8))
+                    if parsed.count > networkItems.count {
+                        networkItems = parsed
+                    }
+                }
+            }
+            if networkItems.count >= min(limit, 2) {
+                return Array(networkItems.prefix(limit))
+            }
+
+            // 2. Fall back to visible rendered DOM comments.
+            let raw = (envelope["items"] as? [[String: Any]]) ?? []
+            let domItems: [ChapterCommentItem] = raw.prefix(limit).enumerated().compactMap { idx, obj in
+                guard let content = obj["content"] as? String,
+                      !content.isEmpty,
+                      !RemoteChapterCommentFetcher.isUINoiseText(content) else { return nil }
                 let author = (obj["author"] as? String) ?? "书友"
                 let likes = (obj["likes"] as? Int) ?? 0
                 return ChapterCommentItem(
@@ -1054,10 +1169,20 @@ private enum HeadlessCommentWebExtractor {
                     likes: max(0, likes)
                 )
             }
-            if !items.isEmpty {
-                return items
+
+            let candidate = networkItems.count >= domItems.count ? networkItems : domItems
+            if candidate.count > bestItems.count {
+                bestItems = candidate
+                stablePolls = 0
+            } else if !bestItems.isEmpty {
+                stablePolls += 1
+            }
+
+            // Return early once we have a full preview batch, or once >= 2 items stabilize across 2 polls.
+            if bestItems.count >= min(limit, 4) || (bestItems.count >= 2 && stablePolls >= 2) {
+                return Array(bestItems.prefix(limit))
             }
         }
-        return []
+        return Array(bestItems.prefix(limit))
     }
 }

@@ -366,4 +366,41 @@ struct ChapterCommentsTests {
         }
         #expect(foundIndices == Set([0, 1]))
     }
+
+    @Test func remoteCommentParserFiltersSkeletonLoadMoreNoiseAndPreservesRealComments() {
+        // Static SPA skeleton HTML with only a "加载更多评论" button must return [] so headless WebView runs.
+        let skeletonHTML = """
+        <html><body>
+          <div class="list">
+            <div class="item load-more"><p>加载更多评论</p></div>
+            <div class="item">暂无评论</div>
+          </div>
+          <script>fetch('/api/comments')</script>
+        </body></html>
+        """
+        #expect(RemoteChapterCommentFetcher.parseComments(from: skeletonHTML, limit: 8).isEmpty)
+        #expect(RemoteChapterCommentFetcher.isUINoiseText("加载更多评论"))
+        #expect(RemoteChapterCommentFetcher.isUINoiseText("点击加载更多"))
+        #expect(RemoteChapterCommentFetcher.isUINoiseText("共 37 条热评"))
+        #expect(!RemoteChapterCommentFetcher.isUINoiseText("这一章节奏太好了，主角终于亮底牌了！"))
+
+        // Mixed JSON payload containing both UI status text and 4 real chapter comments.
+        let mixedJSON = """
+        {
+          "msg": "加载更多评论",
+          "data": {
+            "list": [
+              {"id":"1","nickName":"清风","content":"第一条真实章评，写得真绝","likeCount":128},
+              {"id":"2","nickName":"墨客","content":"第二条真实章评，伏笔回收太爽了","likeCount":92},
+              {"id":"3","nickName":"夜行人","content":"第三条真实章评，主角反杀干脆利落","likeCount":61},
+              {"id":"4","nickName":"听雨","content":"第四条真实章评，期待下一章展开","likeCount":34}
+            ]
+          }
+        }
+        """
+        let parsed = RemoteChapterCommentFetcher.parseComments(from: mixedJSON, limit: 8)
+        #expect(parsed.count == 4)
+        #expect(parsed.map(\.author) == ["清风", "墨客", "夜行人", "听雨"])
+        #expect(!parsed.contains { $0.content.contains("加载更多评论") })
+    }
 }

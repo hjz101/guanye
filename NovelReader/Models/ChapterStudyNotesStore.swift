@@ -13,6 +13,7 @@ struct ChapterStudyNoteRecord: Codable, Equatable, Sendable {
 @MainActor
 final class ChapterStudyNotesStore {
     static let shared = ChapterStudyNotesStore()
+    static let didAppendExcerptNotification = Notification.Name("NovelReader.ChapterStudyNotesStore.didAppendExcerpt")
 
     private let baseDirectory: URL
     private var cache: [UUID: [Int: ChapterStudyNoteRecord]] = [:]
@@ -57,6 +58,32 @@ final class ChapterStudyNotesStore {
         }
         cache[bookID] = map
         persist(map, for: bookID)
+    }
+
+    /// Appends a Markdown blockquote excerpt to the chapter study note and notifies open companion panes.
+    func appendQuotedExcerpt(
+        _ excerpt: String,
+        for bookID: UUID,
+        chapterIndex: Int,
+        chapterTitle: String
+    ) {
+        let cleaned = excerpt
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let quotedLines = cleaned
+            .components(separatedBy: "\n")
+            .map { "> \($0)" }
+            .joined(separator: "\n")
+        let existing = markdown(for: bookID, chapterIndex: chapterIndex)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let combined = existing.isEmpty ? "\(quotedLines)\n\n" : "\(existing)\n\n\(quotedLines)\n\n"
+        saveMarkdown(combined, for: bookID, chapterIndex: chapterIndex, chapterTitle: chapterTitle)
+        NotificationCenter.default.post(
+            name: Self.didAppendExcerptNotification,
+            object: nil,
+            userInfo: ["bookID": bookID, "chapterIndex": chapterIndex]
+        )
     }
 
     func exportAllMarkdown(for bookID: UUID, bookTitle: String) -> String {

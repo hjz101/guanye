@@ -417,6 +417,24 @@ extension ReaderView {
                         openCharacterQuickLookup(for: para.text, vm: vm)
                     }
 
+                    paragraphActionPill(title: "记入研读", icon: "doc.text.badge.plus") {
+                        let excerpt = para.text
+                        selectedParagraph = nil
+                        ChapterStudyNotesStore.shared.appendQuotedExcerpt(
+                            excerpt,
+                            for: book.id,
+                            chapterIndex: vm.currentChapterIndex,
+                            chapterTitle: vm.currentChapterTitle
+                        )
+                        withAnimation(AppMotion.snappy) {
+                            showSplitCompanionSidebar = true
+                            if horizontalSizeClass == .regular {
+                                settings.readerCompanionSidebarRememberOpen = true
+                            }
+                        }
+                        showQuickToast("已插入伴读研读笔记")
+                    }
+
                     paragraphActionPill(title: "记伏笔", icon: "sparkle.magnifyingglass") {
                         let excerpt = para.text
                         selectedParagraph = nil

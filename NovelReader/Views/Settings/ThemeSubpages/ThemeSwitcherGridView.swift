@@ -156,7 +156,7 @@ struct ThemeSwitcherGridView: View {
     }
 
     private var swatchGridCard: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
+        let cols = [GridItem(.adaptive(minimum: 82, maximum: 118), spacing: 12)]
         return VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: cols, spacing: 14) {
                 ForEach(orderedPacks) { pack in

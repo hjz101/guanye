@@ -556,12 +556,14 @@ extension BookshelfView {
                 .shadow(color: palette.shelfShadow, radius: 14, y: 6)
         }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .ipadHoverLift()
         .onTapGesture {
             openBook(book, zoomSourceID: "hero-\(book.id)")
         }
         .contextMenu {
             bookContextMenu(for: book)
         }
+        .adaptiveCenteredContent(maxWidth: 680)
     }
 
     var groupFilterStrip: some View {

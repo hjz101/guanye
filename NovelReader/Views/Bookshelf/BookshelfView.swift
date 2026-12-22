@@ -364,6 +364,15 @@ struct BookshelfView: View {
                 for book in books { book.recalculateUnreadChapters() }
                 try? modelContext.save()
             }
+            .onReceive(NotificationCenter.default.publisher(for: IPadMenuCommandNotification.importBook)) { _ in
+                presentBookFilePicker()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: IPadMenuCommandNotification.refreshBookshelf)) { _ in
+                if !updateRadar.isRunning {
+                    withAnimation(AppMotion.snappy) { showRadarPanel = true }
+                    Task { await checkOnlineBooksForUpdates() }
+                }
+            }
     }
 
     private var bookshelfCanvasStage: some View {

@@ -165,7 +165,7 @@ struct ThemeTabAndIconsView: View {
 
     private var iconSlotsGridCard: some View {
         let slots = ThemeIconSlot.allCases.filter { $0.group == selectedGroup }
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        let cols = [GridItem(.adaptive(minimum: 98, maximum: 140), spacing: 10)]
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {

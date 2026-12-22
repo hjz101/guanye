@@ -22,7 +22,7 @@ extension ThemeAssetLibraryView {
             } else {
                 ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
                     collapsibleAssetGroupCard(sectionKey: "wallpaper", bucket: bucket, bucketIndex: idx) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { asset in
                                 wallpaperCard(asset, in: bucket.group, refCounts: refCounts)
                             }
@@ -49,7 +49,7 @@ extension ThemeAssetLibraryView {
             } else {
                 ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
                     collapsibleAssetGroupCard(sectionKey: "texture", bucket: bucket, bucketIndex: idx) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { asset in
                                 wallpaperCard(asset, in: bucket.group, refCounts: refCounts)
                             }
@@ -213,7 +213,7 @@ extension ThemeAssetLibraryView {
 
             ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
                 collapsibleAssetGroupCard(sectionKey: "svg", bucket: bucket, bucketIndex: idx) {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                         ForEach(bucket.items) { asset in
                             let isSelected = selectedAssetIDs.contains(asset.id)
                             VStack(alignment: .leading, spacing: 7) {
@@ -297,7 +297,7 @@ extension ThemeAssetLibraryView {
             } else {
                 ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, bucket in
                     collapsibleAssetGroupCard(sectionKey: "css", bucket: bucket, bucketIndex: idx) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { asset in
                                 let isSelected = selectedAssetIDs.contains(asset.id)
                                 VStack(alignment: .leading, spacing: 7) {
@@ -819,7 +819,7 @@ extension ThemeAssetLibraryView {
                             statusMessage = "已删除「\(bucket.group.title)」中的 \(removed) 项启动动画"
                         }
                     ) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { item in
                                 launchAnimationCard(item, in: bucket.group)
                             }
@@ -976,7 +976,7 @@ extension ThemeAssetLibraryView {
                             statusMessage = "已删除「\(bucket.group.title)」中的 \(removed) 项加载动画"
                         }
                     ) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                             ForEach(bucket.items) { item in
                                 loadingAnimationCard(item, in: bucket.group)
                             }

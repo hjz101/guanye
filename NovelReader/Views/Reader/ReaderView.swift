@@ -738,6 +738,14 @@ struct ReaderView: View {
                                     showHUD = false
                                     sheetRouter.present(.aiCompanion(initialQuery: ""))
                                 },
+                                onPencilBarrelAction: {
+                                    settings.pencilDirectHighlightEnabled.toggle()
+                                    showQuickToast(
+                                        settings.pencilDirectHighlightEnabled
+                                            ? "Apple Pencil：已切换为直接划线批注"
+                                            : "Apple Pencil：已切换为普通翻页"
+                                    )
+                                },
                                 onChangeBrightness: { delta in
                                     setBrightness(Double(UIScreen.main.brightness) + delta)
                                 },
@@ -819,6 +827,14 @@ struct ReaderView: View {
                                     showHUD = false
                                     sheetRouter.present(.aiCompanion(initialQuery: ""))
                                 },
+                                onPencilBarrelAction: {
+                                    settings.pencilDirectHighlightEnabled.toggle()
+                                    showQuickToast(
+                                        settings.pencilDirectHighlightEnabled
+                                            ? "Apple Pencil：已切换为直接划线批注"
+                                            : "Apple Pencil：已切换为普通翻页"
+                                    )
+                                },
                                 onChangeBrightness: { delta in
                                     setBrightness(Double(UIScreen.main.brightness) + delta)
                                 },
@@ -871,17 +887,41 @@ struct ReaderView: View {
             ZStack {
                 settings.effectiveBackgroundColor
                 if let img = displayImage {
+                    let fitMode = settings.landscapeWallpaperFitMode
                     GeometryReader { geo in
                         if pack.readerPaper.backgroundTileMode {
                             Image(uiImage: img)
                                 .resizable(resizingMode: .tile)
                                 .frame(width: geo.size.width, height: geo.size.height)
                                 .clipped()
+                        } else if AdaptiveLayoutMetrics.shouldUseAmbientLandscapeExtend(
+                            imageSize: img.size,
+                            viewportSize: geo.size,
+                            mode: fitMode
+                        ) {
+                            ZStack {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .blur(radius: 26)
+                                    .opacity(0.76)
+                                    .clipped()
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                            }
+                            .clipped()
                         } else {
                             Image(uiImage: img)
                                 .resizable()
                                 .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
+                                .frame(
+                                    width: geo.size.width,
+                                    height: geo.size.height,
+                                    alignment: fitMode == .topAnchored ? .top : .center
+                                )
                                 .clipped()
                         }
                     }

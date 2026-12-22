@@ -95,6 +95,12 @@ struct ReaderSplitCompanionSidebar: View {
             }
         }
         .background(palette.cardSurface.opacity(0.96))
+        .onReceive(NotificationCenter.default.publisher(for: ChapterStudyNotesStore.didAppendExcerptNotification)) { note in
+            guard let targetBook = note.userInfo?["bookID"] as? UUID, targetBook == book.id else { return }
+            withAnimation(AppMotion.snappy) {
+                activeTab = .studyMarkdown
+            }
+        }
         .overlay(alignment: .leading) {
             ZStack(alignment: .leading) {
                 Rectangle()

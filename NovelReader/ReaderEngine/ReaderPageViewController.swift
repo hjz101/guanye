@@ -37,6 +37,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var onToggleBookmark: (() -> Void)? = nil
     var onToggleTheme: (() -> Void)? = nil
     var onShowAICompanion: (() -> Void)? = nil
+    var onPencilBarrelAction: (() -> Void)? = nil
     var onChangeBrightness: ((Double) -> Void)? = nil
     /// Double-tap word selection: receives the selected text, the page plain text and the UTF-16 range.
     var onSelectText: ((String, String, ReaderTextSelection) -> Void)? = nil
@@ -134,6 +135,10 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         pvc.view.addGestureRecognizer(doubleTap)
         context.coordinator.doubleTapRecognizer = doubleTap
 
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = context.coordinator
+        pvc.view.addInteraction(pencilInteraction)
+
         context.coordinator.pageViewController = pvc
         let initialVC = context.coordinator.makePageVC(at: currentPageIndex)
         initialVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
@@ -172,7 +177,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
         var parent: ReaderPageViewControllerRepresentable
         weak var pageViewController: UIPageViewController?
         weak var doubleTapRecognizer: UITapGestureRecognizer?
@@ -768,6 +773,16 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 onLongPressParagraph(paraIdx)
             }
+        }
+
+        func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+            parent.onPencilBarrelAction?()
+        }
+
+        @available(iOS 17.5, *)
+        func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+            guard squeeze.phase == .ended else { return }
+            parent.onPencilBarrelAction?()
         }
 
         @objc func handlePencilHighlightPan(_ gesture: UIPanGestureRecognizer) {

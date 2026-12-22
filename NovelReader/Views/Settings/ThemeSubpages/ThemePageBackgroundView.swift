@@ -29,6 +29,8 @@ struct ThemePageBackgroundView: View {
     @State private var scope: TabScope = .global
     @State private var lightPhotoItem: PhotosPickerItem?
     @State private var darkPhotoItem: PhotosPickerItem?
+    @State private var landscapeLightPhotoItem: PhotosPickerItem?
+    @State private var landscapeDarkPhotoItem: PhotosPickerItem?
     @State private var notice: String?
     // Local drag drafts drive the top preview card with 120Hz GPU blur without broadcasting
     // `ThemeManager` invalidations or full-res `CIGaussianBlur` jobs on every slider tick.
@@ -112,8 +114,10 @@ struct ThemePageBackgroundView: View {
             commitDragDraftsIfNeeded()
             ThemeSubpagePackMutator.flush(themeManager: themeManager)
         }
-        .onChange(of: lightPhotoItem) { _, item in importPhoto(item, isDark: false) }
-        .onChange(of: darkPhotoItem) { _, item in importPhoto(item, isDark: true) }
+        .onChange(of: lightPhotoItem) { _, item in importPhoto(item, isDark: false, isLandscape: false) }
+        .onChange(of: darkPhotoItem) { _, item in importPhoto(item, isDark: true, isLandscape: false) }
+        .onChange(of: landscapeLightPhotoItem) { _, item in importPhoto(item, isDark: false, isLandscape: true) }
+        .onChange(of: landscapeDarkPhotoItem) { _, item in importPhoto(item, isDark: true, isLandscape: true) }
     }
 
     private var liveBackdropPreview: some View {
@@ -204,12 +208,39 @@ struct ThemePageBackgroundView: View {
                 }
             }
 
-            if currentLightFilename != nil || currentDarkFilename != nil {
+            if scope == .global {
+                let landLightLabel = activePack.chrome.landscapeBackgroundImageFilename == nil ? "横屏浅色图（iPad）" : "换横屏浅色图"
+                let landDarkLabel = activePack.chrome.darkLandscapeBackgroundImageFilename == nil ? "横屏深色图（iPad）" : "换横屏深色图"
+
+                HStack(spacing: 10) {
+                    PhotosPicker(selection: $landscapeLightPhotoItem, matching: .images) {
+                        Label(landLightLabel, systemImage: "ipad.landscape")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(inkPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+
+                    PhotosPicker(selection: $landscapeDarkPhotoItem, matching: .images) {
+                        Label(landDarkLabel, systemImage: "ipad.landscape.badge.moon")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(inkPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                }
+            }
+
+            if currentLightFilename != nil
+                || currentDarkFilename != nil
+                || (scope == .global && (activePack.chrome.landscapeBackgroundImageFilename != nil || activePack.chrome.darkLandscapeBackgroundImageFilename != nil)) {
                 Button(scope == .global ? "清除全局壁纸" : "清除\(scope.label)独立覆盖（恢复跟随全局）") {
                     ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
                         if scope == .global {
                             pack.chrome.backgroundImageFilename = nil
                             pack.chrome.darkBackgroundImageFilename = nil
+                            pack.chrome.landscapeBackgroundImageFilename = nil
+                            pack.chrome.darkLandscapeBackgroundImageFilename = nil
                         } else {
                             pack.chrome.tabWallpaperOverrides.removeValue(forKey: scope.rawValue)
                         }
@@ -275,17 +306,27 @@ struct ThemePageBackgroundView: View {
         }
     }
 
-    private func importPhoto(_ item: PhotosPickerItem?, isDark: Bool) {
+    private func importPhoto(_ item: PhotosPickerItem?, isDark: Bool, isLandscape: Bool) {
         guard let item else { return }
         Task { @MainActor in
             defer {
-                if isDark { darkPhotoItem = nil } else { lightPhotoItem = nil }
+                if isLandscape {
+                    if isDark { landscapeDarkPhotoItem = nil } else { landscapeLightPhotoItem = nil }
+                } else {
+                    if isDark { darkPhotoItem = nil } else { lightPhotoItem = nil }
+                }
             }
             guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty,
                   let saved = try? themeManager.assetStore.saveImage(from: data) else { return }
             ThemeSubpagePackMutator.mutateEffectivePack(themeManager: themeManager, colorScheme: colorScheme) { pack in
                 if scope == .global {
-                    if isDark {
+                    if isLandscape {
+                        if isDark {
+                            pack.chrome.darkLandscapeBackgroundImageFilename = saved
+                        } else {
+                            pack.chrome.landscapeBackgroundImageFilename = saved
+                        }
+                    } else if isDark {
                         pack.chrome.darkBackgroundImageFilename = saved
                     } else {
                         pack.chrome.backgroundImageFilename = saved
@@ -300,7 +341,8 @@ struct ThemePageBackgroundView: View {
                     pack.chrome.tabWallpaperOverrides[scope.rawValue] = ov
                 }
             }
-            notice = "已更新\(scope.label)\(isDark ? "深色" : "浅色")壁纸"
+            let orientationTag = isLandscape ? "横屏" : ""
+            notice = "已更新\(scope.label)\(orientationTag)\(isDark ? "深色" : "浅色")壁纸"
         }
     }
 }

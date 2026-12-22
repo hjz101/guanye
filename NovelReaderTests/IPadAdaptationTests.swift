@@ -148,4 +148,21 @@ struct IPadAdaptationTests {
         store.readerCompanionSidebarWidth = 50
         #expect(store.readerCompanionSidebarWidth == Double(AdaptiveLayoutMetrics.companionSidebarMinWidth))
     }
+
+    @Test @MainActor func studyNotesStoreAppendsQuotedExcerptAsMarkdownBlockquote() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyNotesTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ChapterStudyNotesStore(baseDirectory: tempDir)
+        let bookID = UUID()
+        store.appendQuotedExcerpt("第一行摘录\n第二行摘录", for: bookID, chapterIndex: 3, chapterTitle: "第四章")
+        let first = store.markdown(for: bookID, chapterIndex: 3)
+        #expect(first.contains("> 第一行摘录\n> 第二行摘录"))
+
+        store.appendQuotedExcerpt("补充金句", for: bookID, chapterIndex: 3, chapterTitle: "第四章")
+        let second = store.markdown(for: bookID, chapterIndex: 3)
+        #expect(second.contains("> 第一行摘录"))
+        #expect(second.contains("> 补充金句"))
+    }
 }

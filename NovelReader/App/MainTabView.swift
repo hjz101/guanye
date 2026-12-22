@@ -2,6 +2,7 @@ import CoreSpotlight
 import Observation
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Tracks whether any pushed secondary detail page is currently visible and manages
 /// scroll- & gesture-driven collapse/expand morphing for the floating 3+1 / 4+1 Liquid Glass dock.
@@ -191,6 +192,7 @@ struct MainTabView: View {
     @State private var showDeepLinkVocabulary = false
     @State private var bridgedLoginSource: LegadoBookSource?
     @State private var windowWidth: CGFloat = 390
+    @State private var isFileDropTargeted = false
 
     private var isWideNavigationChrome: Bool {
         AdaptiveLayoutMetrics.isWideSplitEligible(width: windowWidth)
@@ -725,6 +727,28 @@ struct MainTabView: View {
         .background {
             globalKeyboardShortcuts(primaryTabs: primaryTabs)
         }
+        .onDrop(of: [.fileURL, .item], isTargeted: $isFileDropTargeted) { providers in
+            handleDroppedImportProviders(providers)
+        }
+        .overlay {
+            if isFileDropTargeted {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                        .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .padding(14)
+                    Label("松手导入书籍、主题包或书源", systemImage: "square.and.arrow.down.on.square.fill")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 14)
+                        .liquidGlassSurface(palette, in: Capsule())
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+        .animation(AppMotion.snappy, value: isFileDropTargeted)
         .tint(palette.accent)
         .environment(dockVisibility)
         .onChange(of: selectedTab) { _, newValue in
@@ -1115,6 +1139,47 @@ extension MainTabView {
         .frame(width: 1, height: 1)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// Copies dropped files from iPadOS Split View / Files / Safari into a safe temporary folder
+    /// and forwards them through `ExternalURLRelay` so books, themes, backups, fonts, and sources
+    /// all share the unified import pipeline.
+    private func handleDroppedImportProviders(_ providers: [NSItemProvider]) -> Bool {
+        let validProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.item.identifier)
+                || $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+        guard !validProviders.isEmpty else { return false }
+
+        let dropRoot = FileManager.default.temporaryDirectory.appendingPathComponent("DropImport", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dropRoot, withIntermediateDirectories: true)
+
+        for provider in validProviders {
+            let preferredType = provider.registeredTypeIdentifiers.first { id in
+                guard let ut = UTType(id) else { return false }
+                return ut.conforms(to: .data) || ut.conforms(to: .content) || ut.conforms(to: .archive)
+            } ?? UTType.item.identifier
+
+            provider.loadFileRepresentation(forTypeIdentifier: preferredType) { tempURL, _ in
+                guard let tempURL else { return }
+                let folder = dropRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let filename = tempURL.lastPathComponent.isEmpty ? "dropped-file" : tempURL.lastPathComponent
+                let destination = folder.appendingPathComponent(filename)
+                do {
+                    if FileManager.default.fileExists(atPath: destination.path) {
+                        try FileManager.default.removeItem(at: destination)
+                    }
+                    try FileManager.default.copyItem(at: tempURL, to: destination)
+                    Task { @MainActor in
+                        ExternalURLRelay.shared.enqueue(destination)
+                    }
+                } catch {
+                    // Best-effort copy; ignore transient unreadable provider payloads.
+                }
+            }
+        }
+        return true
     }
 }
 

@@ -328,6 +328,9 @@ struct NovelReaderApp: App {
                 }
         }
         .modelContainer(sharedModelContainer)
+        .commands {
+            GuanyeIPadCommands(settings: settings, themeManager: themeManager)
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             themeManager.setApplicationActive(phase == .active)
             let phaseLabel: String = switch phase {

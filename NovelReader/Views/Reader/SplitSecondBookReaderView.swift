@@ -90,6 +90,13 @@ struct SplitStudyNoteEditorPane: View {
             draftText = store.markdown(for: bookID, chapterIndex: newIndex)
             copiedFeedback = false
         }
+        .onReceive(NotificationCenter.default.publisher(for: ChapterStudyNotesStore.didAppendExcerptNotification)) { note in
+            guard let targetBook = note.userInfo?["bookID"] as? UUID,
+                  targetBook == bookID,
+                  let targetChapter = note.userInfo?["chapterIndex"] as? Int,
+                  targetChapter == chapterIndex else { return }
+            draftText = store.markdown(for: bookID, chapterIndex: chapterIndex)
+        }
     }
 
     private func quickInsertChip(_ label: String, insert: String) -> some View {

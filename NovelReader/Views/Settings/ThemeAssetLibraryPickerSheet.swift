@@ -72,7 +72,7 @@ struct ThemeAssetLibraryPickerSheet: View {
     @ViewBuilder
     private func pickerGrid(for bucket: ThemeAssetGroupBucket<ThemeLibraryAsset>) -> some View {
         if activeKind == .wallpaper || activeKind == .texture {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 10)], spacing: 10) {
                 ForEach(bucket.items) { asset in
                     let isChosen = (selectedFilename != nil && asset.filename == selectedFilename)
                     Button {
@@ -154,7 +154,7 @@ struct ThemeAssetLibraryPickerSheet: View {
                 }
             }
         } else if activeKind == .css {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                 ForEach(bucket.items) { asset in
                     Button {
                         onSelect(asset)
@@ -198,7 +198,7 @@ struct ThemeAssetLibraryPickerSheet: View {
                 }
             }
         } else {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 10)], spacing: 10) {
                 ForEach(bucket.items) { asset in
                     Button {
                         onSelect(asset)

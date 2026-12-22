@@ -90,6 +90,11 @@ struct AudiobookPlayerView: View {
     @State var showParsingLogs = false
     @State var showPreviewShelfPrompt = false
     @State var uiBridge = LegadoUIBridge.shared
+    @State private var containerWidth: CGFloat = 390
+
+    private var isWideDualColumn: Bool {
+        AdaptiveLayoutMetrics.isBookDetailTwoColumn(width: containerWidth)
+    }
 
     @Namespace private var modeNamespace
 
@@ -241,9 +246,25 @@ struct AudiobookPlayerView: View {
                         } else if let notice = player.statusNotice {
                             AnyView(noticeBanner(notice))
                         }
-                        AnyView(coverStudioStage)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        AnyView(bottomConsole)
+                        if isWideDualColumn {
+                            HStack(spacing: 24) {
+                                VStack(spacing: 0) {
+                                    AnyView(coverStudioStage)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    AnyView(bottomConsole)
+                                }
+                                .frame(maxWidth: 440)
+
+                                AnyView(audiobookQuickEpisodesPane)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            .adaptiveCenteredContent(maxWidth: 1080)
+                            .padding(.horizontal, 20)
+                        } else {
+                            AnyView(coverStudioStage)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            AnyView(bottomConsole)
+                        }
                     }
                     .tag(AudioStreamPage.cover)
 
@@ -278,21 +299,143 @@ struct AudiobookPlayerView: View {
                     } else if let notice = player.statusNotice {
                         AnyView(noticeBanner(notice))
                     }
-                    Group {
-                        if stageMode == .cover {
-                            AnyView(coverStudioStage)
-                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                        } else {
+                    if isWideDualColumn {
+                        HStack(spacing: 24) {
+                            VStack(spacing: 0) {
+                                AnyView(coverStudioStage)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                AnyView(bottomConsole)
+                            }
+                            .frame(maxWidth: 440)
+
                             AnyView(transcriptDeskStage)
-                                .transition(.opacity)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .studyCard(palette, cornerRadius: 24)
+                                .padding(.vertical, 12)
                         }
+                        .adaptiveCenteredContent(maxWidth: 1120)
+                        .padding(.horizontal, 20)
+                    } else {
+                        Group {
+                            if stageMode == .cover {
+                                AnyView(coverStudioStage)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                            } else {
+                                AnyView(transcriptDeskStage)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        AnyView(bottomConsole)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    AnyView(bottomConsole)
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                containerWidth = newWidth
+            }
+        }
+        .background {
+            audiobookKeyboardShortcuts
+        }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: stageMode)
+    }
+
+    private var audiobookQuickEpisodesPane: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("剧集目录")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("共 \(player.chapters.count) 集")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+
+            Divider().opacity(0.25)
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(Array(player.chapters.enumerated()), id: \.offset) { idx, ch in
+                        let isCurrent = idx == player.currentChapterIndex
+                        Button {
+                            player.jumpToChapter(at: idx)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text("\(idx + 1)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                    .frame(width: 34, alignment: .trailing)
+                                Text(ch.title)
+                                    .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                                    .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if isCurrent {
+                                    Image(systemName: "waveform")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 44)
+                            .background(
+                                isCurrent ? palette.accent.opacity(0.12) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .ipadHoverHighlight()
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 16)
+            }
+        }
+        .studyCard(palette, cornerRadius: 24)
+        .padding(.vertical, 12)
+    }
+
+    private var audiobookKeyboardShortcuts: some View {
+        Group {
+            Button("播放或暂停") { player.togglePlayPause() }
+                .keyboardShortcut(.space, modifiers: [])
+            Button("快退或上一段") {
+                if player.isAudioStreamMode {
+                    player.skipAudio(by: -15)
+                } else {
+                    player.previousParagraph()
+                }
+            }
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            Button("快进或下一段") {
+                if player.isAudioStreamMode {
+                    player.skipAudio(by: 15)
+                } else {
+                    player.nextParagraph()
+                }
+            }
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("退出听书") {
+                if let book = player.activeBook, !book.isInBookshelf {
+                    showPreviewShelfPrompt = true
+                } else {
+                    dismiss()
+                }
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+        }
+        .opacity(0.001)
+        .frame(width: 1, height: 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Top Bar (Clean 3-Control Liquid Glass Layout)

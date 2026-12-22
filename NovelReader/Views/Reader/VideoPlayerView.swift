@@ -11,6 +11,7 @@ import SwiftUI
 /// - iOS 27 Liquid Glass immersive HUD with clean-screen mode & episode drawer
 struct VideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) private var colorScheme
@@ -312,6 +313,7 @@ struct VideoPlayerView: View {
             } else if showHUD {
                 VStack(spacing: 0) {
                     topHUD
+                        .adaptiveHUDWidth(maxWidth: 760)
                         .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
                     if !isLandscapeFullscreen {
@@ -324,9 +326,56 @@ struct VideoPlayerView: View {
                         .padding(.bottom, 14)
                     }
                     bottomHUD
+                        .adaptiveHUDWidth(maxWidth: 760)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+
+            if showEpisodesSheet && (horizontalSizeClass == .regular || isLandscapeFullscreen) {
+                HStack(spacing: 0) {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(AppMotion.snappy) { showEpisodesSheet = false }
+                        }
+                    episodesDrawerSheet
+                        .frame(width: 340)
+                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .padding(.vertical, 16)
+                        .padding(.trailing, 14)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+                .zIndex(40)
+            }
+        }
+        .animation(AppMotion.snappy, value: showEpisodesSheet)
+        .background {
+            Group {
+                Button("播放或暂停") { togglePlayPause() }
+                    .keyboardShortcut(.space, modifiers: [])
+                Button("快退 10 秒") {
+                    guard engine.duration > 0 else { return }
+                    engine.seek(to: max(0, engine.currentTime - 10), accurate: true)
+                }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                Button("快进 10 秒") {
+                    guard engine.duration > 0 else { return }
+                    engine.seek(to: min(engine.duration, engine.currentTime + 10), accurate: true)
+                }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                Button("关闭选集或退出") {
+                    if showEpisodesSheet {
+                        showEpisodesSheet = false
+                    } else {
+                        dismiss()
+                    }
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            }
+            .opacity(0.001)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width > proxy.size.height
@@ -337,7 +386,10 @@ struct VideoPlayerView: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(!showHUD || isCleanScreen)
-        .sheet(isPresented: $showEpisodesSheet) {
+        .sheet(isPresented: Binding(
+            get: { showEpisodesSheet && !(horizontalSizeClass == .regular || isLandscapeFullscreen) },
+            set: { if !$0 { showEpisodesSheet = false } }
+        )) {
             episodesDrawerSheet
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)

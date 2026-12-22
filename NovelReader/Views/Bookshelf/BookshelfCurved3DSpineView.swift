@@ -190,6 +190,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                     // Strict left -> right painter's order so each slipcase frames cleanly behind its right neighbor
                     .zIndex(item.zIndex)
                     .animation(.easeOut(duration: 0.14), value: isOpeningThis)
+                    .ipadHoverLift()
                     .onTapGesture {
                         if item.isCenter {
                             onOpenBook(book)
@@ -204,7 +205,21 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
             }
             .scaleEffect(isFullscreen ? 1.12 : 1.0)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 460 : 348)
+            .frame(height: isFullscreen ? 500 : 376)
+            .background {
+                if count > 1 {
+                    Group {
+                        Button("") { snap(to: scrollPosition - 1) }
+                            .keyboardShortcut(.leftArrow, modifiers: [])
+                        Button("") { snap(to: scrollPosition + 1) }
+                            .keyboardShortcut(.rightArrow, modifiers: [])
+                    }
+                    .opacity(0.001)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .mask {
                 LinearGradient(
                     stops: [

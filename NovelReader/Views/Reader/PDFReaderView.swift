@@ -41,6 +41,17 @@ struct PDFReaderView: View {
     @State private var isPDFVisible = false
     @State private var persistProgressTask: Task<Void, Never>?
     @State private var scrubbingPageIndex: Double? = nil
+    @State private var viewportSize: CGSize = .zero
+    @State private var autoTwoUpInLandscape = true
+    @State private var hostedPDFView: PDFView?
+
+    private var effectiveTwoUpSpread: Bool {
+        autoTwoUpInLandscape && viewportSize.width > viewportSize.height && viewportSize.width >= 720
+    }
+
+    private var isWideViewport: Bool {
+        viewportSize.width >= 700
+    }
 
     private enum NavigationTab: String, CaseIterable, Identifiable {
         case outline = "目录", bookmarks = "书签"
@@ -96,10 +107,16 @@ struct PDFReaderView: View {
                         bookID: book.id,
                         pageIndex: $pageIndex,
                         mode: readingMode,
+                        twoUpSpread: effectiveTwoUpSpread,
                         autoCropMargins: smartLayoutMode == .autoCropMargins,
                         background: tintMode == .night ? paperPalette.canvasTop : palette.canvasTop,
                         selectionColor: palette.accent,
                         searchResult: selectedSearchResult,
+                        onPDFViewReady: { pdfView in
+                            if hostedPDFView !== pdfView {
+                                hostedPDFView = pdfView
+                            }
+                        },
                         onSingleTap: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
                     )
                     .modifier(PDFContentStyle(appearance: tintMode, palette: paperPalette))
@@ -113,6 +130,41 @@ struct PDFReaderView: View {
                 hud
                     .transition(.opacity.combined(with: .scale(scale: 0.985)))
             }
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            if newSize.width > 0, newSize.height > 0,
+               abs(viewportSize.width - newSize.width) > 2 || abs(viewportSize.height - newSize.height) > 2 {
+                viewportSize = newSize
+            }
+        }
+        .background {
+            Group {
+                Button("上一页") {
+                    let step = effectiveTwoUpSpread ? 2 : 1
+                    pageIndex = max(0, pageIndex - step)
+                }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                Button("下一页") {
+                    let step = effectiveTwoUpSpread ? 2 : 1
+                    pageIndex = min(max(0, pageCount - 1), pageIndex + step)
+                }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                Button("搜索 PDF") {
+                    showSearch = true
+                    searchController?.search(searchQuery)
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                Button("打开目录") { showTOC.toggle() }
+                    .keyboardShortcut("l", modifiers: .command)
+                Button("退出 PDF") { dismiss() }
+                    .keyboardShortcut(.escape, modifiers: [])
+            }
+            .opacity(0.001)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .animation(AppMotion.snappy, value: showHUD)
         .eyeCareDisplay(eyeCare, surface: .reader)
@@ -206,10 +258,22 @@ struct PDFReaderView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .liquidGlassSurface(palette, in: Capsule())
+            .adaptiveHUDWidth()
             .padding(.horizontal, 14)
             .padding(.top, 6)
 
             Spacer()
+
+            if isWideViewport, let pdfView = hostedPDFView, pageCount > 1, smartLayoutMode == .original || smartLayoutMode == .autoCropMargins {
+                PDFThumbnailStripView(pdfView: pdfView)
+                    .frame(height: 54)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .adaptiveHUDWidth()
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
+            }
 
             HStack(spacing: 18) {
                 hudButton("magnifyingglass", label: "搜索 PDF 正文") {
@@ -221,6 +285,12 @@ struct PDFReaderView: View {
                         ForEach(PDFSmartLayoutMode.allCases) { mode in
                             Label(mode.label, systemImage: mode.systemImage).tag(mode)
                         }
+                    }
+                    Divider()
+                    Button {
+                        autoTwoUpInLandscape.toggle()
+                    } label: {
+                        Label("iPad 横屏双页并排", systemImage: autoTwoUpInLandscape ? "checkmark.circle.fill" : "circle")
                     }
                 } label: {
                     Image(systemName: smartLayoutMode.systemImage)
@@ -471,10 +541,12 @@ private struct PDFKitView: UIViewRepresentable {
     let bookID: UUID
     @Binding var pageIndex: Int
     let mode: PDFReadingMode
+    var twoUpSpread: Bool = false
     let autoCropMargins: Bool
     let background: Color
     let selectionColor: Color
     let searchResult: PDFSearchResult?
+    var onPDFViewReady: ((PDFView) -> Void)? = nil
     let onSingleTap: () -> Void
 
     func makeUIView(context: Context) -> PDFView {
@@ -487,8 +559,9 @@ private struct PDFKitView: UIViewRepresentable {
             applyCropPreference(to: document, around: pageIndex, enabled: true, coordinator: context.coordinator)
             context.coordinator.lastCroppedPageIndex = pageIndex
         }
-        mode.apply(to: view, pageIndex: pageIndex)
+        applyDisplayMode(to: view, pageIndex: pageIndex)
         context.coordinator.appliedMode = mode
+        context.coordinator.appliedTwoUp = twoUpSpread
         context.coordinator.appliedAutoCrop = autoCropMargins
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
@@ -502,7 +575,27 @@ private struct PDFKitView: UIViewRepresentable {
             name: .PDFViewPageChanged,
             object: view
         )
+        let ready = onPDFViewReady
+        Task { @MainActor in
+            ready?(view)
+        }
         return view
+    }
+
+    private func applyDisplayMode(to view: PDFView, pageIndex: Int) {
+        if twoUpSpread {
+            let isPaged = (mode != .verticalContinuous)
+            view.displayMode = isPaged ? .twoUp : .twoUpContinuous
+            view.displayDirection = isPaged ? .horizontal : .vertical
+            view.displaysAsBook = true
+            view.usePageViewController(false)
+            view.autoScales = true
+            if let page = view.document?.page(at: pageIndex) {
+                view.go(to: page)
+            }
+        } else {
+            mode.apply(to: view, pageIndex: pageIndex)
+        }
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
@@ -528,9 +621,10 @@ private struct PDFKitView: UIViewRepresentable {
                 view.autoScales = true
             }
         }
-        if context.coordinator.appliedMode != mode {
-            mode.apply(to: view, pageIndex: clamped)
+        if context.coordinator.appliedMode != mode || context.coordinator.appliedTwoUp != twoUpSpread {
+            applyDisplayMode(to: view, pageIndex: clamped)
             context.coordinator.appliedMode = mode
+            context.coordinator.appliedTwoUp = twoUpSpread
         }
         let currentIndex = view.currentPage.map { document.index(for: $0) }
         if currentIndex != clamped, let target = document.page(at: clamped) {
@@ -585,6 +679,7 @@ private struct PDFKitView: UIViewRepresentable {
         var pageIndex: Binding<Int>
         var isApplyingPageIndex = false
         var appliedMode: PDFReadingMode?
+        var appliedTwoUp: Bool = false
         var appliedAutoCrop: Bool = false
         var lastCroppedPageIndex: Int?
         var originalCropBoxes: [Int: CGRect] = [:]
@@ -608,5 +703,25 @@ private struct PDFKitView: UIViewRepresentable {
         }
 
         @objc func handleTap() { onSingleTap() }
+    }
+}
+
+/// Native `PDFThumbnailView` horizontal scrub bar for iPad wide-screen PDF navigation.
+private struct PDFThumbnailStripView: UIViewRepresentable {
+    let pdfView: PDFView
+
+    func makeUIView(context: Context) -> PDFThumbnailView {
+        let thumb = PDFThumbnailView()
+        thumb.backgroundColor = .clear
+        thumb.layoutMode = .horizontal
+        thumb.thumbnailSize = CGSize(width: 30, height: 42)
+        thumb.pdfView = pdfView
+        return thumb
+    }
+
+    func updateUIView(_ uiView: PDFThumbnailView, context: Context) {
+        if uiView.pdfView !== pdfView {
+            uiView.pdfView = pdfView
+        }
     }
 }

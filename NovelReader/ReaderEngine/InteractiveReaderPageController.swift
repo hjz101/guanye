@@ -43,6 +43,8 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var onToggleBookmark: (() -> Void)? = nil
     var onToggleTheme: (() -> Void)? = nil
     var onShowAICompanion: (() -> Void)? = nil
+    /// Apple Pencil double-tap or Pro squeeze barrel action (toggles Pencil direct-highlight vs paging).
+    var onPencilBarrelAction: (() -> Void)? = nil
     var onChangeBrightness: ((Double) -> Void)? = nil
     /// Double-tap word selection: receives the selected text, the page plain text and the UTF-16 range.
     var onSelectText: ((String, String, ReaderTextSelection) -> Void)? = nil
@@ -66,7 +68,7 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
 }
 
 @MainActor
-final class InteractiveReaderPageContainerController: UIViewController, UIGestureRecognizerDelegate {
+final class InteractiveReaderPageContainerController: UIViewController, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
     enum TurnDirection {
         case forward
         case reverse
@@ -167,6 +169,20 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         tap.require(toFail: doubleTap)
         view.addGestureRecognizer(doubleTap)
         doubleTapRecognizer = doubleTap
+
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = self
+        view.addInteraction(pencilInteraction)
+    }
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        state?.onPencilBarrelAction?()
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended else { return }
+        state?.onPencilBarrelAction?()
     }
 
     override func viewDidLayoutSubviews() {

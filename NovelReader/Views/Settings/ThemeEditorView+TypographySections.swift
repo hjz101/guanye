@@ -529,43 +529,89 @@ extension ThemeEditorView {
                 ("阴影", "box-shadow: 0 2px 6px rgba(0,0,0,0.08);")
             ]
         ) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("神评最多显示行数")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.inkPrimary)
-                    Spacer()
-                    Text(session.draft.commentStyle.godCommentMaxLines == 0
-                         ? "不限行数（全文展开）"
-                         : "最多 \(session.draft.commentStyle.godCommentMaxLines) 行")
-                        .font(.caption2.monospacedDigit().weight(.medium))
-                        .foregroundStyle(editorChromePalette.accent)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("每段神评显示条数")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Spacer()
+                        Text(session.draft.commentStyle.godCommentMaxCount <= 1
+                             ? "默认 1 条"
+                             : "最多 \(session.draft.commentStyle.godCommentMaxCount) 条（自动补齐热评）")
+                            .font(.caption2.monospacedDigit().weight(.medium))
+                            .foregroundStyle(editorChromePalette.accent)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach([1, 2, 3, 4, 5], id: \.self) { count in
+                                let selected = (session.draft.commentStyle.godCommentMaxCount == count)
+                                Button("\(count) 条") {
+                                    withAnimation(AppMotion.snappy) {
+                                        session.draft.commentStyle.godCommentMaxCount = count
+                                    }
+                                }
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        selected ? editorChromePalette.accent : editorChromePalette.cardBorder,
+                                        lineWidth: selected ? 1.0 : 0.6
+                                    )
+                                )
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach([0, 1, 2, 3, 4, 5, 6], id: \.self) { lines in
-                            let selected = (session.draft.commentStyle.godCommentMaxLines == lines)
-                            Button(lines == 0 ? "不限" : "\(lines) 行") {
-                                withAnimation(AppMotion.snappy) {
-                                    session.draft.commentStyle.godCommentMaxLines = lines
+                Divider().opacity(0.2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("神评最多显示行数")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                        Spacer()
+                        Text(session.draft.commentStyle.godCommentMaxLines == 0
+                             ? "不限行数（全文展开）"
+                             : "最多 \(session.draft.commentStyle.godCommentMaxLines) 行")
+                            .font(.caption2.monospacedDigit().weight(.medium))
+                            .foregroundStyle(editorChromePalette.accent)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach([0, 1, 2, 3, 4, 5, 6], id: \.self) { lines in
+                                let selected = (session.draft.commentStyle.godCommentMaxLines == lines)
+                                Button(lines == 0 ? "不限" : "\(lines) 行") {
+                                    withAnimation(AppMotion.snappy) {
+                                        session.draft.commentStyle.godCommentMaxLines = lines
+                                    }
                                 }
-                            }
-                            .font(.caption.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(
-                                selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    selected ? editorChromePalette.accent : editorChromePalette.cardBorder,
-                                    lineWidth: selected ? 1.0 : 0.6
+                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkPrimary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
+                                    in: Capsule()
                                 )
-                            )
-                            .buttonStyle(.plain)
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        selected ? editorChromePalette.accent : editorChromePalette.cardBorder,
+                                        lineWidth: selected ? 1.0 : 0.6
+                                    )
+                                )
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }

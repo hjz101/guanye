@@ -393,7 +393,12 @@ extension ReaderViewModel {
         let needsChapterFetch = (chapterAnchor?.kind == .chapter)
             && (chapterAnchor?.nativeComments.isEmpty ?? false)
             && !(chapterAnchor?.remoteURL?.isEmpty ?? true)
-        let maxGodLines = settings.typographyConfig(forBookID: book.id, bookTitle: book.title).commentStyle.godCommentMaxLines
+        let cStyle = settings.typographyConfig(forBookID: book.id, bookTitle: book.title).commentStyle
+        let maxGodLines = cStyle.godCommentMaxLines
+        let maxGodCount = cStyle.godCommentMaxCount
+        let godMap = commentsBundle.godCommentsByParagraphIndex
+        let paraMap = commentsBundle.paragraphAnchorsByIndex
+
         let truncatedGodAnchors: [CommentAnchor] = (maxGodLines != 1)
             ? Array(commentsBundle.anchors.filter { anchor in
                 anchor.kind == .godComment
@@ -402,7 +407,37 @@ extension ReaderViewModel {
             }.prefix(3))
             : []
 
-        guard needsChapterFetch || !truncatedGodAnchors.isEmpty else { return }
+        // When user requests > 1 god comments per paragraph, select up to 6 hottest paragraphs
+        // (prioritizing paragraphs that already carry a source god comment, then top hot paragraph anchors).
+        let multiGodTargets: [(paragraphIndex: Int, url: String)] = {
+            guard maxGodCount > 1 else { return [] }
+            var candidates: [(paragraphIndex: Int, url: String, hasExistingGod: Bool, heat: Int)] = []
+            var seenParas = Set<Int>()
+
+            for (pIdx, gods) in godMap {
+                guard gods.count < maxGodCount else { continue }
+                let url = gods.compactMap(\.remoteURL).first(where: { !$0.isEmpty })
+                    ?? paraMap[pIdx]?.remoteURL
+                guard let url, !url.isEmpty else { continue }
+                seenParas.insert(pIdx)
+                candidates.append((pIdx, url, true, max(paraMap[pIdx]?.count ?? 0, 1)))
+            }
+
+            let minHeat = max(3, cStyle.minHotCommentCount)
+            for (pIdx, para) in paraMap where !seenParas.contains(pIdx) {
+                guard para.count >= minHeat, let url = para.remoteURL, !url.isEmpty else { continue }
+                candidates.append((pIdx, url, false, para.count))
+            }
+
+            candidates.sort { lhs, rhs in
+                if lhs.hasExistingGod != rhs.hasExistingGod { return lhs.hasExistingGod && !rhs.hasExistingGod }
+                if lhs.heat != rhs.heat { return lhs.heat > rhs.heat }
+                return lhs.paragraphIndex < rhs.paragraphIndex
+            }
+            return candidates.prefix(6).map { ($0.paragraphIndex, $0.url) }
+        }()
+
+        guard needsChapterFetch || !truncatedGodAnchors.isEmpty || !multiGodTargets.isEmpty else { return }
 
         if cancellingPrevious {
             remoteChapterCommentTask?.cancel()
@@ -421,9 +456,26 @@ extension ReaderViewModel {
                 )
             }
 
+            var extraGodsByParagraph: [Int: [ChapterCommentItem]] = [:]
+            if !multiGodTargets.isEmpty {
+                let fetchLimit = max(maxGodCount + 2, 6)
+                for target in multiGodTargets {
+                    guard !Task.isCancelled else { break }
+                    let items = await RemoteChapterCommentFetcher.fetchChapterComments(
+                        urlString: target.url,
+                        sourceKey: sourceKey,
+                        limit: fetchLimit
+                    )
+                    if !items.isEmpty {
+                        extraGodsByParagraph[target.paragraphIndex] = items
+                    }
+                }
+            }
+
             var expandedGodTexts: [String: String] = [:]
             for god in truncatedGodAnchors {
                 guard !Task.isCancelled else { break }
+                if extraGodsByParagraph[god.paragraphIndex] != nil { continue }
                 guard let url = god.remoteURL else { continue }
                 let items = await RemoteChapterCommentFetcher.fetchChapterComments(
                     urlString: url,
@@ -443,7 +495,7 @@ extension ReaderViewModel {
 
             guard let self,
                   !Task.isCancelled,
-                  (!fetchedChapterItems.isEmpty || !expandedGodTexts.isEmpty),
+                  (!fetchedChapterItems.isEmpty || !expandedGodTexts.isEmpty || !extraGodsByParagraph.isEmpty),
                   self.canContinue(privacyGeneration: privacyEpoch) else { return }
 
             if self.currentChapterIndex == targetChapterIndex {
@@ -453,6 +505,9 @@ extension ReaderViewModel {
                 }
                 if !expandedGodTexts.isEmpty {
                     updatedBase = updatedBase.withExpandedGodComments(expandedGodTexts)
+                }
+                if !extraGodsByParagraph.isEmpty {
+                    updatedBase = updatedBase.withAppendedGodComments(extraGodsByParagraph, maxPerParagraph: maxGodCount)
                 }
                 self.baseChapterComments = updatedBase
                 let state = self.localNotesAndComments(
@@ -478,6 +533,9 @@ extension ReaderViewModel {
                 }
                 if !expandedGodTexts.isEmpty {
                     updatedBase = updatedBase.withExpandedGodComments(expandedGodTexts)
+                }
+                if !extraGodsByParagraph.isEmpty {
+                    updatedBase = updatedBase.withAppendedGodComments(extraGodsByParagraph, maxPerParagraph: maxGodCount)
                 }
                 let state = self.localNotesAndComments(chapterIndex: targetChapterIndex, baseComments: updatedBase)
                 self.verticalTailSegments[idx] = VerticalScrollChapterSegment(

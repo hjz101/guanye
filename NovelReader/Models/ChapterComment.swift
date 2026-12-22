@@ -197,6 +197,110 @@ struct ChapterCommentsBundle: Codable, Hashable, Sendable {
         }
         return changed ? ChapterCommentsBundle(anchors: updated) : self
     }
+
+    /// Merges prefetched hot paragraph comments into inline `.godComment` anchors up to `maxPerParagraph` per paragraph,
+    /// upgrading truncated existing god comments in place and deduplicating overlapping previews.
+    func withAppendedGodComments(
+        _ extraByParagraph: [Int: [ChapterCommentItem]],
+        maxPerParagraph: Int
+    ) -> ChapterCommentsBundle {
+        let cap = max(1, maxPerParagraph)
+        guard !extraByParagraph.isEmpty else { return self }
+
+        var updated = anchors
+        var changed = false
+        let paraURLMap = paragraphAnchorsByIndex.mapValues(\.remoteURL)
+
+        func normalizedStem(_ text: String) -> String {
+            text.replacingOccurrences(of: "...", with: "")
+                .replacingOccurrences(of: "…", with: "")
+                .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+        }
+
+        for (paraIndex, rawItems) in extraByParagraph.sorted(by: { $0.key < $1.key }) {
+            let sortedItems = rawItems.sorted { lhs, rhs in
+                if lhs.isGodComment != rhs.isGodComment { return lhs.isGodComment && !rhs.isGodComment }
+                return lhs.likes > rhs.likes
+            }
+            guard !sortedItems.isEmpty else { continue }
+
+            var existingIndices: [Int] = []
+            var seenStems: [String] = []
+            for idx in updated.indices where updated[idx].kind == .godComment && updated[idx].paragraphIndex == paraIndex {
+                existingIndices.append(idx)
+                seenStems.append(normalizedStem(updated[idx].previewText))
+            }
+
+            // First, upgrade any truncated existing god comment whose stem matches a full fetched item.
+            for idx in existingIndices {
+                let existing = updated[idx]
+                let stem = normalizedStem(existing.previewText)
+                guard !stem.isEmpty else { continue }
+                let matchPrefix = String(stem.prefix(min(10, stem.count)))
+                if let fullMatch = sortedItems.first(where: { item in
+                    let candStem = normalizedStem(item.content)
+                    return !matchPrefix.isEmpty
+                        && candStem.contains(matchPrefix)
+                        && item.content.count > existing.previewText.count
+                }) {
+                    updated[idx] = CommentAnchor(
+                        id: existing.id,
+                        paragraphIndex: existing.paragraphIndex,
+                        kind: .godComment,
+                        count: max(existing.count, fullMatch.likes),
+                        previewText: fullMatch.content,
+                        remoteURL: existing.remoteURL ?? paraURLMap[paraIndex] ?? nil,
+                        title: existing.title,
+                        nativeComments: existing.nativeComments
+                    )
+                    seenStems.append(normalizedStem(fullMatch.content))
+                    changed = true
+                }
+            }
+
+            var currentCount = existingIndices.count
+            guard currentCount < cap else { continue }
+
+            let fallbackURL: String? = existingIndices.compactMap { updated[$0].remoteURL }.first
+                ?? (paraURLMap[paraIndex] ?? nil)
+
+            var appendedOffset = 0
+            for item in sortedItems {
+                guard currentCount < cap else { break }
+                let cleanContent = item.content
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanContent.isEmpty, !RemoteChapterCommentFetcher.isUINoiseText(cleanContent) else { continue }
+
+                let candStem = normalizedStem(cleanContent)
+                let candPrefix = String(candStem.prefix(min(14, candStem.count)))
+                let isDup = seenStems.contains { existingStem in
+                    guard !existingStem.isEmpty && !candPrefix.isEmpty else { return false }
+                    let existingPrefix = String(existingStem.prefix(min(14, existingStem.count)))
+                    return existingStem.contains(candPrefix) || candStem.contains(existingPrefix)
+                }
+                guard !isDup else { continue }
+
+                seenStems.append(candStem)
+                updated.append(CommentAnchor(
+                    id: "god-extra-\(paraIndex)-\(appendedOffset)-\(candPrefix.hashValue)",
+                    paragraphIndex: paraIndex,
+                    kind: .godComment,
+                    count: max(1, item.likes),
+                    previewText: cleanContent,
+                    remoteURL: fallbackURL,
+                    title: "神评"
+                ))
+                appendedOffset += 1
+                currentCount += 1
+                changed = true
+            }
+        }
+
+        return changed ? ChapterCommentsBundle(anchors: updated) : self
+    }
 }
 
 struct ChapterHotCommentPreview: Identifiable, Hashable, Sendable {

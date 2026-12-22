@@ -331,6 +331,8 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
     var godCommentStyle: GodCommentCardStyle
     /// Maximum display lines for inline god-comment cards (`0` = unlimited, `1...6` = clamped line count).
     var godCommentMaxLines: Int
+    /// Maximum number of god-comment cards displayed per paragraph (`1...5`, default `1`).
+    var godCommentMaxCount: Int
     var chapterBar: ChapterCommentBarThemeConfig
     /// Overall scale multiplier for the paragraph comment bubble (`0.5...2.5`, default `1.0`).
     var bubbleScale: Double
@@ -359,6 +361,7 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         minHotCommentCount: Int = 1,
         godCommentStyle: GodCommentCardStyle = .accentBar,
         godCommentMaxLines: Int = 0,
+        godCommentMaxCount: Int = 1,
         chapterBar: ChapterCommentBarThemeConfig = .default,
         bubbleScale: Double = 1.0,
         bubbleWidth: Double = 0,
@@ -379,6 +382,7 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
         self.minHotCommentCount = minHotCommentCount
         self.godCommentStyle = godCommentStyle
         self.godCommentMaxLines = min(max(godCommentMaxLines, 0), 6)
+        self.godCommentMaxCount = min(max(godCommentMaxCount, 1), 5)
         self.chapterBar = chapterBar
         self.bubbleScale = bubbleScale
         self.bubbleWidth = bubbleWidth
@@ -405,6 +409,11 @@ struct CommentStyleThemeConfig: Codable, Hashable, Sendable {
             godCommentMaxLines = min(max(rawMaxLines, 0), 6)
         } else {
             godCommentMaxLines = 0
+        }
+        if let rawMaxCount = try c.decodeIfPresent(Int.self, forKey: .godCommentMaxCount) {
+            godCommentMaxCount = min(max(rawMaxCount, 1), 5)
+        } else {
+            godCommentMaxCount = 1
         }
         chapterBar = (try? c.decodeIfPresent(ChapterCommentBarThemeConfig.self, forKey: .chapterBar)) ?? .default
         bubbleScale = clampedThemeDouble(c, key: .bubbleScale, fallback: 1.0, min: 0.5, max: 2.5)

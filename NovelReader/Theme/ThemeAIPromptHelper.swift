@@ -83,7 +83,8 @@ enum ThemeAIPromptHelper {
     "bubbleTextSize": 10,
     "bubbleTextOffsetX": 0,
     "bubbleTextOffsetY": 1,
-    "godCommentMaxLines": 3
+    "godCommentMaxLines": 3,
+    "godCommentMaxCount": 1
   },
   "headerFooter": {
     "fontSize": 11,

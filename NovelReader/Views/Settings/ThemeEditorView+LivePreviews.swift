@@ -340,19 +340,31 @@ extension ThemeEditorView {
                             Button {
                                 jumpToModule(.godComment)
                             } label: {
-                                ReaderCSSGodCommentCardView(
-                                    text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！这一幕既收束了前文三十章的暗线，又给下一章朱雀街风波埋下绝妙伏笔。",
-                                    containerBlock: css.godComment,
-                                    tagBlock: css.godCommentTag,
-                                    textBlock: css.godCommentText,
-                                    baseFont: bodyUIFont,
-                                    accent: accentUI,
-                                    ink: paperTextUI,
-                                    secondaryInk: secondaryInkUI,
-                                    paper: paperBgUI,
-                                    compact: true,
-                                    maxLines: session.draft.commentStyle.godCommentMaxLines
-                                )
+                                let sampleGods = [
+                                    "长安夜雨配半枚铜鱼符，氛围感直接拉满！这一幕既收束了前文三十章的暗线，又给下一章朱雀街风波埋下绝妙伏笔。",
+                                    "重刷第三遍才发现，开头那声钟响其实已经暗示了背后布局的人。",
+                                    "这一段心理描写太克制了，越平静越让人起鸡皮疙瘩。",
+                                    "铜鱼符终于亮出来了，下一章怕是要直接摊牌！",
+                                    "细节狂魔，连雨夜灯影的呼应都写得严丝合缝。"
+                                ]
+                                let previewGods = Array(sampleGods.prefix(max(1, session.draft.commentStyle.godCommentMaxCount)))
+                                VStack(spacing: 6) {
+                                    ForEach(Array(previewGods.enumerated()), id: \.offset) { _, sampleText in
+                                        ReaderCSSGodCommentCardView(
+                                            text: sampleText,
+                                            containerBlock: css.godComment,
+                                            tagBlock: css.godCommentTag,
+                                            textBlock: css.godCommentText,
+                                            baseFont: bodyUIFont,
+                                            accent: accentUI,
+                                            ink: paperTextUI,
+                                            secondaryInk: secondaryInkUI,
+                                            paper: paperBgUI,
+                                            compact: true,
+                                            maxLines: session.draft.commentStyle.godCommentMaxLines
+                                        )
+                                    }
+                                }
                                 .padding(2)
                                 .hotspotHighlight(
                                     active: currentModule == .godComment,

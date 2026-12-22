@@ -403,4 +403,75 @@ struct ChapterCommentsTests {
         #expect(parsed.map(\.author) == ["清风", "墨客", "夜行人", "听雨"])
         #expect(!parsed.contains { $0.content.contains("加载更多评论") })
     }
+
+    @Test func bundleAppendsDeduplicatedGodCommentsAndPaginatorHonorsMaxCount() throws {
+        let base = ChapterCommentsBundle(anchors: [
+            CommentAnchor(
+                id: "para-0",
+                paragraphIndex: 0,
+                kind: .paragraph,
+                count: 51,
+                previewText: "然而那不是玩具枪。",
+                remoteURL: "https://example.com/para/0",
+                title: "段评"
+            ),
+            CommentAnchor(
+                id: "god-0-0",
+                paragraphIndex: 0,
+                kind: .godComment,
+                count: 1,
+                previewText: "然而是真枪...",
+                remoteURL: "https://example.com/para/0",
+                title: "神评"
+            )
+        ])
+
+        let fetched: [ChapterCommentItem] = [
+            ChapterCommentItem(id: "c1", author: "甲", content: "然而是真枪，而且保险已经打开了！", likes: 300, isGodComment: true),
+            ChapterCommentItem(id: "c2", author: "乙", content: "加载更多评论", likes: 999),
+            ChapterCommentItem(id: "c3", author: "丙", content: "外婆的直觉太准了，一眼看出不对劲。", likes: 210),
+            ChapterCommentItem(id: "c4", author: "丁", content: "这一段伏笔直接拉满，后面要放大招了。", likes: 150),
+            ChapterCommentItem(id: "c5", author: "戊", content: "秦苒这淡定反应笑死我了。", likes: 90),
+            ChapterCommentItem(id: "c6", author: "己", content: "第五条不该在上限 4 条时出现。", likes: 40)
+        ]
+
+        let expanded = base.withAppendedGodComments([0: fetched], maxPerParagraph: 4)
+        let gods = expanded.godCommentsByParagraphIndex[0] ?? []
+        #expect(gods.count == 4)
+        // Truncated original god comment upgraded in-place without duplication; UI noise filtered out.
+        #expect(gods[0].previewText == "然而是真枪，而且保险已经打开了！")
+        #expect(!gods.contains { $0.previewText.contains("加载更多评论") })
+        #expect(!gods.contains { $0.previewText.contains("第五条不该") })
+
+        // Verify paginator strictly respects godCommentMaxCount (2 vs 4).
+        let cfg2 = ReaderTypographyConfig(
+            fontFamily: .songti,
+            fontSize: 18,
+            lineSpacing: 8,
+            paragraphSpacing: 12,
+            horizontalMargin: 20,
+            verticalInsetTop: 40,
+            verticalInsetBottom: 40,
+            theme: .paper,
+            commentStyle: CommentStyleThemeConfig(godCommentMaxCount: 2)
+        )
+        let attr2 = TextPaginator.buildAttributedChapter(
+            title: "第一章",
+            content: "然而那不是玩具枪。",
+            config: cfg2,
+            comments: expanded,
+            showComments: true
+        )
+        #expect(attr2.string.contains("然而是真枪，而且保险已经打开了！"))
+        #expect(attr2.string.contains("外婆的直觉太准了"))
+        #expect(!attr2.string.contains("这一段伏笔直接拉满"))
+
+        // Verify Codable clamping & backward compatibility for godCommentMaxCount.
+        let legacyDecoded = try JSONDecoder().decode(CommentStyleThemeConfig.self, from: Data("{}".utf8))
+        #expect(legacyDecoded.godCommentMaxCount == 1)
+        let clampedHigh = try JSONDecoder().decode(CommentStyleThemeConfig.self, from: Data(#"{"godCommentMaxCount":99}"#.utf8))
+        #expect(clampedHigh.godCommentMaxCount == 5)
+        let clampedLow = try JSONDecoder().decode(CommentStyleThemeConfig.self, from: Data(#"{"godCommentMaxCount":0}"#.utf8))
+        #expect(clampedLow.godCommentMaxCount == 1)
+    }
 }

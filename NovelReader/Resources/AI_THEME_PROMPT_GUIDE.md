@@ -284,6 +284,7 @@
 | `minHotCommentCount` | `Int` | `≥ 1` | `1` | 显示热评气泡的最小评论数阈值 |
 | `godCommentStyle` | `Enum` | `"accentBar"` \| `"tintedCard"` \| `"classicBox"` | `"accentBar"` | 兜底神评卡片样式 |
 | `godCommentMaxLines` | `Int` | `0`（不限）或 `1`–`6` | `0` | 神评卡片最多显示行数（`0` 表示不限行数全文展示，`1`–`6` 截断并加省略号） |
+| `godCommentMaxCount` | `Int` | `1` – `5` | `1` | 每段神评最多显示条数（`> 1` 时自动从同段热评补齐并去重） |
 | `chapterBar` | `Object` | 见下表 | 默认对象 | 章末「本章说」液态玻璃热评预览栏 |
 
 #### `commentStyle.chapterBar` 字段表
@@ -816,6 +817,7 @@
     "minHotCommentCount": 1,
     "godCommentStyle": "tintedCard",
     "godCommentMaxLines": 3,
+    "godCommentMaxCount": 1,
     "chapterBar": {
       "isEnabled": true,
       "style": "liquidGlass",

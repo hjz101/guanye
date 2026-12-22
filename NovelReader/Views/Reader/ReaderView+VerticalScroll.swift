@@ -669,7 +669,7 @@ extension ReaderView {
             }
 
             if !gods.isEmpty {
-                ForEach(gods) { god in
+                ForEach(Array(gods.prefix(max(1, cStyle.godCommentMaxCount)))) { god in
                     Button {
                         vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
                         sheetRouter.present(.comments(vm.commentSelection(for: god)))

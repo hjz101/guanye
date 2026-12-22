@@ -831,7 +831,8 @@ extension TextPaginator {
                 result.append(NSAttributedString(string: "\n", attributes: paraAttrs))
             }
 
-            if let gods = godAnchors[idx], !gods.isEmpty {
+            if let rawGods = godAnchors[idx], !rawGods.isEmpty {
+                let gods = Array(rawGods.prefix(max(1, cStyle.godCommentMaxCount)))
                 let defaultAfter = godTagHasBox ? "" : "｜"
                 let tagText = (godTagCSS.before.text ?? "") + (godTagCSS.contentOverride ?? "神评") + (godTagCSS.after.text ?? defaultAfter)
                 for (gIdx, god) in gods.enumerated() {

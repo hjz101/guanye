@@ -465,19 +465,28 @@ struct ThemeFullscreenReaderPreview: View {
                             }
                         }
 
-                        // Sample CSS + SVG God Comment Card
-                        ReaderCSSGodCommentCardView(
-                            text: "长安夜雨配铜鱼符，这一幕的画面感绝了！朱雀街灯笼渐次亮起，伏笔与氛围同时拉满。",
-                            containerBlock: css.godComment,
-                            tagBlock: css.godCommentTag,
-                            textBlock: css.godCommentText,
-                            baseFont: bodyUIFont,
-                            accent: UIColor(accent),
-                            ink: UIColor(paperTextColor),
-                            secondaryInk: UIColor(paperTextColor).withAlphaComponent(0.62),
-                            paper: UIColor(paperBgColor),
-                            maxLines: cStyle.godCommentMaxLines
-                        )
+                        // Sample CSS + SVG God Comment Cards
+                        let sampleGods = [
+                            "长安夜雨配铜鱼符，这一幕的画面感绝了！朱雀街灯笼渐次亮起，伏笔与氛围同时拉满。",
+                            "重刷第三遍才发现，开头那声钟响其实已经暗示了背后布局的人。",
+                            "这一段心理描写太克制了，越平静越让人起鸡皮疙瘩。",
+                            "铜鱼符终于亮出来了，下一章怕是要直接摊牌！",
+                            "细节狂魔，连雨夜灯影的呼应都写得严丝合缝。"
+                        ]
+                        ForEach(Array(sampleGods.prefix(max(1, cStyle.godCommentMaxCount)).enumerated()), id: \.offset) { _, sampleText in
+                            ReaderCSSGodCommentCardView(
+                                text: sampleText,
+                                containerBlock: css.godComment,
+                                tagBlock: css.godCommentTag,
+                                textBlock: css.godCommentText,
+                                baseFont: bodyUIFont,
+                                accent: UIColor(accent),
+                                ink: UIColor(paperTextColor),
+                                secondaryInk: UIColor(paperTextColor).withAlphaComponent(0.62),
+                                paper: UIColor(paperBgColor),
+                                maxLines: cStyle.godCommentMaxLines
+                            )
+                        }
                         ChapterEndCommentsGlassCard(
                             config: cStyle.chapterBar,
                             totalCount: 2403,

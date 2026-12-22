@@ -16,10 +16,12 @@ final class CoverImageCache: @unchecked Sendable {
         return cache
     }()
 
-    /// Fast raw-key lookup (`rawURL|referer`) so 120Hz scrolling avoids `parseCoverRequest` JSON/URL work on cache hits.
-    private let rawMemoryCache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 240
+    /// Fast raw-key -> canonical-key map (`rawURL|referer` -> `cacheKey`) so 120Hz scrolling avoids
+    /// `parseCoverRequest` JSON/URL work on cache hits WITHOUT pinning duplicate `UIImage` references
+    /// that would defeat `memoryCache.totalCostLimit`.
+    private let rawKeyToCanonicalCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 480
         return cache
     }()
 
@@ -77,7 +79,7 @@ final class CoverImageCache: @unchecked Sendable {
 
     func trimMemoryCache() {
         memoryCache.removeAllObjects()
-        rawMemoryCache.removeAllObjects()
+        rawKeyToCanonicalCache.removeAllObjects()
     }
 
     // MARK: - URL Normalization (handles Legado `,{"headers":{...}}` & `//host/...`)
@@ -150,32 +152,31 @@ final class CoverImageCache: @unchecked Sendable {
 
     // MARK: - Cache Lookup & Loading
 
+    /// O(1) memory-only lookup safe for SwiftUI `body`: never parses JSON/URLs synchronously on miss.
     func memoryImage(for rawURL: String, referer: String? = nil) -> UIImage? {
         let fastKey = Self.rawLookupKey(rawURL, referer: referer)
-        if let hit = rawMemoryCache.object(forKey: fastKey as NSString) {
-            return hit
-        }
-        guard let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
-        if let hit = memoryCache.object(forKey: parsed.cacheKey as NSString) {
-            rawMemoryCache.setObject(hit, forKey: fastKey as NSString)
-            return hit
+        if let canonical = rawKeyToCanonicalCache.object(forKey: fastKey as NSString) {
+            return memoryCache.object(forKey: canonical)
         }
         return nil
     }
 
     func loadImage(for rawURL: String, referer: String? = nil) async -> UIImage? {
         let fastKey = Self.rawLookupKey(rawURL, referer: referer)
-        if let cached = rawMemoryCache.object(forKey: fastKey as NSString) { return cached }
+        if let canonical = rawKeyToCanonicalCache.object(forKey: fastKey as NSString),
+           let cached = memoryCache.object(forKey: canonical) {
+            return cached
+        }
         guard !Task.isCancelled, let parsed = Self.parseCoverRequest(rawURL, fallbackReferer: referer) else { return nil }
         let key = parsed.cacheKey
         if let cached = memoryCache.object(forKey: key as NSString) {
-            rawMemoryCache.setObject(cached, forKey: fastKey as NSString)
+            rawKeyToCanonicalCache.setObject(key as NSString, forKey: fastKey as NSString)
             return cached
         }
         return try? await flights.value(for: key) { [self] token in
             try token.check()
             if let cached = memoryCache.object(forKey: key as NSString) {
-                rawMemoryCache.setObject(cached, forKey: fastKey as NSString)
+                rawKeyToCanonicalCache.setObject(key as NSString, forKey: fastKey as NSString)
                 return cached
             }
             let fileURL = diskURL(for: key)
@@ -246,7 +247,7 @@ final class CoverImageCache: @unchecked Sendable {
     private func storeInMemory(_ image: UIImage, forKey key: String, rawKey: String) {
         let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
         memoryCache.setObject(image, forKey: key as NSString, cost: max(1, cost))
-        rawMemoryCache.setObject(image, forKey: rawKey as NSString)
+        rawKeyToCanonicalCache.setObject(key as NSString, forKey: rawKey as NSString)
     }
 
     func diskURL(for cacheKey: String) -> URL {
@@ -264,7 +265,7 @@ final class CoverImageCache: @unchecked Sendable {
     func clearCache() {
         flights.clear {
             memoryCache.removeAllObjects()
-            rawMemoryCache.removeAllObjects()
+            rawKeyToCanonicalCache.removeAllObjects()
             disk.clear()
         }
         NotificationCenter.default.post(name: Self.didChange, object: nil)

@@ -225,8 +225,16 @@ final class LaunchAnimationStore {
         LaunchAnimationItem.builtInItems + customItems
     }
 
+    @ObservationIgnored nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
+
     private var manifestURL: URL {
         directoryURL.appendingPathComponent("manifest.json")
+    }
+
+    deinit {
+        if let token = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
     }
 
     init(defaults: UserDefaults = .standard, directoryURL: URL? = nil) {
@@ -241,7 +249,7 @@ final class LaunchAnimationStore {
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         animatedImageCache.countLimit = 4
         animatedImageCache.totalCostLimit = 24 * 1024 * 1024
-        NotificationCenter.default.addObserver(
+        memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
@@ -281,7 +289,16 @@ final class LaunchAnimationStore {
     }
 
     func storeCachedAnimatedImage(_ image: UIImage, forFilename filename: String) {
-        animatedImageCache.setObject(image, forKey: filename as NSString)
+        let frames = image.images ?? [image]
+        let totalCost = frames.reduce(0) { sum, frame in
+            if let cg = frame.cgImage {
+                return sum + max(1, cg.bytesPerRow * cg.height)
+            }
+            let w = Int(frame.size.width * frame.scale)
+            let h = Int(frame.size.height * frame.scale)
+            return sum + max(1, w * h * 4)
+        }
+        animatedImageCache.setObject(image, forKey: filename as NSString, cost: max(1, totalCost))
     }
 
     /// Resolves the effective launch animation for the given active `ThemePack.id`,

@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -607,7 +608,23 @@ final class ReaderCSSRasterImageCache: @unchecked Sendable {
         if let cached = cache.object(forKey: key) {
             return cached
         }
-        guard let decoded = UIImage(data: data) else { return nil }
+        // Downsample via ImageIO so oversized embedded CSS PNGs never decode 64MB bitmaps in RAM.
+        let decoded: UIImage? = {
+            let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            if let source = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) {
+                let thumbOpts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 1024
+                ]
+                if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) {
+                    return UIImage(cgImage: cg)
+                }
+            }
+            return UIImage(data: data)
+        }()
+        guard let decoded else { return nil }
         let byteCost = decoded.cgImage.map { max(1, $0.bytesPerRow * $0.height) }
             ?? max(1, Int(decoded.size.width * decoded.scale * decoded.size.height * decoded.scale * 4))
         cache.setObject(decoded, forKey: key, cost: byteCost)

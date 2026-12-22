@@ -381,7 +381,10 @@ extension BookshelfView {
                     Button {
                         sheetRouter.present(.batchCoverFill)
                     } label: {
-                        let missingCount = books.filter { BookCoverStudioService.isMissingCover($0) }.count
+                        // Avoid synchronous FileManager.fileExists disk stats in Menu body; exact check runs inside BatchCoverFillSheet.
+                        let missingCount = snapshot.shelfBooks.filter {
+                            ($0.coverLocalPath?.isEmpty ?? true) && ($0.coverRemoteURL?.isEmpty ?? true)
+                        }.count
                         Label(
                             missingCount > 0 ? "一键补齐无封面书籍（\(missingCount)）" : "批量补齐封面",
                             systemImage: "photo.badge.plus"
@@ -802,6 +805,8 @@ extension BookshelfView {
 }
 
 private struct HeroChapterTitleText: View {
+    @Environment(\.modelContext) private var modelContext
+
     let book: Book
     let inkColor: Color
 
@@ -829,18 +834,16 @@ private struct HeroChapterTitleText: View {
             .foregroundStyle(inkColor.opacity(0.80))
             .lineLimit(1)
             .task(id: key) {
+                let targetBookID = book.id
                 let targetIdx = book.currentChapterIndex
-                let title: String
-                if targetIdx == 0 {
-                    title = book.chapters.min(by: { $0.index < $1.index })?.title ?? fallbackTitle
-                } else {
-                    let ordered = book.sortedChapters
-                    if ordered.indices.contains(targetIdx) {
-                        title = ordered[targetIdx].title
-                    } else {
-                        title = fallbackTitle
+                // Fetch only 1 chapter row via FetchDescriptor instead of faulting all chapters + cachedContent.
+                var descriptor = FetchDescriptor<Chapter>(
+                    predicate: #Predicate<Chapter> { ch in
+                        ch.book?.id == targetBookID && ch.index == targetIdx
                     }
-                }
+                )
+                descriptor.fetchLimit = 1
+                let title = (try? modelContext.fetch(descriptor).first?.title) ?? fallbackTitle
                 cachedTitle = (key, title)
             }
     }

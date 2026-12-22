@@ -176,7 +176,7 @@ struct MainTabView: View {
     @State private var selectedTab: RootTab = .bookshelf
     @State private var lastPrimaryTab: RootTab = .bookshelf
     @State private var visitedTabs: Set<RootTab> = [.bookshelf]
-    @State private var searchQuery = ""
+    @State private var externalSearchKeyword = ""
     @State private var searchSubmitToken = UUID()
     @State private var searchFocusToken = UUID()
     @Namespace private var dockNamespace
@@ -268,7 +268,7 @@ struct MainTabView: View {
             .onChange(of: uiBridge.pendingSearchRequest) { _, req in
                 guard let req else { return }
                 uiBridge.pendingSearchRequest = nil
-                searchQuery = req.keyword
+                externalSearchKeyword = req.keyword
                 selectedTab = .search
                 visitedTabs.insert(.search)
                 if req.keyword.isEmpty {
@@ -618,10 +618,9 @@ struct MainTabView: View {
             }
             tabRootPage(for: .search, active: selectedTab == .search) {
                 SourceSearchView(
-                    searchText: $searchQuery,
+                    externalSearchKeyword: externalSearchKeyword,
                     submitToken: searchSubmitToken,
                     focusToken: searchFocusToken,
-                    onSubmitSearch: submitSearch,
                     onOpenLocalBook: { book, readingTarget in
                         selectedTab = .bookshelf
                         if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }

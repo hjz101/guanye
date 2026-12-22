@@ -143,6 +143,10 @@ extension ReaderViewModel {
                         directoryGeneration: capturedDirectoryGeneration
                        ) {
                         let ch = self.chapters[idx]
+                        guard ch.modelContext != nil, !ch.isDeleted else {
+                            enqueueNext()
+                            continue
+                        }
                         ch.cachedContent = parsed.plainText
                         ch.cachedCommentsJSON = self.encodeCommentsJSON(parsed.comments)
                         unsavedWrites += 1
@@ -152,6 +156,7 @@ extension ReaderViewModel {
             }
 
             if unsavedWrites > 0, !Task.isCancelled, self.canContinue(privacyGeneration: generation),
+               self.book.modelContext != nil, !self.book.isDeleted,
                self.sourceGeneration == capturedSourceGeneration,
                self.directoryGeneration == capturedDirectoryGeneration {
                 try? self.modelContext.save()

@@ -157,8 +157,9 @@ enum SpotlightIndexService {
             guard lastFingerprint != -1 else { return }
             lastFingerprint = -1
             CSSearchableIndex.default().deleteSearchableItems(
-                withDomainIdentifiers: [booksDomain, notesDomain, vocabDomain]
-            ) { _ in }
+                withDomainIdentifiers: [booksDomain, notesDomain, vocabDomain],
+                completionHandler: nil
+            )
             return
         }
 

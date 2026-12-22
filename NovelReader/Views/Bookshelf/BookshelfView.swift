@@ -15,7 +15,6 @@ struct BookshelfView: View {
 
     @Query(sort: \Book.lastReadAt, order: .reverse)
     private var allStoredBooks: [Book]
-    @Query var bookSources: [BookSourceRecord]
 
     var books: [Book] {
         allStoredBooks.filter { $0.isInBookshelf && !privateShelfStore.isPrivate($0.id) }
@@ -318,10 +317,6 @@ struct BookshelfView: View {
                 ReaderView(book: book, jumpToChapterIndex: jumpToChapterForActiveBook)
                     .id(book.id)
                     .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "hero-\(book.id)" : activeZoomSourceID, in: shelfNamespace))
-                    .onAppear {
-                        book.recalculateUnreadChapters()
-                        try? modelContext.save()
-                    }
             }
             .fullScreenCover(isPresented: $showAudioPlayer) {
                 AudiobookPlayerView {

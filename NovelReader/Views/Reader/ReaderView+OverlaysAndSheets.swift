@@ -328,7 +328,8 @@ extension ReaderView {
             }
             Button("不加入", role: .destructive) {
                 previewAutoAdd.stop(clearAccumulatedFor: book.id)
-                viewModel?.flushProgressSave(updateLastReadAt: false)
+                viewModel?.cancelChapterLoading()
+                viewModel?.cancelBatchCache()
                 BookshelfPreviewCoordinator.discardPreviewBook(
                     book,
                     in: modelContext,

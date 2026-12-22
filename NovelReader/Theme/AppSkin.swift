@@ -628,23 +628,45 @@ enum ThemeDisplayFontBridge {
 }
 
 extension Font {
+    private final class SerifFontProbeCache: @unchecked Sendable {
+        static let shared = SerifFontProbeCache()
+        struct Entry: Sendable {
+            var revision: Int = -1
+            var boldPS: String? = nil
+            var regularPS: String? = nil
+        }
+        private let lock = OSAllocatedUnfairLock<Entry>(initialState: Entry())
+
+        func resolvedName(isBold: Bool, revision: Int) -> String? {
+            lock.withLock { entry in
+                if entry.revision != revision {
+                    entry.revision = revision
+                    if UIFont(name: "STSongti-SC-Bold", size: 16) != nil {
+                        entry.boldPS = "STSongti-SC-Bold"
+                    } else if UIFont(name: "HiraMinProN-W6", size: 16) != nil {
+                        entry.boldPS = "HiraMinProN-W6"
+                    } else {
+                        entry.boldPS = nil
+                    }
+                    if UIFont(name: "STSongti-SC-Regular", size: 16) != nil {
+                        entry.regularPS = "STSongti-SC-Regular"
+                    } else if UIFont(name: "HiraMinProN-W3", size: 16) != nil {
+                        entry.regularPS = "HiraMinProN-W3"
+                    } else {
+                        entry.regularPS = nil
+                    }
+                }
+                return isBold ? entry.boldPS : entry.regularPS
+            }
+        }
+    }
+
     /// Explicit literary Songti / Mincho serif font (used where true book serif is required, such as quote postcards).
     static func literalSerif(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
         let isBold = (weight == .bold || weight == .semibold || weight == .heavy || weight == .black)
-        if isBold {
-            if UIFont(name: "STSongti-SC-Bold", size: size) != nil {
-                return .custom("STSongti-SC-Bold", size: size)
-            }
-            if UIFont(name: "HiraMinProN-W6", size: size) != nil {
-                return .custom("HiraMinProN-W6", size: size)
-            }
-        } else {
-            if UIFont(name: "STSongti-SC-Regular", size: size) != nil {
-                return .custom("STSongti-SC-Regular", size: size)
-            }
-            if UIFont(name: "HiraMinProN-W3", size: size) != nil {
-                return .custom("HiraMinProN-W3", size: size)
-            }
+        let rev = AppGlobalFontSignal.shared.revisionSnapshot
+        if let psName = SerifFontProbeCache.shared.resolvedName(isBold: isBold, revision: rev) {
+            return .custom(psName, size: size)
         }
         return Font.systemUnoverridden(size: size, weight: weight, design: .serif)
     }

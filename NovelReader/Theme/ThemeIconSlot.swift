@@ -557,6 +557,9 @@ struct ThemeSlotIconView: View {
     /// Optional explicit pack override (used inside ThemeEditor previews).
     var explicitPack: ThemePack? = nil
 
+    @State private var loadedIcon: UIImage?
+    @State private var loadedKey: String = ""
+
     private var activePack: ThemePack {
         explicitPack ?? themeManager.effectivePack(for: colorScheme)
     }
@@ -566,19 +569,48 @@ struct ThemeSlotIconView: View {
     }
 
     var body: some View {
-        if let ov = activeOverride,
-           let resolvedName = ov.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: isSelected),
-           let img = themeManager.assetStore.image(named: resolvedName) {
-            let imgSide = customImageSize ?? (size + 4)
-            Image(uiImage: img)
-                .renderingMode(ov.useOriginalColors ? .original : .template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: imgSide, height: imgSide)
-        } else {
-            let symbolName = slot.resolvedSymbolName(in: activePack, fallback: fallbackSymbol)
-            Image(systemName: symbolName)
-                .font(.system(size: size, weight: weight))
+        let ov = activeOverride
+        let resolvedName = ov?.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: isSelected)
+        let cachedImg: UIImage? = {
+            guard let resolvedName, !resolvedName.isEmpty else { return nil }
+            if loadedKey == resolvedName, let loadedIcon { return loadedIcon }
+            return themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96)
+        }()
+
+        Group {
+            if let ov, let img = cachedImg {
+                let imgSide = customImageSize ?? (size + 4)
+                Image(uiImage: img)
+                    .renderingMode(ov.useOriginalColors ? .original : .template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: imgSide, height: imgSide)
+            } else {
+                let symbolName = slot.resolvedSymbolName(in: activePack, fallback: fallbackSymbol)
+                Image(systemName: symbolName)
+                    .font(.system(size: size, weight: weight))
+            }
+        }
+        .task(id: resolvedName ?? "") {
+            guard let resolvedName, !resolvedName.isEmpty else {
+                loadedKey = ""
+                loadedIcon = nil
+                return
+            }
+            if let hit = themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) {
+                loadedKey = resolvedName
+                loadedIcon = hit
+                return
+            }
+            let decoded = await ThemeAssetImagePipeline.shared.thumbnail(
+                named: resolvedName,
+                maxPixelSize: 96,
+                from: themeManager.assetStore
+            )
+            if !Task.isCancelled {
+                loadedKey = resolvedName
+                loadedIcon = decoded
+            }
         }
     }
 }
@@ -596,6 +628,9 @@ struct SettingsThemedIconBadge: View {
     /// and floats as an empty centered circle. Use a local frosted circle in that context.
     var insideMenu: Bool = false
 
+    @State private var loadedIcon: UIImage?
+    @State private var loadedKey: String = ""
+
     private var activePack: ThemePack {
         explicitPack ?? themeManager.effectivePack(for: colorScheme)
     }
@@ -605,24 +640,53 @@ struct SettingsThemedIconBadge: View {
     }
 
     var body: some View {
-        if let ov = activeOverride,
-           let resolvedName = ov.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: false),
-           let img = themeManager.assetStore.image(named: resolvedName) {
-            Image(uiImage: img)
-                .renderingMode(ov.useOriginalColors ? .original : .template)
-                .resizable()
-                .scaledToFill()
-                .foregroundStyle(palette.accent)
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .frame(width: 30, height: 30)
-        } else {
-            let symbolName = slot.resolvedSymbolName(in: activePack)
-            ThemedSymbolIconBadge(
-                systemImage: symbolName,
-                palette: palette,
-                insideMenu: insideMenu
+        let ov = activeOverride
+        let resolvedName = ov?.resolvedImageFilename(isDark: colorScheme == .dark, isSelected: false)
+        let cachedImg: UIImage? = {
+            guard let resolvedName, !resolvedName.isEmpty else { return nil }
+            if loadedKey == resolvedName, let loadedIcon { return loadedIcon }
+            return themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96)
+        }()
+
+        Group {
+            if let ov, let img = cachedImg {
+                Image(uiImage: img)
+                    .renderingMode(ov.useOriginalColors ? .original : .template)
+                    .resizable()
+                    .scaledToFill()
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 30, height: 30)
+            } else {
+                let symbolName = slot.resolvedSymbolName(in: activePack)
+                ThemedSymbolIconBadge(
+                    systemImage: symbolName,
+                    palette: palette,
+                    insideMenu: insideMenu
+                )
+            }
+        }
+        .task(id: resolvedName ?? "") {
+            guard let resolvedName, !resolvedName.isEmpty else {
+                loadedKey = ""
+                loadedIcon = nil
+                return
+            }
+            if let hit = themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) {
+                loadedKey = resolvedName
+                loadedIcon = hit
+                return
+            }
+            let decoded = await ThemeAssetImagePipeline.shared.thumbnail(
+                named: resolvedName,
+                maxPixelSize: 96,
+                from: themeManager.assetStore
             )
+            if !Task.isCancelled {
+                loadedKey = resolvedName
+                loadedIcon = decoded
+            }
         }
     }
 }

@@ -134,6 +134,27 @@ enum CardNineSliceImageCache {
         return c
     }()
 
+    /// Memory-only lookup safe for SwiftUI `body` (never decodes from disk on MainActor).
+    static func cachedResizableImage(
+        filename: String,
+        insets: CardNineSliceInsets,
+        assetStore: ThemeAssetStore = .shared
+    ) -> UIImage? {
+        let key = "\(filename)|\(Int(insets.top.rounded()))_\(Int(insets.left.rounded()))_\(Int(insets.bottom.rounded()))_\(Int(insets.right.rounded()))" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        guard let base = assetStore.cachedThumbnail(named: filename, maxPixelSize: 720) else {
+            return nil
+        }
+        let cap = insets.clampedCapInsets(for: base.size)
+        let resizable = base.resizableImage(withCapInsets: cap, resizingMode: .stretch)
+        let byteCost = resizable.cgImage.map { max(1, $0.bytesPerRow * $0.height) }
+            ?? max(1, Int(resizable.size.width * resizable.scale * resizable.size.height * resizable.scale * 4))
+        cache.setObject(resizable, forKey: key, cost: byteCost)
+        return resizable
+    }
+
     static func resizableImage(
         filename: String,
         insets: CardNineSliceInsets,
@@ -182,7 +203,7 @@ struct CardNineSliceBackgroundView: View {
         if let loadedImage { return loadedImage }
         guard let filename = activeFilename else { return nil }
         if config.mode == .nineSlice {
-            return CardNineSliceImageCache.resizableImage(filename: filename, insets: config.sliceInsets, assetStore: assetStore)
+            return CardNineSliceImageCache.cachedResizableImage(filename: filename, insets: config.sliceInsets, assetStore: assetStore)
         }
         return assetStore.cachedThumbnail(named: filename, maxPixelSize: 720)
     }

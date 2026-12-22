@@ -413,6 +413,7 @@ struct MangaPageTileView: View {
             retryTask?.cancel()
             retryTask = nil
             loadedImage = nil
+            enhancedImage = nil
             loadedKey = nil
         }
     }

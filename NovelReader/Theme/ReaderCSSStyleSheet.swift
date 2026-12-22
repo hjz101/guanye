@@ -14,11 +14,21 @@ enum ReaderCSSStyleSheet {
         static let shared = ParseCache()
         private let storage: NSCache<NSString, ParseBox> = {
             let c = NSCache<NSString, ParseBox>()
-            c.countLimit = 128
+            c.countLimit = 96
+            c.totalCostLimit = 12 * 1024 * 1024
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                c.removeAllObjects()
+            }
             return c
         }()
         func object(forKey key: NSString) -> ParseBox? { storage.object(forKey: key) }
-        func setObject(_ obj: ParseBox, forKey key: NSString) { storage.setObject(obj, forKey: key) }
+        func setObject(_ obj: ParseBox, forKey key: NSString, cost: Int = 1024) {
+            storage.setObject(obj, forKey: key, cost: max(1, cost))
+        }
     }
 
     /// Parses one scoped CSS block. Supports BOTH bare declarations (`color: var(--accent);`)

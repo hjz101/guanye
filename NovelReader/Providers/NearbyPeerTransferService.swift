@@ -250,14 +250,28 @@ final class NearbyPeerTransferService: NSObject {
 
     private func dispatchResource(url: URL, safeName: String, to targetPeer: MCPeerID, via session: MCSession) {
         statusMessage = "正在发送《\(safeName)》至「\(targetPeer.displayName)」…"
-        session.sendResource(at: url, withName: safeName, toPeer: targetPeer) { [weak self] error in
+        Self.sendResource(at: url, withName: safeName, toPeer: targetPeer, via: session) { [weak self] errorMessage in
             Task { @MainActor in
-                if let error {
-                    self?.statusMessage = "发送失败：\(error.localizedDescription)"
+                if let errorMessage {
+                    self?.statusMessage = "发送失败：\(errorMessage)"
                 } else {
                     self?.statusMessage = "已成功发送《\(safeName)》"
                 }
             }
+        }
+    }
+
+    /// Bridges `MCSession.sendResource` in a `nonisolated` context so MultipeerConnectivity's
+    /// internal queue completion callback never triggers Swift 6 `@MainActor` SIGTRAPs.
+    nonisolated private static func sendResource(
+        at url: URL,
+        withName safeName: String,
+        toPeer targetPeer: MCPeerID,
+        via session: MCSession,
+        onComplete: @escaping @Sendable (String?) -> Void
+    ) {
+        session.sendResource(at: url, withName: safeName, toPeer: targetPeer) { error in
+            onComplete(error?.localizedDescription)
         }
     }
 

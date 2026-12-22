@@ -227,7 +227,15 @@ struct ReaderView: View {
                             return
                         }
                         ReadingEnhancementStore.shared.applyDynamicSceneAmbienceIfNeeded(for: newText)
-                        chapterQualityIssue = ChapterQualityInspector.inspect(chapterText: newText)
+                        let inspectedText = newText
+                        Task.detached(priority: .utility) {
+                            let issue = ChapterQualityInspector.inspect(chapterText: inspectedText)
+                            await MainActor.run {
+                                if viewModel?.currentChapterText == inspectedText {
+                                    chapterQualityIssue = issue
+                                }
+                            }
+                        }
                         if ChapterBilingualStore.shared.mode != .off {
                             ChapterBilingualStore.shared.ensureTranslations(for: book.id, chapterText: newText) {
                                 viewModel?.applyTypographyChange()
@@ -503,7 +511,11 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
-            viewModel?.flushProgressSave(updateLastReadAt: true)
+            if book.modelContext != nil, !book.isDeleted {
+                viewModel?.flushProgressSave(updateLastReadAt: true)
+            }
+            viewModel?.cancelChapterLoading()
+            viewModel?.cancelBatchCache()
             ttsPlayer.clearChapterSyncHandler(owner: chapterSyncOwner)
             restoreChapterSyncOnAppear = true
             if themeManager.activeBookOverrideID == book.id {

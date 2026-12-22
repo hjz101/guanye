@@ -69,13 +69,16 @@ final class ThemeAssetStore: @unchecked Sendable {
         return max(1, w * h * 4)
     }
 
-    /// Downsamples raw image data to at most `maxDimension` px on the longest side and saves as JPEG.
-    /// Each import owns a unique file so edit sessions can delete exactly what they created.
+    /// Downsamples raw image data via ImageIO without decoding full-resolution bitmaps into RAM.
     func saveImage(from rawData: Data, maxDimension: CGFloat = 1600) throws -> String {
-        guard let original = UIImage(data: rawData) else {
+        let resized: UIImage
+        if let thumb = Self.downsampledImage(from: rawData, maxPixelSize: Int(maxDimension)) {
+            resized = thumb
+        } else if let original = UIImage(data: rawData) {
+            resized = downsample(original, maxDimension: maxDimension)
+        } else {
             throw NSError(domain: "ThemeAssetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析所选图片"])
         }
-        let resized = downsample(original, maxDimension: maxDimension)
         guard let jpegData = resized.jpegData(compressionQuality: 0.82) else {
             throw NSError(domain: "ThemeAssetStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图片压缩失败"])
         }
@@ -114,9 +117,8 @@ final class ThemeAssetStore: @unchecked Sendable {
         }
         let dest = directoryURL.appendingPathComponent(filename)
         try data.write(to: dest, options: .atomic)
-        if let img = UIImage(data: data) {
-            cache.setObject(img, forKey: filename as NSString, cost: Self.imageByteCost(img))
-        }
+        // Defer decoding until needed so importing multi-asset .qtheme archives does not spike RAM.
+        cache.removeObject(forKey: filename as NSString)
         return filename
     }
 
@@ -311,6 +313,23 @@ final class ThemeAssetStore: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private static func downsampledImage(from data: Data, maxPixelSize: Int) -> UIImage? {
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOpts as CFDictionary) else {
+            return nil
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
     }
 
     private static func downsampledImage(at url: URL, maxPixelSize: Int) -> UIImage? {

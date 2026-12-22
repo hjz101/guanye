@@ -1,7 +1,7 @@
 import AVFoundation
-import AVFoundation
 import Foundation
 import Observation
+import os
 import Speech
 import SwiftData
 import SwiftUI
@@ -371,23 +371,57 @@ enum OnDeviceAudioSentenceLocator {
             throw LocatorError.onDeviceUnsupported
         }
 
-        let transcript: String = try await withCheckedThrowingContinuation { continuation in
-            let request = SFSpeechURLRecognitionRequest(url: audioFileURL)
-            request.requiresOnDeviceRecognition = true
-            request.shouldReportPartialResults = false
-            var resumed = false
-            recognizer.recognitionTask(with: request) { result, error in
-                guard !resumed else { return }
-                if let error {
-                    resumed = true
-                    continuation.resume(throwing: error)
-                    return
-                }
-                if let result, result.isFinal {
-                    resumed = true
-                    continuation.resume(returning: result.bestTranscription.formattedString)
-                }
+        final class RecognitionTaskHolder: @unchecked Sendable {
+            private struct Box: @unchecked Sendable {
+                var task: SFSpeechRecognitionTask?
             }
+            private let lock = OSAllocatedUnfairLock<Box>(initialState: Box())
+            func set(_ task: SFSpeechRecognitionTask?) {
+                let boxed = Box(task: task)
+                lock.withLock { $0.task = boxed.task }
+            }
+            func cancel() {
+                let current = lock.withLock { $0 }
+                current.task?.cancel()
+            }
+        }
+
+        let taskHolder = RecognitionTaskHolder()
+        let resumeGuard = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let transcript: String = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let request = SFSpeechURLRecognitionRequest(url: audioFileURL)
+                request.requiresOnDeviceRecognition = true
+                request.shouldReportPartialResults = false
+
+                let resumeOnce: @Sendable (Result<String, Error>) -> Void = { outcome in
+                    let shouldResume = resumeGuard.withLock { already in
+                        guard !already else { return false }
+                        already = true
+                        return true
+                    }
+                    guard shouldResume else { return }
+                    switch outcome {
+                    case .success(let text): continuation.resume(returning: text)
+                    case .failure(let err): continuation.resume(throwing: err)
+                    }
+                }
+
+                let task = recognizer.recognitionTask(with: request) { result, error in
+                    if let error {
+                        resumeOnce(.failure(error))
+                        return
+                    }
+                    if let result, result.isFinal {
+                        resumeOnce(.success(result.bestTranscription.formattedString))
+                    } else if result == nil {
+                        resumeOnce(.failure(LocatorError.noMatchFound))
+                    }
+                }
+                taskHolder.set(task)
+            }
+        } onCancel: {
+            taskHolder.cancel()
         }
 
         guard let match = SentenceTextMatcher.matchOffset(

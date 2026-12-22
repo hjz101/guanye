@@ -255,9 +255,16 @@ final class LoadingAnimationStore {
 
     @ObservationIgnored private var prewarmingFilenames: Set<String> = []
     @ObservationIgnored private var failedMediaFilenames: Set<String> = []
+    @ObservationIgnored nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
 
     private var manifestURL: URL {
         directoryURL.appendingPathComponent("manifest.json")
+    }
+
+    deinit {
+        if let token = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
     }
 
     init(defaults: UserDefaults = .standard, directoryURL: URL? = nil) {
@@ -272,7 +279,7 @@ final class LoadingAnimationStore {
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         imageCache.countLimit = 24
         imageCache.totalCostLimit = 16 * 1024 * 1024
-        NotificationCenter.default.addObserver(
+        memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
@@ -311,18 +318,9 @@ final class LoadingAnimationStore {
         if let hit = imageCache.object(forKey: key) {
             return hit
         }
-        guard let url = mediaURL(for: item) else { return nil }
-        if item.kind == .animatedImage {
-            // Return frame 0 immediately (<2ms) and decode full animation off MainActor to prevent frame drops.
-            let firstFrame = Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
-            prewarmMedia(for: item)
-            return firstFrame
-        }
-        let decoded = Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
-        if let decoded {
-            imageCache.setObject(decoded, forKey: key)
-        }
-        return decoded
+        // Never decode synchronously on MainActor; trigger async prewarm and let mediaCacheRevision update view.
+        prewarmMedia(for: item)
+        return nil
     }
 
     func prewarmActiveMedia() {
@@ -353,7 +351,8 @@ final class LoadingAnimationStore {
                 guard let self else { return }
                 self.prewarmingFilenames.remove(filename)
                 if let decoded {
-                    self.imageCache.setObject(decoded, forKey: filename as NSString)
+                    let cost = Self.decodedImageByteCost(decoded)
+                    self.imageCache.setObject(decoded, forKey: filename as NSString, cost: cost)
                     self.mediaCacheRevision &+= 1
                 } else {
                     self.failedMediaFilenames.insert(filename)
@@ -480,10 +479,15 @@ final class LoadingAnimationStore {
     ) throws -> LoadingAnimationItem {
         guard !data.isEmpty else { throw LoadingAnimationError.invalidPackage("贴纸图片数据为空") }
         guard data.count <= Self.maxMediaBytes else { throw LoadingAnimationError.fileTooLarge("8 MB") }
-        guard UIImage(data: data) != nil else { throw LoadingAnimationError.invalidPackage("无法解析所选贴纸图片") }
         let safeExt = ["png", "jpg", "jpeg", "webp"].contains(fileExtension.lowercased()) ? fileExtension.lowercased() : "png"
         let filename = "loader_sticker_\(UUID().uuidString).\(safeExt)"
-        try data.write(to: directoryURL.appendingPathComponent(filename), options: .atomic)
+        let destURL = directoryURL.appendingPathComponent(filename)
+        try data.write(to: destURL, options: .atomic)
+        guard let thumb = Self.decodeStaticThumbnail(at: destURL, maxPixelSize: 240) else {
+            try? fileManager.removeItem(at: destURL)
+            throw LoadingAnimationError.invalidPackage("无法解析所选贴纸图片")
+        }
+        imageCache.setObject(thumb, forKey: filename as NSString, cost: Self.decodedImageByteCost(thumb))
 
         let item = LoadingAnimationItem(
             id: "custom.loader.\(UUID().uuidString)",
@@ -778,8 +782,8 @@ final class LoadingAnimationStore {
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
             return UIImage(cgImage: cg)
         }
-        let maxFrames = 60
-        let step = max(1, count / maxFrames)
+        let maxFrames = 40
+        let step = max(1, (count + maxFrames - 1) / maxFrames)
         var frames: [UIImage] = []
         var totalDuration: Double = 0
         for idx in Swift.stride(from: 0, to: count, by: step) {
@@ -789,6 +793,19 @@ final class LoadingAnimationStore {
         }
         guard !frames.isEmpty else { return nil }
         return UIImage.animatedImage(with: frames, duration: max(totalDuration, 0.4))
+    }
+
+    nonisolated static func decodedImageByteCost(_ image: UIImage) -> Int {
+        let frames = image.images ?? [image]
+        let total = frames.reduce(0) { sum, frame in
+            if let cg = frame.cgImage {
+                return sum + max(1, cg.bytesPerRow * cg.height)
+            }
+            let w = Int(frame.size.width * frame.scale)
+            let h = Int(frame.size.height * frame.scale)
+            return sum + max(1, w * h * 4)
+        }
+        return max(1, total)
     }
 
     nonisolated private static func frameDelay(source: CGImageSource, index: Int) -> Double {

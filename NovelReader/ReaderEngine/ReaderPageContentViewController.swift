@@ -78,13 +78,7 @@ private final class ReaderStatusTicker {
     }()
 
     private init() {
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        self.snapshot = Self.sampleCurrent()
-        self.timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refresh()
-            }
-        }
+        self.snapshot = Snapshot(timeText: Self.clockFormatter.string(from: Date()), batteryLevel: 1.0, isCharging: false)
     }
 
     private static func sampleCurrent() -> Snapshot {
@@ -97,16 +91,40 @@ private final class ReaderStatusTicker {
         )
     }
 
+    private func startIfNeeded() {
+        guard timer == nil else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        snapshot = Self.sampleCurrent()
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refresh()
+            }
+        }
+    }
+
+    private func stopIfIdle() {
+        guard listeners.isEmpty else { return }
+        timer?.invalidate()
+        timer = nil
+        UIDevice.current.isBatteryMonitoringEnabled = false
+    }
+
     func register(owner: AnyObject, handler: @escaping () -> Void) {
+        let wasEmpty = listeners.isEmpty
         listeners[ObjectIdentifier(owner)] = handler
+        if wasEmpty {
+            startIfNeeded()
+        }
     }
 
     func unregister(owner: AnyObject) {
         listeners.removeValue(forKey: ObjectIdentifier(owner))
+        stopIfIdle()
     }
 
     func unregisterByID(_ id: ObjectIdentifier) {
         listeners.removeValue(forKey: id)
+        stopIfIdle()
     }
 
     private func refresh() {

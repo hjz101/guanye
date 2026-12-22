@@ -453,6 +453,7 @@ struct MangaReaderView: View {
             pagePrefetchTask = nil
             guidedLoadTask?.cancel()
             guidedLoadTask = nil
+            guidedImage = nil
             cachedTOCTask?.cancel()
             cachedTOCTask = nil
         }
@@ -464,6 +465,9 @@ struct MangaReaderView: View {
             }
             Button("不加入", role: .destructive) {
                 previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                progressSaveTask?.cancel()
+                progressSaveTask = nil
+                pendingProgressSave = nil
                 BookshelfPreviewCoordinator.discardPreviewBook(
                     book,
                     in: modelContext,

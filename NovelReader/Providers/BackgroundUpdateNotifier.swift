@@ -44,23 +44,45 @@ final class BackgroundUpdateNotifier {
         self.lastSummary = defaults.string(forKey: Keys.lastSummary) ?? ""
     }
 
+    private struct UncheckedRefreshTaskBox: @unchecked Sendable {
+        let task: BGAppRefreshTask
+    }
+
     /// Registers the background app refresh handler once during app launch.
     func registerHandler(modelContainer: ModelContainer) {
         guard !isRegistered else { return }
         isRegistered = true
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: nil) { [weak self] task in
+        Self.registerLaunchHandler(identifier: Self.taskIdentifier) { [weak self] boxed in
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    boxed.task.setTaskCompleted(success: false)
+                    return
+                }
+                self.handleBackgroundRefresh(boxed.task, modelContainer: modelContainer)
+            }
+        }
+    }
+
+    /// Runs `BGTaskScheduler.register` in a `nonisolated` context so background-queue wakeup
+    /// callbacks never trigger Swift 6 `@MainActor` isolation SIGTRAPs.
+    nonisolated private static func registerLaunchHandler(
+        identifier: String,
+        onLaunch: @escaping @Sendable (UncheckedRefreshTaskBox) -> Void
+    ) {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
             guard let refreshTask = task as? BGAppRefreshTask else {
                 task.setTaskCompleted(success: false)
                 return
             }
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    refreshTask.setTaskCompleted(success: false)
-                    return
-                }
-                self.handleBackgroundRefresh(refreshTask, modelContainer: modelContainer)
-            }
+            onLaunch(UncheckedRefreshTaskBox(task: refreshTask))
         }
+    }
+
+    nonisolated private static func attachExpirationHandler(
+        to task: BGAppRefreshTask,
+        onExpire: @escaping @Sendable () -> Void
+    ) {
+        task.expirationHandler = onExpire
     }
 
     func setEnabledWithPermissionCheck(_ enabled: Bool) async {
@@ -111,7 +133,7 @@ final class BackgroundUpdateNotifier {
         scheduleNextRefresh()
         activeTask?.cancel()
 
-        task.expirationHandler = { [weak self] in
+        Self.attachExpirationHandler(to: task) { [weak self] in
             Task { @MainActor [weak self] in
                 self?.activeTask?.cancel()
             }

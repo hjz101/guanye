@@ -167,7 +167,7 @@ struct DiscoverView: View {
             selection: selection,
             sources: enabledBookSources.map(\.discoverySignature).sorted {
                 if $0.sourceURL != $1.sourceURL { return $0.sourceURL < $1.sourceURL }
-                return $0.rawJSON < $1.rawJSON
+                return $0.rawJSONDigest < $1.rawJSONDigest
             },
             hasCustomAPI: hasRealCustomAPI,
             cacheRevision: exploreCache.revision,

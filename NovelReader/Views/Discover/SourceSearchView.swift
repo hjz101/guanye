@@ -178,13 +178,14 @@ struct SourceSearchView: View {
     private var enabledBookSources: [BookSourceRecord]
     @Query private var allLibraryBooks: [Book]
 
-    @Binding var searchText: String
+    var externalSearchKeyword: String = ""
     let submitToken: UUID
     var focusToken: UUID = UUID()
     var onSubmitSearch: (() -> Void)? = nil
     /// Opens a local book at a chapter/paragraph when the user taps a local hit.
     var onOpenLocalBook: ((Book, LocalLibraryReadingTarget) -> Void)? = nil
 
+    @State private var searchText: String = ""
     @State private var scope: SearchScope = .all
     @State private var selectedMediaCategory: BookMediaCategory? = nil
     @State private var rawResults: [SearchBookResult] = []
@@ -390,7 +391,15 @@ struct SourceSearchView: View {
                 activeSearchTask?.cancel()
                 localService.cancel()
             }
+            .onAppear {
+                if !externalSearchKeyword.isEmpty && searchText.isEmpty {
+                    searchText = externalSearchKeyword
+                }
+            }
             .onChange(of: submitToken) { _, _ in
+                if !externalSearchKeyword.isEmpty {
+                    searchText = externalSearchKeyword
+                }
                 triggerSearch(keyword: searchText)
             }
             .onChange(of: focusToken) { _, _ in

@@ -256,7 +256,8 @@ extension BookshelfView {
 
     func checkOnlineBooksForUpdates() async {
         guard !appPrivacyLocked, !ttsPlayer.isPrivacyLocked else { return }
-        let jobs = BookshelfUpdateRadar.jobs(books: books, sources: bookSources, api: apiConfig.snapshot)
+        let fetchedSources = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
+        let jobs = BookshelfUpdateRadar.jobs(books: books, sources: fetchedSources, api: apiConfig.snapshot)
         guard !jobs.isEmpty else {
             updateBanner = "书架暂无可用在线小说，请先启用对应书源"
             return

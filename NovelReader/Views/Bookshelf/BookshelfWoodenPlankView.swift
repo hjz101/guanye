@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import UIKit
 
@@ -30,9 +31,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
 
     @State private var selectedSpineBookID: UUID?
 
-    /// Up to 11 recently-read books arranged left-to-right with the most recent book at the
-    /// rightmost leaning position (matching a physical reading shelf).
-    private var standingShelfBooks: [Book] {
+    private func computeStandingShelfBooks() -> [Book] {
         let recent = Array(books.sorted { $0.lastReadAt > $1.lastReadAt }.prefix(11))
         guard recent.count > 1 else { return recent }
         let newest = recent[0]
@@ -40,8 +39,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
         return others + [newest]
     }
 
-    private var featuredBook: Book? {
-        let shelf = standingShelfBooks
+    private func resolveFeaturedBook(from shelf: [Book]) -> Book? {
         if let selectedSpineBookID, let match = shelf.first(where: { $0.id == selectedSpineBookID }) {
             return match
         }
@@ -53,10 +51,12 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
     }
 
     var body: some View {
-        AnyView(
+        let shelf = isBatchEditing ? [] : computeStandingShelfBooks()
+        let featured = resolveFeaturedBook(from: shelf)
+        return AnyView(
             LazyVStack(alignment: .leading, spacing: 18) {
-                if !isBatchEditing, !standingShelfBooks.isEmpty {
-                    standingSpinesHeroSection
+                if !isBatchEditing, !shelf.isEmpty {
+                    standingSpinesHeroSection(shelf: shelf, featured: featured)
                 }
 
                 allBooksHeaderRow
@@ -85,9 +85,8 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
 
     // MARK: - Top "接着读" Standing Book Spines Hero
 
-    private var standingSpinesHeroSection: some View {
-        let shelf = standingShelfBooks
-        let activeID = featuredBook?.id
+    private func standingSpinesHeroSection(shelf: [Book], featured: Book?) -> some View {
+        let activeID = featured?.id
 
         return VStack(alignment: .leading, spacing: 10) {
             Text("接着读")
@@ -145,7 +144,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
                 )
             }
 
-            if let featured = featuredBook {
+            if let featured {
                 Divider()
                     .opacity(0.45)
                     .padding(.top, 14)
@@ -320,7 +319,7 @@ private struct StandingSpineTile: View {
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         ZStack {
             // Cover texture cropped to spine proportion
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 4)
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 4, showShadow: false, palette: palette)
                 .frame(width: width * 2.4, height: height)
                 .frame(width: width, height: height)
                 .clipped()
@@ -496,6 +495,8 @@ private struct RibbonBookmarkShape: Shape {
 // MARK: - Featured Standing Book Metadata Strip
 
 private struct FeaturedSpineInfoRow: View {
+    @Environment(\.modelContext) private var modelContext
+
     let book: Book
     let palette: AppSkinPalette
     let onTap: () -> Void
@@ -566,14 +567,24 @@ private struct FeaturedSpineInfoRow: View {
         .buttonStyle(.plain)
         .task(id: cacheKey) {
             let key = cacheKey
-            let ordered = book.sortedChapters
-            let currentTitle: String
-            if ordered.indices.contains(book.currentChapterIndex) {
-                currentTitle = ordered[book.currentChapterIndex].title
-            } else {
-                currentTitle = fallbackCurrentTitle
-            }
-            let latestTitle = ordered.last?.title
+            let targetBookID = book.id
+            let targetIndex = book.currentChapterIndex
+            // Fetch only 2 chapter titles via FetchDescriptor(fetchLimit: 1) instead of faulting all 5,000 chapters.
+            var currentDesc = FetchDescriptor<Chapter>(
+                predicate: #Predicate<Chapter> { ch in
+                    ch.book?.id == targetBookID && ch.index == targetIndex
+                }
+            )
+            currentDesc.fetchLimit = 1
+            var latestDesc = FetchDescriptor<Chapter>(
+                predicate: #Predicate<Chapter> { ch in
+                    ch.book?.id == targetBookID
+                },
+                sortBy: [SortDescriptor(\.index, order: .reverse)]
+            )
+            latestDesc.fetchLimit = 1
+            let currentTitle = (try? modelContext.fetch(currentDesc).first?.title) ?? fallbackCurrentTitle
+            let latestTitle = try? modelContext.fetch(latestDesc).first?.title
             cachedInfo = (key, currentTitle, latestTitle)
         }
     }
@@ -600,9 +611,8 @@ private struct PlankGridRowView<BookMenu: View>: View {
                 ForEach(rowBooks) { book in
                     let isSelected = selectedBookIDs.contains(book.id)
                     ZStack(alignment: .topLeading) {
-                        HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 7)
+                        HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 7, palette: palette)
                             .aspectRatio(0.72, contentMode: .fit)
-                            .shadow(color: palette.shelfShadow.opacity(0.45), radius: 5, x: 0, y: 3)
 
                         if book.unreadUpdateCount > 0 && !isBatchEditing {
                             Text("+\(min(book.unreadUpdateCount, 99))")

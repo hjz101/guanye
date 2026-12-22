@@ -475,9 +475,33 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
 
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 48
+        c.countLimit = 24
+        c.totalCostLimit = 24 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            c.removeAllObjects()
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            c.removeAllObjects()
+        }
         return c
     }()
+
+    private static func imageByteCost(_ image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        let w = Int(image.size.width * image.scale)
+        let h = Int(image.size.height * image.scale)
+        return max(1, w * h * 4)
+    }
 
     private var webView: WKWebView?
     private var hostContainer: UIView?
@@ -514,7 +538,7 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
             }
             let image = await self.performRender(request)
             if let image {
-                self.cache.setObject(image, forKey: request.cacheKey as NSString)
+                self.cache.setObject(image, forKey: request.cacheKey as NSString, cost: Self.imageByteCost(image))
             }
             return image
         }
@@ -555,7 +579,7 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
                 isDark: isDark
             )
             if let image {
-                self.cache.setObject(image, forKey: cacheKey as NSString)
+                self.cache.setObject(image, forKey: cacheKey as NSString, cost: Self.imageByteCost(image))
             }
             return image
         }

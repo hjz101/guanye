@@ -140,6 +140,7 @@ extension MangaReaderView {
     }
 
     private func commitProgressImmediately(chapterIndex: Int, pageIndex: Int, force: Bool = false) {
+        guard book.modelContext != nil, !book.isDeleted else { return }
         let safePage = max(0, pageIndex)
         let changed = force
             || book.currentChapterIndex != chapterIndex

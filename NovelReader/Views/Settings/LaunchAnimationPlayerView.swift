@@ -615,12 +615,12 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
             return imageView
         }
 
-        // Paint frame 0 immediately (<10ms) and decode remaining frames off MainActor.
-        imageView.image = Self.decodeFirstFrame(at: url, maxPixelSize: 1200)
+        // Paint frame 0 immediately (<10ms) and decode remaining frames off MainActor within a safe RAM budget.
+        imageView.image = Self.decodeFirstFrame(at: url, maxPixelSize: 720)
         let targetURL = url
         let key = filename
         context.coordinator.decodeTask = Task.detached(priority: .userInitiated) { [weak imageView, store] in
-            guard let full = Self.decodeAnimatedImage(at: targetURL, maxPixelSize: 1200) else { return }
+            guard let full = Self.decodeAnimatedImage(at: targetURL, maxPixelSize: 720) else { return }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 store.storeCachedAnimatedImage(full, forFilename: key)
@@ -674,9 +674,9 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
             return UIImage(cgImage: cg)
         }
 
-        // Cap frame decoding to avoid memory spikes on ultra-long GIFs while preserving smooth animation.
-        let maxFrames = 90
-        let strideStep = max(1, count / maxFrames)
+        // Use ceiling stride so frame count is strictly bounded (<= maxFrames) to prevent Jetsam OOM.
+        let maxFrames = 40
+        let strideStep = max(1, (count + maxFrames - 1) / maxFrames)
         var frames: [UIImage] = []
         var totalDuration: Double = 0
 

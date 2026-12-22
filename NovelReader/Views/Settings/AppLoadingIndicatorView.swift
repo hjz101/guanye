@@ -96,7 +96,8 @@ struct AppLoadingIndicator: View {
             }
 
         case .htmlBundle:
-            if let html = item.htmlContent, !html.isEmpty {
+            // Avoid spawning multiple WKWebView WebContent processes for compact list loaders.
+            if !compact, let html = item.htmlContent, !html.isEmpty {
                 CompactLoaderHTMLWebView(
                     rawHTML: html,
                     palette: palette,

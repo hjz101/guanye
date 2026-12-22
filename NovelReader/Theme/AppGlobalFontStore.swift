@@ -19,10 +19,61 @@ final class AppGlobalFontSignal: Observable, @unchecked Sendable {
         return lock.withLock { $0 }
     }
 
+    /// Non-tracking read for internal caches that should not create SwiftUI observation edges.
+    var revisionSnapshot: Int {
+        lock.withLock { $0 }
+    }
+
     func bump() {
+        AppResolvedFontCache.shared.clear()
         registrar.withMutation(of: self, keyPath: \.revision) {
             lock.withLock { $0 &+= 1 }
         }
+    }
+}
+
+/// Fast lock-guarded memoization cache for intercepted SwiftUI `Font` values so every `.font(.body)` /
+/// `.font(.subheadline)` / `.font(.system(...))` evaluation is an O(1) dictionary hit with zero
+/// repeated `UIFont` / `CTFont` allocations or descriptor lookups.
+final class AppResolvedFontCache: @unchecked Sendable {
+    static let shared = AppResolvedFontCache()
+
+    struct Key: Hashable, Sendable {
+        let revision: Int
+        let kind: UInt8      // 0 = fixed size, 1 = textStyle, 2 = unoverridden
+        let code: Int        // size*10 or style index
+        let weightCode: Int8 // -1 = nil, 0..8 = Font.Weight
+        let designCode: Int8 // -1 = nil, 0..3 = Font.Design
+    }
+
+    private let lock = OSAllocatedUnfairLock<[Key: Font]>(initialState: [:])
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UIContentSizeCategory.didChangeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clear()
+        }
+    }
+
+    func value(for key: Key, build: () -> Font) -> Font {
+        if let hit = lock.withLock({ $0[key] }) {
+            return hit
+        }
+        let built = build()
+        lock.withLock { dict in
+            if dict.count >= 512 {
+                dict.removeAll(keepingCapacity: true)
+            }
+            dict[key] = built
+        }
+        return built
+    }
+
+    func clear() {
+        lock.withLock { $0.removeAll(keepingCapacity: true) }
     }
 }
 
@@ -543,6 +594,50 @@ extension Font {
         return weight == .semibold || weight == .bold || weight == .heavy || weight == .black
     }
 
+    private static func weightCode(_ weight: Font.Weight?) -> Int8 {
+        guard let weight else { return -1 }
+        switch weight {
+        case .ultraLight: return 0
+        case .thin: return 1
+        case .light: return 2
+        case .regular: return 3
+        case .medium: return 4
+        case .semibold: return 5
+        case .bold: return 6
+        case .heavy: return 7
+        case .black: return 8
+        default: return 3
+        }
+    }
+
+    private static func designCode(_ design: Font.Design?) -> Int8 {
+        guard let design else { return -1 }
+        switch design {
+        case .default: return 0
+        case .rounded: return 1
+        case .serif: return 2
+        case .monospaced: return 3
+        @unknown default: return 0
+        }
+    }
+
+    private static func styleCode(_ style: Font.TextStyle) -> Int {
+        switch style {
+        case .largeTitle: return 0
+        case .title: return 1
+        case .title2: return 2
+        case .title3: return 3
+        case .headline: return 4
+        case .subheadline: return 5
+        case .body: return 6
+        case .callout: return 7
+        case .footnote: return 8
+        case .caption: return 9
+        case .caption2: return 10
+        @unknown default: return 6
+        }
+    }
+
     static func system(
         size: CGFloat,
         weight: Font.Weight? = nil,
@@ -550,29 +645,47 @@ extension Font {
     ) -> Font {
         // Explicit monospaced callers (hex colors, logs, counters) preserve monospace alignment.
         if design == .monospaced {
-            return Font.systemUnoverridden(size: size, weight: weight ?? .regular, design: .monospaced)
-        }
-
-        _ = AppGlobalFontSignal.shared.revision
-        let state = ThemeDisplayFontBridge.currentState
-        let bold = isBoldWeight(weight)
-
-        if state.globalPreset != .followTheme,
-           let psName = state.resolvedPostScriptName(isBold: bold) {
-            var custom = Font.custom(psName, size: size)
-            if let weight { custom = custom.weight(weight) }
-            return custom
-        }
-
-        let effectiveDesign: Font.Design = {
-            switch state.globalPreset {
-            case .rounded: return .rounded
-            case .monospaced: return .monospaced
-            case .serif, .kai, .fangsong: return .serif
-            case .followTheme, .systemDefault, .custom: return design ?? .default
+            let key = AppResolvedFontCache.Key(
+                revision: 0,
+                kind: 2,
+                code: Int((size * 10).rounded()),
+                weightCode: weightCode(weight ?? .regular),
+                designCode: 3
+            )
+            return AppResolvedFontCache.shared.value(for: key) {
+                Font.systemUnoverridden(size: size, weight: weight ?? .regular, design: .monospaced)
             }
-        }()
-        return Font.systemUnoverridden(size: size, weight: weight ?? .regular, design: effectiveDesign)
+        }
+
+        let rev = AppGlobalFontSignal.shared.revision
+        let key = AppResolvedFontCache.Key(
+            revision: rev,
+            kind: 0,
+            code: Int((size * 10).rounded()),
+            weightCode: weightCode(weight),
+            designCode: designCode(design)
+        )
+        return AppResolvedFontCache.shared.value(for: key) {
+            let state = ThemeDisplayFontBridge.currentState
+            let bold = isBoldWeight(weight)
+
+            if state.globalPreset != .followTheme,
+               let psName = state.resolvedPostScriptName(isBold: bold) {
+                var custom = Font.custom(psName, size: size)
+                if let weight { custom = custom.weight(weight) }
+                return custom
+            }
+
+            let effectiveDesign: Font.Design = {
+                switch state.globalPreset {
+                case .rounded: return .rounded
+                case .monospaced: return .monospaced
+                case .serif, .kai, .fangsong: return .serif
+                case .followTheme, .systemDefault, .custom: return design ?? .default
+                }
+            }()
+            return Font.systemUnoverridden(size: size, weight: weight ?? .regular, design: effectiveDesign)
+        }
     }
 
     static func system(
@@ -580,42 +693,61 @@ extension Font {
         design: Font.Design? = nil,
         weight: Font.Weight? = nil
     ) -> Font {
-        let metrics = styleMetrics(for: style)
         if design == .monospaced {
-            let preferred = UIFont.preferredFont(forTextStyle: metrics.uiStyle)
-            return Font.systemUnoverridden(
-                size: preferred.pointSize,
-                weight: weight ?? (metrics.defaultBold ? .semibold : .regular),
-                design: .monospaced
+            let key = AppResolvedFontCache.Key(
+                revision: 0,
+                kind: 2,
+                code: 1000 + styleCode(style),
+                weightCode: weightCode(weight),
+                designCode: 3
             )
+            return AppResolvedFontCache.shared.value(for: key) {
+                let metrics = styleMetrics(for: style)
+                let preferred = UIFont.preferredFont(forTextStyle: metrics.uiStyle)
+                return Font.systemUnoverridden(
+                    size: preferred.pointSize,
+                    weight: weight ?? (metrics.defaultBold ? .semibold : .regular),
+                    design: .monospaced
+                )
+            }
         }
 
-        _ = AppGlobalFontSignal.shared.revision
-        let state = ThemeDisplayFontBridge.currentState
-        let bold = weight.map { isBoldWeight($0) } ?? metrics.defaultBold
+        let rev = AppGlobalFontSignal.shared.revision
+        let key = AppResolvedFontCache.Key(
+            revision: rev,
+            kind: 1,
+            code: styleCode(style),
+            weightCode: weightCode(weight),
+            designCode: designCode(design)
+        )
+        return AppResolvedFontCache.shared.value(for: key) {
+            let metrics = styleMetrics(for: style)
+            let state = ThemeDisplayFontBridge.currentState
+            let bold = weight.map { isBoldWeight($0) } ?? metrics.defaultBold
 
-        if state.globalPreset != .followTheme,
-           let psName = state.resolvedPostScriptName(isBold: bold) {
-            var custom = Font.custom(psName, size: metrics.baseSize, relativeTo: style)
-            if let weight {
-                custom = custom.weight(weight)
-            } else if metrics.defaultBold {
-                custom = custom.weight(.semibold)
+            if state.globalPreset != .followTheme,
+               let psName = state.resolvedPostScriptName(isBold: bold) {
+                var custom = Font.custom(psName, size: metrics.baseSize, relativeTo: style)
+                if let weight {
+                    custom = custom.weight(weight)
+                } else if metrics.defaultBold {
+                    custom = custom.weight(.semibold)
+                }
+                return custom
             }
-            return custom
+
+            let preferred = UIFont.preferredFont(forTextStyle: metrics.uiStyle)
+            let effectiveDesign: Font.Design = {
+                switch state.globalPreset {
+                case .rounded: return .rounded
+                case .monospaced: return .monospaced
+                case .serif, .kai, .fangsong: return .serif
+                case .followTheme, .systemDefault, .custom: return design ?? .default
+                }
+            }()
+            let resolvedWeight = weight ?? (metrics.defaultBold ? .semibold : .regular)
+            return Font.systemUnoverridden(size: preferred.pointSize, weight: resolvedWeight, design: effectiveDesign)
         }
-
-        let preferred = UIFont.preferredFont(forTextStyle: metrics.uiStyle)
-        let effectiveDesign: Font.Design = {
-            switch state.globalPreset {
-            case .rounded: return .rounded
-            case .monospaced: return .monospaced
-            case .serif, .kai, .fangsong: return .serif
-            case .followTheme, .systemDefault, .custom: return design ?? .default
-            }
-        }()
-        let resolvedWeight = weight ?? (metrics.defaultBold ? .semibold : .regular)
-        return Font.systemUnoverridden(size: preferred.pointSize, weight: resolvedWeight, design: effectiveDesign)
     }
 
     static var largeTitle: Font { system(.largeTitle) }

@@ -2,6 +2,8 @@ import Foundation
 import SwiftData
 
 struct BookSourceParseCache {
+    private var lastRawJSONLength: Int = -1
+    private var lastRawJSONDigest: UInt64 = 0
     private var lastRawJSON: String?
     private var didAttempt = false
     private var parsed: LegadoBookSource?
@@ -12,16 +14,40 @@ struct BookSourceParseCache {
     ) -> LegadoBookSource? {
         if didAttempt, lastRawJSON == rawJSON { return parsed }
         lastRawJSON = rawJSON
+        lastRawJSONLength = rawJSON.utf8.count
+        lastRawJSONDigest = Self.fnv1a64(rawJSON)
         didAttempt = true
         parsed = decode(rawJSON)
         return parsed
+    }
+
+    mutating func digest(for rawJSON: String) -> (length: Int, hash: UInt64) {
+        if lastRawJSONLength >= 0, lastRawJSON == rawJSON {
+            return (lastRawJSONLength, lastRawJSONDigest)
+        }
+        let len = rawJSON.utf8.count
+        let hash = Self.fnv1a64(rawJSON)
+        lastRawJSON = rawJSON
+        lastRawJSONLength = len
+        lastRawJSONDigest = hash
+        return (len, hash)
+    }
+
+    private static func fnv1a64(_ text: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return hash
     }
 }
 
 struct BookSourceRuleSignature: Hashable {
     let sourceURL: String
     let enabled: Bool
-    let rawJSON: String
+    let rawJSONByteCount: Int
+    let rawJSONDigest: UInt64
 }
 
 @Model
@@ -55,6 +81,12 @@ final class BookSourceRecord {
     }
 
     var discoverySignature: BookSourceRuleSignature {
-        BookSourceRuleSignature(sourceURL: sourceURL, enabled: enabled, rawJSON: rawJSON)
+        let info = parseCache.digest(for: rawJSON)
+        return BookSourceRuleSignature(
+            sourceURL: sourceURL,
+            enabled: enabled,
+            rawJSONByteCount: info.length,
+            rawJSONDigest: info.hash
+        )
     }
 }

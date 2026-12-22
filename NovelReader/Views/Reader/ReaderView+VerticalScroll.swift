@@ -176,6 +176,9 @@ extension ReaderView {
                 verticalScrollMetricsBox.value = newMetrics
             }
             .onScrollPhaseChange { _, newPhase in
+                if newPhase == .interacting && ttsPlayer.isActive {
+                    isTTSAutoFollowActive = false
+                }
                 guard teleprompter.isActive else { return }
                 if newPhase == .interacting {
                     teleprompter.pauseTemporarilyForUserTouch()
@@ -214,6 +217,7 @@ extension ReaderView {
                 vm.cancelVerticalAppend()
             }
             .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in
+                guard isTTSAutoFollowActive else { return }
                 if let bodyIdx = activeTTSSpokenParagraphIndex(for: vm) {
                     let targetID = vm.currentChapterIndex == headChapterIndex
                         ? "para-\(bodyIdx)"

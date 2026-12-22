@@ -210,6 +210,76 @@ extension ReaderViewModel {
         return matched
     }
 
+    /// Computes the `TTSPlayer` chunk index corresponding to the first visible paragraph of the
+    /// currently displayed page (or current vertical scroll position) so tapping "朗读" starts
+    /// from what the user is reading right now instead of restarting from the chapter title.
+    func currentPageFirstTTSParagraphIndex() -> Int {
+        let titleOffset = currentChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1
+        if settings.effectivePageTurnMode(for: book.id) == .vertical {
+            guard currentVerticalParagraphIndex > 0 || currentCharOffset > 0 else { return 0 }
+            let paraIdx: Int
+            if let segment = activeVerticalSegment, !segment.paragraphs.isEmpty {
+                paraIdx = min(max(0, currentVerticalParagraphIndex), segment.paragraphs.count - 1)
+            } else {
+                paraIdx = max(0, currentVerticalParagraphIndex)
+            }
+            return paraIdx + titleOffset
+        }
+
+        guard currentPageIndex > 0,
+              pageSlices.indices.contains(currentPageIndex),
+              fullAttributedText.length > 0 else {
+            return 0
+        }
+        let rawSliceRange = pageSlices[currentPageIndex].range
+        let clampedRange = NSIntersectionRange(rawSliceRange, NSRange(location: 0, length: fullAttributedText.length))
+        var firstBodyIndex: Int?
+        if clampedRange.length > 0 {
+            fullAttributedText.enumerateAttributes(in: clampedRange) { attrs, _, stop in
+                guard attrs[.novelChapterTitleLine] == nil,
+                      attrs[.novelChapterKickerLine] == nil,
+                      attrs[.novelCommentAnchorID] == nil,
+                      attrs[.novelCommentBubbleKind] == nil,
+                      let paraIdx = attrs[.novelParagraphIndex] as? Int else { return }
+                firstBodyIndex = paraIdx
+                stop.pointee = true
+            }
+        }
+        if let firstBodyIndex {
+            return firstBodyIndex + titleOffset
+        }
+        var cursor = min(max(0, rawSliceRange.location), fullAttributedText.length - 1)
+        while cursor > 0 {
+            let attrs = fullAttributedText.attributes(at: cursor, effectiveRange: nil)
+            if attrs[.novelCommentAnchorID] == nil,
+               attrs[.novelCommentBubbleKind] == nil,
+               let paraIdx = attrs[.novelParagraphIndex] as? Int {
+                return paraIdx + titleOffset
+            }
+            cursor -= 1
+        }
+        return 0
+    }
+
+    /// Returns whether TTS advancing to a new paragraph should automatically turn the reader page.
+    /// Returns `false` once the user has manually paged away from the spoken page so free browsing
+    /// is never interrupted by jumping back to the spoken page.
+    static func shouldAutoFollowTTSPage(
+        currentPageIndex: Int,
+        previousSpokenPageIndex: Int?,
+        nextSpokenPageIndex: Int,
+        isAutoFollowEnabled: Bool
+    ) -> Bool {
+        guard isAutoFollowEnabled else { return false }
+        if currentPageIndex == nextSpokenPageIndex {
+            return false
+        }
+        if let previousSpokenPageIndex, currentPageIndex != previousSpokenPageIndex {
+            return false
+        }
+        return true
+    }
+
     func updateVerticalReadingPosition(paragraphIndex: Int, renderToken: UUID) {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()),
               pendingVerticalScrollAnchor == nil else { return }

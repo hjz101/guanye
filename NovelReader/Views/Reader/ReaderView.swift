@@ -79,6 +79,9 @@ struct ReaderView: View {
     @State var isAutoPaging = false
     @State var isAutoPagePaused = false
     @State var autoPageTask: Task<Void, Never>?
+    /// Tracks whether the reader viewport should auto-turn/auto-scroll with TTS playback.
+    /// Automatically pauses when the user manually turns pages or scrolls away so reading ahead is never interrupted.
+    @State var isTTSAutoFollowActive = true
     final class VerticalScrollMetricsBox {
         var value = VerticalScrollMetrics()
     }
@@ -654,16 +657,30 @@ struct ReaderView: View {
                 showVideoPlayer = true
             }
         }
-            .onChange(of: ttsPlayer.currentParagraphIndex) { _, newChunkIdx in
+            .onChange(of: ttsPlayer.currentParagraphIndex) { oldChunkIdx, newChunkIdx in
                 guard let vm = viewModel,
                       ttsPlayer.isActive,
                       !ttsPlayer.isAudioStreamMode,
                       ttsPlayer.activeBook?.id == book.id,
                       ttsPlayer.currentChapterIndex == vm.currentChapterIndex else { return }
-                let bodyIdx = newChunkIdx - (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                if settings.effectivePageTurnMode(for: book.id) != .vertical,
-                   let targetPage = vm.pageIndex(containingParagraph: bodyIdx),
-                   targetPage != vm.currentPageIndex {
+                guard settings.effectivePageTurnMode(for: book.id) != .vertical else { return }
+
+                let titleOffset = vm.currentChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1
+                let oldBodyIdx = oldChunkIdx - titleOffset
+                let newBodyIdx = newChunkIdx - titleOffset
+                let oldPage: Int? = oldBodyIdx < 0 ? 0 : vm.pageIndex(containingParagraph: oldBodyIdx)
+                guard let targetPage = (newBodyIdx < 0 ? 0 : vm.pageIndex(containingParagraph: newBodyIdx)) else { return }
+
+                if let oldPage, vm.currentPageIndex != oldPage && vm.currentPageIndex != targetPage {
+                    isTTSAutoFollowActive = false
+                    return
+                }
+                if ReaderViewModel.shouldAutoFollowTTSPage(
+                    currentPageIndex: vm.currentPageIndex,
+                    previousSpokenPageIndex: oldPage,
+                    nextSpokenPageIndex: targetPage,
+                    isAutoFollowEnabled: isTTSAutoFollowActive
+                ) {
                     vm.jumpToPage(targetPage)
                 }
             }

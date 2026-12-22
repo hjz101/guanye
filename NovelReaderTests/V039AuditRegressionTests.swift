@@ -295,6 +295,67 @@ struct V039AuditRegressionTests {
         #expect(small10Summary.isAchieved)
     }
 
+    // MARK: - TTS Starts From Current Page & Respects Free Browsing Ahead
+
+    @Test @MainActor func ttsStartsFromCurrentPageParagraphAndDoesNotJumpBackWhenUserReadsAhead() async throws {
+        let container = try makeMemoryContainer()
+        let ctx = ModelContext(container)
+        let body = (0..<40).map { "第\($0)段 长安秋夜长风微凉，青砖长街灯影摇曳，少年执伞独行。" }.joined(separator: "\n")
+        let book = Book(title: "朗读起播与跟随测试", author: "测试", sourceType: .localTXT, totalChapters: 1)
+        ctx.insert(book)
+        ctx.insert(Chapter(index: 0, title: "第一章 夜行", cachedContent: body, book: book))
+        try ctx.save()
+
+        let suite = "test.tts.page.start.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ReaderSettingsStore(defaults: defaults)
+        settings.pageTurnMode = .slide
+
+        let vm = ReaderViewModel(
+            book: book,
+            modelContext: ctx,
+            settings: settings,
+            apiConfigSnapshot: CustomAPISettingsSnapshot(baseURL: "", bearerToken: "", isEnabled: false)
+        )
+        defer { vm.setPrivacyLocked(true) }
+        vm.updateViewportSize(CGSize(width: 390, height: 700))
+        await vm.loadInitialChapter()
+
+        #expect(vm.pageSlices.count >= 4)
+        // Page 0 starts at chunk 0 (chapter title)
+        #expect(vm.currentPageFirstTTSParagraphIndex() == 0)
+
+        // Turning to page 2 must start TTS from page 2's first visible paragraph (NOT 0)
+        vm.jumpToPage(2)
+        let page2StartChunk = vm.currentPageFirstTTSParagraphIndex()
+        #expect(page2StartChunk > 1)
+        let chunks = TTSPlayer.splitSpeakableChunks(title: vm.currentChapterTitle, text: vm.currentChapterText)
+        #expect(chunks.indices.contains(page2StartChunk))
+
+        // Auto-follow turns page when user is still on the previous spoken page
+        #expect(ReaderViewModel.shouldAutoFollowTTSPage(
+            currentPageIndex: 2,
+            previousSpokenPageIndex: 2,
+            nextSpokenPageIndex: 3,
+            isAutoFollowEnabled: true
+        ))
+        // Once user flips ahead to page 5 while TTS advances 2 -> 3, never jump back
+        #expect(!ReaderViewModel.shouldAutoFollowTTSPage(
+            currentPageIndex: 5,
+            previousSpokenPageIndex: 2,
+            nextSpokenPageIndex: 3,
+            isAutoFollowEnabled: true
+        ))
+        // When auto-follow is paused after manual browsing, never jump even if pages differ
+        #expect(!ReaderViewModel.shouldAutoFollowTTSPage(
+            currentPageIndex: 3,
+            previousSpokenPageIndex: 3,
+            nextSpokenPageIndex: 4,
+            isAutoFollowEnabled: false
+        ))
+    }
+
     // MARK: - Helpers
 
     private func makeMemoryContainer() throws -> ModelContainer {

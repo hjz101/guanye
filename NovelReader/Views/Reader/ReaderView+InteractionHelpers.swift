@@ -66,7 +66,7 @@ extension ReaderView {
 
     func bindTTSChapterSync(vm: ReaderViewModel) {
         ttsPlayer.setChapterSyncHandler(owner: chapterSyncOwner) { syncedBookID, chapterIdx in
-            guard !vm.isPrivacyLocked, syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
+            guard isTTSAutoFollowActive, !vm.isPrivacyLocked, syncedBookID == book.id, chapterIdx != vm.currentChapterIndex else { return }
             let privacyGeneration = vm.currentPrivacyGeneration()
             Task {
                 guard vm.currentPrivacyGeneration() == privacyGeneration else { return }
@@ -93,8 +93,10 @@ extension ReaderView {
         showAudioPlayer = true
     }
 
-    func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int = 0) {
+    func startTTSForCurrentChapter(vm: ReaderViewModel, startingAt paragraphIndex: Int? = nil) {
         recordReadingSession()
+        isTTSAutoFollowActive = true
+        let resolvedStart = paragraphIndex ?? vm.currentPageFirstTTSParagraphIndex()
         bindTTSChapterSync(vm: vm)
         ttsPlayer.startBookPlayback(
             book: book,
@@ -105,7 +107,7 @@ extension ReaderView {
             modelContext: modelContext,
             settings: settings,
             apiConfigSnapshot: apiConfig.snapshot,
-            startingAt: paragraphIndex
+            startingAt: resolvedStart
         )
         updateReadingSession()
         volumeMonitor.stop()

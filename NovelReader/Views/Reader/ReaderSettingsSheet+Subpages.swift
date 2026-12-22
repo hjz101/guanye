@@ -298,6 +298,44 @@ extension ReaderSettingsSheet {
                         )
                     }
                     .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+
+                    if let onOpenFreeMarginEditor {
+                        let hf = activePack.headerFooter
+                        Divider().opacity(0.35).padding(.horizontal, 14)
+
+                        Button {
+                            onOpenFreeMarginEditor()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "rectangle.topthird.inset.filled")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("页眉页脚")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text(hf.layoutMode == .freeCanvas
+                                         ? "全屏自由排版 · \(hf.freeWidgets.count) 项 · 高 \(Int(hf.headerHeight))/\(Int(hf.footerHeight))pt"
+                                         : "全屏自由拖拽摆放 · 首页与正文独立配置")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 6)
+                                Text("去排版 ›")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.primaryButtonFg)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(palette.accent, in: Capsule())
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+                    }
                 }
                 .studyCard(palette, cornerRadius: 16)
 

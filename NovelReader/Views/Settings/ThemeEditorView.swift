@@ -28,6 +28,7 @@ struct ThemeEditorView: View {
     @State private var photoError: String?
     @State var feedbackNotice: String?
     @State private var showFullscreenPreview = false
+    @State var showFreeMarginCanvasEditor = false
     @State private var showRemixSheet = false
     @State var showNineSliceEditor = false
     @State var showChapterTitleDesigner = false
@@ -88,7 +89,7 @@ struct ThemeEditorView: View {
         case colorsAndGlass = "配色玻璃"
         case settingsCards = "栏目样式"
         case icons = "全局图标"
-        case headerFooter = "页眉高亮"
+        case headerFooter = "页眉页脚"
 
         var id: String { rawValue }
 
@@ -205,6 +206,23 @@ struct ThemeEditorView: View {
             ThemeFullscreenReaderPreview(
                 pack: session.draft,
                 initialIsDark: previewIsDark
+            )
+        }
+        .fullScreenCover(isPresented: $showFreeMarginCanvasEditor) {
+            ThemeFreeMarginFullscreenSheet(
+                pack: session.draft,
+                isDark: previewIsDark,
+                palette: editorChromePalette,
+                onCommit: { updated in
+                    session.draft.headerFooter = updated
+                    showFreeMarginCanvasEditor = false
+                    feedbackNotice = updated.layoutMode == .freeCanvas
+                        ? "已更新自由页眉页脚（正文 \(updated.freeWidgets.count) 项 · 高度 \(Int(updated.headerHeight))/\(Int(updated.footerHeight))pt）"
+                        : "已切回经典六宫格页眉页脚"
+                },
+                onCancel: {
+                    showFreeMarginCanvasEditor = false
+                }
             )
         }
         .sheet(isPresented: $showNineSliceEditor) {

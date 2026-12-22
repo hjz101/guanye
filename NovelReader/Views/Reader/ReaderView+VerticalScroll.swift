@@ -138,8 +138,8 @@ extension ReaderView {
                 }
                 .padding(.leading, CGFloat(settings.leftMargin))
                 .padding(.trailing, CGFloat(settings.rightMargin))
-                .padding(.top, max(18, CGFloat(settings.topMargin)))
-                .padding(.bottom, max(28, CGFloat(settings.bottomMargin)))
+                .padding(.top, max(18, CGFloat(cfg.headerFooterStyle.headerHeight + 6 + settings.topMargin)))
+                .padding(.bottom, max(28, CGFloat(cfg.headerFooterStyle.footerHeight + 10 + settings.bottomMargin)))
                 .frame(maxWidth: settings.readerSingleColumnWidthMode.maxContentWidth.map { $0 + CGFloat(settings.leftMargin + settings.rightMargin) } ?? .infinity)
                 .frame(maxWidth: .infinity)
             }
@@ -219,11 +219,17 @@ extension ReaderView {
                 if !isEditingFreeMargins {
                     ReaderMarginStatusOverlay(
                         headerFooter: cfg.headerFooterStyle,
-                        bookTitle: book.title,
-                        chapterTitle: vm.currentChapterTitle,
-                        progressText: vm.chapterProgressText,
-                        pageNumberText: "\(vm.currentPageIndex + 1) / \(max(1, vm.pageSlices.count))",
-                        progressFraction: Double(vm.currentPageIndex + 1) / Double(max(1, vm.pageSlices.count)),
+                        displayContext: ReaderMarginDisplayContext(
+                            bookTitle: book.title,
+                            chapterTitle: vm.currentChapterTitle,
+                            pageIndex: vm.currentPageIndex,
+                            pageCount: max(1, vm.pageSlices.count),
+                            chapterIndex: vm.currentChapterIndex,
+                            totalChapters: max(1, vm.chapters.count),
+                            chapterProgressText: vm.chapterProgressText,
+                            sessionReadingMinutes: ReaderStatusTicker.shared.snapshot.sessionReadingMinutes,
+                            remainingChapterMinutes: max(1, Int(ceil(Double(max(1, vm.pageSlices.count - vm.currentPageIndex)) * 0.5)))
+                        ),
                         textColor: settings.effectiveTextColor,
                         leftMargin: CGFloat(settings.leftMargin),
                         rightMargin: CGFloat(settings.rightMargin),

@@ -431,54 +431,158 @@ enum ReaderMarginLayoutMode: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
-enum ReaderFreeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case bookTitle
-    case chapterTitle
-    case progressPercent
-    case pageNumber
-    case time
-    case battery
-    case timeAndBattery
-    case progressBar
+enum ReaderFreeWidgetCategory: String, CaseIterable, Identifiable, Sendable {
+    case basic = "基础"
+    case progress = "进度"
+    case time = "时间"
+    case battery = "电池"
+    case duration = "阅读时长"
+    case other = "其他"
 
     var id: String { rawValue }
+}
+
+enum ReaderFreeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    // 基础
+    case bookTitle
+    case chapterTitle
+    case chapterTitleShort
+    // 进度 (rawValues preserve v0.3.5 JSON compatibility)
+    case chapterPageRatio = "pageNumber"
+    case chapterPageText
+    case totalProgress = "progressPercent"
+    case progressBar
+    case chapterCount
+    case chapterCountShort
+    // 时间
+    case time
+    case timeWithSeconds
+    case currentDate
+    case customDateFormat
+    case weekday
+    // 电池
+    case batteryPercent
+    case battery
+    case batteryIconWithNumber
+    case batteryBar
+    case timeAndBattery
+    // 阅读时长
+    case readingDuration
+    case remainingTime
+    // 其他
+    case customText
+
+    var id: String { rawValue }
+
+    /// Picker categories matching the 6-group catalog (excludes legacy composite `timeAndBattery` from cluttering the picker while keeping full rendering compatibility).
+    static func pickerCases(in category: ReaderFreeWidgetCategory) -> [ReaderFreeWidgetKind] {
+        switch category {
+        case .basic:
+            return [.bookTitle, .chapterTitle, .chapterTitleShort]
+        case .progress:
+            return [.chapterPageRatio, .chapterPageText, .totalProgress, .progressBar, .chapterCount, .chapterCountShort]
+        case .time:
+            return [.time, .timeWithSeconds, .currentDate, .customDateFormat, .weekday]
+        case .battery:
+            return [.batteryPercent, .battery, .batteryIconWithNumber, .batteryBar]
+        case .duration:
+            return [.readingDuration, .remainingTime]
+        case .other:
+            return [.customText]
+        }
+    }
+
+    var category: ReaderFreeWidgetCategory {
+        switch self {
+        case .bookTitle, .chapterTitle, .chapterTitleShort:
+            return .basic
+        case .chapterPageRatio, .chapterPageText, .totalProgress, .progressBar, .chapterCount, .chapterCountShort:
+            return .progress
+        case .time, .timeWithSeconds, .currentDate, .customDateFormat, .weekday:
+            return .time
+        case .batteryPercent, .battery, .batteryIconWithNumber, .batteryBar, .timeAndBattery:
+            return .battery
+        case .readingDuration, .remainingTime:
+            return .duration
+        case .customText:
+            return .other
+        }
+    }
 
     var displayName: String {
         switch self {
         case .bookTitle: return "书名"
         case .chapterTitle: return "章节名"
-        case .progressPercent: return "阅读进度 %"
-        case .pageNumber: return "页码"
-        case .time: return "实时时间"
+        case .chapterTitleShort: return "章节名(简短)"
+        case .chapterPageRatio: return "本章进度"
+        case .chapterPageText: return "本章进度(文字)"
+        case .totalProgress: return "总进度"
+        case .progressBar: return "进度条"
+        case .chapterCount: return "章节数"
+        case .chapterCountShort: return "章节(简短)"
+        case .time: return "当前时间"
+        case .timeWithSeconds: return "时间(含秒)"
+        case .currentDate: return "当前日期"
+        case .customDateFormat: return "自定义日期格式"
+        case .weekday: return "星期"
+        case .batteryPercent: return "电量"
         case .battery: return "电量图标"
+        case .batteryIconWithNumber: return "电量图标(数字)"
+        case .batteryBar: return "电量条"
         case .timeAndBattery: return "时间+电量"
-        case .progressBar: return "阅读进度条"
+        case .readingDuration: return "阅读时长"
+        case .remainingTime: return "剩余时间"
+        case .customText: return "自定义文本"
         }
     }
 
     var systemImage: String {
         switch self {
         case .bookTitle: return "book.closed"
-        case .chapterTitle: return "text.alignleft"
-        case .progressPercent: return "percent"
-        case .pageNumber: return "number"
-        case .time: return "clock"
-        case .battery: return "battery.75percent"
-        case .timeAndBattery: return "clock.badge.checkmark"
+        case .chapterTitle, .chapterTitleShort: return "text.alignleft"
+        case .chapterPageRatio, .chapterPageText: return "doc.text"
+        case .totalProgress: return "percent"
         case .progressBar: return "slider.horizontal.below.rectangle"
+        case .chapterCount, .chapterCountShort: return "list.number"
+        case .time, .timeWithSeconds: return "clock"
+        case .currentDate, .customDateFormat, .weekday: return "calendar"
+        case .batteryPercent, .battery, .batteryIconWithNumber: return "battery.75percent"
+        case .batteryBar: return "batteryblock"
+        case .timeAndBattery: return "clock.badge.checkmark"
+        case .readingDuration, .remainingTime: return "hourglass"
+        case .customText: return "character.textbox"
         }
+    }
+
+    var isBarKind: Bool {
+        self == .progressBar || self == .batteryBar
+    }
+
+    var needsClockTicker: Bool {
+        switch self {
+        case .time, .timeWithSeconds, .currentDate, .customDateFormat, .weekday,
+             .batteryPercent, .battery, .batteryIconWithNumber, .batteryBar, .timeAndBattery,
+             .readingDuration:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var needsSecondTicker: Bool {
+        self == .timeWithSeconds
     }
 
     var marginSlot: ReaderMarginSlot? {
         switch self {
         case .bookTitle: return .bookTitle
         case .chapterTitle: return .chapterTitle
-        case .progressPercent: return .progressPercent
-        case .pageNumber: return .pageNumber
+        case .totalProgress: return .progressPercent
+        case .chapterPageRatio: return .pageNumber
         case .time: return .time
         case .battery: return .battery
         case .timeAndBattery: return .timeAndBattery
-        case .progressBar: return nil
+        default: return nil
         }
     }
 
@@ -487,8 +591,8 @@ enum ReaderFreeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable
         case .none: return nil
         case .bookTitle: self = .bookTitle
         case .chapterTitle: self = .chapterTitle
-        case .progressPercent: self = .progressPercent
-        case .pageNumber: self = .pageNumber
+        case .progressPercent: self = .totalProgress
+        case .pageNumber: self = .chapterPageRatio
         case .time: self = .time
         case .battery: self = .battery
         case .timeAndBattery: self = .timeAndBattery
@@ -528,8 +632,12 @@ struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
     var opacity: Double?
     /// Rotation in degrees: 0 (horizontal), -90 (vertical facing right), 90 (vertical facing left).
     var rotationDegrees: Double
-    /// Width ratio (0.15...1.0), primarily used for `.progressBar` length or title max width.
+    /// Width ratio (0.15...1.0), primarily used for `.progressBar`/`.batteryBar` length or title max width.
     var widthRatio: Double?
+    /// Custom literal text when `kind == .customText`.
+    var customText: String?
+    /// Custom DateFormatter pattern when `kind == .customDateFormat` (e.g. `"MM-dd HH:mm"`).
+    var customDateFormat: String?
 
     init(
         id: UUID = UUID(),
@@ -540,7 +648,9 @@ struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
         fontSize: Double? = nil,
         opacity: Double? = nil,
         rotationDegrees: Double = 0,
-        widthRatio: Double? = nil
+        widthRatio: Double? = nil,
+        customText: String? = nil,
+        customDateFormat: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -551,6 +661,8 @@ struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
         self.opacity = opacity.map { min(max($0, 0.15), 1.0) }
         self.rotationDegrees = rotationDegrees
         self.widthRatio = widthRatio.map { min(max($0, 0.15), 1.0) }
+        self.customText = customText
+        self.customDateFormat = customDateFormat
     }
 
     init(from decoder: Decoder) throws {
@@ -580,6 +692,8 @@ struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
         } else {
             widthRatio = nil
         }
+        customText = try c.decodeIfPresent(String.self, forKey: .customText)
+        customDateFormat = try c.decodeIfPresent(String.self, forKey: .customDateFormat)
     }
 }
 
@@ -597,6 +711,13 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     var progressBarStyle: ReaderProgressBarStyle
     var layoutMode: ReaderMarginLayoutMode
     var freeWidgets: [ReaderFreeMarginWidget]
+    /// Separate widget set for chapter page 1 ("首页" tab in QiYue-style editor).
+    var firstPageWidgets: [ReaderFreeMarginWidget]
+    var useSeparateFirstPageLayout: Bool
+    /// Adjustable header band height in points (14...72, default 28).
+    var headerHeight: Double
+    /// Adjustable footer band height in points (14...72, default 26).
+    var footerHeight: Double
 
     init(
         headerLeft: ReaderMarginSlot = .chapterTitle,
@@ -611,7 +732,11 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         chromeStyle: ReaderHeaderFooterStyle = .minimal,
         progressBarStyle: ReaderProgressBarStyle = .hairline,
         layoutMode: ReaderMarginLayoutMode = .classicGrid,
-        freeWidgets: [ReaderFreeMarginWidget] = []
+        freeWidgets: [ReaderFreeMarginWidget] = [],
+        firstPageWidgets: [ReaderFreeMarginWidget] = [],
+        useSeparateFirstPageLayout: Bool = false,
+        headerHeight: Double = 28,
+        footerHeight: Double = 26
     ) {
         self.headerLeft = headerLeft
         self.headerCenter = headerCenter
@@ -626,6 +751,10 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         self.progressBarStyle = progressBarStyle
         self.layoutMode = layoutMode
         self.freeWidgets = freeWidgets
+        self.firstPageWidgets = firstPageWidgets
+        self.useSeparateFirstPageLayout = useSeparateFirstPageLayout
+        self.headerHeight = min(max(headerHeight, 14), 72)
+        self.footerHeight = min(max(footerHeight, 14), 72)
     }
 
     init(from decoder: Decoder) throws {
@@ -643,6 +772,18 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         progressBarStyle = decodeLenientEnum(ReaderProgressBarStyle.self, c, key: .progressBarStyle, fallback: .hairline)
         layoutMode = decodeLenientEnum(ReaderMarginLayoutMode.self, c, key: .layoutMode, fallback: .classicGrid)
         freeWidgets = (try? c.decodeIfPresent([ReaderFreeMarginWidget].self, forKey: .freeWidgets)) ?? []
+        firstPageWidgets = (try? c.decodeIfPresent([ReaderFreeMarginWidget].self, forKey: .firstPageWidgets)) ?? []
+        useSeparateFirstPageLayout = try c.decodeIfPresent(Bool.self, forKey: .useSeparateFirstPageLayout) ?? false
+        headerHeight = clampedThemeDouble(c, key: .headerHeight, fallback: 28, min: 14, max: 72)
+        footerHeight = clampedThemeDouble(c, key: .footerHeight, fallback: 26, min: 14, max: 72)
+    }
+
+    /// Resolves the widget list to display on a given page index when in `.freeCanvas` mode.
+    func activeFreeWidgets(isChapterFirstPage: Bool) -> [ReaderFreeMarginWidget] {
+        if isChapterFirstPage && useSeparateFirstPageLayout {
+            return firstPageWidgets
+        }
+        return freeWidgets
     }
 
     /// Converts the classic 6-slot configuration (plus progress bar) into normalized free-canvas widgets.
@@ -673,6 +814,11 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
             )
         }
         return result
+    }
+
+    /// Clean default for chapter page 1 (hides duplicate top chapter title while keeping footer & optional time).
+    func seededFirstPageWidgetsFromClassic() -> [ReaderFreeMarginWidget] {
+        seededFreeWidgetsFromClassic().filter { !($0.yRatio < 0.1 && ($0.kind == .chapterTitle || $0.kind == .chapterTitleShort)) }
     }
 
     static let `default` = ReaderHeaderFooterConfig()

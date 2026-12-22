@@ -9,6 +9,8 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var bookTitle: String = ""
     let chapterTitle: String
     let chapterProgressText: String
+    var chapterIndex: Int = 0
+    var totalChapters: Int = 1
     let fullAttributedText: NSAttributedString
     let slices: [PageSlice]
     let currentPageIndex: Int
@@ -373,7 +375,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             config: state.config,
             boundaryRole: .current,
             fallbackSafeAreaInsets: view.safeAreaInsets,
-            renderToken: state.renderToken
+            renderToken: state.renderToken,
+            chapterIndex: state.chapterIndex,
+            totalChapters: state.totalChapters
         )
         vc.setHighlightedParagraphIndex(state.highlightedParagraphIndex)
         vc.setParagraphHighlights(state.paragraphHighlights)

@@ -1042,6 +1042,32 @@ extension ThemeEditorView {
                     .buttonStyle(.plain)
                 }
 
+                Button {
+                    showFreeMarginCanvasEditor = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "rectangle.topthird.inset.filled")
+                            .font(.subheadline.weight(.semibold))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("进入全屏自由拖拽画布")
+                                .font(.subheadline.weight(.semibold))
+                            Text("自由添加时间/电量/进度等 21 类组件，支持首页与正文独立排版")
+                                .font(.caption2)
+                                .opacity(0.86)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(editorChromePalette.primaryButtonFg)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity)
+                    .background(editorChromePalette.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
                 Picker("页眉页脚排版模式", selection: Binding(
                     get: { session.draft.headerFooter.layoutMode },
                     set: { newMode in
@@ -1059,12 +1085,16 @@ extension ThemeEditorView {
 
                 if session.draft.headerFooter.layoutMode == .freeCanvas {
                     HStack(spacing: 8) {
-                        Text("当前已保存 \(session.draft.headerFooter.freeWidgets.count) 个自由拖拽元素（可在阅读器内直接拖动摆放）")
-                            .font(.caption2)
+                        let firstCount = session.draft.headerFooter.useSeparateFirstPageLayout
+                            ? session.draft.headerFooter.firstPageWidgets.count
+                            : session.draft.headerFooter.freeWidgets.count
+                        Text("首页 \(firstCount) 项 · 正文 \(session.draft.headerFooter.freeWidgets.count) 项")
+                            .font(.caption2.monospacedDigit())
                             .foregroundStyle(editorChromePalette.inkSecondary)
                         Spacer()
                         Button("按六宫格重排") {
                             session.draft.headerFooter.freeWidgets = session.draft.headerFooter.seededFreeWidgetsFromClassic()
+                            session.draft.headerFooter.firstPageWidgets = session.draft.headerFooter.seededFirstPageWidgetsFromClassic()
                         }
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(editorChromePalette.accent)
@@ -1098,6 +1128,18 @@ extension ThemeEditorView {
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             VStack(spacing: 12) {
+                labeledSlider("页眉区域高度", valueText: "\(Int(session.draft.headerFooter.headerHeight.rounded())) pt") {
+                    Slider(value: $session.draft.headerFooter.headerHeight, in: 14...72, step: 1)
+                        .tint(editorChromePalette.accent)
+                }
+
+                labeledSlider("页脚区域高度", valueText: "\(Int(session.draft.headerFooter.footerHeight.rounded())) pt") {
+                    Slider(value: $session.draft.headerFooter.footerHeight, in: 14...72, step: 1)
+                        .tint(editorChromePalette.accent)
+                }
+
+                Divider().opacity(0.3)
+
                 labeledSlider("页眉页脚字号", valueText: String(format: "%.1f pt", session.draft.headerFooter.fontSize)) {
                     Slider(value: $session.draft.headerFooter.fontSize, in: 9...15, step: 0.5)
                         .tint(editorChromePalette.accent)

@@ -26,6 +26,10 @@ struct ReaderFreeMarginLayoutTests {
         let decoded = try JSONDecoder().decode(ReaderHeaderFooterConfig.self, from: legacyJSON)
         #expect(decoded.layoutMode == .classicGrid)
         #expect(decoded.freeWidgets.isEmpty)
+        #expect(decoded.firstPageWidgets.isEmpty)
+        #expect(decoded.useSeparateFirstPageLayout == false)
+        #expect(decoded.headerHeight == 28)
+        #expect(decoded.footerHeight == 26)
         #expect(decoded.headerLeft == .bookTitle)
         #expect(decoded.footerRight == .timeAndBattery)
 
@@ -139,7 +143,7 @@ struct ReaderFreeMarginLayoutTests {
             rightMargin: 20
         )
         let movingID = UUID()
-        let sibling = ReaderFreeMarginWidget(kind: .pageNumber, xRatio: 0.25, yRatio: 0.80)
+        let sibling = ReaderFreeMarginWidget(kind: .chapterPageRatio, xRatio: 0.25, yRatio: 0.80)
 
         // Near horizontal center (0.505 -> within ~1.8pt of 0.5) and near sibling Y (0.802 -> within ~1.4pt)
         let snapResult = ReaderMarginLayoutEngine.snap(
@@ -168,5 +172,61 @@ struct ReaderFreeMarginLayoutTests {
         #expect(freeResult.didSnap == false)
         #expect(freeResult.verticalGuideX == nil)
         #expect(freeResult.horizontalGuideY == nil)
+    }
+
+    @Test func allSixWidgetCategoriesFirstPageLayoutHeightsAndFormattingWork() throws {
+        let totalPickerWidgets = ReaderFreeWidgetCategory.allCases.reduce(0) { sum, cat in
+            sum + ReaderFreeWidgetKind.pickerCases(in: cat).count
+        }
+        #expect(totalPickerWidgets == 21)
+
+        var cfg = ReaderHeaderFooterConfig.default
+        cfg.layoutMode = .freeCanvas
+        cfg.headerHeight = 46
+        cfg.footerHeight = 38
+        cfg.useSeparateFirstPageLayout = true
+        cfg.freeWidgets = [
+            ReaderFreeMarginWidget(kind: .chapterTitleShort, xRatio: 0.0, yRatio: 0.0),
+            ReaderFreeMarginWidget(kind: .timeWithSeconds, xRatio: 1.0, yRatio: 0.0, anchor: .trailing)
+        ]
+        cfg.firstPageWidgets = [
+            ReaderFreeMarginWidget(kind: .customText, xRatio: 0.5, yRatio: 1.0, anchor: .center, customText: "观页墨轩")
+        ]
+
+        let encoded = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(ReaderHeaderFooterConfig.self, from: encoded)
+        #expect(decoded.headerHeight == 46)
+        #expect(decoded.footerHeight == 38)
+        #expect(decoded.activeFreeWidgets(isChapterFirstPage: true).count == 1)
+        #expect(decoded.activeFreeWidgets(isChapterFirstPage: false).count == 2)
+
+        let ctx = ReaderMarginDisplayContext(
+            bookTitle: "大奉打更人",
+            chapterTitle: "第一章 初入江湖",
+            pageIndex: 0,
+            pageCount: 10,
+            chapterIndex: 0,
+            totalChapters: 324,
+            chapterProgressText: "5%",
+            sessionReadingMinutes: 15,
+            remainingChapterMinutes: 5
+        )
+        let shortTitle = ctx.formattedText(
+            for: ReaderFreeMarginWidget(kind: .chapterTitleShort, xRatio: 0, yRatio: 0),
+            timeText: "16:21", timeWithSecondsText: "16:21:05", dateText: "12/22", weekdayText: "周二", batteryPercentText: "60%"
+        )
+        #expect(shortTitle == "初入江湖")
+
+        let pageText = ctx.formattedText(
+            for: ReaderFreeMarginWidget(kind: .chapterPageText, xRatio: 0, yRatio: 0),
+            timeText: "16:21", timeWithSecondsText: "16:21:05", dateText: "12/22", weekdayText: "周二", batteryPercentText: "60%"
+        )
+        #expect(pageText == "第1/10页")
+
+        let custom = ctx.formattedText(
+            for: ReaderFreeMarginWidget(kind: .customText, xRatio: 0, yRatio: 0, customText: "观页墨轩"),
+            timeText: "16:21", timeWithSecondsText: "16:21:05", dateText: "12/22", weekdayText: "周二", batteryPercentText: "60%"
+        )
+        #expect(custom == "观页墨轩")
     }
 }

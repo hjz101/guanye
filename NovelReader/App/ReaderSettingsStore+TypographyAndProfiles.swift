@@ -459,8 +459,10 @@ extension ReaderSettingsStore {
         let pack = readerActivePack
         let isPaperDark = effectiveIsDark
         let linked = followThemePaperColors ? pack.readerPaper.resolvedPaperHexPair(isDark: baseIsDark) : nil
-        let topInset = CGFloat(min(max(36 + resolvedTopMargin, 36), 150))
-        let bottomInset = CGFloat(min(max(28 + resolvedBottomMargin, 28), 104))
+        let baseHeaderAllowance = max(22, pack.headerFooter.headerHeight + 8)
+        let baseFooterAllowance = max(20, pack.headerFooter.footerHeight + 2)
+        let topInset = CGFloat(min(max(baseHeaderAllowance + resolvedTopMargin, 22), 165))
+        let bottomInset = CGFloat(min(max(baseFooterAllowance + resolvedBottomMargin, 20), 145))
         let resolvedLetterSpacing = CGFloat(resolvedLetterSpacingVal)
         let eInkPaper = isEInkHighContrastPaperActive
         let resolvedLinkedBg: String? = eInkPaper

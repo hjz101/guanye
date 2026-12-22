@@ -2,6 +2,124 @@ import CoreGraphics
 import Foundation
 import UIKit
 
+/// Shared reading-state payload used by both UIKit paged renderers and SwiftUI overlays
+/// to format all 21 header/footer widget types consistently.
+struct ReaderMarginDisplayContext: Equatable, Sendable {
+    var bookTitle: String
+    var chapterTitle: String
+    var pageIndex: Int
+    var pageCount: Int
+    var chapterIndex: Int
+    var totalChapters: Int
+    var chapterProgressText: String
+    var sessionReadingMinutes: Int
+    var remainingChapterMinutes: Int
+
+    var chapterProgressFraction: Double {
+        Double(pageIndex + 1) / Double(max(1, pageCount))
+    }
+
+    var totalBookProgressPercent: Double {
+        guard totalChapters > 0 else { return chapterProgressFraction * 100.0 }
+        let completed = Double(max(0, chapterIndex)) + chapterProgressFraction
+        return min(100.0, max(0.0, (completed / Double(totalChapters)) * 100.0))
+    }
+
+    var shortChapterTitle: String {
+        let trimmed = chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return bookTitle }
+        // Strip leading "第XXX章/节/回/卷 " prefix for compact display
+        if let range = trimmed.range(of: #"^第[零一二三四五六七八九十百千万两\d]+[章节回卷集话篇部]\s*[:：\-—·]?\s*"#, options: .regularExpression) {
+            let suffix = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty { return suffix }
+        }
+        return trimmed
+    }
+
+    nonisolated func formattedText(
+        for widget: ReaderFreeMarginWidget,
+        timeText: String,
+        timeWithSecondsText: String,
+        dateText: String,
+        weekdayText: String,
+        batteryPercentText: String,
+        customDateString: ((String) -> String)? = nil
+    ) -> String {
+        switch widget.kind {
+        case .bookTitle:
+            return bookTitle.isEmpty ? chapterTitle : bookTitle
+        case .chapterTitle:
+            return chapterTitle.isEmpty ? bookTitle : chapterTitle
+        case .chapterTitleShort:
+            return shortChapterTitle
+        case .chapterPageRatio:
+            return "\(pageIndex + 1)/\(max(1, pageCount))"
+        case .chapterPageText:
+            return "第\(pageIndex + 1)/\(max(1, pageCount))页"
+        case .totalProgress:
+            if !chapterProgressText.isEmpty && totalChapters <= 0 {
+                return chapterProgressText
+            }
+            let pct = totalBookProgressPercent
+            if pct < 10 && pct > 0 {
+                return String(format: "%.1f%%", pct)
+            }
+            return "\(Int(pct.rounded()))%"
+        case .progressBar:
+            return ""
+        case .chapterCount:
+            return "\(chapterIndex + 1)/\(max(1, totalChapters))章"
+        case .chapterCountShort:
+            return "\(chapterIndex + 1)/\(max(1, totalChapters))"
+        case .time:
+            return timeText
+        case .timeWithSeconds:
+            return timeWithSecondsText
+        case .currentDate:
+            return dateText
+        case .customDateFormat:
+            let pattern = (widget.customDateFormat?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "MM/dd"
+            return customDateString?(pattern) ?? dateText
+        case .weekday:
+            return weekdayText
+        case .batteryPercent:
+            return batteryPercentText
+        case .battery:
+            return ""
+        case .batteryIconWithNumber:
+            return batteryPercentText.replacingOccurrences(of: "%", with: "")
+        case .batteryBar:
+            return ""
+        case .timeAndBattery:
+            return timeText
+        case .readingDuration:
+            let mins = max(1, sessionReadingMinutes)
+            if mins >= 60 {
+                return "\(mins / 60)小时\(mins % 60)分"
+            }
+            return "已读\(mins)分"
+        case .remainingTime:
+            let rem = max(1, remainingChapterMinutes)
+            return "剩\(rem)分钟"
+        case .customText:
+            let text = widget.customText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return text.isEmpty ? "观页书房" : text
+        }
+    }
+
+    static let sample = ReaderMarginDisplayContext(
+        bookTitle: "观页示例藏书",
+        chapterTitle: "第一章 初入江湖",
+        pageIndex: 0,
+        pageCount: 10,
+        chapterIndex: 0,
+        totalChapters: 324,
+        chapterProgressText: "5%",
+        sessionReadingMinutes: 18,
+        remainingChapterMinutes: 6
+    )
+}
+
 /// Pure coordinate, clamping, and magnetic snapping engine for freely draggable
 /// reader header/footer widgets across iPhone, iPad, portrait, and landscape layouts.
 enum ReaderMarginLayoutEngine {
@@ -14,6 +132,8 @@ enum ReaderMarginLayoutEngine {
         let safeRight: CGFloat
         let contentLeft: CGFloat
         let contentRight: CGFloat
+        let headerHeight: CGFloat
+        let footerHeight: CGFloat
 
         /// Horizontal usable span for normalized `xRatio` (0...1).
         var minX: CGFloat { max(safeLeft + 6, contentLeft) }
@@ -26,6 +146,18 @@ enum ReaderMarginLayoutEngine {
         var maxY: CGFloat { max(minY + 40, boundsSize.height - safeBottom - 6) }
         var usableHeight: CGFloat { max(40, maxY - minY) }
         var centerY: CGFloat { minY + usableHeight * 0.5 }
+
+        /// Header & footer zone boundaries derived from user-adjustable `headerHeight` / `footerHeight`.
+        var headerBandBottomY: CGFloat { min(maxY - 20, safeTop + max(14, headerHeight)) }
+        var footerBandTopY: CGFloat { max(minY + 20, boundsSize.height - safeBottom - max(14, footerHeight)) }
+        var headerBandCenterRatio: Double {
+            let y = safeTop + max(14, headerHeight) * 0.5
+            return Double(min(max((y - minY) / max(1, usableHeight), 0), 1))
+        }
+        var footerBandCenterRatio: Double {
+            let y = boundsSize.height - safeBottom - max(14, footerHeight) * 0.5
+            return Double(min(max((y - minY) / max(1, usableHeight), 0), 1))
+        }
 
         /// Absolute outer safe bounds (allows widgets to tuck cleanly into side white margins when rotated).
         var safeRect: CGRect {
@@ -40,7 +172,9 @@ enum ReaderMarginLayoutEngine {
             boundsSize: CGSize,
             safeInsets: UIEdgeInsets,
             leftMargin: CGFloat,
-            rightMargin: CGFloat
+            rightMargin: CGFloat,
+            headerHeight: CGFloat = 28,
+            footerHeight: CGFloat = 26
         ) -> CanvasMetrics {
             CanvasMetrics(
                 boundsSize: boundsSize,
@@ -49,7 +183,9 @@ enum ReaderMarginLayoutEngine {
                 safeLeft: max(0, safeInsets.left),
                 safeRight: max(0, safeInsets.right),
                 contentLeft: max(safeInsets.left + 8, leftMargin),
-                contentRight: max(safeInsets.right + 8, rightMargin)
+                contentRight: max(safeInsets.right + 8, rightMargin),
+                headerHeight: min(max(headerHeight, 14), 72),
+                footerHeight: min(max(footerHeight, 14), 72)
             )
         }
     }
@@ -79,14 +215,15 @@ enum ReaderMarginLayoutEngine {
     ) -> PlacedGeometry {
         let isVertical = abs(widget.rotationDegrees.truncatingRemainder(dividingBy: 180)) > 45
         let maxUnrotatedW: CGFloat = {
-            if widget.kind == .progressBar {
-                let ratio = CGFloat(min(max(widget.widthRatio ?? 1.0, 0.15), 1.0))
+            if widget.kind.isBarKind {
+                let defaultBarRatio: Double = widget.kind == .batteryBar ? 0.22 : 1.0
+                let ratio = CGFloat(min(max(widget.widthRatio ?? defaultBarRatio, 0.15), 1.0))
                 return max(36, (isVertical ? metrics.usableHeight : metrics.usableWidth) * ratio)
             }
             let cap = isVertical ? metrics.usableHeight * 0.65 : metrics.usableWidth * CGFloat(widget.widthRatio ?? 0.62)
             return min(max(12, naturalSize.width), max(40, cap))
         }()
-        let unrotatedH = max(widget.kind == .progressBar ? 3 : 10, naturalSize.height)
+        let unrotatedH = max(widget.kind.isBarKind ? 3 : 10, naturalSize.height)
         let unrotatedSize = CGSize(width: maxUnrotatedW, height: unrotatedH)
 
         let visualW = isVertical ? unrotatedSize.height : unrotatedSize.width
@@ -149,7 +286,14 @@ enum ReaderMarginLayoutEngine {
         let clampedY = min(max(rawYRatio, 0), 1)
 
         var xTargets: [Double] = [0.0, 0.5, 1.0]
-        var yTargets: [Double] = [0.0, 0.5, 0.985, 1.0]
+        var yTargets: [Double] = [
+            0.0,
+            metrics.headerBandCenterRatio,
+            0.5,
+            metrics.footerBandCenterRatio,
+            0.985,
+            1.0
+        ]
         for sib in siblings where sib.id != widgetID {
             xTargets.append(sib.xRatio)
             yTargets.append(sib.yRatio)

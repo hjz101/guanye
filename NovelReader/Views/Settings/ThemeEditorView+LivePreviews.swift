@@ -95,18 +95,22 @@ extension ThemeEditorView {
             // 2. Real Scrollable Page Specimen with Direct-Tap Hotspots
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: compact ? 4 : max(6, paraSpace * 0.6)) {
-                    // Header Margin Hotspot
-                    if !compact && (hf.headerLeft != .none || hf.headerCenter != .none || hf.headerRight != .none) {
+                    // Header Margin Hotspot (tap to jump to 页眉页脚, tap again to open fullscreen free-drag canvas)
+                    if !compact {
                         Button {
-                            jumpToModule(.headerFooter)
+                            if currentModule == .headerFooter {
+                                showFreeMarginCanvasEditor = true
+                            } else {
+                                jumpToModule(.headerFooter)
+                            }
                         } label: {
                             VStack(spacing: 3) {
                                 HStack {
-                                    Text(previewMarginText(for: hf.headerLeft))
+                                    Text(hf.layoutMode == .freeCanvas ? "第一章 初入江湖" : previewMarginText(for: hf.headerLeft))
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(previewMarginText(for: hf.headerCenter))
+                                    Text(hf.layoutMode == .freeCanvas ? "" : previewMarginText(for: hf.headerCenter))
                                         .frame(maxWidth: .infinity, alignment: .center)
-                                    Text(previewMarginText(for: hf.headerRight))
+                                    Text(hf.layoutMode == .freeCanvas ? "16:21" : previewMarginText(for: hf.headerRight))
                                         .frame(maxWidth: .infinity, alignment: .trailing)
                                 }
                                 .font(.system(size: min(11, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
@@ -121,7 +125,7 @@ extension ThemeEditorView {
                             .padding(.horizontal, 4)
                             .hotspotHighlight(
                                 active: currentModule == .headerFooter,
-                                tag: "页眉",
+                                tag: currentModule == .headerFooter ? "页眉页脚 · 点此全屏排版" : "页眉页脚",
                                 accent: defaultAccent,
                                 palette: previewPalette
                             )

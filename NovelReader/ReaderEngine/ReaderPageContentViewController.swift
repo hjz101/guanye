@@ -63,12 +63,24 @@ final class ReaderStatusTicker {
 
     struct Snapshot {
         var timeText: String
+        var timeWithSecondsText: String
+        var dateText: String
+        var weekdayText: String
         var batteryLevel: Float
         var isCharging: Bool
+        var batteryPercentText: String
+        var sessionReadingMinutes: Int
+    }
+
+    private struct ListenerEntry {
+        let needsSeconds: Bool
+        let handler: () -> Void
     }
 
     private(set) var snapshot: Snapshot
-    private var listeners: [ObjectIdentifier: () -> Void] = [:]
+    private var listeners: [ObjectIdentifier: ListenerEntry] = [:]
+    private var currentInterval: TimeInterval = 0
+    private var sessionStartDate: Date = Date()
     nonisolated(unsafe) private var timer: Timer?
 
     private static let clockFormatter: DateFormatter = {
@@ -77,60 +89,103 @@ final class ReaderStatusTicker {
         return f
     }()
 
-    private init() {
-        self.snapshot = Snapshot(timeText: Self.clockFormatter.string(from: Date()), batteryLevel: 1.0, isCharging: false)
+    private static let clockSecondsFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM/dd"
+        return f
+    }()
+
+    private static let weekdaySymbols = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+    private static var customFormatters: [String: DateFormatter] = [:]
+
+    static func formattedCustomDate(pattern: String, date: Date = Date()) -> String {
+        let key = pattern.isEmpty ? "MM/dd" : pattern
+        if let cached = customFormatters[key] {
+            return cached.string(from: date)
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = key
+        if customFormatters.count > 16 { customFormatters.removeAll() }
+        customFormatters[key] = f
+        return f.string(from: date)
     }
 
-    private static func sampleCurrent() -> Snapshot {
+    private init() {
+        let now = Date()
+        self.snapshot = Self.makeSnapshot(now: now, startDate: now)
+    }
+
+    private static func makeSnapshot(now: Date, startDate: Date) -> Snapshot {
         let rawLevel = UIDevice.current.batteryLevel
         let bState = UIDevice.current.batteryState
+        let level: Float = rawLevel >= 0 ? rawLevel : 1.0
+        let pct = Int((level * 100).rounded())
+        let weekdayIdx = max(1, min(7, Calendar.current.component(.weekday, from: now))) - 1
+        let elapsedMins = max(1, Int(now.timeIntervalSince(startDate) / 60.0))
         return Snapshot(
-            timeText: clockFormatter.string(from: Date()),
-            batteryLevel: rawLevel >= 0 ? rawLevel : 1.0,
-            isCharging: bState == .charging || bState == .full
+            timeText: clockFormatter.string(from: now),
+            timeWithSecondsText: clockSecondsFormatter.string(from: now),
+            dateText: dateFormatter.string(from: now),
+            weekdayText: weekdaySymbols[weekdayIdx],
+            batteryLevel: level,
+            isCharging: bState == .charging || bState == .full,
+            batteryPercentText: "\(pct)%",
+            sessionReadingMinutes: elapsedMins
         )
     }
 
-    private func startIfNeeded() {
-        guard timer == nil else { return }
+    private func rescheduleTimerIfNeeded() {
+        guard !listeners.isEmpty else {
+            timer?.invalidate()
+            timer = nil
+            currentInterval = 0
+            UIDevice.current.isBatteryMonitoringEnabled = false
+            return
+        }
+        let desired: TimeInterval = listeners.values.contains(where: \.needsSeconds) ? 1.0 : 30.0
+        if timer != nil && abs(currentInterval - desired) < 0.01 {
+            return
+        }
+        timer?.invalidate()
         UIDevice.current.isBatteryMonitoringEnabled = true
-        snapshot = Self.sampleCurrent()
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        snapshot = Self.makeSnapshot(now: Date(), startDate: sessionStartDate)
+        currentInterval = desired
+        timer = Timer.scheduledTimer(withTimeInterval: desired, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refresh()
             }
         }
     }
 
-    private func stopIfIdle() {
-        guard listeners.isEmpty else { return }
-        timer?.invalidate()
-        timer = nil
-        UIDevice.current.isBatteryMonitoringEnabled = false
-    }
-
-    func register(owner: AnyObject, handler: @escaping () -> Void) {
-        let wasEmpty = listeners.isEmpty
-        listeners[ObjectIdentifier(owner)] = handler
-        if wasEmpty {
-            startIfNeeded()
+    func register(owner: AnyObject, needsSeconds: Bool = false, handler: @escaping () -> Void) {
+        if listeners.isEmpty {
+            sessionStartDate = Date()
         }
+        listeners[ObjectIdentifier(owner)] = ListenerEntry(needsSeconds: needsSeconds, handler: handler)
+        rescheduleTimerIfNeeded()
     }
 
     func unregister(owner: AnyObject) {
         listeners.removeValue(forKey: ObjectIdentifier(owner))
-        stopIfIdle()
+        rescheduleTimerIfNeeded()
     }
 
     func unregisterByID(_ id: ObjectIdentifier) {
         listeners.removeValue(forKey: id)
-        stopIfIdle()
+        rescheduleTimerIfNeeded()
     }
 
     private func refresh() {
-        snapshot = Self.sampleCurrent()
-        for handler in listeners.values {
-            handler()
+        snapshot = Self.makeSnapshot(now: Date(), startDate: sessionStartDate)
+        for entry in listeners.values {
+            entry.handler()
         }
     }
 }
@@ -142,6 +197,8 @@ final class ReaderPageContentViewController: UIViewController {
     let boundaryRole: ReaderPageBoundaryRole
     private let bookTitle: String
     private let chapterTitle: String
+    private let chapterIndex: Int
+    private let totalChapters: Int
     private let pageAttributedText: NSAttributedString
     private let pageCount: Int
     private let chapterProgressText: String
@@ -171,6 +228,7 @@ final class ReaderPageContentViewController: UIViewController {
     private struct FreeWidgetViewEntry {
         let widget: ReaderFreeMarginWidget
         let view: UIView
+        let dynamicLabel: UILabel?
         let progressFill: UIView?
     }
     private var freeWidgetEntries: [FreeWidgetViewEntry] = []
@@ -188,12 +246,16 @@ final class ReaderPageContentViewController: UIViewController {
         config: ReaderTypographyConfig,
         boundaryRole: ReaderPageBoundaryRole = .current,
         fallbackSafeAreaInsets: UIEdgeInsets = .zero,
-        renderToken: UUID? = nil
+        renderToken: UUID? = nil,
+        chapterIndex: Int = 0,
+        totalChapters: Int = 1
     ) {
         self.pageIndex = pageIndex
         self.pageCount = pageCount
         self.bookTitle = bookTitle
         self.chapterTitle = chapterTitle
+        self.chapterIndex = chapterIndex
+        self.totalChapters = max(1, totalChapters)
         self.chapterProgressText = chapterProgressText
         self.pageAttributedText = pageAttributedText
         self.config = config
@@ -201,6 +263,22 @@ final class ReaderPageContentViewController: UIViewController {
         self.fallbackSafeAreaInsets = fallbackSafeAreaInsets
         self.renderToken = renderToken
         super.init(nibName: nil, bundle: nil)
+    }
+
+    private func makeDisplayContext(snapshot: ReaderStatusTicker.Snapshot) -> ReaderMarginDisplayContext {
+        let remainingPages = max(1, pageCount - pageIndex)
+        let remainingMins = max(1, Int(ceil(Double(remainingPages) * 0.5)))
+        return ReaderMarginDisplayContext(
+            bookTitle: bookTitle,
+            chapterTitle: chapterTitle,
+            pageIndex: pageIndex,
+            pageCount: pageCount,
+            chapterIndex: chapterIndex,
+            totalChapters: totalChapters,
+            chapterProgressText: chapterProgressText,
+            sessionReadingMinutes: snapshot.sessionReadingMinutes,
+            remainingChapterMinutes: remainingMins
+        )
     }
 
     @available(*, unavailable)
@@ -250,12 +328,19 @@ final class ReaderPageContentViewController: UIViewController {
         )
 
         let hf = config.headerFooterStyle
+        var needsSecondTicker = false
+        var needsAnyTicker = false
         if hf.layoutMode == .freeCanvas {
-            for widget in hf.freeWidgets {
+            let activeWidgets = hf.activeFreeWidgets(isChapterFirstPage: pageIndex == 0)
+            let snap = ReaderStatusTicker.shared.snapshot
+            let ctx = makeDisplayContext(snapshot: snap)
+            for widget in activeWidgets {
+                if widget.kind.needsClockTicker { needsAnyTicker = true }
+                if widget.kind.needsSecondTicker { needsSecondTicker = true }
                 let widgetOpacity = CGFloat(min(max(widget.opacity ?? hf.opacity, 0.15), 1.0))
                 let widgetColor = config.resolvedTextUIColor.withAlphaComponent(widgetOpacity)
                 let widgetFontSize = CGFloat(min(max(widget.fontSize ?? hf.fontSize, 8), 22))
-                if widget.kind == .progressBar {
+                if widget.kind.isBarKind {
                     let track = UIView()
                     track.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.12 * widgetOpacity / 0.55)
                     track.layer.cornerRadius = 1.5
@@ -268,18 +353,83 @@ final class ReaderPageContentViewController: UIViewController {
                     fill.isUserInteractionEnabled = false
                     track.addSubview(fill)
                     chromeContainer.addSubview(track)
-                    freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: track, progressFill: fill))
-                } else if let slot = widget.kind.marginSlot {
+                    freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: track, dynamicLabel: nil, progressFill: fill))
+                } else if widget.kind == .battery || widget.kind == .timeAndBattery {
                     let align: NSTextAlignment = switch widget.anchor {
                     case .leading: .left
                     case .center: .center
                     case .trailing: .right
                     }
-                    if let slotView = makeMarginSlotView(slot, alignment: align, fontSize: widgetFontSize, color: widgetColor) {
+                    if let slot = widget.kind.marginSlot,
+                       let slotView = makeMarginSlotView(slot, alignment: align, fontSize: widgetFontSize, color: widgetColor) {
                         slotView.isUserInteractionEnabled = false
                         chromeContainer.addSubview(slotView)
-                        freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: slotView, progressFill: nil))
+                        freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: slotView, dynamicLabel: nil, progressFill: nil))
                     }
+                } else if widget.kind == .batteryIconWithNumber {
+                    let container = UIView()
+                    let battery = ReaderBatteryIconView(frame: CGRect(x: 0, y: 0, width: 21, height: 10))
+                    battery.inkColor = widgetColor
+                    batteryIcons.append(battery)
+                    let numLabel = UILabel()
+                    numLabel.font = .monospacedDigitSystemFont(ofSize: widgetFontSize, weight: .regular)
+                    numLabel.textColor = widgetColor
+                    numLabel.text = snap.batteryPercentText
+                    numLabel.sizeToFit()
+                    let h = max(numLabel.bounds.height, 10)
+                    battery.frame = CGRect(x: 0, y: (h - 10) * 0.5, width: 21, height: 10)
+                    numLabel.frame = CGRect(x: 25, y: (h - numLabel.bounds.height) * 0.5, width: numLabel.bounds.width, height: numLabel.bounds.height)
+                    container.frame = CGRect(x: 0, y: 0, width: numLabel.frame.maxX, height: h)
+                    container.addSubview(battery)
+                    container.addSubview(numLabel)
+                    let wrapped = wrapMarginCapsuleIfNeeded(container)
+                    wrapped.isUserInteractionEnabled = false
+                    chromeContainer.addSubview(wrapped)
+                    freeWidgetEntries.append(FreeWidgetViewEntry(widget: widget, view: wrapped, dynamicLabel: numLabel, progressFill: nil))
+                } else {
+                    let align: NSTextAlignment = switch widget.anchor {
+                    case .leading: .left
+                    case .center: .center
+                    case .trailing: .right
+                    }
+                    let text = ctx.formattedText(
+                        for: widget,
+                        timeText: snap.timeText,
+                        timeWithSecondsText: snap.timeWithSecondsText,
+                        dateText: snap.dateText,
+                        weekdayText: snap.weekdayText,
+                        batteryPercentText: snap.batteryPercentText,
+                        customDateString: { ReaderStatusTicker.formattedCustomDate(pattern: $0) }
+                    )
+                    guard !text.isEmpty else { continue }
+                    let label = UILabel()
+                    label.text = text
+                    let mono: Bool = switch widget.kind {
+                    case .chapterPageRatio, .chapterPageText, .totalProgress, .chapterCount,
+                         .chapterCountShort, .time, .timeWithSeconds, .currentDate,
+                         .customDateFormat, .batteryPercent, .readingDuration, .remainingTime:
+                        true
+                    default:
+                        false
+                    }
+                    label.font = mono
+                        ? .monospacedDigitSystemFont(ofSize: widgetFontSize, weight: .regular)
+                        : .systemFont(ofSize: widgetFontSize, weight: .regular)
+                    label.textColor = widgetColor
+                    label.textAlignment = align
+                    label.lineBreakMode = .byTruncatingTail
+                    label.sizeToFit()
+                    let wrapped = wrapMarginCapsuleIfNeeded(label)
+                    wrapped.isUserInteractionEnabled = false
+                    chromeContainer.addSubview(wrapped)
+                    freeWidgetEntries.append(
+                        FreeWidgetViewEntry(
+                            widget: widget,
+                            view: wrapped,
+                            dynamicLabel: widget.kind.needsClockTicker ? label : nil,
+                            progressFill: nil
+                        )
+                    )
                 }
             }
         } else {
@@ -322,10 +472,10 @@ final class ReaderPageContentViewController: UIViewController {
             }
         }
 
-        if !timeLabels.isEmpty || !batteryIcons.isEmpty {
+        if needsAnyTicker || !timeLabels.isEmpty || !batteryIcons.isEmpty {
             applyTickerSnapshot(ReaderStatusTicker.shared.snapshot)
             registeredWithTicker = true
-            ReaderStatusTicker.shared.register(owner: self) { [weak self] in
+            ReaderStatusTicker.shared.register(owner: self, needsSeconds: needsSecondTicker) { [weak self] in
                 guard let self else { return }
                 self.applyTickerSnapshot(ReaderStatusTicker.shared.snapshot)
             }
@@ -333,6 +483,26 @@ final class ReaderPageContentViewController: UIViewController {
 
         refreshRenderedPageIfNeeded()
         layoutMarginBars()
+    }
+
+    private func wrapMarginCapsuleIfNeeded(_ child: UIView) -> UIView {
+        guard config.headerFooterStyle.chromeStyle == .glassCapsule else {
+            return child
+        }
+        let padX: CGFloat = 8
+        let padY: CGFloat = 2.5
+        let pill = UIView(frame: CGRect(
+            x: 0,
+            y: 0,
+            width: child.bounds.width + padX * 2,
+            height: child.bounds.height + padY * 2
+        ))
+        pill.backgroundColor = config.resolvedTextUIColor.withAlphaComponent(0.065)
+        pill.layer.cornerRadius = pill.bounds.height * 0.5
+        pill.clipsToBounds = true
+        child.frame = CGRect(x: padX, y: padY, width: child.bounds.width, height: child.bounds.height)
+        pill.addSubview(child)
+        return pill
     }
 
     private func makeMarginSlotView(
@@ -430,6 +600,31 @@ final class ReaderPageContentViewController: UIViewController {
                 icon.isCharging = snap.isCharging
             }
         }
+        if config.headerFooterStyle.layoutMode == .freeCanvas {
+            let ctx = makeDisplayContext(snapshot: snap)
+            for entry in freeWidgetEntries {
+                if let label = entry.dynamicLabel {
+                    let next = entry.widget.kind == .batteryIconWithNumber
+                        ? snap.batteryPercentText
+                        : ctx.formattedText(
+                            for: entry.widget,
+                            timeText: snap.timeText,
+                            timeWithSecondsText: snap.timeWithSecondsText,
+                            dateText: snap.dateText,
+                            weekdayText: snap.weekdayText,
+                            batteryPercentText: snap.batteryPercentText,
+                            customDateString: { ReaderStatusTicker.formattedCustomDate(pattern: $0) }
+                        )
+                    if label.text != next {
+                        label.text = next
+                        label.sizeToFit()
+                        needsRelayout = true
+                    }
+                } else if entry.widget.kind == .batteryBar {
+                    needsRelayout = true
+                }
+            }
+        }
         if needsRelayout && config.headerFooterStyle.layoutMode == .freeCanvas {
             layoutMarginBars()
         }
@@ -461,20 +656,24 @@ final class ReaderPageContentViewController: UIViewController {
         )
         let leftMargin = margins.left
         let rightMargin = margins.right
-        if config.headerFooterStyle.layoutMode == .freeCanvas {
+        let hf = config.headerFooterStyle
+        if hf.layoutMode == .freeCanvas {
             let canvasMetrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
                 boundsSize: bounds.size,
                 safeInsets: safeInsets,
                 leftMargin: leftMargin,
-                rightMargin: rightMargin
+                rightMargin: rightMargin,
+                headerHeight: CGFloat(hf.headerHeight),
+                footerHeight: CGFloat(hf.footerHeight)
             )
             let progressFraction = CGFloat(pageIndex + 1) / CGFloat(max(1, pageCount))
+            let batteryFraction = CGFloat(min(max(ReaderStatusTicker.shared.snapshot.batteryLevel, 0.04), 1.0))
             for entry in freeWidgetEntries {
                 let targetView = entry.view
                 targetView.transform = .identity
                 let naturalSize: CGSize
-                if entry.widget.kind == .progressBar {
-                    let h: CGFloat = config.headerFooterStyle.progressBarStyle == .chapterTicks ? 3.0 : 2.0
+                if entry.widget.kind.isBarKind {
+                    let h: CGFloat = entry.widget.kind == .batteryBar ? 4.0 : (hf.progressBarStyle == .chapterTicks ? 3.0 : 2.0)
                     naturalSize = CGSize(width: canvasMetrics.usableWidth, height: h)
                 } else {
                     let fitted = targetView.sizeThatFits(CGSize(width: canvasMetrics.usableWidth, height: 60))
@@ -496,10 +695,11 @@ final class ReaderPageContentViewController: UIViewController {
                     )
                 }
                 if let fill = entry.progressFill {
+                    let ratio = entry.widget.kind == .batteryBar ? batteryFraction : min(1, max(0, progressFraction))
                     fill.frame = CGRect(
                         x: 0,
                         y: 0,
-                        width: max(4, placed.unrotatedSize.width * min(1, max(0, progressFraction))),
+                        width: max(4, placed.unrotatedSize.width * ratio),
                         height: placed.unrotatedSize.height
                     )
                 }
@@ -508,8 +708,11 @@ final class ReaderPageContentViewController: UIViewController {
         }
 
         let contentW = max(20, bounds.width - leftMargin - rightMargin)
-        let headerY = safeTop + 6
-        let footerBottom = bounds.height - safeBottom - 6
+        let headerH = CGFloat(min(max(hf.headerHeight, 14), 72))
+        let footerH = CGFloat(min(max(hf.footerHeight, 14), 72))
+        let headerFont = CGFloat(min(max(hf.fontSize, 9), 15))
+        let headerY = safeTop + max(4, (headerH - headerFont) * 0.42)
+        let footerBottom = bounds.height - safeBottom - max(4, (footerH - headerFont) * 0.42)
 
         if let v = headerLeftView {
             let s = v.bounds.size

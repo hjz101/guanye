@@ -233,8 +233,12 @@ struct ReaderMarginStatusOverlay: View {
                 bottom: geo.safeAreaInsets.bottom,
                 right: geo.safeAreaInsets.trailing
             )
+            let fullBoundsSize = ReaderMarginLayoutEngine.CanvasMetrics.fullBoundsSize(
+                safeAreaSize: geo.size,
+                safeInsets: safeInsets
+            )
             let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
-                boundsSize: geo.size,
+                boundsSize: fullBoundsSize,
                 safeInsets: safeInsets,
                 leftMargin: leftMargin,
                 rightMargin: rightMargin,
@@ -281,8 +285,8 @@ struct ReaderMarginStatusOverlay: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea()
+            .frame(width: fullBoundsSize.width, height: fullBoundsSize.height, alignment: .topLeading)
+            .offset(x: -safeInsets.left, y: -safeInsets.top)
         }
         .allowsHitTesting(false)
         .onAppear { clock.start(needsSeconds: needsSecondUpdates) }
@@ -389,8 +393,12 @@ struct ReaderFreeMarginEditorOverlay: View {
                 bottom: geo.safeAreaInsets.bottom,
                 right: geo.safeAreaInsets.trailing
             )
+            let fullBoundsSize = ReaderMarginLayoutEngine.CanvasMetrics.fullBoundsSize(
+                safeAreaSize: geo.size,
+                safeInsets: safeInsets
+            )
             let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
-                boundsSize: geo.size,
+                boundsSize: fullBoundsSize,
                 safeInsets: safeInsets,
                 leftMargin: leftMargin,
                 rightMargin: rightMargin,
@@ -423,14 +431,14 @@ struct ReaderFreeMarginEditorOverlay: View {
                 zoneHeightBoundaryRuler(
                     label: "页眉高度 \(Int(draft.headerHeight.rounded()))pt",
                     y: metrics.headerBandBottomY,
-                    width: geo.size.width,
+                    width: fullBoundsSize.width,
                     isHeader: true
                 )
 
                 zoneHeightBoundaryRuler(
                     label: "页脚高度 \(Int(draft.footerHeight.rounded()))pt",
                     y: metrics.footerBandTopY,
-                    width: geo.size.width,
+                    width: fullBoundsSize.width,
                     isHeader: false
                 )
 
@@ -466,7 +474,8 @@ struct ReaderFreeMarginEditorOverlay: View {
                     )
                 }
             }
-            .ignoresSafeArea()
+            .frame(width: fullBoundsSize.width, height: fullBoundsSize.height)
+            .offset(x: -safeInsets.left, y: -safeInsets.top)
             .background {
                 // iPad hardware keyboard fine-nudge shortcuts (2pt steps) + Esc to exit
                 Group {

@@ -135,6 +135,15 @@ enum ReaderMarginLayoutEngine {
         let headerHeight: CGFloat
         let footerHeight: CGFloat
 
+        /// Reconstructs the full screen bounds from a SwiftUI `GeometryReader` that respects safe area
+        /// (`geo.size` is already inset by `geo.safeAreaInsets`), matching UIKit `view.bounds.size` 1:1.
+        static func fullBoundsSize(safeAreaSize: CGSize, safeInsets: UIEdgeInsets) -> CGSize {
+            CGSize(
+                width: max(0, safeAreaSize.width + safeInsets.left + safeInsets.right),
+                height: max(0, safeAreaSize.height + safeInsets.top + safeInsets.bottom)
+            )
+        }
+
         /// Horizontal usable span for normalized `xRatio` (0...1).
         var minX: CGFloat { max(safeLeft + 6, contentLeft) }
         var maxX: CGFloat { max(minX + 20, boundsSize.width - max(safeRight + 6, contentRight)) }

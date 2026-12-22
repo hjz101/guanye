@@ -250,4 +250,38 @@ struct ReaderFreeMarginLayoutTests {
         #expect(decoded.resolvedProgressBarHeight == 4.5)
         #expect(decoded.resolvedProgressBarCornerRadius == 2.25)
     }
+
+    @Test func swiftUISafeAreaGeometryMatchesUIKitFullBoundsFooterPlacement() {
+        let safeInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        let uikitBounds = CGSize(width: 430, height: 932)
+        // SwiftUI GeometryReader inside safe area reports height = 932 - 59 - 34 = 839
+        let swiftUISafeGeoSize = CGSize(width: 430, height: 932 - 59 - 34)
+        let reconstructed = ReaderMarginLayoutEngine.CanvasMetrics.fullBoundsSize(
+            safeAreaSize: swiftUISafeGeoSize,
+            safeInsets: safeInsets
+        )
+        #expect(reconstructed == uikitBounds)
+
+        let uikitMetrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
+            boundsSize: uikitBounds,
+            safeInsets: safeInsets,
+            leftMargin: 22,
+            rightMargin: 22,
+            headerHeight: 28,
+            footerHeight: 26
+        )
+        let swiftUIMetrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
+            boundsSize: reconstructed,
+            safeInsets: safeInsets,
+            leftMargin: 22,
+            rightMargin: 22,
+            headerHeight: 28,
+            footerHeight: 26
+        )
+        let expectedFooterTop: CGFloat = 872
+        let expectedMaxY: CGFloat = 892
+        #expect(swiftUIMetrics == uikitMetrics)
+        #expect(abs(swiftUIMetrics.footerBandTopY - expectedFooterTop) < 0.001)
+        #expect(abs(swiftUIMetrics.maxY - expectedMaxY) < 0.001)
+    }
 }

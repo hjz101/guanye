@@ -208,8 +208,16 @@ final class Book {
     /// `true` marks a temporary trial/preview book opened from search/discover before joining the bookshelf.
     /// `nil` / `false` means the book is a normal bookshelf item (preserves lightweight migration for existing stores).
     var isPreviewOnly: Bool? = nil
+    /// `true` opts this book out of automatic/batch bookshelf update checks ("关闭更新").
+    /// Optional for lightweight SwiftData schema migration (`nil` defaults to `false`).
+    var isUpdateCheckDisabled: Bool? = nil
     var addedAt: Date
     var lastReadAt: Date
+
+    var autoUpdateDisabled: Bool {
+        get { isUpdateCheckDisabled ?? false }
+        set { isUpdateCheckDisabled = newValue }
+    }
 
     @Relationship(deleteRule: .cascade, inverse: \Chapter.book)
     var chapters: [Chapter] = []

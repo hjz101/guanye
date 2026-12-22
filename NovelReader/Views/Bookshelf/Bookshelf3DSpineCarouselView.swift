@@ -228,7 +228,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                                 snap(to: target)
                             }
                         }
-                        .contextMenu {
+                        .bookshelfBookLongPress(for: book) {
                             contextMenuBuilder(book)
                         }
                     }

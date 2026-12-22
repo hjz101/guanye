@@ -106,7 +106,7 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
                 .accessibilityLabel("打开阅读《\(book.title)》")
             }
             .modifier(ConditionalZoomTransitionSource(enabled: attachZoomSource, id: zoomSourceID, namespace: shelfNamespace))
-            .contextMenu {
+            .bookshelfBookLongPress(for: book) {
                 contextMenuBuilder(book)
             }
 
@@ -305,7 +305,7 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
                             step(to: idx)
                         }
                     }
-                    .contextMenu { contextMenuBuilder(book) }
+                    .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
                 }
 
                 // Translucent frosted acrylic crate front wall with handle cutout
@@ -489,7 +489,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                             removal: .scale(scale: 1.04).combined(with: .opacity)
                         ))
                         .onTapGesture { onOpenBook(current) }
-                        .contextMenu { contextMenuBuilder(current) }
+                        .bookshelfBookLongPress(for: current) { contextMenuBuilder(current) }
                 }
             }
             .frame(maxWidth: isWide ? 820 : .infinity)
@@ -538,7 +538,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
             .offset(offset)
             .opacity(0.88)
             .onTapGesture(perform: onTap)
-            .contextMenu { contextMenuBuilder(book) }
+            .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
     }
 
     private var deskClockOrnament: some View {
@@ -784,7 +784,7 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
                             snap(to: CGFloat(slot))
                         }
                     }
-                    .contextMenu { contextMenuBuilder(book) }
+                    .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
                 }
 
                 // Floating Continue Reading Glass Pill
@@ -1031,7 +1031,7 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                             step(to: idx)
                         }
                     }
-                    .contextMenu { contextMenuBuilder(book) }
+                    .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
                 }
             }
             .frame(maxWidth: isWide ? 640 : .infinity)

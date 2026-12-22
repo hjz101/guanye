@@ -152,6 +152,25 @@ final class BookshelfRadarCacheTests: XCTestCase {
         print("Shared Legado budget: peak=\(counter.peak), completed=\(counter.completed), radar limit=\(coordinator.maxConcurrent)")
     }
 
+    func testAutoUpdateDisabledSkipsBatchRadarJobsButAllowsManualInclude() throws {
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let activeBook = Book(title: "正常追更", sourceType: .customAPI)
+        let mutedBook = Book(title: "关闭更新", sourceType: .customAPI)
+        mutedBook.autoUpdateDisabled = true
+        container.mainContext.insert(activeBook)
+        container.mainContext.insert(mutedBook)
+        try container.mainContext.save()
+
+        let api = CustomAPISettingsSnapshot(baseURL: "https://example.com", bearerToken: "t", isEnabled: true)
+        let batchJobs = BookshelfUpdateCoordinator.jobs(books: [activeBook, mutedBook], sources: [], api: api)
+        XCTAssertEqual(batchJobs.map(\.book.id), [activeBook.id])
+
+        let manualJobs = BookshelfUpdateCoordinator.jobs(books: [activeBook, mutedBook], sources: [], api: api, includeDisabled: true)
+        XCTAssertEqual(manualJobs.count, 2)
+        XCTAssertNotNil(BookshelfUpdateCoordinator.provider(for: mutedBook, sources: [], api: api))
+    }
+
     private final class Privacy { var locked = false; var generation: UInt64 = 0 }
     private actor BodyGate {
         var continuation: CheckedContinuation<String, Never>?

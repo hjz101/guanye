@@ -133,7 +133,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
                                     }
                                 }
                             }
-                            .contextMenu {
+                            .bookshelfBookLongPress(for: book) {
                                 contextMenuBuilder(book)
                             }
                         }
@@ -656,7 +656,7 @@ private struct PlankGridRowView<BookMenu: View>: View {
                             onOpenBook(book, "plank-grid-\(book.id)")
                         }
                     }
-                    .contextMenu {
+                    .bookshelfBookLongPress(for: book) {
                         contextMenuBuilder(book)
                     }
                 }

@@ -74,13 +74,34 @@ final class BookshelfUpdateCoordinator {
         self.scheduleTimeout = scheduleTimeout
     }
 
-    static func jobs(books: [Book], sources: [BookSourceRecord], api: CustomAPISettingsSnapshot) -> [Job] {
+    static func provider(
+        for book: Book,
+        sources: [BookSourceRecord],
+        api: CustomAPISettingsSnapshot
+    ) -> (any BookContentProvider)? {
+        if book.sourceType == .customAPI, api.isEnabled {
+            return CustomAPIProvider(config: api)
+        }
+        guard book.sourceType.isLegadoBacked else { return nil }
+        let matched = sources.first(where: { $0.sourceURL == book.sourceIdentifier && $0.enabled })
+            ?? sources.first(where: { $0.sourceURL == book.sourceIdentifier })
+        guard let source = matched?.parsedSource else { return nil }
+        return LegadoProvider(source: source)
+    }
+
+    static func jobs(
+        books: [Book],
+        sources: [BookSourceRecord],
+        api: CustomAPISettingsSnapshot,
+        includeDisabled: Bool = false
+    ) -> [Job] {
         let enabledSourcesByURL = Dictionary(
             sources.filter(\.enabled).map { ($0.sourceURL, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         return books.compactMap { book in
             guard book.resolvedMediaCategory == .novel else { return nil }
+            if !includeDisabled && book.autoUpdateDisabled { return nil }
             if book.sourceType == .customAPI, api.isEnabled {
                 return Job(book: book, provider: CustomAPIProvider(config: api))
             }

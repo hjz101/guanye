@@ -307,7 +307,7 @@ extension BookshelfView {
                                             openBook(book, zoomSourceID: "shelf-\(book.id)")
                                         }
                                     }
-                                    .contextMenu {
+                                    .bookshelfBookLongPress(for: book) {
                                         bookContextMenu(for: book)
                                     }
                             }
@@ -395,7 +395,7 @@ extension BookshelfView {
         }
         .buttonStyle(.plain)
         .ipadHoverHighlight()
-        .contextMenu {
+        .bookshelfBookLongPress(for: book) {
             bookContextMenu(for: book)
         }
     }

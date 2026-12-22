@@ -235,6 +235,10 @@ struct BookshelfView: View {
         NavigationStack {
             // Stack guard: keeps BookshelfView.Body < 8 KB for iOS 1 MB main-thread stack.
             AnyView(bookshelfPresentationsStage)
+                .environment(\.presentBookActionSheet) { book in
+                    guard !isBatchEditing else { return }
+                    sheetRouter.present(.bookActions(book))
+                }
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { newWidth in

@@ -560,7 +560,7 @@ extension BookshelfView {
         .onTapGesture {
             openBook(book, zoomSourceID: "hero-\(book.id)")
         }
-        .contextMenu {
+        .bookshelfBookLongPress(for: book) {
             bookContextMenu(for: book)
         }
         .adaptiveCenteredContent(maxWidth: 680)

@@ -198,7 +198,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                             snap(to: CGFloat(item.slot))
                         }
                     }
-                    .contextMenu {
+                    .bookshelfBookLongPress(for: book) {
                         contextMenuBuilder(book)
                     }
                 }

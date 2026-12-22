@@ -21,6 +21,9 @@ enum BookshelfSheetRoute: Identifiable {
     case deluxeEPUBExport(Book)
     case coverStudio(Book)
     case batchCoverFill
+    case bookActions(Book)
+    case sourceSwitch(Book)
+    case offlineDownloads
 
     var id: String {
         switch self {
@@ -39,6 +42,9 @@ enum BookshelfSheetRoute: Identifiable {
         case .deluxeEPUBExport(let book): return "deluxeEPUBExport-\(book.id.uuidString)"
         case .coverStudio(let book): return "coverStudio-\(book.id.uuidString)"
         case .batchCoverFill: return "batchCoverFill"
+        case .bookActions(let book): return "bookActions-\(book.id.uuidString)"
+        case .sourceSwitch(let book): return "sourceSwitch-\(book.id.uuidString)"
+        case .offlineDownloads: return "offlineDownloads"
         }
     }
 
@@ -176,6 +182,74 @@ extension BookshelfView {
             BatchCoverFillSheet(books: books) { targetBook in
                 sheetRouter.present(.coverStudio(targetBook))
             }
+        case .bookActions(let targetBook):
+            BookLongPressActionSheet(
+                book: targetBook,
+                allBooks: books,
+                onEditGroup: {
+                    groupInputText = targetBook.shelfGroup
+                    groupingBook = targetBook
+                },
+                onOpenSourceSwitch: {
+                    sheetRouter.present(.sourceSwitch(targetBook))
+                },
+                onOpenCoverStudio: {
+                    sheetRouter.present(.coverStudio(targetBook))
+                },
+                onOpenCompletionCard: {
+                    sheetRouter.present(.completionCard(targetBook))
+                },
+                onExportTXT: {
+                    Task { await exportBook(targetBook, asEPUB: false) }
+                },
+                onOpenDeluxeEPUBExport: {
+                    sheetRouter.present(.deluxeEPUBExport(targetBook))
+                },
+                onOpenTOCRepair: {
+                    sheetRouter.present(.tocRepair(targetBook))
+                },
+                onOpenCrossMediaLink: {
+                    sheetRouter.present(.crossMediaLink(targetBook))
+                },
+                onJumpToCrossMediaPartner: { partner in
+                    CrossMediaLinkStore.shared.syncProgress(from: targetBook, to: partner, in: modelContext)
+                    openBook(partner, zoomSourceID: "crossmedia-\(partner.id)")
+                },
+                onOpenOfflineDownloads: {
+                    sheetRouter.present(.offlineDownloads)
+                },
+                onHideToPrivateShelf: {
+                    withAnimation(AppMotion.snappy) {
+                        privateShelfStore.hide(targetBook.id)
+                    }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
+                },
+                onDeleteBook: {
+                    deleteBook(targetBook)
+                }
+            )
+        case .sourceSwitch(let targetBook):
+            let currentTitle: String = {
+                let sorted = targetBook.sortedChapters
+                if sorted.indices.contains(targetBook.currentChapterIndex) {
+                    return sorted[targetBook.currentChapterIndex].title
+                }
+                return ""
+            }()
+            SourceSwitchSheet(
+                book: targetBook,
+                currentChapterTitle: currentTitle,
+                preserveAudio: targetBook.isAudioBook,
+                onSourceSwitched: {
+                    updateBanner = "已为《\(targetBook.title)》切换书源"
+                }
+            )
+        case .offlineDownloads:
+            NavigationStack {
+                OfflineDownloadCenterView()
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

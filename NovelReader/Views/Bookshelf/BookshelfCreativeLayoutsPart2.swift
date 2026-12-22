@@ -62,7 +62,7 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                             .id(list[safeIndex].id)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                             .onTapGesture { onOpenBook(list[safeIndex]) }
-                            .contextMenu { contextMenuBuilder(list[safeIndex]) }
+                            .bookshelfBookLongPress(for: list[safeIndex]) { contextMenuBuilder(list[safeIndex]) }
                             .zIndex(5)
                     }
 
@@ -192,7 +192,7 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
         }
         .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
         .onTapGesture(perform: onTap)
-        .contextMenu { contextMenuBuilder(book) }
+        .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
     }
 
     private func selectIndex(_ target: Int) {
@@ -379,7 +379,7 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                     .opacity(opacity)
                     .zIndex(cosVal * 10)
                     .onTapGesture { onOpenBook(book) }
-                    .contextMenu { contextMenuBuilder(book) }
+                    .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
             }
         }
         .frame(height: isWide ? 104 : 88)
@@ -523,7 +523,7 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
                     }
                     .buttonStyle(.plain)
                     .ipadHoverLift()
-                    .contextMenu { contextMenuBuilder(book) }
+                    .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
                     .padding(.bottom, 14)
                 }
             }
@@ -634,7 +634,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                         }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     }
-                    .contextMenu { contextMenuBuilder(item.book) }
+                    .bookshelfBookLongPress(for: item.book) { contextMenuBuilder(item.book) }
                 }
 
                 // Center hero star book
@@ -651,7 +651,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                         .transition(.scale(scale: 0.88).combined(with: .opacity))
                         .zIndex(8)
                         .onTapGesture { onOpenBook(centerBook) }
-                        .contextMenu { contextMenuBuilder(centerBook) }
+                        .bookshelfBookLongPress(for: centerBook) { contextMenuBuilder(centerBook) }
                 }
             }
             .scaleEffect(stageScale)

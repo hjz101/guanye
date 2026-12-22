@@ -17,7 +17,15 @@ extension WebDAVSyncService {
         includeInlineThemeAssets: Bool = true,
         scope: WebDAVBackupScope = .all
     ) throws -> NovelReaderBackupPayload {
-        let books = scope.booksAndProgress ? try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf) : []
+        let books: [Book]
+        if scope.booksAndProgress {
+            books = try modelContext.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)
+        } else if scope.localBooks {
+            books = try modelContext.fetch(FetchDescriptor<Book>())
+                .filter { $0.isInBookshelf && Self.isLocalBookSourceType($0.sourceTypeRaw) }
+        } else {
+            books = []
+        }
         let sources = scope.sourcesAndRules ? try modelContext.fetch(FetchDescriptor<BookSourceRecord>()) : []
         let rules = scope.sourcesAndRules ? try modelContext.fetch(FetchDescriptor<ReplaceRule>()) : []
         let notes = scope.notesAndStudy ? try modelContext.fetch(FetchDescriptor<LocalReaderNote>()) : []
@@ -278,7 +286,16 @@ extension WebDAVSyncService {
         }
         for recovery in (scope.booksAndProgress ? payload.pendingTXTRecoveries : []) { try retain(recovery) }
 
-        for dto in (scope.booksAndProgress ? payload.books : []) {
+        let booksToRestore: [BookBackupDTO]
+        if scope.booksAndProgress {
+            booksToRestore = payload.books
+        } else if scope.localBooks {
+            booksToRestore = payload.books.filter { Self.isLocalBookSourceType($0.sourceTypeRaw) }
+        } else {
+            booksToRestore = []
+        }
+
+        for dto in booksToRestore {
             let matched = matchingRestoreBook(dto, in: existingBooks, txtIdentities: resolvedTXTIdentities)
             // Shelf metadata belongs to the same local book even when its directory changed.
             // Keep this fallback separate from the position identity checked below.

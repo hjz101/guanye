@@ -113,18 +113,35 @@ struct WebDAVSyncService: Sendable {
             let shelfBooks = (scope.booksAndProgress || effectiveSyncLocalBooks)
                 ? ((try? context.fetch(FetchDescriptor<Book>()).filter(\.isInBookshelf)) ?? [])
                 : []
-            let precomputedIdentities = scope.booksAndProgress
+            let precomputedIdentities = (scope.booksAndProgress || effectiveSyncLocalBooks)
                 ? await TXTDirectoryIdentity.precomputeMap(for: shelfBooks)
                 : [:]
             try Task.checkCancellation()
             // WebDAV syncs theme images incrementally into ThemeAssets/, so keep the main JSON compact and fast.
-            let payload = try Self.buildPayload(
+            var payload = try Self.buildPayload(
                 from: context,
                 themeManager: themeManager,
                 precomputedTXTIdentities: precomputedIdentities,
                 includeInlineThemeAssets: false,
                 scope: scope
             )
+
+            // When uploading a narrowed backup scope, preserve unchecked categories from the existing remote
+            // snapshot AND archive the pre-overwrite snapshot into a rotating history slot first.
+            if !scope.isFullSnapshot && !forceOverwrite {
+                emit(WebDAVSyncProgress(
+                    phase: .snapshotting,
+                    currentItem: "保留云端未勾选分类并归档旧版快照…",
+                    overallFraction: 0.12
+                ))
+                if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
+                    let archived = await writeRotatingHistorySnapshot(existingRemote)
+                    if !archived {
+                        throw BookProviderError.networkError("覆盖前保存云端旧版快照失败，已中止本次局部备份以防丢失未勾选数据")
+                    }
+                    payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
+                }
+            }
 
             let snapshotEndFraction: Double = (effectiveSyncThemeAssets || effectiveSyncLocalBooks) ? 0.30 : 0.96
             var completedStages: [String] = []
@@ -162,6 +179,8 @@ struct WebDAVSyncService: Sendable {
                 completedStages.append("自定义主题（\(packs.count) 套 · 同步 \(themeCount.uploaded) 项 / 已有 \(themeCount.skipped) 项）")
             }
 
+            var hasWarnings = false
+            var warningReasons: [String] = []
             if effectiveSyncLocalBooks {
                 let booksBase = (effectiveSyncThemeAssets && !(payload.themes?.customPacks.isEmpty ?? true)) ? 0.62 : snapshotEndFraction
                 let bookResult = await syncLocalBooksUp(
@@ -172,14 +191,34 @@ struct WebDAVSyncService: Sendable {
                     forceOverwrite: forceOverwrite,
                     onProgress: emit
                 )
-                completedStages.append("本地书籍（上传 \(bookResult.uploadedCount) 本 / 已有 \(bookResult.skippedExistingCount) 本）")
+                var parts = ["上传 \(bookResult.uploadedCount) 本", "已有 \(bookResult.skippedExistingCount) 本"]
+                if bookResult.skippedOversizedCount > 0 {
+                    let preview = bookResult.oversizedTitles.prefix(3).joined(separator: "、")
+                    let detail = preview.isEmpty ? "" : "：\(preview)"
+                    parts.append("超限跳过 \(bookResult.skippedOversizedCount) 本（>120 MiB\(detail)）")
+                    warningReasons.append("\(bookResult.skippedOversizedCount) 本超限跳过")
+                }
+                if bookResult.failedCount > 0 {
+                    let preview = bookResult.failedTitles.prefix(3).joined(separator: "、")
+                    let detail = preview.isEmpty ? "" : "：\(preview)"
+                    parts.append("上传失败 \(bookResult.failedCount) 本\(detail)")
+                    warningReasons.append("\(bookResult.failedCount) 本上传失败")
+                }
+                if bookResult.hasIncompleteBooks {
+                    hasWarnings = true
+                }
+                completedStages.append("本地书籍（\(parts.joined(separator: " / "))）")
             }
 
+            let finishSummary = hasWarnings
+                ? "备份未完整（\(warningReasons.joined(separator: "，"))）"
+                : "全部同步完成"
             emit(WebDAVSyncProgress(
                 phase: .uploadingSnapshot,
-                currentItem: "全部同步完成",
+                currentItem: finishSummary,
                 overallFraction: 1.0,
-                completedStages: completedStages
+                completedStages: completedStages,
+                hasWarnings: hasWarnings
             ))
             await WebDAVOperationGate.shared.release(operationKey)
             return payload
@@ -241,22 +280,46 @@ struct WebDAVSyncService: Sendable {
         }
     }
 
-    private func writeRotatingHistorySnapshot(_ payload: NovelReaderBackupPayload) async {
-        guard let backupURL = try? backupFileURL() else { return }
+    @discardableResult
+    private func writeRotatingHistorySnapshot(_ payload: NovelReaderBackupPayload) async -> Bool {
+        guard let backupURL = try? backupFileURL() else { return false }
         let dirURL = backupURL.deletingLastPathComponent()
         let slotKey = "webdav.historySlot"
         let slot = UserDefaults.standard.integer(forKey: slotKey) % 5
         let historyURL = dirURL.appendingPathComponent("history-\(slot).json")
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(payload) else { return }
+        guard let data = try? encoder.encode(payload) else { return false }
         var req = authorizedRequest(url: historyURL, method: "PUT")
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
         if let (_, resp) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
            let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
             UserDefaults.standard.set((slot + 1) % 5, forKey: slotKey)
+            return true
         }
+        return false
+    }
+
+    /// Reads the existing remote snapshot when present; returns `nil` on HTTP 404 and throws on transport/auth/parse errors.
+    private func fetchExistingRemoteSnapshotIfPresent() async throws -> NovelReaderBackupPayload? {
+        let fileURL = try backupFileURL()
+        let req = authorizedRequest(url: fileURL, method: "GET")
+        let (data, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
+        guard let http = response as? HTTPURLResponse else {
+            throw BookProviderError.networkError("读取云端现有备份失败：无效响应")
+        }
+        if http.statusCode == 404 {
+            return nil
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw BookProviderError.networkError("读取云端现有备份失败（HTTP \(http.statusCode)），已中止局部覆盖")
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let payload = try decoder.decode(NovelReaderBackupPayload.self, from: data)
+        try payload.validateVersion()
+        return payload
     }
 
     func uploadBackup(
@@ -371,16 +434,23 @@ struct WebDAVSyncService: Sendable {
             }
 
             var restoredLocalBookIDs = Set<UUID>()
-            if effectiveSyncLocalBooks && scope.booksAndProgress {
-                restoredLocalBookIDs = await syncLocalBooksDown(
-                    for: downloaded.payload.books,
-                    baseFraction: 0.55,
-                    spanFraction: 0.35,
-                    completedStages: completedStages,
-                    onProgress: emit
-                )
-                if !restoredLocalBookIDs.isEmpty {
-                    completedStages.append("恢复本地书籍原文件（\(restoredLocalBookIDs.count) 本）")
+            var restoreHasWarnings = false
+            if effectiveSyncLocalBooks {
+                let manifestLocalBooks = downloaded.payload.books.filter { Self.isLocalBookSourceType($0.sourceTypeRaw) }
+                if manifestLocalBooks.isEmpty {
+                    restoreHasWarnings = true
+                    completedStages.append("云端清单缺少本地书籍记录，无法定位原文件")
+                } else {
+                    restoredLocalBookIDs = await syncLocalBooksDown(
+                        for: manifestLocalBooks,
+                        baseFraction: 0.55,
+                        spanFraction: 0.35,
+                        completedStages: completedStages,
+                        onProgress: emit
+                    )
+                    if !restoredLocalBookIDs.isEmpty {
+                        completedStages.append("恢复本地书籍原文件（\(restoredLocalBookIDs.count) 本）")
+                    }
                 }
             }
 
@@ -390,8 +460,9 @@ struct WebDAVSyncService: Sendable {
                 overallFraction: 0.94,
                 completedStages: completedStages
             ))
-            let existingBooks = scope.booksAndProgress ? ((try? context.fetch(FetchDescriptor<Book>())) ?? []) : []
-            let precomputedIdentities = scope.booksAndProgress ? await TXTDirectoryIdentity.precomputeMap(for: existingBooks) : [:]
+            let needsBooks = scope.booksAndProgress || effectiveSyncLocalBooks
+            let existingBooks = needsBooks ? ((try? context.fetch(FetchDescriptor<Book>())) ?? []) : []
+            let precomputedIdentities = needsBooks ? await TXTDirectoryIdentity.precomputeMap(for: existingBooks) : [:]
             let summary = try Self.mergeRestore(
                 downloaded.payload,
                 into: context,
@@ -403,9 +474,10 @@ struct WebDAVSyncService: Sendable {
             await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
             emit(WebDAVSyncProgress(
                 phase: .mergingData,
-                currentItem: "恢复完成",
+                currentItem: restoreHasWarnings ? "恢复完成（云端清单缺少本地书籍记录）" : "恢复完成",
                 overallFraction: 1.0,
-                completedStages: completedStages
+                completedStages: completedStages,
+                hasWarnings: restoreHasWarnings
             ))
             await WebDAVOperationGate.shared.release(operationKey)
             return summary

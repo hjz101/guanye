@@ -49,6 +49,12 @@ extension WebDAVSyncService {
         let skippedExistingCount: Int
         let skippedOversizedCount: Int
         let failedCount: Int
+        var oversizedTitles: [String] = []
+        var failedTitles: [String] = []
+
+        var hasIncompleteBooks: Bool {
+            skippedOversizedCount > 0 || failedCount > 0
+        }
     }
 
     /// Incrementally uploads sandboxed local books (`TXT/EPUB/PDF/CBZ/Audio` + custom covers)
@@ -76,6 +82,7 @@ extension WebDAVSyncService {
 
         var candidates: [LocalUploadCandidate] = []
         var oversized = 0
+        var oversizedTitles: [String] = []
         for book in books where Self.isLocalBookSourceType(book.sourceTypeRaw) {
             let dir = Self.localBookDirectory(for: book.id)
             var isDir: ObjCBool = false
@@ -86,6 +93,7 @@ extension WebDAVSyncService {
             guard size > 0 else { continue }
             if size > Self.maxSingleLocalBookBytes {
                 oversized += 1
+                oversizedTitles.append(book.title)
                 continue
             }
             candidates.append(LocalUploadCandidate(
@@ -97,7 +105,13 @@ extension WebDAVSyncService {
             ))
         }
         guard !candidates.isEmpty else {
-            return LocalBookSyncResult(uploadedCount: 0, skippedExistingCount: 0, skippedOversizedCount: oversized, failedCount: 0)
+            return LocalBookSyncResult(
+                uploadedCount: 0,
+                skippedExistingCount: 0,
+                skippedOversizedCount: oversized,
+                failedCount: 0,
+                oversizedTitles: oversizedTitles
+            )
         }
 
         onProgress?(WebDAVSyncProgress(
@@ -112,7 +126,13 @@ extension WebDAVSyncService {
         let mkcol = authorizedRequest(url: booksDirURL, method: "MKCOL")
         _ = try? await session.data(for: mkcol, delegate: SameOriginAuthRedirectDelegate())
         guard !Task.isCancelled else {
-            return LocalBookSyncResult(uploadedCount: 0, skippedExistingCount: 0, skippedOversizedCount: oversized, failedCount: 0)
+            return LocalBookSyncResult(
+                uploadedCount: 0,
+                skippedExistingCount: 0,
+                skippedOversizedCount: oversized,
+                failedCount: 0,
+                oversizedTitles: oversizedTitles
+            )
         }
 
         let remoteFiles = forceOverwrite ? nil : await fetchRemoteChildFilenames(in: booksDirURL, folderLeafName: "LocalBooks")
@@ -126,16 +146,29 @@ extension WebDAVSyncService {
             }
         }
         guard !pending.isEmpty else {
-            return LocalBookSyncResult(uploadedCount: 0, skippedExistingCount: skippedExisting, skippedOversizedCount: oversized, failedCount: 0)
+            return LocalBookSyncResult(
+                uploadedCount: 0,
+                skippedExistingCount: skippedExisting,
+                skippedOversizedCount: oversized,
+                failedCount: 0,
+                oversizedTitles: oversizedTitles
+            )
         }
 
         let total = pending.count
         var uploaded = 0
         var failed = 0
+        var failedTitles: [String] = []
         var consecutiveFailures = 0
 
         for (idx, item) in pending.enumerated() {
-            if Task.isCancelled || consecutiveFailures >= 4 { break }
+            if Task.isCancelled { break }
+            if consecutiveFailures >= 4 {
+                let remaining = pending[idx...]
+                failed += remaining.count
+                failedTitles.append(contentsOf: remaining.map(\.title))
+                break
+            }
             let sizeDesc = ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file)
             let frac = baseFraction + spanFraction * (Double(idx) / Double(max(total, 1)))
             onProgress?(WebDAVSyncProgress(
@@ -157,6 +190,7 @@ extension WebDAVSyncService {
                 consecutiveFailures = 0
             } else {
                 failed += 1
+                failedTitles.append(item.title)
                 consecutiveFailures += 1
             }
         }
@@ -165,7 +199,9 @@ extension WebDAVSyncService {
             uploadedCount: uploaded,
             skippedExistingCount: skippedExisting,
             skippedOversizedCount: oversized,
-            failedCount: failed
+            failedCount: failed,
+            oversizedTitles: oversizedTitles,
+            failedTitles: failedTitles
         )
     }
 

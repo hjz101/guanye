@@ -31,6 +31,11 @@ struct WebDAVBackupScope: Codable, Sendable, Equatable {
 
     var isEmpty: Bool { enabledCount == 0 }
 
+    /// Whether every JSON snapshot category is selected (excludes binary `localBooks` ZIPs).
+    var isFullSnapshot: Bool {
+        booksAndProgress && sourcesAndRules && notesAndStudy && readerPreferences && customTemplates && themes
+    }
+
     /// Lightweight scope for 30s background silent sync: keeps user's JSON selections
     /// while skipping heavy local book archive uploads.
     var forSilentAutoSync: WebDAVBackupScope {
@@ -59,6 +64,7 @@ struct WebDAVSyncProgress: Sendable, Equatable {
     var stageCompleted: Int = 0
     var stageTotal: Int = 0
     var completedStages: [String] = []
+    var hasWarnings: Bool = false
 }
 
 @Observable
@@ -341,6 +347,72 @@ struct NovelReaderBackupPayload: Codable, Sendable {
         guard (1...Self.currentSchemaVersion).contains(schemaVersion) else {
             throw BookProviderError.parseError("不支持备份版本 \(schemaVersion)，请更新应用后再恢复或同步")
         }
+    }
+
+    /// Preserves remote categories that were unchecked in a narrowed `scope` backup so shrinking backup scope
+    /// never silently erases previously backed-up notes, bookshelf items, sources, themes, or preferences.
+    func preservingUnselectedCategories(
+        from remote: NovelReaderBackupPayload,
+        scope: WebDAVBackupScope
+    ) -> NovelReaderBackupPayload {
+        let mergedBooks: [BookBackupDTO]
+        if scope.booksAndProgress {
+            mergedBooks = books
+        } else if scope.localBooks && !books.isEmpty {
+            let localByID = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+            var combined = remote.books.map { localByID[$0.id] ?? $0 }
+            let existingIDs = Set(combined.map(\.id))
+            for item in books where !existingIDs.contains(item.id) {
+                combined.append(item)
+            }
+            mergedBooks = combined
+        } else {
+            mergedBooks = remote.books
+        }
+
+        let mergedExtended: ExtendedUserBackupDTO?
+        if let localExt = extendedData, let remoteExt = remote.extendedData {
+            mergedExtended = ExtendedUserBackupDTO(
+                readerSettings: scope.readerPreferences ? localExt.readerSettings : remoteExt.readerSettings,
+                contextualTypesetting: scope.readerPreferences ? localExt.contextualTypesetting : remoteExt.contextualTypesetting,
+                webNovelSmartFormat: scope.readerPreferences ? localExt.webNovelSmartFormat : remoteExt.webNovelSmartFormat,
+                highlightRules: scope.sourcesAndRules ? localExt.highlightRules : remoteExt.highlightRules,
+                bookDetailTemplates: scope.customTemplates ? localExt.bookDetailTemplates : remoteExt.bookDetailTemplates,
+                monthlyReportTemplates: scope.customTemplates ? localExt.monthlyReportTemplates : remoteExt.monthlyReportTemplates,
+                monthlyReportPreferences: scope.customTemplates ? localExt.monthlyReportPreferences : remoteExt.monthlyReportPreferences,
+                sourceSubscriptions: scope.sourcesAndRules ? localExt.sourceSubscriptions : remoteExt.sourceSubscriptions,
+                tasteProfile: scope.sourcesAndRules ? localExt.tasteProfile : remoteExt.tasteProfile,
+                bookCollections: scope.booksAndProgress ? localExt.bookCollections : remoteExt.bookCollections,
+                crossMediaLinks: scope.booksAndProgress ? localExt.crossMediaLinks : remoteExt.crossMediaLinks,
+                privateBookIDs: scope.booksAndProgress ? localExt.privateBookIDs : remoteExt.privateBookIDs,
+                vocabularyEntries: scope.notesAndStudy ? localExt.vocabularyEntries : remoteExt.vocabularyEntries,
+                characterEntries: scope.notesAndStudy ? localExt.characterEntries : remoteExt.characterEntries,
+                foreshadowingClues: scope.notesAndStudy ? localExt.foreshadowingClues : remoteExt.foreshadowingClues,
+                worldbuildingEntries: scope.notesAndStudy ? localExt.worldbuildingEntries : remoteExt.worldbuildingEntries,
+                chapterStudyNotesData: scope.notesAndStudy ? localExt.chapterStudyNotesData : remoteExt.chapterStudyNotesData,
+                chapterDwellHeatData: scope.notesAndStudy ? localExt.chapterDwellHeatData : remoteExt.chapterDwellHeatData,
+                bookReviewMeta: scope.notesAndStudy ? localExt.bookReviewMeta : remoteExt.bookReviewMeta,
+                sceneAutomation: scope.readerPreferences ? localExt.sceneAutomation : remoteExt.sceneAutomation,
+                themeAutoRulesEnabled: scope.themes ? localExt.themeAutoRulesEnabled : remoteExt.themeAutoRulesEnabled,
+                themeAutoRules: scope.themes ? localExt.themeAutoRules : remoteExt.themeAutoRules
+            )
+        } else {
+            mergedExtended = extendedData ?? remote.extendedData
+        }
+
+        return NovelReaderBackupPayload(
+            schemaVersion: max(schemaVersion, remote.schemaVersion),
+            exportedAt: exportedAt,
+            books: mergedBooks,
+            bookSources: scope.sourcesAndRules ? bookSources : remote.bookSources,
+            replaceRules: scope.sourcesAndRules ? replaceRules : remote.replaceRules,
+            themes: scope.themes ? themes : remote.themes,
+            notes: scope.notesAndStudy ? notes : remote.notes,
+            readingSessions: scope.notesAndStudy ? readingSessions : remote.readingSessions,
+            pendingTXTRecoveries: scope.booksAndProgress ? pendingTXTRecoveries : remote.pendingTXTRecoveries,
+            preferences: scope.readerPreferences ? preferences : remote.preferences,
+            extendedData: mergedExtended
+        )
     }
 }
 

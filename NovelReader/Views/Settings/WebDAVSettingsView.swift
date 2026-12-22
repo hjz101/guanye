@@ -802,9 +802,14 @@ struct WebDAVSettingsView: View {
                 )
             }
             configStore.lastBackupDate = .now
-            lastTestPassed = true
+            let hadWarnings = syncProgress?.hasWarnings ?? false
+            lastTestPassed = !hadWarnings
             let completed = syncProgress?.completedStages ?? []
-            if !completed.isEmpty {
+            if hadWarnings {
+                let headline = syncProgress?.currentItem ?? "备份未完整（存在跳过或失败的本地书籍）"
+                let details = completed.isEmpty ? "" : "\n" + completed.map { "• \($0)" }.joined(separator: "\n")
+                statusMessage = "\(headline)，请勿删除本地原文件：\(details)"
+            } else if !completed.isEmpty {
                 statusMessage = "备份成功：\n" + completed.map { "• \($0)" }.joined(separator: "\n")
             } else {
                 statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注、\(payload.bookSources.count) 条书源、\(payload.themes?.customPacks.count ?? 0) 套主题。"

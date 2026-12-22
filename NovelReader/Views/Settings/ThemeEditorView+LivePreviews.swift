@@ -27,10 +27,20 @@ extension ThemeEditorView {
         let defaultAccent = previewPalette.accent
         let accentUI = UIColor(defaultAccent)
         let secondaryInkUI = paperTextUI.withAlphaComponent(0.62)
-        let dialogueColor = session.draft.readerPaper.dialogueColorHex.flatMap { UIColor(hexString: $0) }.map { Color(uiColor: $0) }
+        let resolvedDialogueColor = session.draft.readerPaper.dialogueColorHex
+            .flatMap { UIColor(hexString: $0) }
+            .map { Color(uiColor: $0) } ?? defaultAccent
+        let resolvedTTSColor = session.draft.readerPaper.ttsHighlightHex
+            .flatMap { UIColor(hexString: $0) }
+            .map { Color(uiColor: $0) } ?? defaultAccent
         let resolvedBgFilename = session.draft.readerPaper.resolvedBackgroundImageFilename(isDark: previewIsDark)
         let hf = session.draft.headerFooter
         let marginTextColor = paperTextColor.opacity(min(max(hf.opacity, 0.2), 0.95))
+        let previewFreeWidgets = hf.layoutMode == .freeCanvas ? hf.freeWidgets : hf.seededFreeWidgetsFromClassic()
+        let headerPreviewWidgets = previewFreeWidgets.filter { !$0.kind.isBarKind && $0.yRatio < 0.5 }
+        let footerPreviewWidgets = previewFreeWidgets.filter { !$0.kind.isBarKind && $0.yRatio >= 0.5 }
+        let hasFreeProgressBar = previewFreeWidgets.contains(where: { $0.kind == .progressBar })
+        let showPreviewProgressBar = hf.layoutMode == .freeCanvas ? hasFreeProgressBar : (hf.progressBarStyle != .hidden)
 
         // Scale typography smoothly in compact strip; render 1:1 exact metrics in normal split canvas
         let scale: CGFloat = compact ? 0.78 : 1.0
@@ -39,23 +49,31 @@ extension ThemeEditorView {
         let lineSpace = CGFloat(typo.lineSpacing) * scale
         let paraSpace = CGFloat(typo.paragraphSpacing) * scale
         let kerning = CGFloat(typo.letterSpacing) * scale
-        let padTop = CGFloat(typo.verticalMarginTop) * (compact ? 0.35 : 0.75) + 6
-        let padBottom = CGFloat(typo.verticalMarginBottom) * (compact ? 0.35 : 0.75) + 6
+        let padTop = CGFloat(typo.verticalMarginTop) * (compact ? 0.35 : 0.65) + 6
+        let padBottom = CGFloat(typo.verticalMarginBottom) * (compact ? 0.35 : 0.65) + 6
         let padLeft = CGFloat(typo.resolvedLeftMargin) * scale
         let padRight = CGFloat(typo.resolvedRightMargin) * scale
         let indent = typo.firstLineIndentEnabled ? "　　" : ""
 
         let para1 = makePreviewParagraph(
             raw: (titleStyle.dropCapEnabled ? "" : indent) + "夜色渐浓，朱雀长街两侧挂满了红彤彤的灯笼，“灯笼亮了。”微风拂过青石板路。",
-            dialogueColor: dialogueColor,
+            dialogueColor: resolvedDialogueColor,
             dropCapEnabled: titleStyle.dropCapEnabled,
+            titleStyle: titleStyle,
+            baseSize: bodyFontSize,
+            defaultAccent: defaultAccent
+        )
+        let dialogueInlinePara = makePreviewParagraph(
+            raw: indent + "“灯笼亮了，今夜朱雀街怕是要起风。”少年轻声道，“无妨，铜鱼符还在袖中，我们静观其变。”",
+            dialogueColor: resolvedDialogueColor,
+            dropCapEnabled: false,
             titleStyle: titleStyle,
             baseSize: bodyFontSize,
             defaultAccent: defaultAccent
         )
         let para2 = makePreviewParagraph(
             raw: indent + "少年穿行在人潮中，手中握着那枚微温的铜鱼符，听见远处钟声轻轻荡开。",
-            dialogueColor: dialogueColor,
+            dialogueColor: resolvedDialogueColor,
             dropCapEnabled: false,
             titleStyle: titleStyle,
             baseSize: bodyFontSize,
@@ -92,92 +110,142 @@ extension ThemeEditorView {
                 }
             }
 
-            // 2. Real Scrollable Page Specimen with Direct-Tap Hotspots
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: compact ? 4 : max(6, paraSpace * 0.6)) {
-                    // Header Margin Hotspot (tap to jump to 页眉页脚, tap again to open fullscreen free-drag canvas)
-                    if !compact {
-                        Button {
-                            if currentModule == .headerFooter {
-                                showFreeMarginCanvasEditor = true
-                            } else {
-                                jumpToModule(.headerFooter)
-                            }
-                        } label: {
-                            VStack(spacing: 3) {
-                                HStack {
-                                    Text(hf.layoutMode == .freeCanvas ? "第一章 初入江湖" : previewMarginText(for: hf.headerLeft))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(hf.layoutMode == .freeCanvas ? "" : previewMarginText(for: hf.headerCenter))
-                                        .frame(maxWidth: .infinity, alignment: .center)
-                                    Text(hf.layoutMode == .freeCanvas ? "16:21" : previewMarginText(for: hf.headerRight))
-                                        .frame(maxWidth: .infinity, alignment: .trailing)
+            // 2. Real Scrollable Page Specimen with Direct-Tap Hotspots & Auto-Scroll to Active Module
+            ScrollViewReader { scrollProxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: compact ? 4 : max(6, paraSpace * 0.6)) {
+                        // Header Margin Hotspot (live widgets + height + tap to open fullscreen drag canvas)
+                        if !compact {
+                            Button {
+                                if currentModule == .headerFooter {
+                                    showFreeMarginCanvasEditor = true
+                                } else {
+                                    jumpToModule(.headerFooter)
                                 }
-                                .font(.system(size: min(11, CGFloat(hf.fontSize) * 0.85), design: .monospaced))
-                                .foregroundStyle(marginTextColor)
-                                .lineLimit(1)
+                            } label: {
+                                VStack(spacing: 3) {
+                                    previewMarginBandRow(
+                                        widgets: headerPreviewWidgets,
+                                        hf: hf,
+                                        marginTextColor: marginTextColor,
+                                        paperTextColor: paperTextColor,
+                                        emptyPlaceholder: "页眉留空 · 点此进入全屏自由排版"
+                                    )
+                                    .frame(minHeight: max(18, CGFloat(hf.headerHeight) * 0.85))
 
-                                if hf.showHeaderDivider {
-                                    Rectangle().fill(marginTextColor.opacity(0.32)).frame(height: 0.6)
+                                    if hf.showHeaderDivider {
+                                        Rectangle().fill(marginTextColor.opacity(0.32)).frame(height: 0.6)
+                                    }
                                 }
+                                .padding(.vertical, 2)
+                                .padding(.horizontal, 4)
+                                .hotspotHighlight(
+                                    active: currentModule == .headerFooter,
+                                    tag: currentModule == .headerFooter ? "页眉页脚 · 点此全屏排版" : "页眉页脚",
+                                    accent: defaultAccent,
+                                    palette: previewPalette
+                                )
                             }
-                            .padding(.vertical, 3)
+                            .buttonStyle(.plain)
+                            .id("preview-header")
+                        }
+
+                        // Chapter Title Hotspot
+                        Button {
+                            jumpToModule(.chapterTitle)
+                        } label: {
+                            ReaderCSSChapterTitleView(
+                                rawTitle: "第十二章 朱雀街的灯笼",
+                                splitChapterNumber: titleStyle.splitChapterNumber,
+                                titleBlock: css.chapterTitle,
+                                kickerBlock: css.chapterKicker,
+                                baseFont: bodyUIFont,
+                                fallbackTitleSize: max(13, bodyFontSize + CGFloat(titleStyle.sizeDelta)),
+                                accent: accentUI,
+                                ink: paperTextUI,
+                                secondaryInk: secondaryInkUI,
+                                paper: paperBgUI,
+                                compact: compact
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 2)
                             .padding(.horizontal, 4)
                             .hotspotHighlight(
-                                active: currentModule == .headerFooter,
-                                tag: currentModule == .headerFooter ? "页眉页脚 · 点此全屏排版" : "页眉页脚",
+                                active: currentModule == .chapterTitle,
+                                tag: "章节标题",
                                 accent: defaultAccent,
                                 palette: previewPalette
                             )
                         }
                         .buttonStyle(.plain)
-                    }
+                        .id("preview-title")
 
-                    // Chapter Title Hotspot
-                    Button {
-                        jumpToModule(.chapterTitle)
-                    } label: {
-                        ReaderCSSChapterTitleView(
-                            rawTitle: "第十二章 朱雀街的灯笼",
-                            splitChapterNumber: titleStyle.splitChapterNumber,
-                            titleBlock: css.chapterTitle,
-                            kickerBlock: css.chapterKicker,
-                            baseFont: bodyUIFont,
-                            fallbackTitleSize: max(13, bodyFontSize + CGFloat(titleStyle.sizeDelta)),
-                            accent: accentUI,
-                            ink: paperTextUI,
-                            secondaryInk: secondaryInkUI,
-                            paper: paperBgUI,
-                            compact: compact
-                        )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 2)
-                        .padding(.horizontal, 4)
-                        .hotspotHighlight(
-                            active: currentModule == .chapterTitle,
-                            tag: "章节标题",
-                            accent: defaultAccent,
-                            palette: previewPalette
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    // Body Typography + Comment Bubble Row (Bubble gets dedicated ≥44×44pt hit target!)
-                    HStack(alignment: .bottom, spacing: 4) {
-                        Button {
-                            jumpToModule(.typography)
-                        } label: {
-                            VStack(alignment: .leading, spacing: paraSpace) {
+                        // Body Typography + Comment Bubble Row (Bubble gets dedicated >=44x44pt hit target!)
+                        HStack(alignment: .bottom, spacing: 4) {
+                            Button {
+                                jumpToModule(.typography)
+                            } label: {
                                 Text(para1)
                                     .font(Font(bodyUIFont))
                                     .kerning(kerning)
                                     .lineSpacing(lineSpace)
                                     .foregroundStyle(paperTextColor)
-                                    .multilineTextAlignment(typo.textAlignment == .leading ? .leading : .leading)
+                                    .multilineTextAlignment(.leading)
                                     .lineLimit(compact ? 1 : 4)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(4)
+                                    .hotspotHighlight(
+                                        active: currentModule == .typography,
+                                        tag: "正文排版",
+                                        accent: defaultAccent,
+                                        palette: previewPalette
+                                    )
+                            }
+                            .buttonStyle(.plain)
 
-                                if !compact {
+                            // Comment Bubble Hotspot (Expanded >= 44x44pt invisible hit zone!)
+                            Button {
+                                jumpToModule(.commentBubble)
+                            } label: {
+                                ZStack {
+                                    ReaderCSSCommentBubbleView(
+                                        count: 12,
+                                        block: css.commentBubble,
+                                        baseFont: bodyUIFont,
+                                        accent: accentUI,
+                                        ink: paperTextUI,
+                                        secondaryInk: secondaryInkUI,
+                                        paper: paperBgUI
+                                    )
+                                    .padding(4)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(
+                                                currentModule == .commentBubble ? defaultAccent : defaultAccent.opacity(0.35),
+                                                style: StrokeStyle(lineWidth: currentModule == .commentBubble ? 1.5 : 0.8, dash: [3, 2])
+                                            )
+                                    )
+                                }
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                                .overlay(alignment: .bottomTrailing) {
+                                    if !compact && currentModule == .commentBubble {
+                                        hotspotBadge("段评气泡", accent: defaultAccent, fg: previewPalette.primaryButtonFg)
+                                            .offset(x: 4, y: 12)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("编辑段评气泡样式")
+                        }
+                        .id("preview-typography")
+
+                        // Dedicated Live Dialogue + TTS Follow-Along + Immersive Context Hotspot
+                        if !compact {
+                            Button {
+                                jumpToModule(.dialogueHighlight)
+                            } label: {
+                                VStack(alignment: .leading, spacing: max(8, paraSpace * 0.7)) {
                                     let activeStyle = session.draft.readerPaper.dialogueHighlightStyle
                                     if activeStyle.usesBlockContainer {
                                         let strip = activeStyle.supportsStripQuotes && session.draft.readerPaper.dialogueBubbleStripQuotes
@@ -214,7 +282,7 @@ extension ThemeEditorView {
                                                 .foregroundStyle(paperTextColor)
                                         }
                                     } else {
-                                        Text(para2)
+                                        Text(dialogueInlinePara)
                                             .font(Font(bodyUIFont))
                                             .kerning(kerning)
                                             .lineSpacing(lineSpace)
@@ -222,146 +290,167 @@ extension ThemeEditorView {
                                             .lineLimit(3)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
-                                }
-                            }
-                            .padding(4)
-                            .hotspotHighlight(
-                                active: currentModule == .typography,
-                                tag: "正文排版",
-                                accent: defaultAccent,
-                                palette: previewPalette
-                            )
-                        }
-                        .buttonStyle(.plain)
 
-                        // Comment Bubble Hotspot (Expanded >= 44x44pt invisible hit zone!)
-                        Button {
-                            jumpToModule(.commentBubble)
-                        } label: {
-                            ZStack {
-                                ReaderCSSCommentBubbleView(
-                                    count: 12,
-                                    block: css.commentBubble,
+                                    // Live TTS Current-Paragraph Follow-Along Highlight Preview
+                                    ttsHighlightPreviewRow(
+                                        text: para2,
+                                        font: Font(bodyUIFont),
+                                        kerning: kerning,
+                                        lineSpace: lineSpace,
+                                        textColor: paperTextColor,
+                                        ttsStyle: session.draft.readerPaper.ttsHighlightStyle,
+                                        ttsColor: resolvedTTSColor
+                                    )
+
+                                    // Live Immersive Context Badge when any immersive effect is toggled on
+                                    let effects = session.draft.readerPaper.immersiveEffects
+                                    if effects.systemAndLetterCardsEnabled || effects.thoughtBubblesEnabled || effects.poetryCardsEnabled {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "sparkles")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(defaultAccent)
+                                            Text(effects.systemAndLetterCardsEnabled
+                                                 ? "【系统提示】语境玻璃卡片已启用"
+                                                 : (effects.poetryCardsEnabled ? "「诗词典雅排版已启用」" : "（内心独白气泡已启用）"))
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(paperTextColor.opacity(0.82))
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(defaultAccent.opacity(previewIsDark ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(defaultAccent.opacity(0.32), lineWidth: 0.8)
+                                        )
+                                    }
+                                }
+                                .padding(4)
+                                .hotspotHighlight(
+                                    active: currentModule == .dialogueHighlight,
+                                    tag: "对话与跟读高亮",
+                                    accent: defaultAccent,
+                                    palette: previewPalette
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .id("preview-dialogue")
+
+                            // God Comment Card Hotspot
+                            Button {
+                                jumpToModule(.godComment)
+                            } label: {
+                                ReaderCSSGodCommentCardView(
+                                    text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！",
+                                    containerBlock: css.godComment,
+                                    tagBlock: css.godCommentTag,
+                                    textBlock: css.godCommentText,
                                     baseFont: bodyUIFont,
                                     accent: accentUI,
                                     ink: paperTextUI,
                                     secondaryInk: secondaryInkUI,
-                                    paper: paperBgUI
+                                    paper: paperBgUI,
+                                    compact: true
                                 )
-                                .padding(4)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(
-                                            currentModule == .commentBubble ? defaultAccent : defaultAccent.opacity(0.35),
-                                            style: StrokeStyle(lineWidth: currentModule == .commentBubble ? 1.5 : 0.8, dash: [3, 2])
-                                        )
+                                .padding(2)
+                                .hotspotHighlight(
+                                    active: currentModule == .godComment,
+                                    tag: "神评卡片",
+                                    accent: defaultAccent,
+                                    palette: previewPalette
                                 )
                             }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                            .overlay(alignment: .bottomTrailing) {
-                                if !compact && currentModule == .commentBubble {
-                                    hotspotBadge("段评气泡", accent: defaultAccent, fg: previewPalette.primaryButtonFg)
-                                        .offset(x: 4, y: 12)
-                                }
+                            .buttonStyle(.plain)
+                            .id("preview-god")
+
+                            // Chapter-End 本章说 Glass Bar Hotspot (Direct-Tap to Customize)
+                            Button {
+                                jumpToModule(.chapterBar)
+                            } label: {
+                                ChapterEndCommentsGlassCard(
+                                    config: session.draft.commentStyle.chapterBar,
+                                    totalCount: 2403,
+                                    previews: ChapterEndCommentsGlassCard.samplePreviews,
+                                    palette: previewPalette,
+                                    paperColor: paperBgColor,
+                                    inkColor: paperTextColor,
+                                    isDark: previewIsDark,
+                                    compact: true
+                                )
+                                .padding(2)
+                                .hotspotHighlight(
+                                    active: currentModule == .chapterBar,
+                                    tag: "本章说栏",
+                                    accent: defaultAccent,
+                                    palette: previewPalette
+                                )
                             }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("编辑段评气泡样式")
-                    }
+                            .buttonStyle(.plain)
+                            .id("preview-chapterbar")
 
-                    // God Comment Card Hotspot
-                    if !compact {
-                        Button {
-                            jumpToModule(.godComment)
-                        } label: {
-                            ReaderCSSGodCommentCardView(
-                                text: "长安夜雨配半枚铜鱼符，氛围感直接拉满！",
-                                containerBlock: css.godComment,
-                                tagBlock: css.godCommentTag,
-                                textBlock: css.godCommentText,
-                                baseFont: bodyUIFont,
-                                accent: accentUI,
-                                ink: paperTextUI,
-                                secondaryInk: secondaryInkUI,
-                                paper: paperBgUI,
-                                compact: true
-                            )
-                            .padding(2)
-                            .hotspotHighlight(
-                                active: currentModule == .godComment,
-                                tag: "神评卡片",
-                                accent: defaultAccent,
-                                palette: previewPalette
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        // Chapter-End 本章说 Glass Bar Hotspot (Direct-Tap to Customize)
-                        Button {
-                            jumpToModule(.chapterBar)
-                        } label: {
-                            ChapterEndCommentsGlassCard(
-                                config: session.draft.commentStyle.chapterBar,
-                                totalCount: 2403,
-                                previews: ChapterEndCommentsGlassCard.samplePreviews,
-                                palette: previewPalette,
-                                paperColor: paperBgColor,
-                                inkColor: paperTextColor,
-                                isDark: previewIsDark,
-                                compact: true
-                            )
-                            .padding(2)
-                            .hotspotHighlight(
-                                active: currentModule == .chapterBar,
-                                tag: "本章说栏",
-                                accent: defaultAccent,
-                                palette: previewPalette
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // Footer Hotspot
-                    if !compact {
-                        Button {
-                            jumpToModule(.headerFooter)
-                        } label: {
-                            VStack(spacing: 4) {
-                                if hf.footerLeft != .none || hf.footerCenter != .none || hf.footerRight != .none {
-                                    HStack {
-                                        Text(previewMarginText(for: hf.footerLeft))
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        Text(previewMarginText(for: hf.footerCenter))
-                                            .frame(maxWidth: .infinity, alignment: .center)
-                                        Text(previewMarginText(for: hf.footerRight))
-                                            .frame(maxWidth: .infinity, alignment: .trailing)
-                                    }
-                                    .font(.system(size: min(10.5, CGFloat(hf.fontSize) * 0.82), design: .monospaced))
-                                    .foregroundStyle(marginTextColor)
-                                    .lineLimit(1)
+                            // Footer Hotspot (reflects live free widgets + footerHeight + progressBarStyle)
+                            Button {
+                                if currentModule == .headerFooter {
+                                    showFreeMarginCanvasEditor = true
+                                } else {
+                                    jumpToModule(.headerFooter)
                                 }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    previewMarginBandRow(
+                                        widgets: footerPreviewWidgets,
+                                        hf: hf,
+                                        marginTextColor: marginTextColor,
+                                        paperTextColor: paperTextColor,
+                                        emptyPlaceholder: ""
+                                    )
+                                    .frame(minHeight: max(16, CGFloat(hf.footerHeight) * 0.85))
 
-                                if hf.progressBarStyle != .hidden {
-                                    ZStack(alignment: .leading) {
-                                        Capsule()
-                                            .fill(marginTextColor.opacity(0.22))
-                                            .frame(height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
-                                        Capsule()
-                                            .fill(defaultAccent.opacity(0.82))
-                                            .frame(width: 96, height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
+                                    if showPreviewProgressBar {
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(marginTextColor.opacity(0.22))
+                                                .frame(height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
+                                            Capsule()
+                                                .fill(defaultAccent.opacity(0.82))
+                                                .frame(width: 96, height: hf.progressBarStyle == .chapterTicks ? 3.0 : 1.5)
+                                        }
                                     }
                                 }
+                                .padding(.top, 2)
+                                .padding(.horizontal, 4)
+                                .hotspotHighlight(
+                                    active: currentModule == .headerFooter,
+                                    tag: "页脚 · 点此全屏排版",
+                                    accent: defaultAccent,
+                                    palette: previewPalette
+                                )
                             }
-                            .padding(.top, 2)
+                            .buttonStyle(.plain)
+                            .id("preview-footer")
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, padTop)
+                    .padding(.bottom, padBottom)
+                    .padding(.leading, padLeft)
+                    .padding(.trailing, padRight)
+                }
+                .onChange(of: activeModule) { _, newMod in
+                    guard let newMod, !compact else { return }
+                    let anchorID: String = switch newMod {
+                    case .headerFooter: "preview-header"
+                    case .chapterTitle: "preview-title"
+                    case .typography, .commentBubble: "preview-typography"
+                    case .dialogueHighlight: "preview-dialogue"
+                    case .godComment: "preview-god"
+                    case .chapterBar: "preview-chapterbar"
+                    default: "preview-header"
+                    }
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        scrollProxy.scrollTo(anchorID, anchor: .center)
                     }
                 }
-                .padding(.top, padTop)
-                .padding(.bottom, padBottom)
-                .padding(.leading, padLeft)
-                .padding(.trailing, padRight)
             }
 
             // Corner Direct-Tap Pill for Paper/Wallpaper (or Restore Hint in Compact Mode)
@@ -773,6 +862,114 @@ extension ThemeEditorView {
         case .time: return "21:30"
         case .battery: return "86%"
         case .timeAndBattery: return "21:30  86%"
+        }
+    }
+
+    @ViewBuilder
+    private func previewMarginBandRow(
+        widgets: [ReaderFreeMarginWidget],
+        hf: ReaderHeaderFooterConfig,
+        marginTextColor: Color,
+        paperTextColor: Color,
+        emptyPlaceholder: String
+    ) -> some View {
+        let sorted = widgets.sorted { $0.xRatio < $1.xRatio }
+        let snap = ReaderStatusTicker.shared.snapshot
+        let ctx = ReaderMarginDisplayContext(
+            bookTitle: "长安夜雨",
+            chapterTitle: "第十二章 朱雀街的灯笼",
+            pageIndex: 2,
+            pageCount: 9,
+            chapterIndex: 11,
+            totalChapters: 324,
+            chapterProgressText: "38.4%",
+            sessionReadingMinutes: 18,
+            remainingChapterMinutes: 5
+        )
+        if sorted.isEmpty {
+            if !emptyPlaceholder.isEmpty {
+                Text(emptyPlaceholder)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(marginTextColor.opacity(0.75))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        } else {
+            HStack(spacing: 8) {
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, widget in
+                    if idx > 0 {
+                        Spacer(minLength: 4)
+                    }
+                    let label = widget.kind == .battery
+                        ? "🔋"
+                        : ctx.formattedText(
+                            for: widget,
+                            timeText: snap.timeText,
+                            timeWithSecondsText: snap.timeWithSecondsText,
+                            dateText: snap.dateText,
+                            weekdayText: snap.weekdayText,
+                            batteryPercentText: snap.batteryPercentText,
+                            customDateString: { ReaderStatusTicker.formattedCustomDate(pattern: $0) }
+                        )
+                    let widgetSize = min(13, CGFloat(widget.fontSize ?? hf.fontSize) * 0.88)
+                    let widgetAlpha = min(max(widget.opacity ?? hf.opacity, 0.2), 1.0)
+                    let textView = Text(label.isEmpty ? widget.kind.displayName : label)
+                        .font(.system(size: widgetSize, design: .monospaced))
+                        .foregroundStyle(paperTextColor.opacity(widgetAlpha))
+                        .lineLimit(1)
+
+                    if hf.chromeStyle == .glassCapsule {
+                        textView
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(paperTextColor.opacity(0.08), in: Capsule())
+                    } else {
+                        textView
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func ttsHighlightPreviewRow(
+        text: AttributedString,
+        font: Font,
+        kerning: CGFloat,
+        lineSpace: CGFloat,
+        textColor: Color,
+        ttsStyle: TTSHighlightStyle,
+        ttsColor: Color
+    ) -> some View {
+        let baseText = Text(text)
+            .font(font)
+            .kerning(kerning)
+            .lineSpacing(lineSpace)
+            .foregroundStyle(textColor)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        switch ttsStyle {
+        case .tintPill:
+            baseText
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(ttsColor.opacity(previewIsDark ? 0.22 : 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        case .underline:
+            VStack(alignment: .leading, spacing: 3) {
+                baseText
+                Rectangle()
+                    .fill(ttsColor.opacity(0.85))
+                    .frame(height: 2)
+                    .clipShape(Capsule())
+            }
+        case .leftBar:
+            HStack(spacing: 8) {
+                Capsule()
+                    .fill(ttsColor.opacity(0.9))
+                    .frame(width: 3)
+                baseText
+            }
+            .padding(.vertical, 2)
         }
     }
 }

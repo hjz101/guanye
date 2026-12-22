@@ -1024,18 +1024,28 @@ extension ThemeEditorView {
         }
     }
 
-    // MARK: - Deck Card 8: Reader Header & Footer Slot Editor
+    // MARK: - Deck Card 8: Reader Free-Drag Header & Footer Editor
 
     var headerFooterControls: some View {
-        VStack(spacing: 12) {
+        let hf = session.draft.headerFooter
+        let bodyWidgets = hf.layoutMode == .freeCanvas ? hf.freeWidgets : hf.seededFreeWidgetsFromClassic()
+        let firstCount = (hf.layoutMode == .freeCanvas && hf.useSeparateFirstPageLayout)
+            ? hf.firstPageWidgets.count
+            : bodyWidgets.count
+
+        return VStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("页眉三槽位编排（顶部）")
+                    Text("全屏自由拖拽页眉页脚")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
                     Button("恢复默认") {
-                        session.draft.headerFooter = .default
+                        var reset = ReaderHeaderFooterConfig.default
+                        reset.layoutMode = .freeCanvas
+                        reset.freeWidgets = reset.seededFreeWidgetsFromClassic()
+                        reset.firstPageWidgets = reset.seededFirstPageWidgetsFromClassic()
+                        session.draft.headerFooter = reset
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(editorChromePalette.accent)
@@ -1051,7 +1061,7 @@ extension ThemeEditorView {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("进入全屏自由拖拽画布")
                                 .font(.subheadline.weight(.semibold))
-                            Text("自由添加时间/电量/进度等 21 类组件，支持首页与正文独立排版")
+                            Text("添加时间/电量/进度等 21 类组件，自由拖动与首页/正文独立配置")
                                 .font(.caption2)
                                 .opacity(0.86)
                                 .lineLimit(1)
@@ -1068,61 +1078,36 @@ extension ThemeEditorView {
                 }
                 .buttonStyle(.plain)
 
-                Picker("页眉页脚排版模式", selection: Binding(
-                    get: { session.draft.headerFooter.layoutMode },
-                    set: { newMode in
-                        session.draft.headerFooter.layoutMode = newMode
-                        if newMode == .freeCanvas && session.draft.headerFooter.freeWidgets.isEmpty {
-                            session.draft.headerFooter.freeWidgets = session.draft.headerFooter.seededFreeWidgetsFromClassic()
-                        }
-                    }
-                )) {
-                    ForEach(ReaderMarginLayoutMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                if session.draft.headerFooter.layoutMode == .freeCanvas {
-                    HStack(spacing: 8) {
-                        let firstCount = session.draft.headerFooter.useSeparateFirstPageLayout
-                            ? session.draft.headerFooter.firstPageWidgets.count
-                            : session.draft.headerFooter.freeWidgets.count
-                        Text("首页 \(firstCount) 项 · 正文 \(session.draft.headerFooter.freeWidgets.count) 项")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(editorChromePalette.inkSecondary)
-                        Spacer()
-                        Button("按六宫格重排") {
-                            session.draft.headerFooter.freeWidgets = session.draft.headerFooter.seededFreeWidgetsFromClassic()
-                            session.draft.headerFooter.firstPageWidgets = session.draft.headerFooter.seededFirstPageWidgetsFromClassic()
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(editorChromePalette.accent)
-                        .buttonStyle(.plain)
-                    }
-                    .padding(10)
-                    .background(editorChromePalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                HStack(spacing: 8) {
+                    Text("首页 \(firstCount) 项 · 正文 \(bodyWidgets.count) 项")
+                        .font(.caption2.monospacedDigit().weight(.medium))
+                        .foregroundStyle(editorChromePalette.inkSecondary)
+                    Spacer()
+                    Text("页眉 \(Int(hf.headerHeight.rounded()))pt · 页脚 \(Int(hf.footerHeight.rounded()))pt")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(editorChromePalette.inkMuted)
                 }
 
-                marginSlotRow("顶部左侧", selection: $session.draft.headerFooter.headerLeft)
-                Divider().opacity(0.3)
-                marginSlotRow("顶部居中", selection: $session.draft.headerFooter.headerCenter)
-                Divider().opacity(0.3)
-                marginSlotRow("顶部右侧", selection: $session.draft.headerFooter.headerRight)
-            }
-            .padding(12)
-            .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("页脚三槽位编排（底部）")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-
-                marginSlotRow("底部左侧", selection: $session.draft.headerFooter.footerLeft)
-                Divider().opacity(0.3)
-                marginSlotRow("底部居中", selection: $session.draft.headerFooter.footerCenter)
-                Divider().opacity(0.3)
-                marginSlotRow("底部右侧", selection: $session.draft.headerFooter.footerRight)
+                if !bodyWidgets.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(bodyWidgets) { w in
+                                HStack(spacing: 4) {
+                                    Image(systemName: w.kind.systemImage)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(editorChromePalette.accent)
+                                    Text(w.kind.displayName)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(editorChromePalette.inkPrimary)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(editorChromePalette.cardSurface, in: Capsule())
+                                .overlay(Capsule().strokeBorder(editorChromePalette.cardBorder, lineWidth: 0.6))
+                            }
+                        }
+                    }
+                }
             }
             .padding(12)
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1140,12 +1125,12 @@ extension ThemeEditorView {
 
                 Divider().opacity(0.3)
 
-                labeledSlider("页眉页脚字号", valueText: String(format: "%.1f pt", session.draft.headerFooter.fontSize)) {
+                labeledSlider("默认字号", valueText: String(format: "%.1f pt", session.draft.headerFooter.fontSize)) {
                     Slider(value: $session.draft.headerFooter.fontSize, in: 9...15, step: 0.5)
                         .tint(editorChromePalette.accent)
                 }
 
-                labeledSlider("页眉页脚淡隐透明度", valueText: "\(themeSafeInt(session.draft.headerFooter.opacity * 100))%") {
+                labeledSlider("默认淡隐透明度", valueText: "\(themeSafeInt(session.draft.headerFooter.opacity * 100))%") {
                     Slider(value: $session.draft.headerFooter.opacity, in: 0.20...0.95, step: 0.05)
                         .tint(editorChromePalette.accent)
                 }
@@ -1174,7 +1159,7 @@ extension ThemeEditorView {
                 }
 
                 HStack {
-                    Text("底部阅读进度条")
+                    Text("进度条样式")
                         .font(.subheadline)
                         .foregroundStyle(editorChromePalette.inkPrimary)
                     Spacer()
@@ -1189,22 +1174,6 @@ extension ThemeEditorView {
             }
             .padding(12)
             .background(editorChromePalette.cardElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-    }
-
-    private func marginSlotRow(_ label: String, selection: Binding<ReaderMarginSlot>) -> some View {
-        HStack {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(editorChromePalette.inkPrimary)
-            Spacer()
-            Picker(label, selection: selection) {
-                ForEach(ReaderMarginSlot.allCases) { slot in
-                    Text(slot.displayName).tag(slot)
-                }
-            }
-            .pickerStyle(.menu)
-            .tint(editorChromePalette.accent)
         }
     }
 

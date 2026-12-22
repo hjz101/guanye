@@ -272,7 +272,8 @@ final class ThemeEditingSession {
         colorsAndGlass: Bool = false,
         settingsCards: Bool = false,
         icons: Bool = false,
-        headerFooter: Bool = false
+        headerFooter: Bool = false,
+        dialogueHighlight: Bool = false
     ) {
         lastUndoPushAt = nil
         var next = draft
@@ -324,6 +325,8 @@ final class ThemeEditingSession {
         if icons { next.iconOverrides = initial.iconOverrides }
         if headerFooter {
             next.headerFooter = initial.headerFooter
+        }
+        if dialogueHighlight {
             next.readerPaper.dialogueColorHex = initial.readerPaper.dialogueColorHex
             next.readerPaper.dialogueHighlightStyle = initial.readerPaper.dialogueHighlightStyle
             next.readerPaper.dialogueBubbleStripQuotes = initial.readerPaper.dialogueBubbleStripQuotes

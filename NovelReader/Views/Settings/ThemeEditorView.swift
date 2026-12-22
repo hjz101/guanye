@@ -45,7 +45,7 @@ struct ThemeEditorView: View {
         var scopedModules: [EditorDeckModule] {
             switch self {
             case .reader:
-                return [.typography, .chapterTitle, .commentBubble, .godComment, .chapterBar, .paperAndWallpaper, .headerFooter]
+                return [.typography, .chapterTitle, .commentBubble, .godComment, .chapterBar, .paperAndWallpaper, .headerFooter, .dialogueHighlight]
             case .bookshelf:
                 return [.colorsAndGlass, .paperAndWallpaper, .settingsCards, .icons]
             case .settings:
@@ -90,6 +90,7 @@ struct ThemeEditorView: View {
         case settingsCards = "栏目样式"
         case icons = "全局图标"
         case headerFooter = "页眉页脚"
+        case dialogueHighlight = "对话高亮"
 
         var id: String { rawValue }
 
@@ -104,7 +105,8 @@ struct ThemeEditorView: View {
             case .colorsAndGlass: return "paintpalette"
             case .settingsCards: return "rectangle.stack"
             case .icons: return "app.grid"
-            case .headerFooter: return "doc.plaintext"
+            case .headerFooter: return "rectangle.topthird.inset.filled"
+            case .dialogueHighlight: return "text.quote"
             }
         }
     }
@@ -166,6 +168,7 @@ struct ThemeEditorView: View {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             activeModule = module
             isInspectorCollapsed = false
+            isDeckExpanded = false
             if let preferredCanvas {
                 canvasMode = preferredCanvas
             }
@@ -718,6 +721,7 @@ struct ThemeEditorView: View {
         case .settingsCards: session.resetModule(settingsCards: true)
         case .icons: session.resetModule(icons: true)
         case .headerFooter: session.resetModule(headerFooter: true)
+        case .dialogueHighlight: session.resetModule(dialogueHighlight: true)
         }
     }
 
@@ -782,10 +786,9 @@ struct ThemeEditorView: View {
         case .icons:
             iconSlotControls
         case .headerFooter:
-            VStack(spacing: 12) {
-                headerFooterControls
-                dialogueAndTTSCard
-            }
+            headerFooterControls
+        case .dialogueHighlight:
+            dialogueAndTTSCard
         }
     }
 

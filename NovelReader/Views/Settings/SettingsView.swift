@@ -21,6 +21,33 @@ struct SettingsView: View {
         let last7DayPoints: [DailyReadingPoint]
     }
 
+    enum SettingsDetailRoute: String, CaseIterable, Identifiable, Hashable {
+        case readingStats
+        case themeStudio
+        case bookSources
+        case customAPI
+        case opds
+        case ipadLayout
+        case eyeCare
+        case sceneAutomation
+        case ttsEngine
+        case aiCompanion
+        case notesLibrary
+        case replaceRules
+        case highlightRules
+        case contextualTypesetting
+        case smartFormat
+        case iCloudSync
+        case webDAV
+        case timeMachine
+        case wifiTransfer
+        case offlineDownloads
+        case cacheStorage
+        case diagnosticLogs
+
+        var id: String { rawValue }
+    }
+
     @State private var highlightRuleStore = HighlightRuleStore.shared
     @State private var contextualTypesettingStore = ContextualTypesettingStore.shared
     @State private var aiCompanion = AIReadingCompanionStore.shared
@@ -30,6 +57,12 @@ struct SettingsView: View {
     @State private var detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
     @State private var hasDiagnosticAlert = AppDiagnosticLog.shared.hasUnresolvedCrashOrAbnormalExit
     @State private var cachedJournalStrip: JournalStripSummary?
+    @State private var containerWidth: CGFloat = 390
+    @State private var selectedSplitRoute: SettingsDetailRoute = .themeStudio
+
+    private var isSplitMode: Bool {
+        AdaptiveLayoutMetrics.isWideSplitEligible(width: containerWidth)
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -74,39 +107,126 @@ struct SettingsView: View {
         let journalStrip = (cachedJournalStrip?.signature == stripSig ? cachedJournalStrip : nil)
             ?? computeJournalStrip(signature: stripSig)
 
-        NavigationStack {
-            // Stack guard: keeps SettingsView.Body < 8 KB for iOS 1 MB main-thread stack.
-            AnyView(settingsScrollStage(journalStrip: journalStrip))
-                .trackDockScrollCollapse()
-                .groupedStudyCanvas(palette)
-                .toolbar(.hidden, for: .navigationBar)
-                .task(id: stripSig) {
-                    if cachedJournalStrip?.signature != stripSig {
-                        cachedJournalStrip = journalStrip
+        return AnyView(
+            Group {
+                if isSplitMode {
+                    HStack(spacing: 0) {
+                        AnyView(settingsScrollStage(journalStrip: journalStrip))
+                            .frame(width: 356)
+                            .groupedStudyCanvas(palette)
+
+                        Rectangle()
+                            .fill(palette.cardBorder.opacity(0.55))
+                            .frame(width: 0.8)
+                            .ignoresSafeArea()
+
+                        NavigationStack {
+                            settingsDestinationView(for: selectedSplitRoute)
+                        }
+                        .id(selectedSplitRoute)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else {
+                    NavigationStack {
+                        // Stack guard: keeps SettingsView.Body < 8 KB for iOS 1 MB main-thread stack.
+                        AnyView(settingsScrollStage(journalStrip: journalStrip))
+                            .trackDockScrollCollapse()
+                            .groupedStudyCanvas(palette)
+                            .toolbar(.hidden, for: .navigationBar)
                     }
                 }
-                .sheet(isPresented: $showTypographySheet) {
-                    ReaderSettingsSheet(showHeaderPreview: true) {}
-                        .presentationDetents([.height(580), .large])
-                        .presentationDragIndicator(.visible)
-                        .presentationCornerRadius(28)
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                    containerWidth = newWidth
                 }
-                .task(id: cacheSizeRefreshToken) {
-                    let bytes = await Task.detached(priority: .utility) {
-                        CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
-                    }.value
-                    coverCacheBytes = bytes
+            }
+            .task(id: stripSig) {
+                if cachedJournalStrip?.signature != stripSig {
+                    cachedJournalStrip = journalStrip
                 }
-                .onReceive(NotificationCenter.default.publisher(for: CoverImageCache.didChange)) { _ in
-                    cacheSizeRefreshToken += 1
+            }
+            .sheet(isPresented: $showTypographySheet) {
+                ReaderSettingsSheet(showHeaderPreview: true) {}
+                    .presentationDetents([.height(580), .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(28)
+            }
+            .task(id: cacheSizeRefreshToken) {
+                let bytes = await Task.detached(priority: .utility) {
+                    CoverImageCache.shared.diskCacheSizeBytes() + AudioEpisodeCache.shared.diskCacheSizeBytes()
+                }.value
+                coverCacheBytes = bytes
+            }
+            .onReceive(NotificationCenter.default.publisher(for: CoverImageCache.didChange)) { _ in
+                cacheSizeRefreshToken += 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AudioEpisodeCache.didChange)) { _ in
+                cacheSizeRefreshToken += 1
+            }
+            .onAppear {
+                detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
+                hasDiagnosticAlert = AppDiagnosticLog.shared.hasUnresolvedCrashOrAbnormalExit
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func settingsRouteLink<Label: View>(
+        _ route: SettingsDetailRoute,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        if isSplitMode {
+            let isSelected = selectedSplitRoute == route
+            Button {
+                withAnimation(AppMotion.snappy) {
+                    selectedSplitRoute = route
                 }
-                .onReceive(NotificationCenter.default.publisher(for: AudioEpisodeCache.didChange)) { _ in
-                    cacheSizeRefreshToken += 1
-                }
-                .onAppear {
-                    detailedLoggingEnabled = AppDiagnosticLog.shared.isDetailedLoggingEnabled
-                    hasDiagnosticAlert = AppDiagnosticLog.shared.hasUnresolvedCrashOrAbnormalExit
-                }
+            } label: {
+                label()
+                    .background(
+                        isSelected ? palette.accent.opacity(0.10) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+            .ipadHoverHighlight()
+        } else {
+            NavigationLink {
+                settingsDestinationView(for: route)
+            } label: {
+                label()
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+        }
+    }
+
+    private func settingsDestinationView(for route: SettingsDetailRoute) -> AnyView {
+        switch route {
+        case .readingStats: return AnyView(ReadingStatsView())
+        case .themeStudio: return AnyView(ThemeStudioView())
+        case .bookSources: return AnyView(BookSourceManagerView())
+        case .customAPI: return AnyView(CustomAPISettingsView())
+        case .opds: return AnyView(OPDSCatalogListView())
+        case .ipadLayout: return AnyView(IPadLayoutSettingsView())
+        case .eyeCare: return AnyView(EyeCareSettingsView())
+        case .sceneAutomation: return AnyView(SceneAutomationSettingsView())
+        case .ttsEngine: return AnyView(TTSEngineConfigView())
+        case .aiCompanion: return AnyView(AICompanionSettingsView())
+        case .notesLibrary: return AnyView(ReadingNotesLibraryView())
+        case .replaceRules: return AnyView(ReplaceRulesView())
+        case .highlightRules: return AnyView(HighlightRulesView())
+        case .contextualTypesetting: return AnyView(ContextualTypesettingView())
+        case .smartFormat: return AnyView(WebNovelSmartFormatSettingsView())
+        case .iCloudSync: return AnyView(CloudKitSyncSettingsView())
+        case .webDAV: return AnyView(WebDAVSettingsView())
+        case .timeMachine: return AnyView(LocalBackupTimeMachineView())
+        case .wifiTransfer: return AnyView(WiFiTransferView())
+        case .offlineDownloads: return AnyView(OfflineDownloadCenterView())
+        case .cacheStorage: return AnyView(CacheStorageView())
+        case .diagnosticLogs: return AnyView(DiagnosticLogsView())
         }
     }
 
@@ -126,6 +246,7 @@ struct SettingsView: View {
             .padding(.horizontal, 18)
             .padding(.top, 8)
             .padding(.bottom, 96)
+            .adaptiveCenteredContent(maxWidth: isSplitMode ? 400 : AdaptiveLayoutMetrics.centeredFormMaxWidth)
         }
     }
 
@@ -173,9 +294,7 @@ struct SettingsView: View {
                 .padding(.top, 4)
 
                 // 2. Bento Top Strip: Reading Journal + 7-Day Mini Bar Chart (Direct to Stats)
-                NavigationLink {
-                    ReadingStatsView()
-                } label: {
+                settingsRouteLink(.readingStats) {
                     HStack(spacing: 12) {
                         HStack(spacing: 6) {
                             Text("阅读手账")
@@ -203,15 +322,11 @@ struct SettingsView: View {
                     .frame(minHeight: 52)
                     .groupedStudyCard(palette)
                 }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.98))
 
                 // 3. Unified Appearance & Theme Hero Card (consolidating Theme Studio, Asset Library & Launch Animations)
-                NavigationLink {
-                    ThemeStudioView()
-                } label: {
+                settingsRouteLink(.themeStudio) {
                     themeBentoTile
                 }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.982))
             }
         )
     }
@@ -219,9 +334,7 @@ struct SettingsView: View {
     // 4. Group 1: Book Sources & Interfaces
     private var sourcesGroupSection: AnyView {
         settingsGroupCard {
-            NavigationLink {
-                BookSourceManagerView()
-            } label: {
+            settingsRouteLink(.bookSources) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsSources,
@@ -230,13 +343,10 @@ struct SettingsView: View {
                     accentBadge: enabledSourcesCount > 0
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                CustomAPISettingsView()
-            } label: {
+            settingsRouteLink(.customAPI) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsAPI,
@@ -245,13 +355,10 @@ struct SettingsView: View {
                     accentBadge: !apiConfig.baseURL.isEmpty
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                OPDSCatalogListView()
-            } label: {
+            settingsRouteLink(.opds) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsOPDS,
@@ -259,7 +366,6 @@ struct SettingsView: View {
                     badge: "HTTPS"
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
         }
     }
 
@@ -278,12 +384,37 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+            .ipadHoverHighlight()
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                EyeCareSettingsView()
-            } label: {
+            settingsRouteLink(.ipadLayout) {
+                HStack(spacing: 12) {
+                    Image(systemName: "ipad.landscape")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 32, height: 32)
+                        .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Text("iPad 大屏布局与交互")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(palette.settingsTitleColor)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(settings.ipadNavigationStyle.displayName)
+                        .font(.caption)
+                        .foregroundStyle(palette.settingsSubtitleColor)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted.opacity(0.7))
+                }
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
+            settingsRouteLink(.eyeCare) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsEyeCare,
@@ -292,13 +423,10 @@ struct SettingsView: View {
                     accentBadge: eyeCare.isEnabled
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                SceneAutomationSettingsView()
-            } label: {
+            settingsRouteLink(.sceneAutomation) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsSceneAutomation,
@@ -307,13 +435,10 @@ struct SettingsView: View {
                     accentBadge: SceneAutomationStore.shared.isEnabled
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                TTSEngineConfigView()
-            } label: {
+            settingsRouteLink(.ttsEngine) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsTTS,
@@ -322,13 +447,10 @@ struct SettingsView: View {
                     accentBadge: ttsPlayer.engineConfig.activeEngine != .system
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                AICompanionSettingsView()
-            } label: {
+            settingsRouteLink(.aiCompanion) {
                 let modelBadge = aiCompanion.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
                 SettingsCompactRow(
                     palette: palette,
@@ -338,29 +460,23 @@ struct SettingsView: View {
                     accentBadge: aiCompanion.isConfigured
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                ReadingNotesLibraryView()
-            } label: {
+            settingsRouteLink(.notesLibrary) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsNotes,
                     title: "书房摘录与划线本"
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
         }
     }
 
     // 6. Group 3: Text Rules
     private var rulesGroupSection: AnyView {
         settingsGroupCard {
-            NavigationLink {
-                ReplaceRulesView()
-            } label: {
+            settingsRouteLink(.replaceRules) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsReplace,
@@ -369,13 +485,10 @@ struct SettingsView: View {
                     accentBadge: enabledReplaceCount > 0
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                HighlightRulesView()
-            } label: {
+            settingsRouteLink(.highlightRules) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsHighlight,
@@ -384,13 +497,10 @@ struct SettingsView: View {
                     accentBadge: highlightRuleStore.enabledCount > 0
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                ContextualTypesettingView()
-            } label: {
+            settingsRouteLink(.contextualTypesetting) {
                 let readerPaper = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).readerPaper
                 let activeCount = contextualTypesettingStore.enabledFeatureCount(themePaper: readerPaper)
                 SettingsCompactRow(
@@ -401,13 +511,10 @@ struct SettingsView: View {
                     accentBadge: activeCount > 0
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                WebNovelSmartFormatSettingsView()
-            } label: {
+            settingsRouteLink(.smartFormat) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsSmartFormat,
@@ -416,16 +523,13 @@ struct SettingsView: View {
                     accentBadge: WebNovelSmartFormatStore.shared.isEnabled
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
         }
     }
 
     // 7. Group 4: Sync, Transfer & Storage
     private var syncStorageGroupSection: AnyView {
         settingsGroupCard {
-            NavigationLink {
-                CloudKitSyncSettingsView()
-            } label: {
+            settingsRouteLink(.iCloudSync) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsICloud,
@@ -434,13 +538,10 @@ struct SettingsView: View {
                     accentBadge: CloudKitSyncService.shared.isEnabled
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                WebDAVSettingsView()
-            } label: {
+            settingsRouteLink(.webDAV) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsWebDAV,
@@ -448,13 +549,10 @@ struct SettingsView: View {
                     badge: "配置"
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                LocalBackupTimeMachineView()
-            } label: {
+            settingsRouteLink(.timeMachine) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsTimeMachine,
@@ -462,13 +560,10 @@ struct SettingsView: View {
                     badge: ".guanyebackup"
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                WiFiTransferView()
-            } label: {
+            settingsRouteLink(.wifiTransfer) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsWiFi,
@@ -477,13 +572,10 @@ struct SettingsView: View {
                     accentBadge: true
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                OfflineDownloadCenterView()
-            } label: {
+            settingsRouteLink(.offlineDownloads) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsDownloads,
@@ -491,7 +583,6 @@ struct SettingsView: View {
                     badge: "队列"
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
 
             Divider().opacity(0.28).padding(.leading, 44)
 
@@ -522,9 +613,7 @@ struct SettingsView: View {
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                CacheStorageView()
-            } label: {
+            settingsRouteLink(.cacheStorage) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsStorage,
@@ -532,7 +621,6 @@ struct SettingsView: View {
                     badge: ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
         }
     }
 
@@ -560,9 +648,7 @@ struct SettingsView: View {
 
             Divider().opacity(0.28).padding(.leading, 44)
 
-            NavigationLink {
-                DiagnosticLogsView()
-            } label: {
+            settingsRouteLink(.diagnosticLogs) {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsLogs,
@@ -572,7 +658,6 @@ struct SettingsView: View {
                     destructiveBadge: hasDiagnosticAlert
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
         }
     }
 

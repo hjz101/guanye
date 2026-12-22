@@ -43,6 +43,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let highlightRules: [HighlightRule]
     let showFooterTimeAndBattery: Bool
     let dualColumnInLandscape: Bool
+    let singleColumnWidthMode: ReaderSingleColumnWidthMode
     let bionicReadingEnabled: Bool
     let bionicStrength: Double
     let verticalWritingEnabled: Bool
@@ -88,6 +89,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         highlightRules: [HighlightRule] = [],
         showFooterTimeAndBattery: Bool = true,
         dualColumnInLandscape: Bool = true,
+        singleColumnWidthMode: ReaderSingleColumnWidthMode = .comfortable,
         bionicReadingEnabled: Bool = false,
         bionicStrength: Double = 0.45,
         verticalWritingEnabled: Bool = false
@@ -134,6 +136,7 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.highlightRules = highlightRules
         self.showFooterTimeAndBattery = showFooterTimeAndBattery
         self.dualColumnInLandscape = dualColumnInLandscape
+        self.singleColumnWidthMode = singleColumnWidthMode
         self.bionicReadingEnabled = bionicReadingEnabled
         self.bionicStrength = bionicStrength
         self.verticalWritingEnabled = verticalWritingEnabled

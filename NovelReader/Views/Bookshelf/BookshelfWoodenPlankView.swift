@@ -14,6 +14,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
     let books: [Book]
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
+    var containerWidth: CGFloat = 390
     let isBatchEditing: Bool
     let selectedBookIDs: Set<UUID>
     let isRefreshingUpdates: Bool
@@ -31,8 +32,13 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
 
     @State private var selectedSpineBookID: UUID?
 
+    private var columnCount: Int {
+        AdaptiveLayoutMetrics.woodenPlankColumns(for: containerWidth)
+    }
+
     private func computeStandingShelfBooks() -> [Book] {
-        let recent = Array(books.sorted { $0.lastReadAt > $1.lastReadAt }.prefix(11))
+        let limit = AdaptiveLayoutMetrics.woodenPlankStandingSpineLimit(for: containerWidth)
+        let recent = Array(books.sorted { $0.lastReadAt > $1.lastReadAt }.prefix(limit))
         guard recent.count > 1 else { return recent }
         let newest = recent[0]
         let others = Array(recent.dropFirst().reversed())
@@ -47,7 +53,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
     }
 
     private var gridRows: [[Book]] {
-        Self.chunkIntoRows(books, columns: 4)
+        Self.chunkIntoRows(books, columns: columnCount)
     }
 
     var body: some View {
@@ -68,6 +74,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
                         PlankGridRowView(
                             rowIndex: rowIndex,
                             rowBooks: rowBooks,
+                            columns: columnCount,
                             palette: palette,
                             colorScheme: colorScheme,
                             shelfNamespace: shelfNamespace,
@@ -115,6 +122,7 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
                             .offset(y: isSelected && !isRightmost ? -6 : 0)
                             .animation(AppMotion.snappy, value: activeID)
                             .matchedTransitionSource(id: "plank-spine-\(book.id)", in: shelfNamespace)
+                            .ipadHoverLift()
                             .onTapGesture {
                                 if isSelected {
                                     onOpenBook(book, "plank-spine-\(book.id)")
@@ -595,6 +603,7 @@ private struct FeaturedSpineInfoRow: View {
 private struct PlankGridRowView<BookMenu: View>: View {
     let rowIndex: Int
     let rowBooks: [Book]
+    let columns: Int
     let palette: AppSkinPalette
     let colorScheme: ColorScheme
     let shelfNamespace: Namespace.ID
@@ -639,6 +648,7 @@ private struct PlankGridRowView<BookMenu: View>: View {
                     .opacity(isBatchEditing && !isSelected ? 0.68 : 1)
                     .frame(maxWidth: .infinity)
                     .matchedTransitionSource(id: "plank-grid-\(book.id)", in: shelfNamespace)
+                    .ipadHoverLift()
                     .onTapGesture {
                         if isBatchEditing {
                             onToggleSelection(book)
@@ -650,8 +660,8 @@ private struct PlankGridRowView<BookMenu: View>: View {
                         contextMenuBuilder(book)
                     }
                 }
-                if rowBooks.count < 4 {
-                    ForEach(0..<(4 - rowBooks.count), id: \.self) { _ in
+                if rowBooks.count < columns {
+                    ForEach(0..<(columns - rowBooks.count), id: \.self) { _ in
                         Color.clear.frame(maxWidth: .infinity)
                     }
                 }
@@ -690,8 +700,8 @@ private struct PlankGridRowView<BookMenu: View>: View {
                         }
                     }
                 }
-                if rowBooks.count < 4 {
-                    ForEach(0..<(4 - rowBooks.count), id: \.self) { _ in
+                if rowBooks.count < columns {
+                    ForEach(0..<(columns - rowBooks.count), id: \.self) { _ in
                         Color.clear.frame(maxWidth: .infinity)
                     }
                 }

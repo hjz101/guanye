@@ -8,6 +8,7 @@ struct BookshelfView: View {
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.appPrivacyLocked) var appPrivacyLocked
+    @Environment(\.openWindow) var openWindow
     @Environment(ReaderSettingsStore.self) var settings
     @Environment(CustomAPIConfigStore.self) var apiConfig
     @Environment(ThemeManager.self) var themeManager
@@ -55,6 +56,7 @@ struct BookshelfView: View {
     @State var showBatchGroupAlert = false
     @State var batchGroupInput = ""
     @State var showBatchDeleteConfirm = false
+    @State var containerWidth: CGFloat = 390
     @State private var widgetPublisher = ReadingWidgetSnapshotPublisher()
     struct ExportedFileItem: Identifiable, Equatable {
         let id = UUID()
@@ -233,6 +235,13 @@ struct BookshelfView: View {
         NavigationStack {
             // Stack guard: keeps BookshelfView.Body < 8 KB for iOS 1 MB main-thread stack.
             AnyView(bookshelfPresentationsStage)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { newWidth in
+                    if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                        containerWidth = newWidth
+                    }
+                }
                 .overlay {
                     if isProcessingImport {
                         AppLoadingIndicator(text: "正在装帧入架…")
@@ -502,6 +511,7 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
+                containerWidth: containerWidth,
                 isBatchEditing: isBatchEditing,
                 selectedBookIDs: selectedBookIDs,
                 isRefreshingUpdates: updateRadar.isRunning,

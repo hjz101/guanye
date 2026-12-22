@@ -43,6 +43,11 @@ struct BookDetailView: View {
     @State private var relatedSeasons: [DramaSeasonItem] = []
     @State private var isLoadingSeasons = false
     @State private var seasonSearchTask: Task<Void, Never>?
+    @State private var containerWidth: CGFloat = 390
+
+    private var isTwoColumnLayout: Bool {
+        AdaptiveLayoutMetrics.isBookDetailTwoColumn(width: containerWidth)
+    }
 
     init(result: SearchBookResult, alternateSources: [SearchBookResult] = []) {
         self.result = result
@@ -212,32 +217,58 @@ struct BookDetailView: View {
             ZStack {
                 StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        moduleFeed
-                        if let shelfFeedback {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.accent)
-                                Text(shelfFeedback)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkSecondary)
+                if isTwoColumnLayout {
+                    HStack(alignment: .top, spacing: 20) {
+                        ScrollView(showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 14) {
+                                renderModule(.hero, style: resolvedStyle)
+                                if let shelfFeedback {
+                                    shelfFeedbackPill(shelfFeedback)
+                                }
+                                bottomLiquidGlassDock
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(palette.cardElevated, in: Capsule())
-                            .transition(.opacity)
+                            .padding(.top, 12)
+                            .padding(.bottom, 24)
                         }
+                        .frame(width: 344)
+
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                moduleFeed(excludingHero: true)
+                            }
+                            .padding(.top, 12)
+                            .padding(.bottom, 36)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 32)
+                    .adaptiveCenteredContent(maxWidth: 1080)
+                    .padding(.horizontal, 20)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            moduleFeed(excludingHero: false)
+                            if let shelfFeedback {
+                                shelfFeedbackPill(shelfFeedback)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 32)
+                    }
                 }
-                .animation(AppMotion.snappy, value: shelfFeedback)
+            }
+            .animation(AppMotion.snappy, value: shelfFeedback)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                    containerWidth = newWidth
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                bottomLiquidGlassDock
+                if !isTwoColumnLayout {
+                    bottomLiquidGlassDock
+                }
             }
             .navigationTitle("书籍详情")
             .navigationBarTitleDisplayMode(.inline)
@@ -339,9 +370,27 @@ struct BookDetailView: View {
     // MARK: - Dynamic Module Feed (Driven by Plan 1 / Plan 3 + Native CSS Order & Visibility)
 
     @ViewBuilder
-    private var moduleFeed: some View {
+    private func shelfFeedbackPill(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(palette.accent)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(palette.cardElevated, in: Capsule())
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func moduleFeed(excludingHero: Bool) -> some View {
         let style = resolvedStyle
-        let modules = style.orderedVisibleModules
+        let modules = excludingHero
+            ? style.orderedVisibleModules.filter { $0 != .hero }
+            : style.orderedVisibleModules
         let pairTOCAndComments: Bool = {
             guard style.layoutStyle == .bento || style.layoutStyle == .centered,
                   supportsCommentsCard,

@@ -316,6 +316,7 @@ struct TasteFilteredSearchResultsView: View {
 
     @State private var tasteStore = TasteProfileStore.shared
     @State private var showBlocked = false
+    @State private var containerWidth: CGFloat = 390
 
     private var partitioned: (visible: [(AggregatedSearchBook, TasteMatchVerdict)], blocked: [(AggregatedSearchBook, String)]) {
         var visible: [(AggregatedSearchBook, TasteMatchVerdict)] = []
@@ -334,37 +335,19 @@ struct TasteFilteredSearchResultsView: View {
 
     var body: some View {
         let split = partitioned
-        LazyVStack(spacing: 11) {
-            ForEach(split.visible, id: \.0.id) { item in
-                HStack(spacing: 8) {
-                    NavigationLink {
-                        BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
-                    } label: {
-                        AggregatedSearchRow(
-                            group: item.0,
-                            palette: palette,
-                            matchBadge: item.1.isMatched ? "契合" : nil,
-                            onOpenCompare: nil
-                        )
+        let columns = AdaptiveLayoutMetrics.shelfListColumns(for: containerWidth)
+        VStack(alignment: .leading, spacing: 11) {
+            if columns > 1 {
+                let gridItems = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)
+                LazyVGrid(columns: gridItems, spacing: 11) {
+                    ForEach(split.visible, id: \.0.id) { item in
+                        searchResultRow(item)
                     }
-                    .buttonStyle(StudyCardPressStyle())
-
-                    if item.0.sourceCount > 1 {
-                        Button {
-                            onOpenCompare(item.0)
-                        } label: {
-                            VStack(spacing: 3) {
-                                Image(systemName: "tablecells")
-                                    .font(.caption.weight(.semibold))
-                                Text("\(item.0.sourceCount)源")
-                                    .font(.caption2.weight(.semibold))
-                            }
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 48, height: 64)
-                            .studyCard(palette, cornerRadius: 14)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("全源比对表，共 \(item.0.sourceCount) 个书源")
+                }
+            } else {
+                LazyVStack(spacing: 11) {
+                    ForEach(split.visible, id: \.0.id) { item in
+                        searchResultRow(item)
                     }
                 }
             }
@@ -425,6 +408,50 @@ struct TasteFilteredSearchResultsView: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                containerWidth = newWidth
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func searchResultRow(_ item: (AggregatedSearchBook, TasteMatchVerdict)) -> some View {
+        HStack(spacing: 8) {
+            NavigationLink {
+                BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
+            } label: {
+                AggregatedSearchRow(
+                    group: item.0,
+                    palette: palette,
+                    matchBadge: item.1.isMatched ? "契合" : nil,
+                    onOpenCompare: nil
+                )
+            }
+            .buttonStyle(StudyCardPressStyle())
+            .ipadHoverHighlight()
+
+            if item.0.sourceCount > 1 {
+                Button {
+                    onOpenCompare(item.0)
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "tablecells")
+                            .font(.caption.weight(.semibold))
+                        Text("\(item.0.sourceCount)源")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 48, height: 64)
+                    .studyCard(palette, cornerRadius: 14)
+                }
+                .buttonStyle(.plain)
+                .ipadHoverHighlight()
+                .accessibilityLabel("全源比对表，共 \(item.0.sourceCount) 个书源")
+            }
+        }
     }
 }
 
@@ -437,6 +464,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
 
     @State private var tasteStore = TasteProfileStore.shared
     @State private var showBlocked = false
+    @State private var containerWidth: CGFloat = 390
 
     private var partitioned: (visible: [(SearchBookResult, Bool)], blocked: [(SearchBookResult, String)]) {
         var visible: [(SearchBookResult, Bool)] = []

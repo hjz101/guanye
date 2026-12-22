@@ -262,12 +262,13 @@ extension BookshelfView {
         }
     }
 
-    // MARK: - Wooden Bookshelf Ledges (3 books per plank)
+    // MARK: - Wooden Bookshelf Ledges (Adaptive Columns by Container Width)
 
     func woodenShelfGrid(snapshot: ShelfDerivedSnapshot) -> some View {
         let list = snapshot.displayedBooks
-        let chunked = stride(from: 0, to: list.count, by: 3).map { start in
-            Array(list[start..<min(start + 3, list.count)])
+        let columns = AdaptiveLayoutMetrics.classicShelfColumns(for: containerWidth)
+        let chunked = stride(from: 0, to: list.count, by: columns).map { start in
+            Array(list[start..<min(start + columns, list.count)])
         }
 
         return LazyVStack(alignment: .leading, spacing: 14) {
@@ -298,6 +299,7 @@ extension BookshelfView {
                                     }
                                     .opacity(isBatchEditing && !isSelected ? 0.72 : 1)
                                     .matchedTransitionSource(id: "shelf-\(book.id)", in: shelfNamespace)
+                                    .ipadHoverLift()
                                     .onTapGesture {
                                         if isBatchEditing {
                                             toggleBatchSelection(for: book)
@@ -309,8 +311,8 @@ extension BookshelfView {
                                         bookContextMenu(for: book)
                                     }
                             }
-                            if rowBooks.count < 3 {
-                                ForEach(0..<(3 - rowBooks.count), id: \.self) { _ in
+                            if rowBooks.count < columns {
+                                ForEach(0..<(columns - rowBooks.count), id: \.self) { _ in
                                     Color.clear.frame(maxWidth: .infinity)
                                 }
                             }
@@ -348,40 +350,53 @@ extension BookshelfView {
 
     func linenListSection(snapshot: ShelfDerivedSnapshot) -> some View {
         let list = snapshot.displayedBooks
+        let listColumns = AdaptiveLayoutMetrics.shelfListColumns(for: containerWidth)
         return LazyVStack(alignment: .leading, spacing: 12) {
             shelfSectionHeader(snapshot: snapshot)
 
             if list.isEmpty {
                 emptyFilteredShelfView
-            } else {
-                ForEach(list) { book in
-                    let isSelected = selectedBookIDs.contains(book.id)
-                    Button {
-                        if isBatchEditing {
-                            toggleBatchSelection(for: book)
-                        } else {
-                            openBook(book, zoomSourceID: "hero-\(book.id)")
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            if isBatchEditing {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
-                            }
-                            BookListRowView(
-                                book: book,
-                                palette: palette,
-                                progressStyle: settings.shelfProgressStyle
-                            )
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        bookContextMenu(for: book)
+            } else if listColumns > 1 {
+                let gridItems = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: listColumns)
+                LazyVGrid(columns: gridItems, spacing: 12) {
+                    ForEach(list) { book in
+                        linenListRowButton(for: book)
                     }
                 }
+            } else {
+                ForEach(list) { book in
+                    linenListRowButton(for: book)
+                }
             }
+        }
+    }
+
+    private func linenListRowButton(for book: Book) -> some View {
+        let isSelected = selectedBookIDs.contains(book.id)
+        return Button {
+            if isBatchEditing {
+                toggleBatchSelection(for: book)
+            } else {
+                openBook(book, zoomSourceID: "hero-\(book.id)")
+            }
+        } label: {
+            HStack(spacing: 10) {
+                if isBatchEditing {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                }
+                BookListRowView(
+                    book: book,
+                    palette: palette,
+                    progressStyle: settings.shelfProgressStyle
+                )
+            }
+        }
+        .buttonStyle(.plain)
+        .ipadHoverHighlight()
+        .contextMenu {
+            bookContextMenu(for: book)
         }
     }
 

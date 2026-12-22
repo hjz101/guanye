@@ -130,9 +130,20 @@ struct ThemeBlurredBackdropView: View {
     /// When true (during live slider drag preview), renders the cached base image with zero-latency
     /// GPU `.blur(radius:)` instead of queuing a full-res `CIGaussianBlur` on every drag tick.
     var liveGPUBlur: Bool = false
+    /// How portrait wallpapers adapt to wide landscape viewports (iPad).
+    var landscapeFitMode: LandscapeWallpaperFitMode? = nil
 
     @State private var loadedImage: UIImage?
     @State private var loadedKey: String = ""
+
+    private var resolvedLandscapeFitMode: LandscapeWallpaperFitMode {
+        if let landscapeFitMode { return landscapeFitMode }
+        if let raw = UserDefaults.standard.string(forKey: ReaderSettingsStore.Keys.landscapeWallpaperFitMode),
+           let parsed = LandscapeWallpaperFitMode(rawValue: raw) {
+            return parsed
+        }
+        return .ambientExtend
+    }
 
     private var effectiveFetchRadius: Double {
         liveGPUBlur ? 0 : blurRadius
@@ -151,19 +162,44 @@ struct ThemeBlurredBackdropView: View {
     var body: some View {
         Group {
             if let uiImage = displayImage {
-                Color.clear
-                    .overlay {
+                let fitMode = resolvedLandscapeFitMode
+                GeometryReader { geo in
+                    let useAmbientExtend = !tiled && AdaptiveLayoutMetrics.shouldUseAmbientLandscapeExtend(
+                        imageSize: uiImage.size,
+                        viewportSize: geo.size,
+                        mode: fitMode
+                    )
+                    ZStack {
                         if tiled {
                             Image(uiImage: uiImage)
                                 .resizable(resizingMode: .tile)
+                        } else if useAmbientExtend {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .blur(radius: 26)
+                                .opacity(0.76)
+                                .clipped()
+
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: geo.size.width, height: geo.size.height)
                         } else {
                             Image(uiImage: uiImage)
                                 .resizable()
                                 .scaledToFill()
+                                .frame(
+                                    width: geo.size.width,
+                                    height: geo.size.height,
+                                    alignment: fitMode == .topAnchored ? .top : .center
+                                )
                         }
                     }
                     .blur(radius: liveGPUBlur && blurRadius > 0.2 ? blurRadius * 0.65 : 0)
                     .clipped()
+                }
             }
         }
         .task(id: taskKey) {
@@ -196,13 +232,16 @@ struct StudyCanvasBackgroundView: View {
     let palette: AppSkinPalette
     @Environment(\.dockOwnerTab) private var ownerTab
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isLandscapeViewport = false
 
-    private var resolvedBackdrop: (filename: String?, blur: Double, overlayOpacity: Double, glowIntensity: Double) {
+    private func resolvedBackdrop(isLandscape: Bool) -> (filename: String?, blur: Double, overlayOpacity: Double, glowIntensity: Double) {
         let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
+        let fallbackFilename = chrome.resolvedBackgroundImageFilename(isDark: palette.isDarkAppearance, isLandscape: isLandscape)
+            ?? palette.resolvedBackgroundImageFilename
         if let tabKey = ownerTab?.rawValue,
            let tabOverride = chrome.tabWallpaperOverrides[tabKey] {
             let resolvedFile = tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance)
-                ?? palette.resolvedBackgroundImageFilename
+                ?? fallbackFilename
             if tabOverride.resolvedImageFilename(isDark: palette.isDarkAppearance) != nil
                 || tabOverride.blur != nil
                 || tabOverride.overlayOpacity != nil {
@@ -215,7 +254,7 @@ struct StudyCanvasBackgroundView: View {
             }
         }
         return (
-            filename: palette.resolvedBackgroundImageFilename,
+            filename: fallbackFilename,
             blur: Double(palette.backgroundBlur),
             overlayOpacity: palette.backgroundOverlayOpacity,
             glowIntensity: chrome.canvasGlowIntensity
@@ -223,7 +262,7 @@ struct StudyCanvasBackgroundView: View {
     }
 
     var body: some View {
-        let backdrop = resolvedBackdrop
+        let backdrop = resolvedBackdrop(isLandscape: isLandscapeViewport)
         ZStack {
             palette.canvasTop
 
@@ -248,6 +287,13 @@ struct StudyCanvasBackgroundView: View {
                     assetStore: ThemeAssetStore.shared
                 )
                 palette.canvasTop.opacity(backdrop.overlayOpacity)
+            }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > proxy.size.height && proxy.size.width >= 600
+        } action: { isLandscape in
+            if isLandscapeViewport != isLandscape {
+                isLandscapeViewport = isLandscape
             }
         }
     }

@@ -213,6 +213,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                         .offset(x: item.xOffset, y: item.yOffset - extraLift)
                         .zIndex(item.zIndex)
                         .animation(.easeOut(duration: 0.14), value: isOpeningThis)
+                        .ipadHoverLift()
                         .onTapGesture {
                             if item.isCenter {
                                 onOpenBook(book)
@@ -235,7 +236,21 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                 .frame(width: stageWidth, height: proxy.size.height)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 460 : 348)
+            .frame(height: isFullscreen ? 500 : 376)
+            .background {
+                if count > 1 {
+                    Group {
+                        Button("") { snap(to: scrollPosition - 1) }
+                            .keyboardShortcut(.leftArrow, modifiers: [])
+                        Button("") { snap(to: scrollPosition + 1) }
+                            .keyboardShortcut(.rightArrow, modifiers: [])
+                    }
+                    .opacity(0.001)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
             .padding(.horizontal, -18)
             .highPriorityGesture(

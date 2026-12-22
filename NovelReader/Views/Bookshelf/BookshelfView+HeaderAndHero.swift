@@ -599,6 +599,13 @@ extension BookshelfView {
 
     @ViewBuilder
     func bookContextMenu(for book: Book) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            Button {
+                openWindow(id: BookWindowReaderScene.windowID, value: book.id)
+            } label: {
+                Label("在新窗口打开", systemImage: "macwindow.badge.plus")
+            }
+        }
         if book.sourceType == .localTXT {
             Button { sheetRouter.present(.tocRepair(book)) } label: {
                 Label("修复目录", systemImage: "list.bullet.clipboard")

@@ -221,6 +221,7 @@ struct ReadingStatsView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
                 .padding(.bottom, isRootTab ? 104 : 32)
+                .adaptiveCenteredContent(maxWidth: 920)
             }
             .trackDockScrollCollapse()
         }

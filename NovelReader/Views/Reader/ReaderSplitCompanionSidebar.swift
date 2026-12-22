@@ -6,7 +6,9 @@ import SwiftUI
 /// beside the book canvas without obstructing text with modal sheets.
 struct ReaderSplitCompanionSidebar: View {
     enum Tab: String, CaseIterable, Identifiable {
+        case toc = "目录"
         case notes = "笔记"
+        case ai = "AI 伴读"
         case studyMarkdown = "研读"
         case secondBook = "双书"
         case clues = "伏笔"
@@ -17,7 +19,9 @@ struct ReaderSplitCompanionSidebar: View {
 
         var systemImage: String {
             switch self {
+            case .toc: return "list.bullet"
             case .notes: return "note.text"
+            case .ai: return "sparkles"
             case .studyMarkdown: return "doc.text"
             case .secondBook: return "book.pages"
             case .clues: return "sparkle.magnifyingglass"
@@ -28,14 +32,19 @@ struct ReaderSplitCompanionSidebar: View {
     }
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(ReaderSettingsStore.self) private var settings
 
     let book: Book
     let vm: ReaderViewModel
     let palette: AppSkinPalette
     let onClose: () -> Void
     let onJumpToChapter: (Int) -> Void
+    var onOpenAICompanion: ((String) -> Void)? = nil
+    var isResizable: Bool = false
 
     @State private var activeTab: Tab = .notes
+    @State private var dragStartWidth: CGFloat? = nil
+    @State private var tocFilterText = ""
     @State private var quickNoteText = ""
     @State private var quickClueText = ""
     @State private var quickVocabWord = ""
@@ -53,8 +62,12 @@ struct ReaderSplitCompanionSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch activeTab {
+                    case .toc:
+                        tocPanel
                     case .notes:
                         notesPanel
+                    case .ai:
+                        aiPanel
                     case .studyMarkdown:
                         SplitStudyNoteEditorPane(
                             bookID: book.id,
@@ -83,9 +96,36 @@ struct ReaderSplitCompanionSidebar: View {
         }
         .background(palette.cardSurface.opacity(0.96))
         .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(palette.cardBorder.opacity(0.65))
-                .frame(width: 0.8)
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(palette.cardBorder.opacity(0.65))
+                    .frame(width: 0.8)
+                if isResizable {
+                    Color.clear
+                        .frame(width: 14)
+                        .contentShape(Rectangle())
+                        .overlay {
+                            Capsule()
+                                .fill(palette.inkMuted.opacity(0.35))
+                                .frame(width: 3, height: 34)
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 2)
+                                .onChanged { value in
+                                    if dragStartWidth == nil {
+                                        dragStartWidth = CGFloat(settings.readerCompanionSidebarWidth)
+                                    }
+                                    let base = dragStartWidth ?? AdaptiveLayoutMetrics.companionSidebarDefaultWidth
+                                    let proposed = AdaptiveLayoutMetrics.clampedCompanionSidebarWidth(base - value.translation.width)
+                                    settings.readerCompanionSidebarWidth = Double(proposed)
+                                }
+                                .onEnded { _ in
+                                    dragStartWidth = nil
+                                }
+                        )
+                        .accessibilityLabel("拖拽调整伴读侧栏宽度")
+                }
+            }
         }
     }
 
@@ -119,33 +159,142 @@ struct ReaderSplitCompanionSidebar: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(Tab.allCases) { tab in
-                let selected = activeTab == tab
-                Button {
-                    withAnimation(AppMotion.snappy) {
-                        activeTab = tab
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(Tab.allCases) { tab in
+                    let selected = activeTab == tab
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            activeTab = tab
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(tab.rawValue)
+                                .font(.caption2.weight(selected ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            selected ? palette.accent.opacity(0.12) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                     }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(tab.rawValue)
-                            .font(.caption2.weight(selected ? .semibold : .regular))
-                    }
-                    .foregroundStyle(selected ? palette.accent : palette.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(
-                        selected ? palette.accent.opacity(0.12) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
+                    .buttonStyle(.plain)
+                    .ipadHoverHighlight()
                 }
-                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - Inline TOC Panel
+
+    @ViewBuilder
+    private var tocPanel: some View {
+        let query = tocFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chapters = vm.chapters
+        let indexed = chapters.enumerated().filter { _, ch in
+            query.isEmpty || ch.title.localizedCaseInsensitiveContains(query)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("筛选章节…（共 \(chapters.count) 章）", text: $tocFilterText)
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(indexed.prefix(300)), id: \.element.id) { idx, chapter in
+                    let isCurrent = idx == vm.currentChapterIndex
+                    Button {
+                        onJumpToChapter(idx)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("\(idx + 1)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(isCurrent ? palette.accent : palette.inkMuted)
+                                .frame(width: 30, alignment: .trailing)
+                            Text(chapter.title)
+                                .font(.caption.weight(isCurrent ? .semibold : .regular))
+                                .foregroundStyle(isCurrent ? palette.accent : palette.inkPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isCurrent {
+                                Circle().fill(palette.accent).frame(width: 6, height: 6)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 40)
+                        .background(
+                            isCurrent ? palette.accent.opacity(0.10) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .ipadHoverHighlight()
+                }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+    }
+
+    // MARK: - Inline AI Companion Shortcuts
+
+    @ViewBuilder
+    private var aiPanel: some View {
+        let prompts: [(String, String, String)] = [
+            ("总结本章脉络", "text.alignleft", "请简明梳理本章核心情节、关键转折与伏笔。"),
+            ("梳理出场人物", "person.2", "列出本章出场人物关系与立场变化，避免剧透后续章节。"),
+            ("赏析文风与细节", "sparkles", "点评本章最有张力的描写细节或伏笔呼应。"),
+            ("无剧透前情回顾", "clock.arrow.circlepath", "基于当前进度回顾前面关键线索，禁止剧透后续。")
+        ]
+        VStack(alignment: .leading, spacing: 10) {
+            Text("基于当前进度实时对话，不遮挡右侧正文")
+                .font(.caption2)
+                .foregroundStyle(palette.inkMuted)
+
+            ForEach(prompts, id: \.0) { title, icon, query in
+                Button {
+                    onOpenAICompanion?(query)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 24)
+                        Text(title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .frame(minHeight: 44)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .ipadHoverHighlight()
+            }
+
+            Button {
+                onOpenAICompanion?("")
+            } label: {
+                Label("打开完整 AI 伴读助手", systemImage: "bubble.left.and.text.bubble.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     // MARK: - Notes Panel

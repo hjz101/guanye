@@ -84,6 +84,9 @@ extension ReaderView {
             onToggleSplitCompanion: {
                 withAnimation(AppMotion.snappy) {
                     showSplitCompanionSidebar.toggle()
+                    if horizontalSizeClass == .regular {
+                        settings.readerCompanionSidebarRememberOpen = showSplitCompanionSidebar
+                    }
                 }
             },
             onOpenSourceSwitch: { sheetRouter.present(.sourceSwitch(autoSwitchBest: false)) },
@@ -193,7 +196,16 @@ extension ReaderView {
                 }
             },
             onDismissOverlays: { dismissAllReaderOverlays() },
-            onOpenTOC: { sheetRouter.present(.toc) },
+            onOpenTOC: {
+                if horizontalSizeClass == .regular {
+                    withAnimation(AppMotion.snappy) {
+                        showHUD = false
+                        showSidebarTOC.toggle()
+                    }
+                } else {
+                    sheetRouter.present(.toc)
+                }
+            },
             onOpenComments: {
                 showHUD = false
                 sheetRouter.present(.comments(vm.commentSelection(for: vm.chapterCommentAnchor())))
@@ -224,8 +236,12 @@ extension ReaderView {
                 vm.applyTypographyChange()
             },
             onOpenSettings: {
-                showHUD = false
-                sheetRouter.present(.settings)
+                if horizontalSizeClass == .regular {
+                    showSettingsPopover = true
+                } else {
+                    showHUD = false
+                    sheetRouter.present(.settings)
+                }
             },
             onQuickAction: { action in
                 executeQuickAction(action, vm: vm)
@@ -669,6 +685,7 @@ private struct ReaderHUDOverlayView: View {
             )
             .padding(.horizontal, 14)
             .padding(.top, 4)
+            .adaptiveHUDWidth()
 
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -678,6 +695,7 @@ private struct ReaderHUDOverlayView: View {
             ReaderHUDQuickActionBar(palette: palette, onTrigger: onQuickAction)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
+                .adaptiveHUDWidth()
 
             ReaderHUDBottomDeckView(
                 vm: vm,
@@ -694,6 +712,7 @@ private struct ReaderHUDOverlayView: View {
             )
             .padding(.horizontal, 14)
             .padding(.bottom, 4)
+            .adaptiveHUDWidth()
         }
     }
 }

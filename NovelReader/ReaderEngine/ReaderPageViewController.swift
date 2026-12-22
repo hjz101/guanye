@@ -24,6 +24,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil
+    var pencilDirectHighlightEnabled: Bool = true
 
     let onPageChanged: (Int) -> Void
     let onRequestNextChapter: () -> Void
@@ -102,6 +103,21 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         longPress.minimumPressDuration = 0.42
         pvc.view.addGestureRecognizer(longPress)
 
+        let pencilPan = UIPanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handlePencilHighlightPan(_:))
+        )
+        pencilPan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        pencilPan.maximumNumberOfTouches = 1
+        pencilPan.isEnabled = pencilDirectHighlightEnabled
+        pvc.view.addGestureRecognizer(pencilPan)
+        context.coordinator.pencilPanRecognizer = pencilPan
+        if pencilDirectHighlightEnabled {
+            for pan in panGestures {
+                pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            }
+        }
+
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = true
         for pan in panGestures {
@@ -160,6 +176,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         var parent: ReaderPageViewControllerRepresentable
         weak var pageViewController: UIPageViewController?
         weak var doubleTapRecognizer: UITapGestureRecognizer?
+        weak var pencilPanRecognizer: UIPanGestureRecognizer?
+        var didTriggerPencilHighlightOnCurrentStroke = false
         var lastRenderToken = UUID()
         var lastDisplayedPage = 0
         var lastObservedSwiftUIPage: Int?
@@ -749,6 +767,35 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 onLongPressParagraph(paraIdx)
+            }
+        }
+
+        @objc func handlePencilHighlightPan(_ gesture: UIPanGestureRecognizer) {
+            guard parent.pencilDirectHighlightEnabled,
+                  !isTransitioning,
+                  let view = gesture.view,
+                  let onLongPressParagraph = parent.onLongPressParagraph,
+                  let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController else {
+                return
+            }
+            switch gesture.state {
+            case .began:
+                didTriggerPencilHighlightOnCurrentStroke = false
+            case .changed:
+                guard !didTriggerPencilHighlightOnCurrentStroke else { return }
+                let translation = gesture.translation(in: view)
+                guard hypot(translation.x, translation.y) >= 14 else { return }
+                let location = gesture.location(in: view)
+                let pointInPage = currentVC.view.convert(location, from: view)
+                if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
+                    didTriggerPencilHighlightOnCurrentStroke = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onLongPressParagraph(paraIdx)
+                }
+            case .ended, .cancelled, .failed:
+                didTriggerPencilHighlightOnCurrentStroke = false
+            default:
+                break
             }
         }
 

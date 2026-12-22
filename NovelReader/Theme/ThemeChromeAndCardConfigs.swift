@@ -345,6 +345,9 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
     var darkCardBorderHex: String?
     var backgroundImageFilename: String?
     var darkBackgroundImageFilename: String?
+    /// Optional landscape-specific wallpapers for iPad / wide viewports (falls back to portrait wallpaper).
+    var landscapeBackgroundImageFilename: String?
+    var darkLandscapeBackgroundImageFilename: String?
     /// Optional 1:1 square artwork displayed in Settings -> "外观与主题" hero tile (falls back to `.settingsTheme` icon + top-cropped wallpaper).
     var themeBadgeImageFilename: String?
     var backgroundBlur: Double
@@ -378,6 +381,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkCardBorderHex: String? = nil,
         backgroundImageFilename: String? = nil,
         darkBackgroundImageFilename: String? = nil,
+        landscapeBackgroundImageFilename: String? = nil,
+        darkLandscapeBackgroundImageFilename: String? = nil,
         themeBadgeImageFilename: String? = nil,
         backgroundBlur: Double = 0,
         backgroundOverlayOpacity: Double = 0.65,
@@ -408,6 +413,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         self.darkCardBorderHex = darkCardBorderHex
         self.backgroundImageFilename = backgroundImageFilename
         self.darkBackgroundImageFilename = darkBackgroundImageFilename
+        self.landscapeBackgroundImageFilename = landscapeBackgroundImageFilename
+        self.darkLandscapeBackgroundImageFilename = darkLandscapeBackgroundImageFilename
         self.themeBadgeImageFilename = themeBadgeImageFilename
         self.backgroundBlur = backgroundBlur
         self.backgroundOverlayOpacity = backgroundOverlayOpacity
@@ -441,6 +448,8 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         darkCardBorderHex = try c.decodeIfPresent(String.self, forKey: .darkCardBorderHex)
         backgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .backgroundImageFilename)
         darkBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkBackgroundImageFilename)
+        landscapeBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .landscapeBackgroundImageFilename)
+        darkLandscapeBackgroundImageFilename = try c.decodeIfPresent(String.self, forKey: .darkLandscapeBackgroundImageFilename)
         themeBadgeImageFilename = try c.decodeIfPresent(String.self, forKey: .themeBadgeImageFilename)
         backgroundBlur = clampedThemeDouble(c, key: .backgroundBlur, fallback: 0, max: 100)
         backgroundOverlayOpacity = clampedThemePercentage(c, key: .backgroundOverlayOpacity, fallback: 0.65)
@@ -460,7 +469,15 @@ struct ChromeThemeConfig: Codable, Hashable, Sendable {
         canvasGlowIntensity = clampedThemePercentage(c, key: .canvasGlowIntensity, fallback: 0.0)
     }
 
-    func resolvedBackgroundImageFilename(isDark: Bool) -> String? {
+    func resolvedBackgroundImageFilename(isDark: Bool, isLandscape: Bool = false) -> String? {
+        if isLandscape {
+            if isDark, let darkLand = darkLandscapeBackgroundImageFilename, !darkLand.isEmpty {
+                return darkLand
+            }
+            if let lightLand = landscapeBackgroundImageFilename, !lightLand.isEmpty {
+                return lightLand
+            }
+        }
         if isDark, let darkImg = darkBackgroundImageFilename, !darkImg.isEmpty {
             return darkImg
         }

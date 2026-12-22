@@ -345,5 +345,20 @@ struct NovelReaderApp: App {
                 BackgroundUpdateNotifier.shared.scheduleNextRefresh()
             }
         }
+
+        WindowGroup("独立阅读窗口", id: BookWindowReaderScene.windowID, for: UUID.self) { $bookID in
+            BookWindowReaderScene(bookID: bookID)
+                .eyeCareDisplay(eyeCare, surface: .global)
+                .fontDesign(globalFont.resolvedFontDesign)
+                .environment(\.font, globalFont.resolvedEnvironmentFont)
+                .environment(settings)
+                .environment(apiConfig)
+                .environment(themeManager)
+                .environment(globalFont)
+                .environment(eyeCare)
+                .environment(ttsPlayer)
+                .preferredColorScheme(themeManager.effectivePreferredColorScheme)
+        }
+        .modelContainer(sharedModelContainer)
     }
 }

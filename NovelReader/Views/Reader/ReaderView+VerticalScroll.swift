@@ -140,6 +140,8 @@ extension ReaderView {
                 .padding(.trailing, CGFloat(settings.rightMargin))
                 .padding(.top, max(18, CGFloat(settings.topMargin)))
                 .padding(.bottom, max(28, CGFloat(settings.bottomMargin)))
+                .frame(maxWidth: settings.readerSingleColumnWidthMode.maxContentWidth.map { $0 + CGFloat(settings.leftMargin + settings.rightMargin) } ?? .infinity)
+                .frame(maxWidth: .infinity)
             }
             .scrollPosition($verticalScrollPosition)
             .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in

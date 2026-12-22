@@ -52,6 +52,8 @@ struct ReaderView: View {
     @State var showMangaReader = false
     @State var showVideoPlayer = false
     @State var showSplitCompanionSidebar = false
+    @State var showSidebarTOC = false
+    @State var showSettingsPopover = false
     @State var showSerialEndBanner = false
     @State var serialEndBannerTask: Task<Void, Never>? = nil
     @State var selectedParagraph: SelectedParagraph? = nil
@@ -264,11 +266,23 @@ struct ReaderView: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
                 HStack(spacing: 0) {
+                    if showSidebarTOC && horizontalSizeClass == .regular {
+                        readerLeftTOCSidebar(vm: vm)
+                            .frame(width: 316)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                    }
+
                     ZStack {
                         AnyView(readerMainContent(vm: vm))
                         AnyView(readerOverlayStack(vm: vm))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .popover(isPresented: $showSettingsPopover, arrowEdge: .bottom) {
+                        ReaderSettingsSheet(bookID: book.id, bookTitle: book.title) {
+                            vm.applyTypographyChange()
+                        }
+                        .frame(width: 400, height: 560)
+                    }
 
                     if showSplitCompanionSidebar && horizontalSizeClass == .regular {
                         ReaderSplitCompanionSidebar(
@@ -278,19 +292,33 @@ struct ReaderView: View {
                             onClose: {
                                 withAnimation(AppMotion.snappy) {
                                     showSplitCompanionSidebar = false
+                                    settings.readerCompanionSidebarRememberOpen = false
                                 }
                             },
                             onJumpToChapter: { targetChapterIdx in
                                 Task {
                                     _ = await vm.loadChapter(at: targetChapterIdx, targetCharOffset: 0, jumpToLastPage: false)
                                 }
-                            }
+                            },
+                            onOpenAICompanion: { query in
+                                sheetRouter.present(.aiCompanion(initialQuery: query))
+                            },
+                            isResizable: true
                         )
-                        .frame(width: 332)
+                        .frame(width: AdaptiveLayoutMetrics.clampedCompanionSidebarWidth(CGFloat(settings.readerCompanionSidebarWidth)))
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .animation(AppMotion.snappy, value: showSplitCompanionSidebar)
+                .animation(AppMotion.snappy, value: showSidebarTOC)
+                .background {
+                    readerIPadKeyboardShortcuts(vm: vm)
+                }
+                .onAppear {
+                    if horizontalSizeClass == .regular && settings.readerCompanionSidebarRememberOpen {
+                        showSplitCompanionSidebar = true
+                    }
+                }
                 .sheet(isPresented: Binding(
                     get: { showSplitCompanionSidebar && horizontalSizeClass != .regular },
                     set: { if !$0 { showSplitCompanionSidebar = false } }
@@ -661,6 +689,7 @@ struct ReaderView: View {
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
+                                pencilDirectHighlightEnabled: settings.pencilDirectHighlightEnabled,
                                 onPageChanged: { index in
                                     if selectedParagraph != nil { selectedParagraph = nil }
                                     PaperFoleyEngine.shared.playPageTurnFeedback(store: ReadingEnhancementStore.shared)
@@ -741,6 +770,7 @@ struct ReaderView: View {
                                 highlightedParagraphIndex: selectedParagraph?.index,
                                 paragraphHighlights: vm.paragraphHighlights,
                                 ttsSpokenParagraphIndex: activeTTSSpokenParagraphIndex(for: vm),
+                                pencilDirectHighlightEnabled: settings.pencilDirectHighlightEnabled,
                                 onPageChanged: { index in
                                     if selectedParagraph != nil { selectedParagraph = nil }
                                     PaperFoleyEngine.shared.playPageTurnFeedback(store: ReadingEnhancementStore.shared)

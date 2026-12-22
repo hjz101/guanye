@@ -70,6 +70,7 @@ struct ReadingGoalsJournal: View {
     @State private var selectedDay: ReadingGoalDay?
     @State private var showSettings = false
     @State private var todayKey = ReadingStatsCalculator.dayKey(for: .now)
+    @State private var containerWidth: CGFloat = 390
     @Environment(\.scenePhase) private var scenePhase
 
     init(sessions: [ReadingSessionSnapshot], store: ReadingGoalStore, palette: AppSkinPalette, initialMonth: Date = .now) {
@@ -83,73 +84,93 @@ struct ReadingGoalsJournal: View {
         let today = todayKey
         let keys = monthKeys
         let days = keys.map { ReadingGoalCalculator.day($0, sessions: sessions, goal: store.goal(on: $0), today: today) }
-        VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("今日读听").font(.bookSerif(size: 20, weight: .semibold))
-                        Spacer()
-                        Button("每日目标") { showSettings = true }.font(.subheadline)
-                            .accessibilityIdentifier("goals-settings")
-                    }
-                    let day = ReadingGoalCalculator.day(today, sessions: sessions, goal: store.goal(on: today), today: today)
-                    progress("看书", seconds: day.readingSeconds, target: store.goal(on: today)?.readingSeconds, status: day.readingStatus)
-                    progress("听书", seconds: day.listeningSeconds, target: store.goal(on: today)?.listeningSeconds, status: day.listeningStatus)
-                    if day.unknownSeconds > 0 {
-                        Text("今日未区分 \(duration(day.unknownSeconds)) · 保留在历史总时长中")
-                            .font(.caption.monospacedDigit()).foregroundStyle(palette.inkSecondary)
-                    }
-                    if let error = store.loadError { Text(error).font(.caption).foregroundStyle(palette.accent) }
-                }.padding(18).studyCard(palette)
+        let isWideBoard = AdaptiveLayoutMetrics.journalCardColumns(for: containerWidth) > 1
+        let todayCard = VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("今日读听").font(.bookSerif(size: 20, weight: .semibold))
+                Spacer()
+                Button("每日目标") { showSettings = true }.font(.subheadline)
+                    .accessibilityIdentifier("goals-settings")
+            }
+            let day = ReadingGoalCalculator.day(today, sessions: sessions, goal: store.goal(on: today), today: today)
+            progress("看书", seconds: day.readingSeconds, target: store.goal(on: today)?.readingSeconds, status: day.readingStatus)
+            progress("听书", seconds: day.listeningSeconds, target: store.goal(on: today)?.listeningSeconds, status: day.listeningStatus)
+            if day.unknownSeconds > 0 {
+                Text("今日未区分 \(duration(day.unknownSeconds)) · 保留在历史总时长中")
+                    .font(.caption.monospacedDigit()).foregroundStyle(palette.inkSecondary)
+            }
+            if let error = store.loadError { Text(error).font(.caption).foregroundStyle(palette.accent) }
+        }.padding(18).studyCard(palette)
 
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                            .accessibilityLabel("上个月").accessibilityIdentifier("goals-previous-month")
-                        Spacer()
-                        Text(monthLabel).font(.bookSerif(size: 20, weight: .semibold)).monospacedDigit()
-                        Spacer()
-                        Button { moveMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                            .disabled(String(keys.first?.prefix(7) ?? "") >= String(today.prefix(7)))
-                            .accessibilityLabel("下个月").accessibilityIdentifier("goals-next-month")
-                    }
-                    HStack {
-                        ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
-                            Text(day).font(.caption).frame(maxWidth: .infinity).foregroundStyle(palette.inkMuted)
-                        }
-                    }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 8) {
-                        ForEach(0..<leadingDays, id: \.self) { _ in Color.clear.frame(height: 51).accessibilityHidden(true) }
-                        ForEach(days) { day in
-                            Button { selectedDay = day } label: {
-                                VStack(spacing: 5) {
-                                    Text(String(Int(day.dayKey.suffix(2)) ?? 1)).font(.system(.subheadline, design: .monospaced).weight(day.dayKey == today ? .bold : .regular))
-                                    HStack(spacing: 4) {
-                                        statusDot(day.readingStatus)
-                                        statusDot(day.listeningStatus)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity).frame(height: 51)
-                                .background(day.dayKey == today ? palette.accent.opacity(0.12) : palette.cardSurface.opacity(0), in: RoundedRectangle(cornerRadius: 12))
+        let calendarCard = VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("上个月").accessibilityIdentifier("goals-previous-month")
+                Spacer()
+                Text(monthLabel).font(.bookSerif(size: 20, weight: .semibold)).monospacedDigit()
+                Spacer()
+                Button { moveMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .disabled(String(keys.first?.prefix(7) ?? "") >= String(today.prefix(7)))
+                    .accessibilityLabel("下个月").accessibilityIdentifier("goals-next-month")
+            }
+            HStack {
+                ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
+                    Text(day).font(.caption).frame(maxWidth: .infinity).foregroundStyle(palette.inkMuted)
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 8) {
+                ForEach(0..<leadingDays, id: \.self) { _ in Color.clear.frame(height: 51).accessibilityHidden(true) }
+                ForEach(days) { day in
+                    Button { selectedDay = day } label: {
+                        VStack(spacing: 5) {
+                            Text(String(Int(day.dayKey.suffix(2)) ?? 1)).font(.system(.subheadline, design: .monospaced).weight(day.dayKey == today ? .bold : .regular))
+                            HStack(spacing: 4) {
+                                statusDot(day.readingStatus)
+                                statusDot(day.listeningStatus)
                             }
-                            .disabled(day.dayKey > today)
-                            .foregroundStyle(day.dayKey > today ? palette.inkMuted : palette.inkPrimary)
-                            .accessibilityLabel("\(day.dayKey)，看书\(day.readingStatus.label)，听书\(day.listeningStatus.label)")
-                            .accessibilityIdentifier("goal-day-\(day.dayKey)")
                         }
+                        .frame(maxWidth: .infinity).frame(height: 51)
+                        .background(day.dayKey == today ? palette.accent.opacity(0.12) : palette.cardSurface.opacity(0), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    Text("左点看书 · 右点听书 · 实心达标 · 空心未达标 · 横线未设置或关闭")
-                        .font(.caption2).foregroundStyle(palette.inkSecondary).fixedSize(horizontal: false, vertical: true)
-                    let reading = days.reduce(0) { $0 + $1.readingSeconds }
-                    let listening = days.reduce(0) { $0 + $1.listeningSeconds }
-                    let unknown = days.reduce(0) { $0 + $1.unknownSeconds }
-                    Text("本月看书 \(duration(reading)) · 达标 \(days.filter { $0.readingStatus == .achieved }.count) 天")
-                        .font(.subheadline.monospacedDigit())
-                    Text("本月听书 \(duration(listening)) · 达标 \(days.filter { $0.listeningStatus == .achieved }.count) 天")
-                        .font(.subheadline.monospacedDigit())
-                    Text("未区分历史 \(duration(unknown))").font(.caption.monospacedDigit()).foregroundStyle(palette.inkSecondary)
-                    if sessions.isEmpty { Text("还没有阅读足迹，开始看书或听书后会记录在这里。")
-                            .font(.subheadline).foregroundStyle(palette.inkSecondary) }
-                }.padding(18).studyCard(palette)
+                    .disabled(day.dayKey > today)
+                    .foregroundStyle(day.dayKey > today ? palette.inkMuted : palette.inkPrimary)
+                    .accessibilityLabel("\(day.dayKey)，看书\(day.readingStatus.label)，听书\(day.listeningStatus.label)")
+                    .accessibilityIdentifier("goal-day-\(day.dayKey)")
+                }
+            }
+            Text("左点看书 · 右点听书 · 实心达标 · 空心未达标 · 横线未设置或关闭")
+                .font(.caption2).foregroundStyle(palette.inkSecondary).fixedSize(horizontal: false, vertical: true)
+            let reading = days.reduce(0) { $0 + $1.readingSeconds }
+            let listening = days.reduce(0) { $0 + $1.listeningSeconds }
+            let unknown = days.reduce(0) { $0 + $1.unknownSeconds }
+            Text("本月看书 \(duration(reading)) · 达标 \(days.filter { $0.readingStatus == .achieved }.count) 天")
+                .font(.subheadline.monospacedDigit())
+            Text("本月听书 \(duration(listening)) · 达标 \(days.filter { $0.listeningStatus == .achieved }.count) 天")
+                .font(.subheadline.monospacedDigit())
+            Text("未区分历史 \(duration(unknown))").font(.caption.monospacedDigit()).foregroundStyle(palette.inkSecondary)
+            if sessions.isEmpty { Text("还没有阅读足迹，开始看书或听书后会记录在这里。")
+                    .font(.subheadline).foregroundStyle(palette.inkSecondary) }
+        }.padding(18).studyCard(palette)
+
+        Group {
+            if isWideBoard {
+                HStack(alignment: .top, spacing: 16) {
+                    todayCard.frame(maxWidth: .infinity)
+                    calendarCard.frame(maxWidth: .infinity)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    todayCard
+                    calendarCard
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                containerWidth = newWidth
+            }
         }
         .tint(palette.accent)
         .sheet(isPresented: $showSettings) { ReadingGoalSettingsView(store: store) }

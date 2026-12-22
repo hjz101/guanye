@@ -93,6 +93,15 @@ struct MangaReaderView: View {
     @State var pagePrefetchTask: Task<Void, Never>?
     @State var progressSaveTask: Task<Void, Never>?
     @State var pendingProgressSave: (chapterIndex: Int, pageIndex: Int)?
+    @State private var viewportSize: CGSize = .zero
+
+    private var effectiveDoublePage: Bool {
+        AdaptiveLayoutMetrics.effectiveMangaDoublePage(
+            containerSize: viewportSize,
+            manualEnabled: settings.mangaDoublePageEnabled,
+            autoInLandscape: settings.mangaAutoDoublePageInLandscape
+        )
+    }
     @State var loads = MediaLoadSession()
     @State var isVisible = false
     @State var privacyRequiresReload = false
@@ -344,11 +353,21 @@ struct MangaReaderView: View {
             if showHUD {
                 VStack {
                     topHUD
+                        .adaptiveHUDWidth()
                         .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
                     bottomHUD
+                        .adaptiveHUDWidth()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+            }
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            if newSize.width > 0, newSize.height > 0,
+               abs(viewportSize.width - newSize.width) > 2 || abs(viewportSize.height - newSize.height) > 2 {
+                viewportSize = newSize
             }
         }
         .animation(AppMotion.snappy, value: showHUD)
@@ -361,7 +380,7 @@ struct MangaReaderView: View {
             resetZoom()
             if mode.isPaged { stopAutoScroll() }
         }
-        .onChange(of: settings.mangaDoublePageEnabled) { _, _ in resetZoom() }
+        .onChange(of: effectiveDoublePage) { _, _ in resetZoom() }
         .onChange(of: settings.keepScreenAwake) { _, _ in syncMangaIdleTimer() }
         .onChange(of: isAutoScrolling) { _, _ in syncMangaIdleTimer() }
         .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in syncMangaVolumeMonitor() }
@@ -499,7 +518,7 @@ struct MangaReaderView: View {
             }
             return MangaSpreadLayoutEngine.smartSpreadRows(
                 pageSizes: sizes,
-                doublePage: settings.mangaDoublePageEnabled,
+                doublePage: effectiveDoublePage,
                 rightToLeft: settings.mangaReadingMode == .rightToLeft,
                 preserveCoverSingle: enhancerStore.preserveCoverSingle
             ).map { PagedRow(section: section, pages: $0) }
@@ -509,7 +528,7 @@ struct MangaReaderView: View {
     private var selectedPagedTarget: PageTarget? {
         guard let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) else { return pagedRows.first?.id }
         return PageTarget(sectionID: section.id, pageIndex: MangaReaderInteraction.spreadAnchor(
-            pageIndex: visiblePageIndex, doublePage: settings.mangaDoublePageEnabled
+            pageIndex: visiblePageIndex, doublePage: effectiveDoublePage
         ))
     }
 
@@ -912,18 +931,34 @@ struct MangaReaderView: View {
             .accessibilityLabel("漫画滤镜与去灰锐化")
 
             if settings.mangaReadingMode.isPaged {
-                Button {
-                    settings.mangaDoublePageEnabled.toggle()
+                Menu {
+                    Button {
+                        settings.mangaAutoDoublePageInLandscape.toggle()
+                        showMangaToast(settings.mangaAutoDoublePageInLandscape ? "已开启横屏自动双页" : "已关闭横屏自动双页")
+                    } label: {
+                        Label(
+                            "横屏自动双页（iPad 推荐）",
+                            systemImage: settings.mangaAutoDoublePageInLandscape ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                    Button {
+                        settings.mangaDoublePageEnabled.toggle()
+                        showMangaToast(settings.mangaDoublePageEnabled ? "已始终开启双页跨页" : "已关闭强制双页")
+                    } label: {
+                        Label(
+                            "始终强制双页",
+                            systemImage: settings.mangaDoublePageEnabled ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
                 } label: {
-                    Image(systemName: settings.mangaDoublePageEnabled ? "rectangle.split.2x1" : "rectangle")
+                    Image(systemName: effectiveDoublePage ? "rectangle.split.2x1" : "rectangle")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
+                        .foregroundStyle(effectiveDoublePage ? palette.accent : palette.inkPrimary)
                         .frame(width: 44, height: 44)
-                        .background(palette.cardElevated.opacity(0.82), in: Circle())
+                        .background(effectiveDoublePage ? palette.accent.opacity(0.14) : palette.cardElevated.opacity(0.82), in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(settings.mangaDoublePageEnabled ? "关闭双页跨页" : "开启双页跨页")
+                .accessibilityLabel(effectiveDoublePage ? "双页跨页已开启" : "开启双页跨页")
             } else {
                 Button {
                     if isAutoScrolling {
@@ -982,7 +1017,7 @@ struct MangaReaderView: View {
 
     private func stepMangaPage(by delta: Int) {
         guard visibleChapterTotalPages > 0 else { return }
-        let step = (settings.mangaReadingMode.isPaged && settings.mangaDoublePageEnabled) ? 2 : 1
+        let step = (settings.mangaReadingMode.isPaged && effectiveDoublePage) ? 2 : 1
         let target = visiblePageIndex + delta * step
         if target >= 0 && target < visibleChapterTotalPages {
             jumpToPage(Double(target))

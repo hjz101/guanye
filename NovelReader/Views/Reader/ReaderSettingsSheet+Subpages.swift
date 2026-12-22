@@ -740,6 +740,41 @@ extension ReaderSettingsSheet {
 
                     Divider().opacity(0.35)
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("宽屏单栏阅读行宽")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Spacer()
+                            Text(settings.readerSingleColumnWidthMode.displayName)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        Picker("宽屏单栏阅读行宽", selection: $settings.readerSingleColumnWidthMode) {
+                            ForEach(ReaderSingleColumnWidthMode.allCases) { mode in
+                                Text(mode.shortName).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: settings.readerSingleColumnWidthMode) { _, _ in onTypographyChanged() }
+                    }
+
+                    Divider().opacity(0.35)
+
+                    Toggle(isOn: $settings.pencilDirectHighlightEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Apple Pencil 直接划线批注")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("iPad 上用 Pencil 划过正文直接弹出高亮与笔记，手指仍正常翻页")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+
+                    Divider().opacity(0.35)
+
                     Toggle(isOn: $settings.verticalWritingEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("真·古籍竖排模式")

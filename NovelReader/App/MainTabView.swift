@@ -190,6 +190,15 @@ struct MainTabView: View {
     @State private var showDeepLinkNotesHub = false
     @State private var showDeepLinkVocabulary = false
     @State private var bridgedLoginSource: LegadoBookSource?
+    @State private var windowWidth: CGFloat = 390
+
+    private var isWideNavigationChrome: Bool {
+        AdaptiveLayoutMetrics.isWideSplitEligible(width: windowWidth)
+    }
+
+    private var effectiveIPadNavigationStyle: IPadNavigationStyle {
+        isWideNavigationChrome ? settings.ipadNavigationStyle : .bottomCapsule
+    }
 
     init() {
         let store = LaunchAnimationStore.shared
@@ -598,84 +607,123 @@ struct MainTabView: View {
     private var mountedTabsStage: some View {
         let primaryTabs = RootTab.primaryTabs(fourPlusOne: settings.tabBarFourPlusOneEnabled)
         let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
+        let navStyle = effectiveIPadNavigationStyle
+        let dockHidden = dockVisibility.isHidden(for: selectedTab)
 
-        return ZStack {
-            tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
-                BookshelfView()
-            }
-            tabRootPage(for: .discover, active: selectedTab == .discover) {
-                DiscoverView()
-            }
-            if settings.tabBarFourPlusOneEnabled {
-                tabRootPage(for: .journal, active: selectedTab == .journal) {
-                    NavigationStack {
-                        ReadingStatsView(isRootTab: true)
-                    }
-                }
-            }
-            tabRootPage(for: .settings, active: selectedTab == .settings) {
-                SettingsView()
-            }
-            tabRootPage(for: .search, active: selectedTab == .search) {
-                SourceSearchView(
-                    externalSearchKeyword: externalSearchKeyword,
-                    submitToken: searchSubmitToken,
-                    focusToken: searchFocusToken,
-                    onOpenLocalBook: { book, readingTarget in
-                        selectedTab = .bookshelf
-                        if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
-                        else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+        return HStack(spacing: 0) {
+            if navStyle == .leftSidebar && !dockHidden {
+                IPadLeftNavigationSidebar(
+                    primaryTabs: primaryTabs,
+                    selectedTab: $selectedTab,
+                    palette: palette,
+                    onSelectSearch: {
+                        withAnimation(AppMotion.snappy) { selectedTab = .search }
+                        searchFocusToken = UUID()
                     }
                 )
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !dockVisibility.isHidden(for: selectedTab) {
-                VStack(spacing: 8) {
-                    if ttsPlayer.isActive && selectedTab != .search {
-                        TTSMiniPlayerBar(
-                            player: ttsPlayer,
-                            onExpand: { showAudioPlayer = true },
-                            onClose: {
-                                withAnimation(AppMotion.gentle) {
-                                    ttsPlayer.stop()
-                                }
-                            }
-                        )
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+
+            ZStack {
+                tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
+                    BookshelfView()
+                }
+                tabRootPage(for: .discover, active: selectedTab == .discover) {
+                    DiscoverView()
+                }
+                if settings.tabBarFourPlusOneEnabled {
+                    tabRootPage(for: .journal, active: selectedTab == .journal) {
+                        NavigationStack {
+                            ReadingStatsView(isRootTab: true)
+                        }
                     }
+                }
+                tabRootPage(for: .settings, active: selectedTab == .settings) {
+                    SettingsView()
+                }
+                tabRootPage(for: .search, active: selectedTab == .search) {
+                    SourceSearchView(
+                        externalSearchKeyword: externalSearchKeyword,
+                        submitToken: searchSubmitToken,
+                        focusToken: searchFocusToken,
+                        onOpenLocalBook: { book, readingTarget in
+                            selectedTab = .bookshelf
+                            if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                            else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
+                        }
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if navStyle == .topCapsule && !dockHidden {
                     Color.clear
                         .frame(height: 68)
                         .allowsHitTesting(false)
                 }
-                .animation(AppMotion.snappy, value: ttsPlayer.isActive)
-                .animation(AppMotion.snappy, value: selectedTab)
             }
-        }
-        .overlay(alignment: .bottom) {
-            let dockHidden = dockVisibility.isHidden(for: selectedTab)
-            Group {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !dockHidden {
-                    FloatingMorphTabDock(
-                        dockVisibility: dockVisibility,
-                        primaryTabs: primaryTabs,
-                        activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
-                        selectedTab: $selectedTab,
-                        palette: palette,
-                        onSelectSearch: {
-                            withAnimation(AppMotion.snappy) {
-                                selectedTab = .search
-                            }
-                            searchFocusToken = UUID()
+                    VStack(spacing: 8) {
+                        if ttsPlayer.isActive && selectedTab != .search {
+                            TTSMiniPlayerBar(
+                                player: ttsPlayer,
+                                onExpand: { showAudioPlayer = true },
+                                onClose: {
+                                    withAnimation(AppMotion.gentle) {
+                                        ttsPlayer.stop()
+                                    }
+                                }
+                            )
+                            .adaptiveHUDWidth()
+                            .padding(.horizontal, 16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                        if navStyle == .bottomCapsule {
+                            Color.clear
+                                .frame(height: 68)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(AppMotion.snappy, value: ttsPlayer.isActive)
+                    .animation(AppMotion.snappy, value: selectedTab)
                 }
             }
-            .animation(AppMotion.snappy, value: dockHidden)
+            .overlay(alignment: navStyle == .topCapsule ? .top : .bottom) {
+                Group {
+                    if !dockHidden && navStyle != .leftSidebar {
+                        FloatingMorphTabDock(
+                            dockVisibility: dockVisibility,
+                            primaryTabs: primaryTabs,
+                            activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
+                            selectedTab: $selectedTab,
+                            palette: palette,
+                            onSelectSearch: {
+                                withAnimation(AppMotion.snappy) {
+                                    selectedTab = .search
+                                }
+                                searchFocusToken = UUID()
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, navStyle == .topCapsule ? 6 : 0)
+                        .padding(.bottom, navStyle == .bottomCapsule ? 8 : 0)
+                        .transition(.move(edge: navStyle == .topCapsule ? .top : .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(AppMotion.snappy, value: dockHidden)
+                .animation(AppMotion.snappy, value: navStyle)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0, abs(windowWidth - newWidth) > 2 {
+                windowWidth = newWidth
+            }
+        }
+        .background {
+            globalKeyboardShortcuts(primaryTabs: primaryTabs)
         }
         .tint(palette.accent)
         .environment(dockVisibility)
@@ -983,6 +1031,7 @@ private struct FloatingMorphTabDock: View {
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .ipadHoverHighlight()
                         .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
                     }
                 }
@@ -1018,6 +1067,7 @@ private struct FloatingMorphTabDock: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .ipadHoverHighlight()
                 .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 .accessibilityLabel("搜索")
             }
@@ -1036,5 +1086,115 @@ private struct FloatingMorphTabDock: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: primaryTabs.count)
             .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
         }
+    }
+}
+
+extension MainTabView {
+    @ViewBuilder
+    private func globalKeyboardShortcuts(primaryTabs: [RootTab]) -> some View {
+        Group {
+            Button("切换到书架") { selectedTab = .bookshelf }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("切换到发现") { selectedTab = .discover }
+                .keyboardShortcut("2", modifiers: .command)
+            Button(primaryTabs.count >= 4 ? "切换到阅读手账" : "切换到设置") {
+                selectedTab = primaryTabs.count >= 4 ? .journal : .settings
+            }
+            .keyboardShortcut("3", modifiers: .command)
+            if primaryTabs.count >= 4 {
+                Button("切换到设置") { selectedTab = .settings }
+                    .keyboardShortcut("4", modifiers: .command)
+            }
+            Button("全局搜索") {
+                withAnimation(AppMotion.snappy) { selectedTab = .search }
+                searchFocusToken = UUID()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+        }
+        .opacity(0.001)
+        .frame(width: 1, height: 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Optional vertical Liquid Glass navigation sidebar for iPad landscape screens,
+/// preserving custom theme icons and search orb while freeing vertical space.
+private struct IPadLeftNavigationSidebar: View {
+    let primaryTabs: [MainTabView.RootTab]
+    @Binding var selectedTab: MainTabView.RootTab
+    let palette: AppSkinPalette
+    let onSelectSearch: () -> Void
+    @Namespace private var sidebarNamespace
+
+    var body: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 6) {
+                ForEach(primaryTabs) { tab in
+                    let isSelected = (selectedTab == tab)
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            selectedTab = tab
+                        }
+                    } label: {
+                        VStack(spacing: 4) {
+                            ThemeSlotIconView(
+                                slot: tab.iconSlot,
+                                size: 21,
+                                weight: isSelected ? .semibold : .medium,
+                                customImageSize: 28,
+                                isSelected: isSelected
+                            )
+                            .frame(height: 28)
+                            Text(tab.title)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                        .frame(width: 66, height: 56)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(palette.inkPrimary.opacity(palette.isDarkAppearance ? 0.14 : 0.08))
+                                    .matchedGeometryEffect(id: "ipad-sidebar-pill", in: sidebarNamespace)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .ipadHoverHighlight()
+                    .accessibilityLabel(tab.title)
+                }
+            }
+            .padding(6)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
+
+            Button(action: onSelectSearch) {
+                ThemeSlotIconView(
+                    slot: .tabSearch,
+                    size: 22,
+                    weight: .semibold,
+                    customImageSize: 30,
+                    isSelected: selectedTab == .search
+                )
+                .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
+                .frame(width: 56, height: 56)
+                .background {
+                    if selectedTab == .search {
+                        Circle().fill(palette.accent.opacity(0.14))
+                    }
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .ipadHoverHighlight()
+            .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            .accessibilityLabel("搜索")
+
+            Spacer()
+        }
+        .padding(.top, 16)
+        .padding(.horizontal, 10)
+        .frame(width: 96)
     }
 }

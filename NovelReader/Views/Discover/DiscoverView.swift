@@ -273,6 +273,7 @@ struct DiscoverView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 34)
+                .adaptiveCenteredContent(maxWidth: 960)
             }
             .trackDockScrollCollapse()
             .refreshable {

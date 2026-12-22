@@ -510,6 +510,7 @@ extension ReaderSettingsStore {
             highlightRules: highlightRuleStore.enabledRules(forBookTitle: bookTitle),
             showFooterTimeAndBattery: showFooterTimeAndBattery,
             dualColumnInLandscape: landscapeDualColumnEnabled,
+            singleColumnWidthMode: readerSingleColumnWidthMode,
             bionicReadingEnabled: ReadingEnhancementStore.shared.bionicReadingEnabled,
             bionicStrength: ReadingEnhancementStore.shared.bionicStrength,
             verticalWritingEnabled: verticalWritingEnabled

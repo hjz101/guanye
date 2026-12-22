@@ -118,6 +118,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     enum AssetSlot: Hashable, Sendable {
         case globalLightWallpaper
         case globalDarkWallpaper
+        case globalLandscapeLightWallpaper
+        case globalLandscapeDarkWallpaper
         case themeBadge
         case tabWallpaperLight(tabKey: String)
         case tabWallpaperDark(tabKey: String)
@@ -138,6 +140,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         var assetKind: ThemeAssetKind {
             switch self {
             case .globalLightWallpaper, .globalDarkWallpaper,
+                 .globalLandscapeLightWallpaper, .globalLandscapeDarkWallpaper,
                  .tabWallpaperLight, .tabWallpaperDark,
                  .readerLightWallpaper, .readerDarkWallpaper,
                  .defaultCoverLight, .defaultCoverDark:
@@ -153,6 +156,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             switch self {
             case .globalLightWallpaper: return "全局浅色壁纸"
             case .globalDarkWallpaper: return "全局深色壁纸"
+            case .globalLandscapeLightWallpaper: return "横屏浅色壁纸"
+            case .globalLandscapeDarkWallpaper: return "横屏深色壁纸"
             case .themeBadge: return "主题徽章封面图"
             case .tabWallpaperLight(let tabKey): return "分页(\(tabKey))浅色壁纸"
             case .tabWallpaperDark(let tabKey): return "分页(\(tabKey))深色壁纸"
@@ -182,6 +187,12 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         }
         if let dbg = chrome.darkBackgroundImageFilename, !dbg.isEmpty {
             refs.append(AssetReference(slot: .globalDarkWallpaper, filename: dbg))
+        }
+        if let lbg = chrome.landscapeBackgroundImageFilename, !lbg.isEmpty {
+            refs.append(AssetReference(slot: .globalLandscapeLightWallpaper, filename: lbg))
+        }
+        if let dlbg = chrome.darkLandscapeBackgroundImageFilename, !dlbg.isEmpty {
+            refs.append(AssetReference(slot: .globalLandscapeDarkWallpaper, filename: dlbg))
         }
         if let badge = chrome.themeBadgeImageFilename, !badge.isEmpty {
             refs.append(AssetReference(slot: .themeBadge, filename: badge))
@@ -245,6 +256,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         var copy = self
         copy.chrome.backgroundImageFilename = mapField(chrome.backgroundImageFilename, .globalLightWallpaper)
         copy.chrome.darkBackgroundImageFilename = mapField(chrome.darkBackgroundImageFilename, .globalDarkWallpaper)
+        copy.chrome.landscapeBackgroundImageFilename = mapField(chrome.landscapeBackgroundImageFilename, .globalLandscapeLightWallpaper)
+        copy.chrome.darkLandscapeBackgroundImageFilename = mapField(chrome.darkLandscapeBackgroundImageFilename, .globalLandscapeDarkWallpaper)
         copy.chrome.themeBadgeImageFilename = mapField(chrome.themeBadgeImageFilename, .themeBadge)
 
         var remappedTabs: [String: TabWallpaperOverride] = [:]

@@ -111,9 +111,18 @@ enum TextPaginator {
     }
 
     static func textRenderRect(in pageSize: CGSize, config: ReaderTypographyConfig) -> CGRect {
-        let width = max(40, pageSize.width - config.leftMargin - config.rightMargin)
+        let shouldConstrainSingleColumn = !config.verticalWritingEnabled && !isDualColumnActive(in: pageSize, config: config)
+        let padding: (left: CGFloat, right: CGFloat) = shouldConstrainSingleColumn
+            ? AdaptiveLayoutMetrics.singleColumnHorizontalPadding(
+                containerWidth: pageSize.width,
+                baseLeft: config.leftMargin,
+                baseRight: config.rightMargin,
+                mode: config.singleColumnWidthMode
+            )
+            : (config.leftMargin, config.rightMargin)
+        let width = max(40, pageSize.width - padding.left - padding.right)
         let height = max(60, pageSize.height - config.verticalInsetTop - config.verticalInsetBottom)
-        return CGRect(x: config.leftMargin, y: config.verticalInsetTop, width: width, height: height)
+        return CGRect(x: padding.left, y: config.verticalInsetTop, width: width, height: height)
     }
 
     /// Returns whether landscape dual-column spread typesetting should activate for this viewport.

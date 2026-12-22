@@ -27,6 +27,8 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var highlightedParagraphIndex: Int? = nil
     var paragraphHighlights: [Int: String] = [:]
     var ttsSpokenParagraphIndex: Int? = nil
+    /// When enabled on iPad, dragging Apple Pencil across text triggers instant paragraph highlight/annotation.
+    var pencilDirectHighlightEnabled: Bool = true
 
     let onPageChanged: (Int) -> Void
     let onRequestNextChapter: () -> Void
@@ -115,7 +117,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     var transitionEpoch: UInt64 = 0
     var notifyOnCompletion: Bool = true
     var panRecognizer: UIPanGestureRecognizer?
+    var pencilPanRecognizer: UIPanGestureRecognizer?
     var doubleTapRecognizer: UITapGestureRecognizer?
+    var didTriggerPencilHighlightOnCurrentStroke: Bool = false
     var didTriggerBookEndOnCurrentPan: Bool = false
     var didCommitInstantPanTurn: Bool = false
     var lastInteractionPoint: CGPoint?
@@ -135,8 +139,15 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         view.addGestureRecognizer(pan)
         panRecognizer = pan
+
+        let pencilPan = UIPanGestureRecognizer(target: self, action: #selector(handlePencilHighlightPan(_:)))
+        pencilPan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        pencilPan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pencilPan)
+        pencilPanRecognizer = pencilPan
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.42
@@ -214,6 +225,15 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     func apply(state newState: InteractiveReaderPageRepresentable, animatedIfSameChapter: Bool) {
         let previousState = self.state
         self.state = newState
+        pencilPanRecognizer?.isEnabled = newState.pencilDirectHighlightEnabled
+        if newState.pencilDirectHighlightEnabled {
+            panRecognizer?.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        } else {
+            panRecognizer?.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue),
+                NSNumber(value: UITouch.TouchType.pencil.rawValue)
+            ]
+        }
         if newState.pageTurnMode == .inkSpread {
             InkSpreadTransitionView.prewarmMetalPipelineIfNeeded()
         }

@@ -200,6 +200,36 @@ extension InteractiveReaderPageContainerController {
         }
     }
 
+    @objc func handlePencilHighlightPan(_ gesture: UIPanGestureRecognizer) {
+        guard let state,
+              state.pencilDirectHighlightEnabled,
+              activeTransition == nil,
+              let onLongPressParagraph = state.onLongPressParagraph,
+              let currentVC,
+              let hostView = gesture.view else {
+            return
+        }
+        switch gesture.state {
+        case .began:
+            didTriggerPencilHighlightOnCurrentStroke = false
+        case .changed:
+            guard !didTriggerPencilHighlightOnCurrentStroke else { return }
+            let translation = gesture.translation(in: hostView)
+            guard hypot(translation.x, translation.y) >= 14 else { return }
+            let location = gesture.location(in: hostView)
+            let pointInPage = currentVC.view.convert(location, from: hostView)
+            if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
+                didTriggerPencilHighlightOnCurrentStroke = true
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onLongPressParagraph(paraIdx)
+            }
+        case .ended, .cancelled, .failed:
+            didTriggerPencilHighlightOnCurrentStroke = false
+        default:
+            break
+        }
+    }
+
     private func isAtTrueBookEnd(state: InteractiveReaderPageRepresentable) -> Bool {
         guard !state.hasNextChapter,
               let currentVC,

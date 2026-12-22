@@ -60,6 +60,13 @@ final class ReaderSettingsStore {
         static let verticalWritingEnabled = "reader.verticalWritingEnabled"
         static let verticalWritingStandardTapDirection = "reader.verticalWritingStandardTapDirection"
         static let autoSilentSourceFailover = "reader.autoSilentSourceFailover"
+        static let readerSingleColumnWidthMode = "reader.ipad.singleColumnWidthMode"
+        static let mangaAutoDoublePageInLandscape = "reader.manga.autoDoublePageInLandscape"
+        static let ipadNavigationStyle = "app.ipad.navigationStyle"
+        static let readerCompanionSidebarRememberOpen = "reader.ipad.companionRememberOpen"
+        static let readerCompanionSidebarWidth = "reader.ipad.companionWidth"
+        static let landscapeWallpaperFitMode = "theme.ipad.landscapeWallpaperFitMode"
+        static let pencilDirectHighlightEnabled = "reader.ipad.pencilDirectHighlight"
     }
 
     static let defaultChapterPreloadCount = 2
@@ -308,6 +315,41 @@ final class ReaderSettingsStore {
     var mangaDoublePageEnabled: Bool {
         didSet { defaults.set(mangaDoublePageEnabled, forKey: Keys.mangaDoublePage) }
     }
+    /// Automatically enable dual-page manga spread when reading on a wide landscape viewport (iPad).
+    var mangaAutoDoublePageInLandscape: Bool {
+        didSet { defaults.set(mangaAutoDoublePageInLandscape, forKey: Keys.mangaAutoDoublePageInLandscape) }
+    }
+    /// Comfortable reading measure limit for single-column / vertical-scroll reading on iPad.
+    var readerSingleColumnWidthMode: ReaderSingleColumnWidthMode {
+        didSet { defaults.set(readerSingleColumnWidthMode.rawValue, forKey: Keys.readerSingleColumnWidthMode) }
+    }
+    /// Navigation bar placement on wide iPad screens (top capsule / left sidebar / bottom capsule).
+    var ipadNavigationStyle: IPadNavigationStyle {
+        didSet { defaults.set(ipadNavigationStyle.rawValue, forKey: Keys.ipadNavigationStyle) }
+    }
+    /// Remembers whether the reader companion sidebar stays expanded across book opens on wide screens.
+    var readerCompanionSidebarRememberOpen: Bool {
+        didSet { defaults.set(readerCompanionSidebarRememberOpen, forKey: Keys.readerCompanionSidebarRememberOpen) }
+    }
+    /// Persisted width of the resizable reader companion sidebar on iPad (300...480pt).
+    var readerCompanionSidebarWidth: Double {
+        didSet {
+            let clamped = Double(AdaptiveLayoutMetrics.clampedCompanionSidebarWidth(CGFloat(readerCompanionSidebarWidth)))
+            if readerCompanionSidebarWidth != clamped {
+                readerCompanionSidebarWidth = clamped
+            } else {
+                defaults.set(clamped, forKey: Keys.readerCompanionSidebarWidth)
+            }
+        }
+    }
+    /// How portrait theme wallpapers adapt to wide landscape iPad viewports.
+    var landscapeWallpaperFitMode: LandscapeWallpaperFitMode {
+        didSet { defaults.set(landscapeWallpaperFitMode.rawValue, forKey: Keys.landscapeWallpaperFitMode) }
+    }
+    /// Allow Apple Pencil direct drag over reader text to trigger instant highlight/annotation.
+    var pencilDirectHighlightEnabled: Bool {
+        didSet { defaults.set(pencilDirectHighlightEnabled, forKey: Keys.pencilDirectHighlightEnabled) }
+    }
 
     /// Custom 3×3 tap grid. Persisted even while the legacy `tapPagingLayout` remains the selector,
     /// so switching back and forth never discards a user's custom grid.
@@ -465,6 +507,22 @@ final class ReaderSettingsStore {
         self.tapPagingLayout = TapPagingLayout(rawValue: defaults.string(forKey: Keys.tapPagingLayout) ?? "") ?? .standard
         self.mangaReadingMode = MangaReadingMode(rawValue: defaults.string(forKey: Keys.mangaReadingMode) ?? "") ?? .vertical
         self.mangaDoublePageEnabled = defaults.object(forKey: Keys.mangaDoublePage) as? Bool ?? false
+        self.mangaAutoDoublePageInLandscape = defaults.object(forKey: Keys.mangaAutoDoublePageInLandscape) as? Bool ?? true
+        self.readerSingleColumnWidthMode = ReaderSingleColumnWidthMode(
+            rawValue: defaults.string(forKey: Keys.readerSingleColumnWidthMode) ?? ""
+        ) ?? .comfortable
+        self.ipadNavigationStyle = IPadNavigationStyle(
+            rawValue: defaults.string(forKey: Keys.ipadNavigationStyle) ?? ""
+        ) ?? .topCapsule
+        self.readerCompanionSidebarRememberOpen = defaults.object(forKey: Keys.readerCompanionSidebarRememberOpen) as? Bool ?? false
+        let storedCompanionWidth = defaults.object(forKey: Keys.readerCompanionSidebarWidth) as? Double
+        self.readerCompanionSidebarWidth = Double(
+            AdaptiveLayoutMetrics.clampedCompanionSidebarWidth(CGFloat(storedCompanionWidth ?? Double(AdaptiveLayoutMetrics.companionSidebarDefaultWidth)))
+        )
+        self.landscapeWallpaperFitMode = LandscapeWallpaperFitMode(
+            rawValue: defaults.string(forKey: Keys.landscapeWallpaperFitMode) ?? ""
+        ) ?? .ambientExtend
+        self.pencilDirectHighlightEnabled = defaults.object(forKey: Keys.pencilDirectHighlightEnabled) as? Bool ?? true
         let loadedZones: TapZoneConfiguration
         if let data = defaults.data(forKey: Keys.tapZones),
            let decoded = try? JSONDecoder().decode(TapZoneConfiguration.self, from: data) {

@@ -2,9 +2,10 @@ import Foundation
 import SwiftData
 
 struct BookSourceParseCache {
-    private var lastRawJSONLength: Int = -1
-    private var lastRawJSONDigest: UInt64 = 0
-    private var lastRawJSON: String?
+    private var lastDigestRawJSONLength: Int = -1
+    private var lastDigestRawJSONHash: UInt64 = 0
+    private var lastDigestRawJSON: String?
+    private var lastParsedRawJSON: String?
     private var didAttempt = false
     private var parsed: LegadoBookSource?
 
@@ -12,24 +13,22 @@ struct BookSourceParseCache {
         for rawJSON: String,
         decode: (String) -> LegadoBookSource? = { try? JSONDecoder().decode(LegadoBookSource.self, from: Data($0.utf8)) }
     ) -> LegadoBookSource? {
-        if didAttempt, lastRawJSON == rawJSON { return parsed }
-        lastRawJSON = rawJSON
-        lastRawJSONLength = rawJSON.utf8.count
-        lastRawJSONDigest = Self.fnv1a64(rawJSON)
+        if didAttempt, lastParsedRawJSON == rawJSON { return parsed }
+        lastParsedRawJSON = rawJSON
         didAttempt = true
         parsed = decode(rawJSON)
         return parsed
     }
 
     mutating func digest(for rawJSON: String) -> (length: Int, hash: UInt64) {
-        if lastRawJSONLength >= 0, lastRawJSON == rawJSON {
-            return (lastRawJSONLength, lastRawJSONDigest)
+        if lastDigestRawJSONLength >= 0, lastDigestRawJSON == rawJSON {
+            return (lastDigestRawJSONLength, lastDigestRawJSONHash)
         }
         let len = rawJSON.utf8.count
         let hash = Self.fnv1a64(rawJSON)
-        lastRawJSON = rawJSON
-        lastRawJSONLength = len
-        lastRawJSONDigest = hash
+        lastDigestRawJSON = rawJSON
+        lastDigestRawJSONLength = len
+        lastDigestRawJSONHash = hash
         return (len, hash)
     }
 

@@ -79,6 +79,23 @@ struct ReadingGoalDay: Identifiable, Sendable {
     let listeningStatus: ReadingGoalStatus
 }
 
+/// Unified summary for top journal hero cards so header achievement state never contradicts
+/// per-activity reading/listening goal rows or counts listening/unknown time toward reading goals.
+struct ReadingGoalSummary: Equatable, Sendable {
+    let hasConfiguredGoal: Bool
+    let isAchieved: Bool
+    /// Normalized 0...1 goal completion ratio (average of configured categories' clamped progress).
+    let progressFraction: Double
+    /// Concise status line describing configured goals and per-category progress.
+    let statusLine: String
+    /// Short caption for 1×1 compact tiles.
+    let compactGoalCaption: String
+    /// Configured reading goal minutes (exact, e.g. 5 or 10; `0` when unconfigured).
+    let readingGoalMinutes: Int
+    /// Configured listening goal minutes (exact, `0` when unconfigured).
+    let listeningGoalMinutes: Int
+}
+
 enum ReadingGoalCalculator {
     static func day(_ key: String, sessions: [ReadingSessionSnapshot], goal: DailyReadingGoal?, today: String) -> ReadingGoalDay {
         var reading = 0, listening = 0, unknown = 0
@@ -100,6 +117,63 @@ enum ReadingGoalCalculator {
         }
         return ReadingGoalDay(dayKey: key, readingSeconds: reading, listeningSeconds: listening, unknownSeconds: unknown,
             bookTitles: titles.sorted(), readingStatus: status(reading, goal?.readingSeconds), listeningStatus: status(listening, goal?.listeningSeconds))
+    }
+
+    static func summary(for day: ReadingGoalDay, goal: DailyReadingGoal?) -> ReadingGoalSummary {
+        let readingTarget = goal?.readingSeconds
+        let listeningTarget = goal?.listeningSeconds
+        let rGoalMins = readingTarget.map { $0 / 60 } ?? 0
+        let lGoalMins = listeningTarget.map { $0 / 60 } ?? 0
+        let rMins = day.readingSeconds / 60
+        let lMins = day.listeningSeconds / 60
+
+        switch (readingTarget, listeningTarget) {
+        case (nil, nil):
+            return ReadingGoalSummary(
+                hasConfiguredGoal: false,
+                isAchieved: false,
+                progressFraction: 0,
+                statusLine: "未设置今日目标",
+                compactGoalCaption: "分钟 · 未设目标",
+                readingGoalMinutes: 0,
+                listeningGoalMinutes: 0
+            )
+        case (let rTarget?, nil):
+            let frac = rTarget > 0 ? min(1.0, max(0.0, Double(day.readingSeconds) / Double(rTarget))) : 0
+            return ReadingGoalSummary(
+                hasConfiguredGoal: true,
+                isAchieved: day.readingStatus == .achieved,
+                progressFraction: frac,
+                statusLine: "看书目标 \(rMins) / \(rGoalMins) 分钟",
+                compactGoalCaption: "看书 / 目标\(rGoalMins)",
+                readingGoalMinutes: rGoalMins,
+                listeningGoalMinutes: 0
+            )
+        case (nil, let lTarget?):
+            let frac = lTarget > 0 ? min(1.0, max(0.0, Double(day.listeningSeconds) / Double(lTarget))) : 0
+            return ReadingGoalSummary(
+                hasConfiguredGoal: true,
+                isAchieved: day.listeningStatus == .achieved,
+                progressFraction: frac,
+                statusLine: "听书目标 \(lMins) / \(lGoalMins) 分钟",
+                compactGoalCaption: "听书 / 目标\(lGoalMins)",
+                readingGoalMinutes: 0,
+                listeningGoalMinutes: lGoalMins
+            )
+        case (let rTarget?, let lTarget?):
+            let rFrac = rTarget > 0 ? min(1.0, max(0.0, Double(day.readingSeconds) / Double(rTarget))) : 0
+            let lFrac = lTarget > 0 ? min(1.0, max(0.0, Double(day.listeningSeconds) / Double(lTarget))) : 0
+            let bothAchieved = (day.readingStatus == .achieved && day.listeningStatus == .achieved)
+            return ReadingGoalSummary(
+                hasConfiguredGoal: true,
+                isAchieved: bothAchieved,
+                progressFraction: (rFrac + lFrac) * 0.5,
+                statusLine: "看书 \(rMins)/\(rGoalMins) 分 · 听书 \(lMins)/\(lGoalMins) 分",
+                compactGoalCaption: "读\(rGoalMins) / 听\(lGoalMins)分",
+                readingGoalMinutes: rGoalMins,
+                listeningGoalMinutes: lGoalMins
+            )
+        }
     }
 
     static func dayKeys(year: Int, month: Int, calendar: Calendar = .current) -> [String] {

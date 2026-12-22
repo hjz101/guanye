@@ -258,7 +258,8 @@ struct ReaderMarginStatusOverlay: View {
                 totalChapters: displayContext.totalChapters,
                 chapterProgressText: displayContext.chapterProgressText,
                 sessionReadingMinutes: clock.snapshot.sessionReadingMinutes,
-                remainingChapterMinutes: displayContext.remainingChapterMinutes
+                remainingChapterMinutes: displayContext.remainingChapterMinutes,
+                chapterProgressFractionOverride: displayContext.chapterProgressFractionOverride
             )
 
             ZStack(alignment: .topLeading) {
@@ -429,7 +430,8 @@ struct ReaderFreeMarginEditorOverlay: View {
                 totalChapters: displayContext.totalChapters,
                 chapterProgressText: displayContext.chapterProgressText,
                 sessionReadingMinutes: clock.snapshot.sessionReadingMinutes,
-                remainingChapterMinutes: displayContext.remainingChapterMinutes
+                remainingChapterMinutes: displayContext.remainingChapterMinutes,
+                chapterProgressFractionOverride: displayContext.chapterProgressFractionOverride
             )
 
             ZStack {

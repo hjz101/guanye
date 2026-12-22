@@ -24,6 +24,7 @@ struct ReadingStatsView: View {
         let maxDayMins: Int
         let rankings: [BookReadingRank]
         let todayGoalMinutes: Int
+        let goalSummary: ReadingGoalSummary
         let widgetSnapshot: JournalStatsSnapshot
         let recentBooks: [Book]
     }
@@ -90,16 +91,18 @@ struct ReadingStatsView: View {
     }
 
     private var metricsSignature: String {
-        let todayGoalSec = goals.goal(on: currentDayKey)?.readingSeconds ?? 1800
+        let todayGoal = goals.goal(on: currentDayKey)
+        let todayGoalSig = "\(todayGoal?.readingSeconds ?? -1):\(todayGoal?.listeningSeconds ?? -1)"
         let s0 = sessions.first
         let n0 = notes.first
         let shelf = shelfBooks
         let latestBook = shelf.max(by: { $0.lastReadAt < $1.lastReadAt })
-        return "\(currentDayKey)|\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(shelf.count)|\(latestBook?.id.uuidString ?? "")|\(latestBook?.lastReadAt.timeIntervalSince1970 ?? 0)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSec)"
+        return "\(currentDayKey)|\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(shelf.count)|\(latestBook?.id.uuidString ?? "")|\(latestBook?.lastReadAt.timeIntervalSince1970 ?? 0)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSig)"
     }
 
     private func computeMetrics(signature: String) -> CachedJournalMetrics {
         let snapshots = sessions.map { $0.snapshot }
+        let todayKey = ReadingStatsCalculator.dayKey(for: .now)
         let todayMins = ReadingStatsCalculator.todayMinutes(sessions: snapshots)
         let totalMins = ReadingStatsCalculator.totalMinutes(sessions: snapshots)
         let streak = ReadingStatsCalculator.streakDays(sessions: snapshots)
@@ -107,8 +110,10 @@ struct ReadingStatsView: View {
         let weekPoints = ReadingStatsCalculator.last7Days(sessions: snapshots)
         let maxDayMins = max(1, weekPoints.map(\.minutes).max() ?? 1)
         let rankings = ReadingStatsCalculator.topBooks(sessions: snapshots)
-        let todayGoalSeconds = goals.goal(on: ReadingStatsCalculator.dayKey(for: .now))?.readingSeconds
-        let todayGoalMinutes = max(15, (todayGoalSeconds ?? 1800) / 60)
+        let todayGoal = goals.goal(on: todayKey)
+        let todayGoalDay = ReadingGoalCalculator.day(todayKey, sessions: snapshots, goal: todayGoal, today: todayKey)
+        let goalSummary = ReadingGoalCalculator.summary(for: todayGoalDay, goal: todayGoal)
+        let todayGoalMinutes = goalSummary.readingGoalMinutes + goalSummary.listeningGoalMinutes
         let recent = shelfBooks.sorted { $0.lastReadAt > $1.lastReadAt }
         let widgetSnapshot = buildWidgetSnapshot(
             snapshots: snapshots,
@@ -130,6 +135,7 @@ struct ReadingStatsView: View {
             maxDayMins: maxDayMins,
             rankings: rankings,
             todayGoalMinutes: todayGoalMinutes,
+            goalSummary: goalSummary,
             widgetSnapshot: widgetSnapshot,
             recentBooks: recent
         )
@@ -146,6 +152,7 @@ struct ReadingStatsView: View {
         let maxDayMins = metrics.maxDayMins
         let rankings = metrics.rankings
         let todayGoalMinutes = metrics.todayGoalMinutes
+        let goalSummary = metrics.goalSummary
         let widgetSnapshot = metrics.widgetSnapshot
         let recentBooks = metrics.recentBooks
         let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
@@ -176,6 +183,7 @@ struct ReadingStatsView: View {
                                     widgetSnapshot: widgetSnapshot,
                                     todayMins: todayMins,
                                     goalMins: todayGoalMinutes,
+                                    goalSummary: goalSummary,
                                     totalMins: totalMins,
                                     streak: streak,
                                     weekPoints: weekPoints,
@@ -190,6 +198,7 @@ struct ReadingStatsView: View {
                                         widgetSnapshot: widgetSnapshot,
                                         todayMins: todayMins,
                                         goalMins: todayGoalMinutes,
+                                        goalSummary: goalSummary,
                                         totalMins: totalMins,
                                         streak: streak,
                                         weekPoints: weekPoints,
@@ -203,6 +212,7 @@ struct ReadingStatsView: View {
                                             widgetSnapshot: widgetSnapshot,
                                             todayMins: todayMins,
                                             goalMins: todayGoalMinutes,
+                                            goalSummary: goalSummary,
                                             totalMins: totalMins,
                                             streak: streak,
                                             weekPoints: weekPoints,
@@ -540,6 +550,7 @@ struct ReadingStatsView: View {
         widgetSnapshot: JournalStatsSnapshot,
         todayMins: Int,
         goalMins: Int,
+        goalSummary: ReadingGoalSummary,
         totalMins: Int,
         streak: Int,
         weekPoints: [DailyReadingPoint],
@@ -559,6 +570,7 @@ struct ReadingStatsView: View {
             widgetSnapshot: widgetSnapshot,
             todayMins: todayMins,
             goalMins: goalMins,
+            goalSummary: goalSummary,
             totalMins: totalMins,
             streak: streak,
             weekPoints: weekPoints,
@@ -767,6 +779,7 @@ struct ReadingStatsView: View {
         widgetSnapshot: JournalStatsSnapshot,
         todayMins: Int,
         goalMins: Int,
+        goalSummary: ReadingGoalSummary,
         totalMins: Int,
         streak: Int,
         weekPoints: [DailyReadingPoint],
@@ -790,6 +803,7 @@ struct ReadingStatsView: View {
                 snapshots: snapshots,
                 todayMins: todayMins,
                 goalMins: goalMins,
+                goalSummary: goalSummary,
                 totalMins: totalMins,
                 streak: streak,
                 weekPoints: weekPoints,
@@ -807,6 +821,7 @@ struct ReadingStatsView: View {
         snapshots: [ReadingSessionSnapshot],
         todayMins: Int,
         goalMins: Int,
+        goalSummary: ReadingGoalSummary,
         totalMins: Int,
         streak: Int,
         weekPoints: [DailyReadingPoint],
@@ -820,13 +835,14 @@ struct ReadingStatsView: View {
                 compactHeroSmallCard(
                     title: customTitle ?? "今日阅读",
                     todayMins: todayMins,
-                    goalMins: goalMins,
+                    goalSummary: goalSummary,
                     streak: streak
                 )
             } else {
                 ReadingJournalHeroRingCard(
                     todayMinutes: todayMins,
                     goalMinutes: goalMins,
+                    goalSummary: goalSummary,
                     streakDays: streak,
                     totalMinutes: totalMins,
                     palette: palette
@@ -936,8 +952,8 @@ struct ReadingStatsView: View {
 
     // MARK: - 1×1 Small Adaptations for Built-In Cards
 
-    private func compactHeroSmallCard(title: String, todayMins: Int, goalMins: Int, streak: Int) -> some View {
-        let ratio = min(1.0, Double(todayMins) / Double(max(1, goalMins)))
+    private func compactHeroSmallCard(title: String, todayMins: Int, goalSummary: ReadingGoalSummary, streak: Int) -> some View {
+        let ratio = goalSummary.hasConfiguredGoal ? goalSummary.progressFraction : (todayMins > 0 ? 1.0 : 0.0)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
@@ -956,7 +972,7 @@ struct ReadingStatsView: View {
                         .trim(from: 0, to: ratio)
                         .stroke(palette.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Text("\(Int((ratio * 100).rounded()))%")
+                    Text(goalSummary.hasConfiguredGoal ? "\(Int((ratio * 100).rounded()))%" : "\(todayMins)m")
                         .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(palette.inkPrimary)
                 }
@@ -965,7 +981,7 @@ struct ReadingStatsView: View {
                     Text("\(todayMins)")
                         .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(palette.inkPrimary)
-                    Text("分钟 / 目标\(goalMins)")
+                    Text(goalSummary.compactGoalCaption)
                         .font(.system(size: 10))
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)

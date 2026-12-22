@@ -119,6 +119,9 @@ final class ReaderViewModel {
     var verticalTailSegments: [VerticalScrollChapterSegment] = []
     var verticalNextLoadState: VerticalStreamLoadState = .idle
     var verticalStreamResetToken: UUID = UUID()
+    /// 0-based active body paragraph index tracked in continuous vertical scroll mode.
+    var currentVerticalParagraphIndex: Int = 0
+    @ObservationIgnored var activeTailAttributedCache: (chapterIndex: Int, renderToken: UUID, attributed: NSAttributedString)? = nil
     var pageSlices: [PageSlice] = []
     var renderToken: UUID = UUID()
     private(set) var scrollAnchor: ScrollAnchor?
@@ -755,7 +758,9 @@ final class ReaderViewModel {
             fullAttributedText = attributed
             pageSlices = slices
             currentPageIndex = page
-            currentCharOffset = slices[page].range.location
+            currentCharOffset = (settings.effectivePageTurnMode(for: book.id) == .vertical)
+                ? layout.scrollCharOffset
+                : slices[page].range.location
             renderedChapterIndex = index
             lastPaginatedViewportSize = effectiveSize
             visibleAIParagraphs.removeAll()
@@ -763,8 +768,9 @@ final class ReaderViewModel {
             verticalAppendTask?.cancel()
             verticalAppendTask = nil
             verticalTailSegments = []
+            activeTailAttributedCache = nil
             verticalNextLoadState = .idle
-            verticalHeadSegment = VerticalScrollChapterSegment(
+            let headSegment = VerticalScrollChapterSegment(
                 chapterIndex: index,
                 chapterID: chapterID,
                 title: title,
@@ -777,6 +783,8 @@ final class ReaderViewModel {
                 highlights: localState.highlights,
                 renderToken: renderToken
             )
+            verticalHeadSegment = headSegment
+            currentVerticalParagraphIndex = renderedParagraphIndex(forUTF16Offset: layout.scrollCharOffset, in: headSegment)
             if startsNewViewport {
                 verticalStreamResetToken = UUID()
             }

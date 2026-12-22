@@ -122,6 +122,25 @@ extension ReaderView {
             }
         }
 
+        let activeMarginWidgets: [ReaderFreeMarginWidget] = {
+            if cfg.headerFooterStyle.layoutMode == .freeCanvas {
+                return cfg.headerFooterStyle.activeFreeWidgets(isChapterFirstPage: vm.currentPageIndex == 0)
+            }
+            return cfg.headerFooterStyle.seededFreeWidgetsFromClassic()
+        }()
+        let hasVisibleHeaderWidgets = activeMarginWidgets.contains { w in
+            w.yRatio <= 0.25 && (settings.showFooterTimeAndBattery || cfg.headerFooterStyle.layoutMode == .freeCanvas || !Self.isTimeOrBatteryWidget(w.kind))
+        }
+        let hasVisibleFooterWidgets = activeMarginWidgets.contains { w in
+            w.yRatio >= 0.75 && (settings.showFooterTimeAndBattery || cfg.headerFooterStyle.layoutMode == .freeCanvas || !Self.isTimeOrBatteryWidget(w.kind))
+        }
+        let headerReserveInset: CGFloat = (!isEditingFreeMargins && hasVisibleHeaderWidgets)
+            ? CGFloat(cfg.headerFooterStyle.headerHeight + 6)
+            : 0
+        let footerReserveInset: CGFloat = (!isEditingFreeMargins && hasVisibleFooterWidgets)
+            ? CGFloat(cfg.headerFooterStyle.footerHeight + 6)
+            : 0
+
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: settings.paragraphSpacing) {
@@ -138,11 +157,14 @@ extension ReaderView {
                 }
                 .padding(.leading, CGFloat(settings.leftMargin))
                 .padding(.trailing, CGFloat(settings.rightMargin))
-                .padding(.top, max(18, CGFloat(cfg.headerFooterStyle.headerHeight + 6 + settings.topMargin)))
-                .padding(.bottom, max(28, CGFloat(cfg.headerFooterStyle.footerHeight + 10 + settings.bottomMargin)))
+                .padding(.top, max(8, CGFloat(settings.topMargin)))
+                .padding(.bottom, max(16, CGFloat(settings.bottomMargin + 8)))
                 .frame(maxWidth: settings.readerSingleColumnWidthMode.maxContentWidth.map { $0 + CGFloat(settings.leftMargin + settings.rightMargin) } ?? .infinity)
                 .frame(maxWidth: .infinity)
             }
+            .clipped()
+            .padding(.top, headerReserveInset)
+            .padding(.bottom, footerReserveInset)
             .scrollPosition($verticalScrollPosition)
             .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
                 VerticalScrollMetrics(
@@ -228,7 +250,8 @@ extension ReaderView {
                             totalChapters: max(1, vm.chapters.count),
                             chapterProgressText: vm.chapterProgressText,
                             sessionReadingMinutes: ReaderStatusTicker.shared.snapshot.sessionReadingMinutes,
-                            remainingChapterMinutes: max(1, Int(ceil(Double(max(1, vm.pageSlices.count - vm.currentPageIndex)) * 0.5)))
+                            remainingChapterMinutes: max(1, Int(ceil(Double(max(1, vm.pageSlices.count - vm.currentPageIndex)) * 0.5))),
+                            chapterProgressFractionOverride: vm.verticalChapterProgressFraction
                         ),
                         textColor: settings.effectiveTextColor,
                         leftMargin: CGFloat(settings.leftMargin),
@@ -237,6 +260,15 @@ extension ReaderView {
                     )
                 }
             }
+        }
+    }
+
+    private static func isTimeOrBatteryWidget(_ kind: ReaderFreeWidgetKind) -> Bool {
+        switch kind {
+        case .time, .timeWithSeconds, .battery, .batteryPercent, .batteryIconWithNumber, .batteryBar, .timeAndBattery:
+            return true
+        default:
+            return false
         }
     }
 

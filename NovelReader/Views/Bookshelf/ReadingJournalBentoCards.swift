@@ -5,12 +5,16 @@ import SwiftUI
 struct ReadingJournalHeroRingCard: View {
     let todayMinutes: Int
     let goalMinutes: Int
+    var goalSummary: ReadingGoalSummary? = nil
     let streakDays: Int
     let totalMinutes: Int
     let palette: AppSkinPalette
     let onOpenMonthlyReport: () -> Void
 
     private var progress: Double {
+        if let goalSummary {
+            return goalSummary.hasConfiguredGoal ? goalSummary.progressFraction : (todayMinutes > 0 ? 1.0 : 0.0)
+        }
         guard goalMinutes > 0 else { return todayMinutes > 0 ? 1.0 : 0.0 }
         return min(1.0, max(0.0, Double(todayMinutes) / Double(goalMinutes)))
     }
@@ -23,7 +27,13 @@ struct ReadingJournalHeroRingCard: View {
     }
 
     var body: some View {
-        let reachedGoal = goalMinutes > 0 && todayMinutes >= goalMinutes
+        let reachedGoal = goalSummary?.isAchieved ?? (goalMinutes > 0 && todayMinutes >= goalMinutes)
+        let subtitleText: String = {
+            if let goalSummary {
+                return goalSummary.statusLine
+            }
+            return goalMinutes > 0 ? "今日目标 \(todayMinutes) / \(goalMinutes) 分钟" : "未设置今日目标"
+        }()
         return HStack(spacing: 18) {
             ZStack {
                 Circle()
@@ -61,7 +71,7 @@ struct ReadingJournalHeroRingCard: View {
                         .minimumScaleFactor(0.85)
 
                     HStack(spacing: 6) {
-                        Text(goalMinutes > 0 ? "今日目标 \(todayMinutes) / \(goalMinutes) 分钟" : "保持每日翻页习惯")
+                        Text(subtitleText)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(palette.inkMuted)
                         if reachedGoal {

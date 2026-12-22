@@ -36,6 +36,7 @@ extension ReaderViewModel {
             currentChapterText = scriptMode.convert(rawChapterText)
         }
         prepaginatedNeighbors.removeAll()
+        activeTailAttributedCache = nil
         scheduleBackgroundRepagination(debounceMilliseconds: 90)
         scheduleRemoteChapterCommentPrefetch(forChapterIndex: currentChapterIndex, commentsBundle: baseChapterComments)
     }
@@ -218,7 +219,8 @@ extension ReaderViewModel {
 
         if isInVerticalTailSegment {
             guard let segment = activeSegment else { return }
-            let newOffset = Self.verticalUTF16Offset(forParagraphIndex: paragraphIndex, in: segment.paragraphs)
+            currentVerticalParagraphIndex = paragraphIndex
+            let newOffset = renderedUTF16Offset(forParagraphIndex: paragraphIndex, in: segment)
             guard newOffset != currentCharOffset else { return }
             currentCharOffset = newOffset
             ReadingPaceEstimator.shared.recordPageAdvance(toCharOffset: currentCharOffset)
@@ -231,13 +233,12 @@ extension ReaderViewModel {
             return
         }
 
-        if sliceContainsParagraph(currentPageIndex, paragraphIndex: paragraphIndex) {
-            return
-        }
-        if let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
-            handlePageChanged(to: page)
-        } else if let segment = activeSegment {
-            let newOffset = Self.verticalUTF16Offset(forParagraphIndex: paragraphIndex, in: segment.paragraphs)
+        currentVerticalParagraphIndex = paragraphIndex
+        if let segment = activeSegment {
+            let newOffset = renderedUTF16Offset(forParagraphIndex: paragraphIndex, in: segment)
+            if let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
+                currentPageIndex = page
+            }
             guard newOffset != currentCharOffset else { return }
             currentCharOffset = newOffset
             ReadingPaceEstimator.shared.recordPageAdvance(toCharOffset: currentCharOffset)
@@ -247,6 +248,9 @@ extension ReaderViewModel {
                 let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
                 saveProgress(updateLastReadAt: shouldTouchTimestamp)
             }
+        } else if !sliceContainsParagraph(currentPageIndex, paragraphIndex: paragraphIndex),
+                  let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
+            handlePageChanged(to: page)
         }
     }
 
@@ -302,6 +306,13 @@ extension ReaderViewModel {
         progressSaveTask?.cancel()
         progressSaveTask = nil
         guard hasPendingProgressSave, let snapshot = pendingProgressSnapshot else { return }
+        // Reject stale snapshots captured before the reader moved to another chapter.
+        if chapters.indices.contains(currentChapterIndex),
+           chapters[currentChapterIndex].id != snapshot.chapterID {
+            hasPendingProgressSave = false
+            pendingProgressSnapshot = nil
+            return
+        }
         let position: Int
         let ordered: [Chapter]
         if chapters.count == book.chapters.count,
@@ -394,13 +405,12 @@ extension ReaderViewModel {
             modelContext.delete(existing)
         } else {
             let excerpt: String
-            if isInVerticalTailSegment {
-                if let segment = activeVerticalSegment, !segment.paragraphs.isEmpty {
-                    let activePara = Self.verticalParagraphText(atUTF16Offset: currentCharOffset, in: segment.paragraphs)
-                    excerpt = String(activePara.prefix(60)).replacingOccurrences(of: "\n", with: " ")
-                } else {
-                    excerpt = String(currentChapterText.prefix(60)).replacingOccurrences(of: "\n", with: " ")
-                }
+            if settings.effectivePageTurnMode(for: book.id) == .vertical,
+               let segment = activeVerticalSegment,
+               !segment.paragraphs.isEmpty {
+                let paraIdx = renderedParagraphIndex(forUTF16Offset: currentCharOffset, in: segment)
+                let activePara = segment.paragraphs[min(max(0, paraIdx), segment.paragraphs.count - 1)].rawText
+                excerpt = String(activePara.prefix(60)).replacingOccurrences(of: "\n", with: " ")
             } else if pageSlices.indices.contains(currentPageIndex), !pageSlices[currentPageIndex].plainTextPreview.isEmpty {
                 excerpt = pageSlices[currentPageIndex].plainTextPreview
             } else {

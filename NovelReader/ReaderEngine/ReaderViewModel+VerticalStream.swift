@@ -83,6 +83,89 @@ extension ReaderViewModel {
         return paragraphs.last?.rawText ?? ""
     }
 
+    /// Returns a cached `NSAttributedString` built with the exact same `TextPaginator` pipeline as head chapters
+    /// so offsets saved from continuous vertical tail segments match `loadChapter(at:targetCharOffset:)` 1:1.
+    func renderedAttributedText(for segment: VerticalScrollChapterSegment) -> NSAttributedString {
+        if segment.chapterIndex == verticalHeadSegment?.chapterIndex, fullAttributedText.length > 0 {
+            return fullAttributedText
+        }
+        if let cached = activeTailAttributedCache,
+           cached.chapterIndex == segment.chapterIndex,
+           cached.renderToken == segment.renderToken {
+            return cached.attributed
+        }
+        let cfg = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
+        let built = TextPaginator.buildAttributedChapter(
+            title: segment.title,
+            content: segment.displayText,
+            config: cfg,
+            comments: segment.comments,
+            showComments: settings.showInlineComments,
+            bilingualMode: ChapterBilingualStore.shared.mode,
+            bilingualTranslations: ChapterBilingualStore.shared.translations(for: book.id, chapterText: segment.displayText)
+        )
+        activeTailAttributedCache = (segment.chapterIndex, segment.renderToken, built)
+        return built
+    }
+
+    /// Resolves the exact UTF-16 offset in `fullAttributedText` coordinates for `paragraphIndex` inside `segment`.
+    func renderedUTF16Offset(
+        forParagraphIndex paragraphIndex: Int,
+        in segment: VerticalScrollChapterSegment
+    ) -> Int {
+        guard paragraphIndex > 0 else { return 0 }
+        let attributed = renderedAttributedText(for: segment)
+        if let exact = ChapterBodyText.renderedOffset(
+            for: ChapterBodyPosition(paragraphIndex: paragraphIndex, localUTF16Offset: 0),
+            in: attributed
+        ) {
+            return exact
+        }
+        return Self.verticalUTF16Offset(forParagraphIndex: paragraphIndex, in: segment.paragraphs)
+    }
+
+    /// Resolves the 0-based paragraph index for a `fullAttributedText` UTF-16 offset inside `segment`.
+    func renderedParagraphIndex(
+        forUTF16Offset utf16Offset: Int,
+        in segment: VerticalScrollChapterSegment
+    ) -> Int {
+        guard !segment.paragraphs.isEmpty else { return 0 }
+        guard utf16Offset > 0 else { return 0 }
+        let attributed = renderedAttributedText(for: segment)
+        if attributed.length > 0 {
+            var cursor = min(max(0, utf16Offset), attributed.length - 1)
+            while cursor < attributed.length {
+                var effective = NSRange(location: cursor, length: 0)
+                let attrs = attributed.attributes(at: cursor, effectiveRange: &effective)
+                if let index = attrs[.novelParagraphIndex] as? Int,
+                   segment.paragraphs.indices.contains(index) {
+                    return index
+                }
+                cursor = max(NSMaxRange(effective), cursor + 1)
+            }
+            return segment.paragraphs.count - 1
+        }
+        return 0
+    }
+
+    /// Continuous 0...1 chapter progress fraction for vertical scroll mode across both head and tail chapters,
+    /// eliminating stale page-index freezes when scrolling across chapter boundaries.
+    var verticalChapterProgressFraction: Double? {
+        guard settings.effectivePageTurnMode(for: book.id) == .vertical,
+              let segment = activeVerticalSegment,
+              !segment.paragraphs.isEmpty else {
+            return nil
+        }
+        let paraIdx: Int
+        if segment.paragraphs.indices.contains(currentVerticalParagraphIndex) {
+            paraIdx = currentVerticalParagraphIndex
+        } else {
+            paraIdx = renderedParagraphIndex(forUTF16Offset: currentCharOffset, in: segment)
+        }
+        let clampedIdx = min(max(0, paraIdx), segment.paragraphs.count - 1)
+        return Double(clampedIdx + 1) / Double(segment.paragraphs.count)
+    }
+
     func syncVerticalSegmentNotesAndHighlights(
         chapterIndex: Int,
         localNotes: [LocalReaderNote],
@@ -450,15 +533,17 @@ extension ReaderViewModel {
         paragraphHighlights = segment.highlights
         renderToken = segment.renderToken
         visibleAIParagraphs.removeAll()
+        currentVerticalParagraphIndex = 0
         currentCharOffset = 0
-        let ordered = chapters.count == book.chapters.count ? chapters : nil
-        book.updateUnreadProgress(position: chapterIndex, finishedChapter: false, orderedChapters: ordered)
-        book.currentChapterIndex = chapterIndex
-        book.currentCharOffset = 0
-        if Date().timeIntervalSince(book.lastReadAt) >= 30 {
-            book.lastReadAt = .now
-        }
-        try? modelContext.save()
+        activeTailAttributedCache = nil
+        // Immediately discard any throttled pending save belonging to the previous chapter so neither
+        // the 1.2s debounce timer nor exiting the reader can overwrite this newly entered chapter.
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        hasPendingProgressSave = false
+        pendingProgressSnapshot = nil
+        let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+        saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: false)
     }
 
     func chapterCommentAnchor(for segment: VerticalScrollChapterSegment) -> CommentAnchor {

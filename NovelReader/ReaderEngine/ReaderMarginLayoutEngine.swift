@@ -14,9 +14,15 @@ struct ReaderMarginDisplayContext: Equatable, Sendable {
     var chapterProgressText: String
     var sessionReadingMinutes: Int
     var remainingChapterMinutes: Int
+    /// Optional 0...1 chapter progress override used by continuous vertical scroll mode
+    /// where `pageIndex`/`pageCount` reflect head-only pagination.
+    var chapterProgressFractionOverride: Double? = nil
 
     var chapterProgressFraction: Double {
-        Double(pageIndex + 1) / Double(max(1, pageCount))
+        if let override = chapterProgressFractionOverride {
+            return min(1.0, max(0.0, override))
+        }
+        return Double(pageIndex + 1) / Double(max(1, pageCount))
     }
 
     var totalBookProgressPercent: Double {

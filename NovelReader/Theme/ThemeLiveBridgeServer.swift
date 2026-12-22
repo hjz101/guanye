@@ -255,9 +255,10 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
                 let handler = self.handler
                 Task { [weak self] in
                     let response = await handler(req)
-                    self?.queue.async {
-                        guard let self, self.connections[ObjectIdentifier(connection)] === state else { return }
-                        self.send(response, on: state)
+                    guard let strongSelf = self else { return }
+                    strongSelf.queue.async {
+                        guard strongSelf.connections[ObjectIdentifier(connection)] === state else { return }
+                        strongSelf.send(response, on: state)
                     }
                 }
                 return
@@ -278,7 +279,8 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
         payload.append(response.body)
         let connection = state.connection
         connection.send(content: payload, completion: .contentProcessed { [weak self] _ in
-            self?.queue.async { self?.finish(connection) }
+            guard let strongSelf = self else { return }
+            strongSelf.queue.async { strongSelf.finish(connection) }
         })
     }
 

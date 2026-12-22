@@ -490,11 +490,12 @@ struct ThemeAssetLibraryView: View {
             if buckets[group] == nil { order.append(group) }
             buckets[group, default: []].append(item)
         }
+        let currentActiveThemeName = activeThemeName
         let sorted = order.sorted { lhs, rhs in
             func tier(_ g: ThemeAssetOriginGroup) -> Int {
                 switch g {
                 case .standalone: return 0
-                case .theme(let n): return (n == activeThemeName) ? 1 : 2
+                case .theme(let n): return (n == currentActiveThemeName) ? 1 : 2
                 case .builtIn: return 3
                 }
             }

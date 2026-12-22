@@ -51,9 +51,11 @@ struct WallpaperThemeWizardSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // 1. Photo Picker Hero
+                    let heroPalette = palette
+                    let heroPickedImage = pickedUIImage
                     PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                         ZStack {
-                            if let uiImage = pickedUIImage {
+                            if let uiImage = heroPickedImage {
                                 Image(uiImage: uiImage)
                                     .resizable()
                                     .scaledToFill()
@@ -69,34 +71,34 @@ struct WallpaperThemeWizardSheet: View {
                                     .overlay(alignment: .bottomTrailing) {
                                         Label("更换图片", systemImage: "photo.badge.arrow.down")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(palette.primaryButtonFg)
+                                            .foregroundStyle(heroPalette.primaryButtonFg)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
-                                            .background(palette.primaryButtonBg.opacity(0.85), in: Capsule())
+                                            .background(heroPalette.primaryButtonBg.opacity(0.85), in: Capsule())
                                             .padding(10)
                                     }
                             } else {
                                 VStack(spacing: 10) {
                                     Image(systemName: "wand.and.stars")
                                         .font(.system(size: 28, weight: .semibold))
-                                        .foregroundStyle(palette.accent)
+                                        .foregroundStyle(heroPalette.accent)
                                     Text("选择一张相册图片")
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(palette.inkPrimary)
+                                        .foregroundStyle(heroPalette.inkPrimary)
                                     Text("自动提取主色调，一键生成日/夜双模式完整主题")
                                         .font(.caption)
-                                        .foregroundStyle(palette.inkMuted)
+                                        .foregroundStyle(heroPalette.inkMuted)
                                         .multilineTextAlignment(.center)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 168)
-                                .background(palette.cardElevated)
+                                .background(heroPalette.cardElevated)
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(palette.cardBorder, lineWidth: 0.8)
+                                .strokeBorder(heroPalette.cardBorder, lineWidth: 0.8)
                         )
                     }
                     .buttonStyle(.plain)

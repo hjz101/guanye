@@ -187,7 +187,7 @@ enum AppFileImport {
         }
         switch ext {
         case "json":
-            let data = try Data(contentsOf: localURL)
+            let data = try Data(contentsOf: localURL, options: .mappedIfSafe)
             return try commitJSONDataClassified(
                 data,
                 fileName: displayFileName,
@@ -247,12 +247,12 @@ enum AppFileImport {
             return (.loadingAnimation, "已导入并启用加载动画「\(item.name)」")
 
         case "guanyewidget":
-            let data = try Data(contentsOf: localURL)
+            let data = try Data(contentsOf: localURL, options: .mappedIfSafe)
             let widget = try JournalWidgetStore.shared.importWidget(from: data, addToBoard: true)
             return (.widget, "已导入手帐小组件「\(widget.name)」")
 
         case "guanyedetail":
-            let data = try Data(contentsOf: localURL)
+            let data = try Data(contentsOf: localURL, options: .mappedIfSafe)
             let fallbackName = URL(fileURLWithPath: displayFileName)
                 .deletingPathExtension()
                 .deletingPathExtension()
@@ -267,7 +267,7 @@ enum AppFileImport {
             return (.styleAsset, msg)
 
         case "guanyereport":
-            let data = try Data(contentsOf: localURL)
+            let data = try Data(contentsOf: localURL, options: .mappedIfSafe)
             let fallbackName = URL(fileURLWithPath: displayFileName)
                 .deletingPathExtension()
                 .deletingPathExtension()

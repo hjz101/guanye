@@ -317,7 +317,7 @@ extension AppFileImport {
             return false
         }
 
-        guard let fullData = try? Data(contentsOf: localURL) else { return false }
+        guard let fullData = try? Data(contentsOf: localURL, options: .mappedIfSafe) else { return false }
         let normalized = normalizedJSONData(from: fullData)
         guard let parsed = try? JSONSerialization.jsonObject(with: normalized) else { return false }
 

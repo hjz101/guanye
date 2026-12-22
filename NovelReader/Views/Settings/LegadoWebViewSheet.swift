@@ -225,7 +225,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             _ webView: WKWebView,
             runJavaScriptAlertPanelWithMessage message: String,
             initiatedByFrame frame: WKFrameInfo,
-            completionHandler: @escaping () -> Void
+            completionHandler: @escaping @MainActor () -> Void
         ) {
             LegadoUIBridge.shared.showToast(message, long: false)
             completionHandler()
@@ -235,7 +235,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             _ webView: WKWebView,
             runJavaScriptConfirmPanelWithMessage message: String,
             initiatedByFrame frame: WKFrameInfo,
-            completionHandler: @escaping (Bool) -> Void
+            completionHandler: @escaping @MainActor (Bool) -> Void
         ) {
             completionHandler(true)
         }

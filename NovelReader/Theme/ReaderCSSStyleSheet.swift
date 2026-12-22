@@ -16,12 +16,13 @@ enum ReaderCSSStyleSheet {
             let c = NSCache<NSString, ParseBox>()
             c.countLimit = 96
             c.totalCostLimit = 12 * 1024 * 1024
+            nonisolated(unsafe) let cacheRef = c
             NotificationCenter.default.addObserver(
                 forName: UIApplication.didReceiveMemoryWarningNotification,
                 object: nil,
                 queue: nil
             ) { _ in
-                c.removeAllObjects()
+                cacheRef.removeAllObjects()
             }
             return c
         }()

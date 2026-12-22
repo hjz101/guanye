@@ -307,10 +307,12 @@ extension ThemeEditorView {
                     .buttonStyle(.plain)
                 }
 
+                let globalLightLabel = session.draft.chrome.backgroundImageFilename == nil ? "浅色相册" : "换浅色图"
+                let globalDarkLabel = session.draft.chrome.darkBackgroundImageFilename == nil ? "深色相册" : "换深色图"
                 HStack(spacing: 8) {
                     PhotosPicker(selection: $globalPhotoItem, matching: .images) {
                         Label(
-                            session.draft.chrome.backgroundImageFilename == nil ? "浅色相册" : "换浅色图",
+                            globalLightLabel,
                             systemImage: "sun.max"
                         )
                         .font(.caption.weight(.medium))
@@ -321,7 +323,7 @@ extension ThemeEditorView {
 
                     PhotosPicker(selection: $globalDarkPhotoItem, matching: .images) {
                         Label(
-                            session.draft.chrome.darkBackgroundImageFilename == nil ? "深色相册" : "换深色图",
+                            globalDarkLabel,
                             systemImage: "moon"
                         )
                         .font(.caption.weight(.medium))
@@ -978,12 +980,15 @@ extension ThemeEditorView {
                     }
                     .buttonStyle(.plain)
 
+                    let cardPickerInk = editorChromePalette.inkPrimary
+                    let cardPickerBg = editorChromePalette.cardElevated
+                    let cardPickerTitle = cardCfg.backgroundImageFilename == nil ? "相册选图" : "更换图片"
                     PhotosPicker(selection: $settingsCardPhotoItem, matching: .images) {
-                        Label(cardCfg.backgroundImageFilename == nil ? "相册选图" : "更换图片", systemImage: "photo")
+                        Label(cardPickerTitle, systemImage: "photo")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .foregroundStyle(cardPickerInk)
                             .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(editorChromePalette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(cardPickerBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                 }
 

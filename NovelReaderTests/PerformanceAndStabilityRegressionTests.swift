@@ -76,4 +76,78 @@ struct PerformanceAndStabilityRegressionTests {
         cache.trimMemoryCache()
         #expect(cache.memoryImage(for: "https://example.com/missing.jpg") == nil)
     }
+
+    @Test("DiscoverExploreCache enforces maxBooksCacheEntries cap and trims under memory pressure")
+    @MainActor
+    func discoverExploreCacheEnforcesBounds() {
+        let cache = DiscoverExploreCache(storageURL: nil, loadSynchronously: true)
+        let sample = [SearchBookResult(
+            id: "b1",
+            title: "测试书",
+            author: "作者",
+            intro: "",
+            coverURL: nil,
+            bookURL: "https://example.com/b1",
+            tocURL: "",
+            latestChapter: nil,
+            sourceName: "源",
+            sourceIdentifier: "https://example.com",
+            sourceType: .legadoSource
+        )]
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        for idx in 0..<(DiscoverExploreCache.maxBooksCacheEntries + 12) {
+            cache.storeBooks(sample, forKey: "src::\(idx)", at: base.addingTimeInterval(TimeInterval(idx)))
+        }
+        #expect(cache.booksByKey.count <= DiscoverExploreCache.maxBooksCacheEntries)
+        cache.trimForMemoryPressure(keepRecentBookKeys: 10)
+        #expect(cache.booksByKey.count == 10)
+    }
+
+    @Test("MangaBubbleTranslatorStore bounds in-memory pages and clears cleanly on memory warning")
+    @MainActor
+    func mangaBubbleTranslatorBoundsMemoryCache() {
+        let suiteName = "BubbleCapTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MangaBubbleTranslatorStore(defaults: defaults)
+        for idx in 0..<(MangaBubbleTranslatorStore.maxCachedPages + 10) {
+            store.storeInMemory([], for: "page-\(idx)")
+        }
+        #expect(store.bubblesByKey.count == MangaBubbleTranslatorStore.maxCachedPages)
+        #expect(store.bubbles(for: "page-0") == nil)
+        #expect(store.bubbles(for: "page-\(MangaBubbleTranslatorStore.maxCachedPages + 9)") != nil)
+        store.clearMemoryCache()
+        #expect(store.bubblesByKey.isEmpty)
+    }
+
+    @Test("SourceCircuitBreakerStore trips after threshold, deprioritizes flaky sources, and resets on success")
+    @MainActor
+    func sourceCircuitBreakerTripsAndRecovers() {
+        let suiteName = "CircuitBreakerTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let breaker = SourceCircuitBreakerStore(defaults: defaults, failureThreshold: 3, cooldownSeconds: 600)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let fast = LegadoBookSource(bookSourceUrl: "https://fast.example", bookSourceName: "快源")
+        let flaky = LegadoBookSource(bookSourceUrl: "https://flaky.example", bookSourceName: "偶发慢源")
+        let dead = LegadoBookSource(bookSourceUrl: "https://dead.example", bookSourceName: "超时死源")
+
+        breaker.recordFailure(sourceURL: flaky.bookSourceUrl, reason: "timeout", now: now)
+        breaker.recordFailure(sourceURL: dead.bookSourceUrl, reason: "timeout", now: now)
+        breaker.recordFailure(sourceURL: dead.bookSourceUrl, reason: "timeout", now: now)
+        breaker.recordFailure(sourceURL: dead.bookSourceUrl, reason: "timeout", now: now)
+
+        #expect(breaker.isCircuitOpen(for: dead.bookSourceUrl, now: now) == true)
+        #expect(breaker.isCircuitOpen(for: flaky.bookSourceUrl, now: now) == false)
+
+        let part = breaker.partitionForAggregate([dead, flaky, fast], now: now)
+        #expect(part.skippedCount == 1)
+        #expect(part.active.map(\.bookSourceUrl) == ["https://fast.example", "https://flaky.example"])
+
+        // Success immediately clears circuit
+        breaker.recordSuccess(sourceURL: dead.bookSourceUrl)
+        #expect(breaker.isCircuitOpen(for: dead.bookSourceUrl, now: now) == false)
+    }
 }

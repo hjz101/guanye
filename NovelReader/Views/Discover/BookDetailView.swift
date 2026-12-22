@@ -9,8 +9,6 @@ struct BookDetailView: View {
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
-    @Query private var shelfBooks: [Book]
-    @Query private var bookSources: [BookSourceRecord]
 
     let result: SearchBookResult
     let alternateSources: [SearchBookResult]
@@ -86,19 +84,36 @@ struct BookDetailView: View {
 
     private var matchingLegadoSource: LegadoBookSource? {
         guard activeResult.sourceType.isLegadoBacked else { return nil }
-        return bookSources.first(where: { $0.sourceURL == activeResult.sourceIdentifier })?.parsedSource
+        let targetURL = activeResult.sourceIdentifier
+        var descriptor = FetchDescriptor<BookSourceRecord>(
+            predicate: #Predicate<BookSourceRecord> { $0.sourceURL == targetURL }
+        )
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor).first)?.parsedSource
     }
 
     private var matchingLegadoProvider: LegadoProvider? {
         matchingLegadoSource.map { LegadoProvider(source: $0) }
     }
 
+    private func fetchMatchingBooks() -> [Book] {
+        let targetBookURL = activeResult.bookURL
+        let targetSourceID = activeResult.sourceIdentifier
+        var descriptor = FetchDescriptor<Book>(
+            predicate: #Predicate<Book> {
+                $0.bookURL == targetBookURL && $0.sourceIdentifier == targetSourceID
+            }
+        )
+        descriptor.fetchLimit = 4
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
     private var existingBook: Book? {
-        shelfBooks.first { $0.isInBookshelf && matchesActiveResult($0) }
+        fetchMatchingBooks().first { $0.isInBookshelf && matchesActiveResult($0) }
     }
 
     private var existingPreviewBook: Book? {
-        shelfBooks.first { !$0.isInBookshelf && matchesActiveResult($0) }
+        fetchMatchingBooks().first { !$0.isInBookshelf && matchesActiveResult($0) }
     }
 
     private func matchesActiveResult(_ book: Book) -> Bool {

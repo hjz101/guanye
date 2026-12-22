@@ -208,10 +208,25 @@ final class WebDAVAutoSyncCoordinator {
     static let shared = WebDAVAutoSyncCoordinator()
 
     private var lastAttemptDate: Date = .distantPast
+    private var lastForegroundSyncDate: Date = .distantPast
     private var activeTask: Task<Void, Never>?
     let minimumCooldownSeconds: TimeInterval = 30
+    let foregroundResumeCooldownSeconds: TimeInterval = 60
 
     private init() {}
+
+    /// Triggered when the app returns to foreground so iPhone ↔ iPad automatically pull & merge
+    /// newer reading progress and notes from WebDAV without manual tapping.
+    func scheduleForegroundResumeSync(modelContext: ModelContext, force: Bool = false) {
+        let store = WebDAVConfigStore.shared
+        let silentScope = store.backupScope.forSilentAutoSync
+        guard store.autoSyncEnabled, store.isCredentialsReady, !silentScope.isEmpty else { return }
+        if !force && Date().timeIntervalSince(lastForegroundSyncDate) < foregroundResumeCooldownSeconds {
+            return
+        }
+        lastForegroundSyncDate = .now
+        scheduleSilentSync(modelContext: modelContext, trigger: "前台接力合并", force: force)
+    }
 
     func scheduleSilentSync(modelContext: ModelContext, trigger: String, force: Bool = false) {
         let store = WebDAVConfigStore.shared

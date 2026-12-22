@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor
 final class DiscoverExploreCache {
     static let shared = DiscoverExploreCache()
+    static let maxBooksCacheEntries = 64
+    static let maxKindsCacheEntries = 48
 
     private struct DiskSnapshot: Codable {
         var kindsBySource: [String: [LegadoExploreKind]]
@@ -23,6 +25,7 @@ final class DiscoverExploreCache {
     @ObservationIgnored private var sourceSignatures: [String: BookSourceRuleSignature] = [:]
     @ObservationIgnored private let storageURL: URL?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
 
     init(storageURL: URL? = DiscoverExploreCache.defaultStorageURL(), loadSynchronously: Bool? = nil) {
         self.storageURL = storageURL
@@ -31,6 +34,56 @@ final class DiscoverExploreCache {
             loadFromDiskIfAvailable()
         } else {
             loadFromDiskAsynchronously()
+        }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.trimForMemoryPressure()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    /// Evicts oldest cached storefronts under memory pressure while keeping disk snapshots intact.
+    func trimForMemoryPressure(keepRecentBookKeys: Int = 16) {
+        guard booksByKey.count > keepRecentBookKeys else { return }
+        let sortedKeys = booksByKey.keys.sorted {
+            (booksUpdatedAt[$0] ?? .distantPast) > (booksUpdatedAt[$1] ?? .distantPast)
+        }
+        for staleKey in sortedKeys.dropFirst(keepRecentBookKeys) {
+            booksByKey.removeValue(forKey: staleKey)
+            booksUpdatedAt.removeValue(forKey: staleKey)
+        }
+    }
+
+    private func evictOldestIfNeeded() {
+        if booksByKey.count > Self.maxBooksCacheEntries {
+            let sortedKeys = booksByKey.keys.sorted {
+                (booksUpdatedAt[$0] ?? .distantPast) < (booksUpdatedAt[$1] ?? .distantPast)
+            }
+            let dropCount = booksByKey.count - Self.maxBooksCacheEntries
+            for staleKey in sortedKeys.prefix(dropCount) {
+                booksByKey.removeValue(forKey: staleKey)
+                booksUpdatedAt.removeValue(forKey: staleKey)
+            }
+        }
+        if kindsBySource.count > Self.maxKindsCacheEntries {
+            let sortedSources = kindsBySource.keys.sorted {
+                (kindsUpdatedAt[$0] ?? .distantPast) < (kindsUpdatedAt[$1] ?? .distantPast)
+            }
+            let dropCount = kindsBySource.count - Self.maxKindsCacheEntries
+            for staleSource in sortedSources.prefix(dropCount) {
+                kindsBySource.removeValue(forKey: staleSource)
+                kindsUpdatedAt.removeValue(forKey: staleSource)
+            }
         }
     }
 
@@ -66,6 +119,7 @@ final class DiscoverExploreCache {
     func storeKinds(_ kinds: [LegadoExploreKind], for sourceURL: String, at now: Date = .now) {
         kindsBySource[sourceURL] = kinds
         kindsUpdatedAt[sourceURL] = now
+        evictOldestIfNeeded()
         scheduleDiskPersist()
     }
 
@@ -73,6 +127,7 @@ final class DiscoverExploreCache {
         guard !books.isEmpty else { return }
         booksByKey[key] = books
         booksUpdatedAt[key] = now
+        evictOldestIfNeeded()
         scheduleDiskPersist()
     }
 

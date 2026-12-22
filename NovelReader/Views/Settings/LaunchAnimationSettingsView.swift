@@ -413,13 +413,15 @@ struct LaunchAnimationSettingsView: View {
             .padding(.horizontal, 2)
 
             // Import Action Strip
+            let pickerFg = palette.primaryButtonFg
+            let pickerBg = palette.primaryButtonBg
             HStack(spacing: 8) {
                 PhotosPicker(selection: $pickedPhotoItem, matching: .any(of: [.videos, .images])) {
                     Label("相册视频/动图", systemImage: "photo.on.rectangle.angled")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.primaryButtonFg)
+                        .foregroundStyle(pickerFg)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(pickerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 Button {

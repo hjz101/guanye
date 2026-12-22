@@ -218,6 +218,7 @@ enum MangaBubbleOCREngine {
 @MainActor
 final class MangaBubbleTranslatorStore {
     static let shared = MangaBubbleTranslatorStore()
+    static let maxCachedPages = 48
 
     private enum Keys {
         static let enabled = "manga.bubbleOCR.enabled.v1"
@@ -237,6 +238,8 @@ final class MangaBubbleTranslatorStore {
     private(set) var bubblesByKey: [String: [MangaTranslatedBubble]] = [:]
     private(set) var inFlightKeys: Set<String> = []
     private(set) var lastErrorMessage: String?
+    @ObservationIgnored private var insertionOrder: [String] = []
+    @ObservationIgnored private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -244,6 +247,36 @@ final class MangaBubbleTranslatorStore {
         self.targetLanguage = ChapterBilingualTargetLanguage(
             rawValue: defaults.string(forKey: Keys.targetLang) ?? ""
         ) ?? .simplifiedChinese
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.clearMemoryCache()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func clearMemoryCache() {
+        bubblesByKey.removeAll()
+        insertionOrder.removeAll()
+    }
+
+    func storeInMemory(_ bubbles: [MangaTranslatedBubble], for key: String) {
+        bubblesByKey[key] = bubbles
+        insertionOrder.removeAll(where: { $0 == key })
+        insertionOrder.append(key)
+        while insertionOrder.count > Self.maxCachedPages {
+            let evicted = insertionOrder.removeFirst()
+            bubblesByKey.removeValue(forKey: evicted)
+        }
     }
 
     func bubbles(for cacheKey: String) -> [MangaTranslatedBubble]? {
@@ -256,7 +289,7 @@ final class MangaBubbleTranslatorStore {
 
         let lang = targetLanguage
         if let cached = MangaBubbleDiskCache.load(imageKey: cacheKey, targetLanguage: lang) {
-            bubblesByKey[cacheKey] = cached
+            storeInMemory(cached, for: cacheKey)
             return
         }
 
@@ -268,7 +301,7 @@ final class MangaBubbleTranslatorStore {
             let rawLines = try await MangaBubbleOCREngine.recognizeLines(in: image)
             let clustered = MangaBubbleClusterer.cluster(lines: rawLines)
             guard !clustered.isEmpty else {
-                bubblesByKey[cacheKey] = []
+                storeInMemory([], for: cacheKey)
                 MangaBubbleDiskCache.save([], imageKey: cacheKey, targetLanguage: lang)
                 return
             }
@@ -299,7 +332,7 @@ final class MangaBubbleTranslatorStore {
                     translatedText: (translated?.isEmpty == false) ? translated! : item.text
                 )
             }
-            bubblesByKey[cacheKey] = bubbles
+            storeInMemory(bubbles, for: cacheKey)
             MangaBubbleDiskCache.save(bubbles, imageKey: cacheKey, targetLanguage: lang)
         } catch {
             lastErrorMessage = error.localizedDescription

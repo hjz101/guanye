@@ -124,12 +124,13 @@ enum CardNineSliceImageCache {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 48
         c.totalCostLimit = 16 * 1024 * 1024
+        nonisolated(unsafe) let cacheRef = c
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
         ) { _ in
-            c.removeAllObjects()
+            cacheRef.removeAllObjects()
         }
         return c
     }()

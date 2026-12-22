@@ -172,13 +172,15 @@ extension LaunchAnimationSettingsView {
             }
             .padding(.horizontal, 2)
 
+            let loaderPickerFg = palette.primaryButtonFg
+            let loaderPickerBg = palette.primaryButtonBg
             HStack(spacing: 8) {
                 PhotosPicker(selection: $pickedLoaderPhotoItem, matching: .images) {
                     Label("动图/贴纸", systemImage: "photo.badge.plus")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.primaryButtonFg)
+                        .foregroundStyle(loaderPickerFg)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(loaderPickerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 Button {

@@ -73,7 +73,7 @@ final class LocalLibrarySearchService {
             let batch = pending
             pending.removeAll()
             delivered += batch.count
-            await onBatch(batch)
+            onBatch(batch)
             if delivered >= Self.maximumTotalHits {
                 pending.removeAll()
                 throw CancellationError()

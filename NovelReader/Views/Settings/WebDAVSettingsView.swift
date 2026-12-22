@@ -244,10 +244,10 @@ struct WebDAVSettingsView: View {
                 Spacer(minLength: 4)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("自动静默同步")
+                    Text("双端无感接力")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
-                    Text(configStore.autoSyncEnabled ? "切后台自动备份（30s）" : "已关闭自动备份")
+                    Text(configStore.autoSyncEnabled ? "切后台上传 · 回前台自动合并" : "已关闭自动同步")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)

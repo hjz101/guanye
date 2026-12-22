@@ -426,7 +426,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     func clearAllCookies(sourceKey: String?) {
-        lock.withLock { saveLocked([], sourceKey: sourceKey) }
+        _ = lock.withLock { saveLocked([], sourceKey: sourceKey) }
     }
 
     func exportCookiesJSON(sourceKey: String?) -> String {
@@ -471,7 +471,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
     func removeCookie(for urlString: String, sourceKey: String? = nil) {
         guard let url = Self.normalizedCookieURL(from: urlString) else { return }
-        lock.withLock {
+        _ = lock.withLock {
             saveLocked(recordsLocked(sourceKey).filter { !$0.matches(url) && !$0.matchesDomainHierarchy(url) }, sourceKey: sourceKey)
         }
     }
@@ -523,7 +523,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     /// metadata and remove cookies deleted in the browser, without flattening into JS text.
     func synchronizeBrowserCookies(_ cookies: [HTTPCookie], sourceKey: String) {
         let records = Self.browserCookieRecords(cookies)
-        lock.withLock { saveLocked(records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }, sourceKey: sourceKey) }
+        _ = lock.withLock { saveLocked(records.filter { $0.hasValidDomain && ($0.expires.map { $0 > Date() } ?? true) }, sourceKey: sourceKey) }
     }
 
     /// Merges browser login cookies (including `HttpOnly` session cookies like Fanqie `sessionid`)

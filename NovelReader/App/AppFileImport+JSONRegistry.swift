@@ -120,7 +120,8 @@ extension AppFileImport {
                 return (.styleAsset, msg)
             },
             JSONImportHandler(id: "monthlyReportTemplate") { ctx in
-                guard MonthlyReportTemplateImportParser.looksLikeMonthlyReportTemplateJSON(ctx.parsedAny),
+                guard let parsedAny = ctx.parsedAny,
+                      MonthlyReportTemplateImportParser.looksLikeMonthlyReportTemplateJSON(parsedAny),
                       let imported = try? MonthlyReportTemplateStore.shared.importTemplates(
                         from: ctx.data,
                         defaultName: URL(fileURLWithPath: ctx.fileName).deletingPathExtension().deletingPathExtension().lastPathComponent,

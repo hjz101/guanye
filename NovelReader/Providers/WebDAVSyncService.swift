@@ -128,6 +128,7 @@ struct WebDAVSyncService: Sendable {
 
             let snapshotEndFraction: Double = (effectiveSyncThemeAssets || effectiveSyncLocalBooks) ? 0.30 : 0.96
             var completedStages: [String] = []
+            let initialCompletedStages = completedStages
             try await uploadBackup(
                 payload,
                 forceOverwrite: forceOverwrite,
@@ -136,7 +137,7 @@ struct WebDAVSyncService: Sendable {
                         phase: .uploadingSnapshot,
                         currentItem: step,
                         overallFraction: 0.20,
-                        completedStages: completedStages
+                        completedStages: initialCompletedStages
                     ))
                 }
             )
@@ -551,8 +552,12 @@ struct WebDAVSyncService: Sendable {
         await withTaskGroup(of: (String, Bool).self) { group in
             func enqueue(_ item: (name: String, url: URL)) {
                 group.addTask {
-                    guard !Task.isCancelled,
-                          let data = try? Data(contentsOf: item.url),
+                    guard !Task.isCancelled else { return (item.name, false) }
+                    if let fileSize = (try? item.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+                       fileSize > 12 * 1024 * 1024 {
+                        return (item.name, true)
+                    }
+                    guard let data = try? Data(contentsOf: item.url, options: .mappedIfSafe),
                           data.count <= 12 * 1024 * 1024 else { return (item.name, true) }
                     let remoteURL = assetsDirURL.appendingPathComponent(item.name)
                     if needHeadCheck {

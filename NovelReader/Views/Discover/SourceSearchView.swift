@@ -272,6 +272,29 @@ struct SourceSearchView: View {
                         mediaCategoryStrip
                         sourceScopeStrip
 
+                        let cooledCount = SourceCircuitBreakerStore.shared.cooledDownCount()
+                        if scope == .all && cooledCount > 0 {
+                            HStack(spacing: 8) {
+                                Image(systemName: "bolt.slash.circle")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkMuted)
+                                Text("已自动熔断跳过 \(cooledCount) 个连续超时书源（10 分钟后恢复）")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button("恢复全部") {
+                                    SourceCircuitBreakerStore.shared.resetAll()
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .studyCard(palette, cornerRadius: 12)
+                        }
+
                         if isSearching {
                             HStack(spacing: 10) {
                                 AppLoadingIndicator(compact: true)
@@ -892,7 +915,14 @@ struct SourceSearchView: View {
         }
         if !trimmedKey.isEmpty {
             let kindsSnapshot = exploreCache.kindsBySource
-            jobs.append(contentsOf: targetLegadoSources.map { src in
+            let orderedLegadoSources: [LegadoBookSource]
+            if scope == .all {
+                let partitioned = SourceCircuitBreakerStore.shared.partitionForAggregate(targetLegadoSources)
+                orderedLegadoSources = partitioned.active
+            } else {
+                orderedLegadoSources = targetLegadoSources
+            }
+            jobs.append(contentsOf: orderedLegadoSources.map { src in
                 let kinds = kindsSnapshot[src.bookSourceUrl] ?? []
                 let cat = SourceSearchMediaFilter.category(for: src, cachedKinds: kinds)
                 let multi = SourceSearchMediaFilter.isMultiMediaAggregate(src, cachedKinds: kinds)
@@ -1001,6 +1031,9 @@ struct SourceSearchView: View {
                 enqueueNextJob()
                 switch outcome {
                 case .success(let items):
+                    if !sourceID.isEmpty, sourceID != apiSnapshot.baseURL {
+                        SourceCircuitBreakerStore.shared.recordSuccess(sourceURL: sourceID)
+                    }
                     let historicalScore = healthSnapshot[sourceID]?.healthScore ?? (elapsedMs < 900 ? 92 : elapsedMs < 2500 ? 75 : 52)
                     let metric = AggregatedSourceMetrics(
                         responseLatencyMs: elapsedMs,
@@ -1032,6 +1065,9 @@ struct SourceSearchView: View {
                         }
                     }
                 case .failure(let err):
+                    if !sourceID.isEmpty, sourceID != apiSnapshot.baseURL {
+                        SourceCircuitBreakerStore.shared.recordFailure(sourceURL: sourceID, reason: err.localizedDescription)
+                    }
                     errors.append("\(name)：\(err.localizedDescription)")
                 }
             }

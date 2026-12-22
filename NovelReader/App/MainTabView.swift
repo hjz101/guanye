@@ -540,6 +540,7 @@ struct MainTabView: View {
                 if CloudKitSyncService.shared.isEnabled {
                     Task { await CloudKitSyncService.shared.syncNow(modelContext: modelContext) }
                 }
+                WebDAVAutoSyncCoordinator.shared.scheduleForegroundResumeSync(modelContext: modelContext)
             } else {
                 configurePrivacy()
                 if lastBackgroundDate != nil {

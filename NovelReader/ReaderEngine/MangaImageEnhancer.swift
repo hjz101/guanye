@@ -131,19 +131,20 @@ final class MangaImageEnhancer: @unchecked Sendable {
         let c = NSCache<NSString, UIImage>()
         c.totalCostLimit = 60 * 1024 * 1024
         c.countLimit = 40
+        nonisolated(unsafe) let cacheRef = c
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
         ) { _ in
-            c.removeAllObjects()
+            cacheRef.removeAllObjects()
         }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: nil
         ) { _ in
-            c.removeAllObjects()
+            cacheRef.removeAllObjects()
         }
         return c
     }()

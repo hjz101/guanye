@@ -361,9 +361,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             guard let pvc = pageViewController,
                   pvc.view.bounds.width > 10,
                   pvc.view.bounds.height > 10 else { return }
-            let scale = pvc.view.window?.screen.scale
-                ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
-                ?? 2.0
+            let scale = WindowSceneResolver.displayScale(for: pvc.view)
             let sa = pvc.view.safeAreaInsets
             ReaderPageRenderCache.shared.prewarmPages(
                 around: pageIndex,

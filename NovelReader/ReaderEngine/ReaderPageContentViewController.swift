@@ -552,9 +552,7 @@ final class ReaderPageContentViewController: UIViewController {
         let safeBottom = safeInsets.bottom
         let safeLeft = safeInsets.left
         let safeRight = safeInsets.right
-        let scale = view.window?.screen.scale
-            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
-            ?? 2.0
+        let scale = WindowSceneResolver.displayScale(for: view)
 
         let highlightsSignature = ReaderPageRenderCache.paragraphHighlightsSignature(pendingParagraphHighlights)
         let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))_\(Int(round(safeLeft)))_\(Int(round(safeRight)))|\(pendingHighlightedParagraphIndex ?? -1)|\(highlightsSignature)|\(pendingTTSSpokenParagraphIndex ?? -1)"

@@ -57,6 +57,7 @@ struct BookSourceDetailDebugView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Bindable var record: BookSourceRecord
+    var embeddedInSplitPane: Bool = false
 
     @State private var debugKeyword = "测试"
     @State private var debugSteps: [LegadoDebugStep] = []
@@ -178,9 +179,7 @@ struct BookSourceDetailDebugView: View {
         }
         .scrollContentBackground(.hidden)
         .studyCanvas(palette)
-        .navigationTitle("书源详情与调试")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesMainDock()
+        .modifier(BookSourceDetailStandaloneChrome(isStandalone: !embeddedInSplitPane))
         .onAppear { if draftJSON.isEmpty { draftJSON = record.rawJSON } }
         .sheet(isPresented: $showAIDiagnosticSheet) {
             if let source = record.parsedSource {
@@ -234,5 +233,20 @@ struct BookSourceDetailDebugView: View {
         draftJSON = record.rawJSON
         record.updatedAt = .now
         try? modelContext.save()
+    }
+}
+
+private struct BookSourceDetailStandaloneChrome: ViewModifier {
+    let isStandalone: Bool
+
+    func body(content: Content) -> some View {
+        if isStandalone {
+            content
+                .navigationTitle("书源详情与调试")
+                .navigationBarTitleDisplayMode(.inline)
+                .hidesMainDock()
+        } else {
+            content
+        }
     }
 }

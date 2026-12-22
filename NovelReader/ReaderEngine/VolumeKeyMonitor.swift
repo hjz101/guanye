@@ -108,8 +108,8 @@ final class VolumeKeyMonitor: NSObject {
 
     private func installHiddenVolumeView() {
         guard hiddenVolumeView == nil,
-              let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let window = windowScene.windows.first else {
+              let windowScene = WindowSceneResolver.activeWindowScene(),
+              let window = windowScene.windows.first(where: \.isKeyWindow) ?? windowScene.windows.first else {
             return
         }
         let volView = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))

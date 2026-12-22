@@ -296,6 +296,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                     zoomSourceID: "spine-\(book.id)",
                     shelfNamespace: shelfNamespace,
                     isFullscreen: isFullscreen,
+                    enableStepKeyboardShortcuts: false,
                     onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in step(by: delta) },

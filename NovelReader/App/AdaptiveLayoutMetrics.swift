@@ -1,5 +1,6 @@
 import CoreGraphics
 import SwiftUI
+import UIKit
 
 // MARK: - iPad & Wide-Screen Preference Enums
 
@@ -236,5 +237,93 @@ extension View {
     @ViewBuilder
     func ipadHoverHighlight() -> some View {
         hoverEffect(.highlight)
+    }
+
+    /// Captures the exact `UIWindowScene` hosting this SwiftUI view so multi-window
+    /// and external-display brightness/scale operations target the owning screen.
+    func onWindowSceneChange(_ action: @escaping @MainActor (UIWindowScene?) -> Void) -> some View {
+        background(
+            WindowSceneObserverView(onChange: action)
+                .allowsHitTesting(false)
+                .frame(width: 0, height: 0)
+        )
+    }
+}
+
+// MARK: - Multi-Window & External Display Scene Resolver
+
+@MainActor
+enum WindowSceneResolver {
+    static func activeWindowScene(preferring preferred: UIWindowScene? = nil) -> UIWindowScene? {
+        if let preferred {
+            return preferred
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyActive = scenes.first(where: {
+            $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow)
+        }) {
+            return keyActive
+        }
+        if let active = scenes.first(where: { $0.activationState == .foregroundActive }) {
+            return active
+        }
+        if let foreground = scenes.first(where: { $0.activationState == .foregroundInactive }) {
+            return foreground
+        }
+        return scenes.first
+    }
+
+    static func screen(for preferred: UIWindowScene? = nil) -> UIScreen? {
+        activeWindowScene(preferring: preferred)?.screen
+    }
+
+    static func displayScale(for view: UIView?) -> CGFloat {
+        if let sceneScale = view?.window?.windowScene?.screen.scale, sceneScale > 0 {
+            return sceneScale
+        }
+        if let traitScale = view?.traitCollection.displayScale, traitScale > 0 {
+            return traitScale
+        }
+        if let activeScale = screen()?.scale, activeScale > 0 {
+            return activeScale
+        }
+        return 2.0
+    }
+}
+
+private struct WindowSceneObserverView: UIViewRepresentable {
+    let onChange: @MainActor (UIWindowScene?) -> Void
+
+    final class ProbeView: UIView {
+        var onSceneChange: (@MainActor (UIWindowScene?) -> Void)?
+        private weak var lastReportedScene: UIWindowScene?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            reportIfNeeded()
+        }
+
+        func reportIfNeeded() {
+            let current = window?.windowScene
+            guard current !== lastReportedScene else { return }
+            lastReportedScene = current
+            let callback = onSceneChange
+            DispatchQueue.main.async {
+                callback?(current)
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        view.onSceneChange = onChange
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.onSceneChange = onChange
+        uiView.reportIfNeeded()
     }
 }

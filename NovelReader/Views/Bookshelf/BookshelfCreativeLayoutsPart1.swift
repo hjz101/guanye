@@ -55,6 +55,7 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
     let shelfNamespace: Namespace.ID
     var isFullscreen: Bool = false
     var attachZoomSource: Bool = true
+    var enableStepKeyboardShortcuts: Bool = true
     var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
     let onStep: (Int) -> Void
@@ -100,6 +101,8 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
                         .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
+                .ipadHoverLift()
+                .keyboardShortcut(.return, modifiers: [])
                 .accessibilityLabel("打开阅读《\(book.title)》")
             }
             .modifier(ConditionalZoomTransitionSource(enabled: attachZoomSource, id: zoomSourceID, namespace: shelfNamespace))
@@ -144,6 +147,8 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(!canStepBackward)
+                            .ipadHoverHighlight()
+                            .modifier(ConditionalKeyShortcut(enabled: enableStepKeyboardShortcuts && canStepBackward, key: .leftArrow))
                             .accessibilityLabel("上一本书")
 
                             Text(String(format: "%02d / %02d", activeIndex + 1, totalCount))
@@ -162,6 +167,8 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(!canStepForward)
+                            .ipadHoverHighlight()
+                            .modifier(ConditionalKeyShortcut(enabled: enableStepKeyboardShortcuts && canStepForward, key: .rightArrow))
                             .accessibilityLabel("下一本书")
                         }
                         .padding(.horizontal, 4)
@@ -171,6 +178,20 @@ struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
             }
         }
         .padding(.horizontal, 2)
+        .adaptiveCenteredContent(maxWidth: 680)
+    }
+}
+
+private struct ConditionalKeyShortcut: ViewModifier {
+    let enabled: Bool
+    let key: KeyEquivalent
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.keyboardShortcut(key, modifiers: [])
+        } else {
+            content
+        }
     }
 }
 
@@ -186,10 +207,12 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeIndex: Int = 0
     @State private var dragOffset: CGFloat = 0
 
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -198,7 +221,9 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
     var body: some View {
         let list = featured
         let count = list.count
-        let visibleDepth = min(6, count)
+        let visibleDepth = min(isWide ? 8 : 6, count)
+        let stageScale: CGFloat = isWide ? (isFullscreen ? 1.24 : 1.15) : (isFullscreen ? 1.10 : 1.0)
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 510 : 400) : (isFullscreen ? 448 : 326)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack(alignment: .bottom) {
@@ -314,9 +339,9 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
                 .allowsHitTesting(false)
                 .zIndex(20)
             }
-            .scaleEffect(isFullscreen ? 1.10 : 1.0)
+            .scaleEffect(stageScale)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 448 : 326)
+            .frame(height: stageHeight)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 12)
@@ -388,9 +413,11 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeIndex: Int = 0
 
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -399,6 +426,9 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
     var body: some View {
         let list = featured
         let count = list.count
+        let cornerX: CGFloat = isWide ? 226 : 124
+        let cornerY: CGFloat = isWide ? 128 : 116
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 520 : 410) : (isFullscreen ? 454 : 332)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack {
@@ -422,26 +452,32 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                 // Surrounding angled books resting on the desk corners
                 if count > 1 {
                     let neighbor1 = list[(safeIndex + 1) % count]
-                    deskCornerBook(neighbor1, angle: -13, offset: CGSize(width: -128, height: -116)) {
+                    deskCornerBook(neighbor1, angle: -13, offset: CGSize(width: -cornerX, height: -cornerY)) {
                         selectIndex((safeIndex + 1) % count)
                     }
                 }
                 if count > 2 {
                     let neighbor2 = list[(safeIndex + 2) % count]
-                    deskCornerBook(neighbor2, angle: 11, offset: CGSize(width: -116, height: 118)) {
+                    deskCornerBook(neighbor2, angle: 11, offset: CGSize(width: -cornerX + 12, height: cornerY)) {
                         selectIndex((safeIndex + 2) % count)
                     }
                 }
                 if count > 3 {
                     let neighbor3 = list[(safeIndex + 3) % count]
-                    deskCornerBook(neighbor3, angle: -9, offset: CGSize(width: 122, height: 112)) {
+                    deskCornerBook(neighbor3, angle: -9, offset: CGSize(width: cornerX - 4, height: cornerY - 4)) {
                         selectIndex((safeIndex + 3) % count)
+                    }
+                }
+                if isWide && count > 4 {
+                    let neighbor4 = list[(safeIndex + 4) % count]
+                    deskCornerBook(neighbor4, angle: 14, offset: CGSize(width: cornerX + 4, height: -cornerY + 18)) {
+                        selectIndex((safeIndex + 4) % count)
                     }
                 }
 
                 // Minimalist desk clock ornament in top-right corner
                 deskClockOrnament
-                    .offset(x: 114, y: -114)
+                    .offset(x: isWide ? cornerX - 58 : 114, y: -cornerY + 2)
 
                 // Centerpiece: Open Book Spread
                 if list.indices.contains(safeIndex) {
@@ -456,9 +492,10 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                         .contextMenu { contextMenuBuilder(current) }
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 454 : 332)
+            .frame(maxWidth: isWide ? 820 : .infinity)
+            .frame(height: stageHeight)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(maxWidth: .infinity)
             .highPriorityGesture(
                 DragGesture(minimumDistance: 16)
                     .onEnded { value in
@@ -626,7 +663,7 @@ struct BookshelfDeskFlatLayView<MenuContent: View>: View {
                 .offset(x: -1, y: 18)
                 .shadow(color: palette.shelfShadow.opacity(0.28), radius: 2, y: 2)
         }
-        .scaleEffect(isFullscreen ? 1.12 : 1.0)
+        .scaleEffect(isWide ? (isFullscreen ? 1.24 : 1.15) : (isFullscreen ? 1.12 : 1.0))
     }
 
     private func selectIndex(_ target: Int) {
@@ -648,11 +685,13 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var scrollPosition: CGFloat = 0
     @State private var dragStart: CGFloat? = nil
     @State private var lastHaptic: Int = 0
 
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 18 : 12)) }
     private var isLooping: Bool { featured.count >= 5 }
 
     private func wrapped(_ raw: Int) -> Int {
@@ -672,9 +711,10 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     private var visibleSlots: [Int] {
         let count = featured.count
         guard count > 0 else { return [] }
+        let span = isWide ? 5 : 3
         if isLooping {
             let c = Int(scrollPosition.rounded())
-            return Array((c - 3)...(c + 3))
+            return Array((c - span)...(c + span))
         }
         return Array(0..<count)
     }
@@ -682,6 +722,9 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     var body: some View {
         let list = featured
         let count = list.count
+        let slotSpacing: CGFloat = isWide ? 104 : 86
+        let stageScale: CGFloat = isWide ? (isFullscreen ? 1.22 : 1.12) : (isFullscreen ? 1.10 : 1.0)
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 500 : 386) : (isFullscreen ? 444 : 310)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack {
@@ -692,7 +735,7 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
                     let absDelta = abs(delta)
                     let isCenter = absDelta < 0.35
                     let angle = max(-52, min(52, Double(-delta) * 28))
-                    let xOffset = delta * 86 + (delta == 0 ? 0 : (delta > 0 ? 18 : -18) * min(1, absDelta))
+                    let xOffset = delta * slotSpacing + (delta == 0 ? 0 : (delta > 0 ? 18 : -18) * min(1, absDelta))
                     let yOffset = absDelta * absDelta * 7
                     let scale = max(0.72, 1.0 - absDelta * 0.13)
                     let thickness = min(14, max(6, CGFloat(book.totalChapters) / 80.0 + 6))
@@ -766,9 +809,9 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
                     .zIndex(200)
                 }
             }
-            .scaleEffect(isFullscreen ? 1.10 : 1.0)
+            .scaleEffect(stageScale)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 444 : 310)
+            .frame(height: stageHeight)
             .padding(.horizontal, -18)
             .contentShape(Rectangle())
             .highPriorityGesture(
@@ -853,10 +896,12 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeIndex: Int = 0
     @State private var dragY: CGFloat = 0
 
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -865,7 +910,8 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
     var body: some View {
         let list = featured
         let count = list.count
-        let visibleCount = min(6, count)
+        let visibleCount = min(isWide ? 7 : 6, count)
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 500 : 390) : (isFullscreen ? 448 : 326)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack(alignment: .bottom) {
@@ -921,7 +967,7 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                         // Main archival card body
                         HStack(spacing: 12) {
                             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 6, showShadow: false)
-                                .frame(width: 72, height: 100)
+                                .frame(width: isWide ? 84 : 72, height: isWide ? 116 : 100)
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(book.title)
@@ -966,7 +1012,7 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 126)
+                        .frame(height: isWide ? 142 : 126)
                         .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -988,8 +1034,9 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                     .contextMenu { contextMenuBuilder(book) }
                 }
             }
+            .frame(maxWidth: isWide ? 640 : .infinity)
+            .frame(height: stageHeight)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 448 : 326)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 12)

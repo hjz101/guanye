@@ -497,9 +497,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
               view.bounds.width > 10,
               view.bounds.height > 10 else { return }
         let targetPage = explicitPage ?? lastDisplayedPage
-        let scale = view.window?.screen.scale
-            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
-            ?? 2.0
+        let scale = WindowSceneResolver.displayScale(for: view)
         let sa = view.safeAreaInsets
         ReaderPageRenderCache.shared.prewarmPages(
             around: targetPage,

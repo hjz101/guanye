@@ -287,6 +287,7 @@ struct ThemeEditorView: View {
 
     private var themeEditorCanvasStage: some View {
         GeometryReader { geo in
+            let isWide = AdaptiveLayoutMetrics.isWideSplitEligible(width: geo.size.width)
             let compactCanvasHeight: CGFloat = 104
             let splitCanvasHeight = min(max(geo.size.height * 0.44, 220), 360)
             let fullCanvasHeight = max(280, geo.size.height - 134)
@@ -390,125 +391,21 @@ struct ThemeEditorView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 8)
 
-                // Interactive Direct-Manipulation Canvas
-                activeCanvasPreview
-                    .frame(height: canvasHeight)
-                    .padding(.horizontal, 14)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isInspectorCollapsed)
-                    .animation(.easeInOut(duration: 0.22), value: effectivePreviewScheme)
-                    .animation(.easeInOut(duration: 0.18), value: isComparingBefore)
-
-                if let error = photoError ?? session.importError ?? themeManager.storageError {
-                    Text(error)
-                        .font(.caption2)
-                        .foregroundStyle(editorChromePalette.destructiveInk)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 6)
+                if isWide {
+                    AnyView(
+                        wideSplitWorkspace(
+                            totalWidth: geo.size.width,
+                            stageModules: stageModules
+                        )
+                    )
+                } else {
+                    AnyView(
+                        compactStackedWorkspace(
+                            canvasHeight: canvasHeight,
+                            stageModules: stageModules
+                        )
+                    )
                 }
-
-                if let feedbackNotice {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                            .font(.caption2)
-                            .foregroundStyle(editorChromePalette.accent)
-                        Text(feedbackNotice)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(editorChromePalette.inkPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        Button {
-                            self.feedbackNotice = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(editorChromePalette.inkMuted)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .studyCard(editorChromePalette, cornerRadius: 10, elevated: true)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 6)
-                }
-
-                // Dual-Path Stage-Scoped Inspector Drawer (Single Focused Element — No 10-Card Swipe Maze)
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ScrollViewReader { proxy in
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(stageModules) { mod in
-                                        let selected = (currentModule == mod)
-                                        Button {
-                                            jumpToModule(mod)
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: mod.icon)
-                                                    .font(.system(size: 10.5, weight: .semibold))
-                                                Text(mod.rawValue)
-                                                    .font(.caption2.weight(selected ? .semibold : .medium))
-                                            }
-                                            .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkSecondary)
-                                            .padding(.horizontal, 10)
-                                            .frame(minHeight: 30)
-                                            .background(
-                                                selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
-                                                in: Capsule()
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                        .id(mod)
-                                    }
-                                }
-                                .padding(.leading, 14)
-                                .padding(.trailing, 4)
-                            }
-                            .onChange(of: activeModule) { _, newMod in
-                                if let newMod {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        proxy.scrollTo(newMod, anchor: .center)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Collapse / Expand Inspector Sheet Detent Button
-                        Button {
-                            if isCodeEditorFocused { isCodeEditorFocused = false }
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                if isInspectorCollapsed {
-                                    isInspectorCollapsed = false
-                                    isDeckExpanded = false
-                                } else if isDeckExpanded {
-                                    isDeckExpanded = false
-                                } else {
-                                    isInspectorCollapsed = true
-                                }
-                            }
-                        } label: {
-                            Image(systemName: isInspectorCollapsed ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(editorChromePalette.inkSecondary)
-                                .frame(width: 30, height: 30)
-                                .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 14)
-                        .accessibilityLabel(isInspectorCollapsed ? "展开属性检查器" : "收起属性检查器")
-                    }
-                    .padding(.top, 8)
-
-                    if !isInspectorCollapsed {
-                        deckCard(for: currentModule)
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 10)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .frame(maxHeight: isInspectorCollapsed ? nil : .infinity)
             }
         }
         .studyCanvas(editorChromePalette)
@@ -572,9 +469,167 @@ struct ThemeEditorView: View {
         .hidesMainDock()
     }
 
+    // MARK: - Responsive Workspaces (iPad Split vs Compact Stacked)
+
+    @ViewBuilder
+    private var editorBanners: some View {
+        if let error = photoError ?? session.importError ?? themeManager.storageError {
+            Text(error)
+                .font(.caption2)
+                .foregroundStyle(editorChromePalette.destructiveInk)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+        }
+
+        if let feedbackNotice {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.caption2)
+                    .foregroundStyle(editorChromePalette.accent)
+                Text(feedbackNotice)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(editorChromePalette.inkPrimary)
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    self.feedbackNotice = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(editorChromePalette.inkMuted)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .studyCard(editorChromePalette, cornerRadius: 10, elevated: true)
+            .padding(.top, 6)
+        }
+    }
+
+    private func moduleStrip(stageModules: [EditorDeckModule], leadingInset: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(stageModules) { mod in
+                        let selected = (currentModule == mod)
+                        Button {
+                            jumpToModule(mod)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: mod.icon)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(mod.rawValue)
+                                    .font(.caption2.weight(selected ? .semibold : .medium))
+                            }
+                            .foregroundStyle(selected ? editorChromePalette.primaryButtonFg : editorChromePalette.inkSecondary)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(
+                                selected ? editorChromePalette.accent : editorChromePalette.cardElevated,
+                                in: Capsule()
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .ipadHoverHighlight()
+                        .id(mod)
+                    }
+                }
+                .padding(.leading, leadingInset)
+                .padding(.trailing, 4)
+            }
+            .onChange(of: activeModule) { _, newMod in
+                if let newMod {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(newMod, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    private func wideSplitWorkspace(totalWidth: CGFloat, stageModules: [EditorDeckModule]) -> some View {
+        let previewWidth = min(max(totalWidth * 0.44, 340), 480)
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 0) {
+                activeCanvasPreview
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(.easeInOut(duration: 0.22), value: effectivePreviewScheme)
+                    .animation(.easeInOut(duration: 0.18), value: isComparingBefore)
+
+                editorBanners
+            }
+            .frame(width: previewWidth)
+            .padding(.bottom, 12)
+
+            VStack(spacing: 10) {
+                moduleStrip(stageModules: stageModules, leadingInset: 0)
+
+                deckCard(for: currentModule, showExpandToggle: false)
+                    .padding(.bottom, 12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func compactStackedWorkspace(canvasHeight: CGFloat, stageModules: [EditorDeckModule]) -> some View {
+        VStack(spacing: 0) {
+            activeCanvasPreview
+                .frame(height: canvasHeight)
+                .padding(.horizontal, 14)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isDeckExpanded)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isInspectorCollapsed)
+                .animation(.easeInOut(duration: 0.22), value: effectivePreviewScheme)
+                .animation(.easeInOut(duration: 0.18), value: isComparingBefore)
+
+            editorBanners
+                .padding(.horizontal, 14)
+
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    moduleStrip(stageModules: stageModules, leadingInset: 14)
+
+                    Button {
+                        if isCodeEditorFocused { isCodeEditorFocused = false }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            if isInspectorCollapsed {
+                                isInspectorCollapsed = false
+                                isDeckExpanded = false
+                            } else if isDeckExpanded {
+                                isDeckExpanded = false
+                            } else {
+                                isInspectorCollapsed = true
+                            }
+                        }
+                    } label: {
+                        Image(systemName: isInspectorCollapsed ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(editorChromePalette.inkSecondary)
+                            .frame(width: 30, height: 30)
+                            .liquidGlassSurface(editorChromePalette, in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 14)
+                    .accessibilityLabel(isInspectorCollapsed ? "展开属性检查器" : "收起属性检查器")
+                }
+                .padding(.top, 8)
+
+                if !isInspectorCollapsed {
+                    deckCard(for: currentModule, showExpandToggle: true)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .frame(maxHeight: isInspectorCollapsed ? nil : .infinity)
+        }
+    }
+
     // MARK: - Deck Card Shell
 
-    private func deckCard(for module: EditorDeckModule) -> some View {
+    private func deckCard(for module: EditorDeckModule, showExpandToggle: Bool = true) -> some View {
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: module.icon)
@@ -600,19 +655,21 @@ struct ThemeEditorView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("还原\(module.rawValue)模块")
                 }
-                Button {
-                    if isCodeEditorFocused { isCodeEditorFocused = false }
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                        isDeckExpanded.toggle()
+                if showExpandToggle {
+                    Button {
+                        if isCodeEditorFocused { isCodeEditorFocused = false }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            isDeckExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isDeckExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(editorChromePalette.inkMuted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: isDeckExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(editorChromePalette.inkMuted)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

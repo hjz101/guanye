@@ -92,6 +92,7 @@ struct ReaderView: View {
     @State var brightnessHUDValue: CGFloat? = nil
     @State var dragStartBrightness: CGFloat? = nil
     @State var brightnessHideTask: Task<Void, Never>?
+    @State var activeWindowScene: UIWindowScene? = nil
     @State var readingRecorder = ReadingIntervalRecorder()
     @State var previewAutoAdd = PreviewAutoAddTimer()
     @State var showPreviewShelfPrompt = false
@@ -311,6 +312,7 @@ struct ReaderView: View {
                 }
                 .animation(AppMotion.snappy, value: showSplitCompanionSidebar)
                 .animation(AppMotion.snappy, value: showSidebarTOC)
+                .onWindowSceneChange { activeWindowScene = $0 }
                 .background {
                     readerIPadKeyboardShortcuts(vm: vm)
                 }
@@ -747,7 +749,8 @@ struct ReaderView: View {
                                     )
                                 },
                                 onChangeBrightness: { delta in
-                                    setBrightness(Double(UIScreen.main.brightness) + delta)
+                                    let current = Double(activeScreen?.brightness ?? 0.5)
+                                    setBrightness(current + delta)
                                 },
                                 onSelectText: { text, pageText, range in
                                     withAnimation(.easeInOut(duration: 0.16)) {
@@ -836,7 +839,8 @@ struct ReaderView: View {
                                     )
                                 },
                                 onChangeBrightness: { delta in
-                                    setBrightness(Double(UIScreen.main.brightness) + delta)
+                                    let current = Double(activeScreen?.brightness ?? 0.5)
+                                    setBrightness(current + delta)
                                 },
                                 onSelectText: { text, pageText, range in
                                     withAnimation(.easeInOut(duration: 0.16)) {

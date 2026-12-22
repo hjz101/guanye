@@ -342,9 +342,7 @@ final class InkSpreadTransitionView: UIView {
         backgroundColor = .clear
         clipsToBounds = true
 
-        let screenScale = oldView.window?.screen.scale
-            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale
-            ?? 2.0
+        let screenScale = WindowSceneResolver.displayScale(for: oldView)
         // Cap transition snapshot capture at 2x (matching ReaderPageBackdropCache) to cut
         // Frame-1 CPU layer-render + texture upload work by ~56% on 3x ProMotion displays.
         let scale = min(screenScale, 2.0)

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import UIKit
 @testable import NovelReader
 
 struct IPadAdaptationTests {
@@ -164,5 +165,17 @@ struct IPadAdaptationTests {
         let second = store.markdown(for: bookID, chapterIndex: 3)
         #expect(second.contains("> 第一行摘录"))
         #expect(second.contains("> 补充金句"))
+    }
+
+    @Test @MainActor func windowSceneResolverReturnsValidDisplayScaleForDetachedViews() {
+        let detached = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let scale = WindowSceneResolver.displayScale(for: detached)
+        #expect(scale >= 1.0 && scale <= 4.0)
+
+        let nilScale = WindowSceneResolver.displayScale(for: nil)
+        #expect(nilScale >= 1.0 && nilScale <= 4.0)
+
+        #expect(AdaptiveLayoutMetrics.isWideSplitEligible(width: 820) == true)
+        #expect(AdaptiveLayoutMetrics.isWideSplitEligible(width: 819) == false)
     }
 }

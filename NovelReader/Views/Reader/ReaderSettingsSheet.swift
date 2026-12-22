@@ -28,6 +28,7 @@ struct ReaderSettingsSheet: View {
     @State var fontBackTarget: SettingsSubpage = .main
     @State var fontImportMessage: String?
     @State var screenBrightness: Double = 0.5
+    @State var activeWindowScene: UIWindowScene? = nil
     @State var themeEditorPresentation = ThemeEditorPresentation()
     @State var themeSaveError: String?
     @State var showHighlightRules = false
@@ -108,7 +109,7 @@ struct ReaderSettingsSheet: View {
     }
 
     var activeScreen: UIScreen? {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
+        WindowSceneResolver.screen(for: activeWindowScene)
     }
 
     var activeSpacingPreset: SpacingPreset? {
@@ -175,6 +176,12 @@ struct ReaderSettingsSheet: View {
         .animation(AppMotion.snappy, value: eyeCare.eInkEnabled)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .studyCanvas(palette)
+        .onWindowSceneChange { scene in
+            activeWindowScene = scene
+            if let screen = scene?.screen {
+                screenBrightness = Double(screen.brightness)
+            }
+        }
         .onAppear {
             if let bookID {
                 settings.activateBookScope(bookID)

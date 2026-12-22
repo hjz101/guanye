@@ -46,6 +46,7 @@ struct BookSourceManagerView: View {
     @State private var showDeleteFailedConfirm = false
     @State private var showHealthCenter = false
     @State private var debuggingSource: BookSourceRecord? = nil
+    @State private var selectedSourceURL: String? = nil
 
     // Remote subscriptions
     @State var subscriptionStore = BookSourceSubscriptionStore.shared
@@ -132,9 +133,222 @@ struct BookSourceManagerView: View {
         }
     }
 
+    private var resolvedSelectedSource: BookSourceRecord? {
+        if let selectedSourceURL {
+            if let match = filteredSources.first(where: { $0.sourceURL == selectedSourceURL }) {
+                return match
+            }
+            if let match = sources.first(where: { $0.sourceURL == selectedSourceURL }) {
+                return match
+            }
+        }
+        return filteredSources.first
+    }
+
     var body: some View {
         AnyView(
-            List {
+            GeometryReader { geo in
+                if AdaptiveLayoutMetrics.isWideSplitEligible(width: geo.size.width) {
+                    let leftWidth = min(max(geo.size.width * 0.42, 340), 420)
+                    HStack(spacing: 0) {
+                        sourceListView(isWideSplit: true)
+                            .frame(width: leftWidth)
+
+                        Divider().opacity(0.22)
+
+                        Group {
+                            if let record = resolvedSelectedSource {
+                                BookSourceDetailDebugView(record: record, embeddedInSplitPane: true)
+                                    .id(record.sourceURL)
+                            } else {
+                                ContentUnavailableView(
+                                    "选择书源查看规则与调试",
+                                    systemImage: "doc.text.magnifyingglass",
+                                    description: Text("点击左侧任意书源，可在右侧直接编辑 JSON 规则并运行全链路调试。")
+                                )
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .studyCanvas(palette)
+                } else {
+                    sourceListView(isWideSplit: false)
+                }
+            }
+        )
+        .navigationTitle("书源 3.0 管理")
+        .hidesMainDock()
+        .alert("彻底清理失效书源？", isPresented: $showDeleteFailedConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("删除 \(failedSourceURLs.count) 个失效源", role: .destructive) {
+                deleteFailedSources()
+            }
+        } message: {
+            Text("将永久删除本次体检失败的 \(failedSourceURLs.count) 条书源记录，无法撤销。")
+        }
+        .alert("添加书源订阅", isPresented: $showAddSubscriptionAlert) {
+            TextField("订阅名称（如：精选书源合集）", text: $newSubName)
+            TextField("书源 JSON 订阅 URL (https://...)", text: $newSubURL)
+            Button("取消", role: .cancel) {}
+            Button("保存并订阅") {
+                if let added = subscriptionStore.addSubscription(name: newSubName, urlString: newSubURL) {
+                    statusBanner = "已添加订阅「\(added.name)」，点击「更新全部」拉取最新书源"
+                } else {
+                    statusBanner = "订阅链接格式无效，请输入 http/https 地址"
+                }
+            }
+        } message: {
+            Text("支持任意返回阅读 3.0 JSON 数组的远程链接。")
+        }
+        .confirmationDialog(
+            "删除订阅「\(pendingDeleteSubscription?.name ?? "")」",
+            isPresented: Binding(
+                get: { pendingDeleteSubscription != nil },
+                set: { if !$0 { pendingDeleteSubscription = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let sub = pendingDeleteSubscription {
+                let count = trackedSourceCount(for: sub)
+                Button("仅删除订阅（保留 \(count) 个书源）") {
+                    withAnimation(AppMotion.snappy) {
+                        subscriptionStore.removeSubscription(sub.id)
+                        statusBanner = "已删除订阅「\(sub.name)」，保留已导入书源"
+                    }
+                    pendingDeleteSubscription = nil
+                }
+                Button("删除订阅及 \(count) 个已拉取书源", role: .destructive) {
+                    withAnimation(AppMotion.snappy) {
+                        let removed = subscriptionStore.removeSubscription(sub.id, deleteTrackedSourcesIn: modelContext)
+                        statusBanner = "已删除订阅「\(sub.name)」及 \(removed) 个书源"
+                    }
+                    pendingDeleteSubscription = nil
+                }
+                Button("取消", role: .cancel) {
+                    pendingDeleteSubscription = nil
+                }
+            }
+        } message: {
+            Text("可选择仅取消订阅链接，或一并清理该订阅拉取的书源。")
+        }
+        .searchable(text: $searchText, prompt: "搜索书源名称或分组")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { prepareJSONExport(filteredSources) } label: {
+                        Label("导出当前筛选 JSON", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(filteredSources.isEmpty)
+                    Divider()
+                    Button {
+                        showPasteSheet = true
+                    } label: {
+                        Label("粘贴 JSON 导入", systemImage: "doc.on.clipboard")
+                    }
+                    Button {
+                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
+                            guard let url = urls.first else { return }
+                            do {
+                                let rawData = try SystemFilePicker.readFileData(from: url)
+                                let data = AppFileImport.normalizedJSONData(from: rawData)
+                                importFromData(data)
+                            } catch {
+                                statusBanner = "读取文件失败：\(error.localizedDescription)"
+                            }
+                        }
+                    } label: {
+                        Label("从 JSON 文件导入", systemImage: "folder")
+                    }
+                    Button {
+                        importURLString = ""
+                        showURLAlert = true
+                    } label: {
+                        Label("从网络 URL 导入", systemImage: "link")
+                    }
+                    Button {
+                        showAIGenerateSheet = true
+                    } label: {
+                        Label("AI 从网址生成书源", systemImage: "wand.and.stars")
+                    }
+                    if !sources.isEmpty {
+                        Divider()
+                        Button {
+                            setAllEnabled(true)
+                        } label: {
+                            Label("全部启用", systemImage: "checkmark.circle")
+                        }
+                        Button {
+                            setAllEnabled(false)
+                        } label: {
+                            Label("全部停用", systemImage: "slash.circle")
+                        }
+                    }
+                } label: {
+                    Label("更多操作", systemImage: "plus")
+                }
+                .disabled(isImporting)
+            }
+        }
+        .onDisappear {
+            healthTask?.cancel()
+        }
+        .fileExporter(isPresented: $showJSONExport, document: exportDocument,
+                      contentType: .json, defaultFilename: "Legado书源") { result in
+            switch result {
+            case .success: statusBanner = "书源 JSON 已导出"
+            case .failure(let error): statusBanner = "导出失败：\(error.localizedDescription)"
+            }
+        }
+        .sheet(isPresented: $showHealthCenter) {
+            BookSourceHealthCenterSheet(sources: sources)
+        }
+        .sheet(item: $debuggingSource) { record in
+            BookSourceRuleDebuggerSheet(record: record)
+        }
+        .sheet(isPresented: $showPasteSheet) {
+            PasteBookSourceSheet { rawText in
+                importFromData(Data(rawText.utf8))
+            }
+        }
+        .sheet(isPresented: $showAIGenerateSheet) {
+            BookSourceAIDiagnosticSheet(mode: .generate { prettyJSON in
+                importFromData(Data(prettyJSON.utf8))
+            })
+        }
+        .alert("从 URL 导入书源 JSON", isPresented: $showURLAlert) {
+            TextField("https://.../bookSource.json", text: $importURLString)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) {}
+            Button("导入") {
+                Task { await importFromURL(importURLString) }
+            }
+        }
+    }
+
+    private func trackedSourceCount(for sub: BookSourceSubscription) -> Int {
+        let exclusive = subscriptionStore.exclusiveTrackedSourceURLs(for: sub.id)
+        guard !exclusive.isEmpty else { return 0 }
+        return sources.reduce(into: 0) { count, record in
+            if exclusive.contains(record.sourceURL) { count += 1 }
+        }
+    }
+
+    private func requestDeleteSubscription(_ sub: BookSourceSubscription) {
+        if trackedSourceCount(for: sub) > 0 {
+            pendingDeleteSubscription = sub
+        } else {
+            withAnimation(AppMotion.snappy) {
+                subscriptionStore.removeSubscription(sub.id)
+                statusBanner = "已删除订阅「\(sub.name)」"
+            }
+        }
+    }
+
+    private func sourceListView(isWideSplit: Bool) -> some View {
+        let activeURL = resolvedSelectedSource?.sourceURL
+        return List {
             if let statusBanner {
                 Section {
                     HStack(spacing: 8) {
@@ -455,73 +669,25 @@ struct BookSourceManagerView: View {
             } else {
                 Section("已导入（\(sources.filter(\.enabled).count)/\(sources.count) 已启用）") {
                     ForEach(filteredSources) { record in
-                        NavigationLink {
-                            BookSourceDetailDebugView(record: record)
-                        } label: {
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Text(record.name)
-                                            .font(.body.weight(.medium))
-                                            .foregroundStyle(palette.inkPrimary)
-                                            .lineLimit(1)
-                                        if let health = healthResults[record.sourceURL] {
-                                            healthBadge(for: health)
-                                        }
-                                    }
-                                    HStack(spacing: 6) {
-                                        if let parsed = record.parsedSource {
-                                            if parsed.isAudioSource {
-                                                Text("有声")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(palette.accent)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(palette.accent.opacity(0.14), in: Capsule())
-                                            }
-                                            if parsed.hasExploreRules {
-                                                Text("发现")
-                                                    .font(.system(size: 9.5, weight: .medium))
-                                                    .foregroundStyle(palette.accent)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(palette.accent.opacity(0.10), in: Capsule())
-                                            } else {
-                                                Text("仅搜索")
-                                                    .font(.system(size: 9.5, weight: .medium))
-                                                    .foregroundStyle(palette.inkMuted)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(palette.cardElevated, in: Capsule())
-                                            }
-                                        }
-                                        if !record.groupName.isEmpty {
-                                            Text(record.groupName)
-                                                .font(.caption2)
-                                                .foregroundStyle(palette.inkSecondary)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(palette.cardElevated, in: Capsule())
-                                        }
-                                        Text(record.sourceURL)
-                                            .font(.caption2)
-                                            .foregroundStyle(palette.inkMuted)
-                                            .lineLimit(1)
-                                    }
+                        let isSelected = isWideSplit && activeURL == record.sourceURL
+                        Group {
+                            if isWideSplit {
+                                Button {
+                                    selectedSourceURL = record.sourceURL
+                                } label: {
+                                    sourceRowContent(record)
                                 }
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { record.enabled },
-                                    set: { newVal in
-                                        record.enabled = newVal
-                                        try? modelContext.save()
-                                    }
-                                ))
-                                .labelsHidden()
-                                .tint(palette.accent)
+                                .buttonStyle(.plain)
+                                .ipadHoverHighlight()
+                            } else {
+                                NavigationLink {
+                                    BookSourceDetailDebugView(record: record)
+                                } label: {
+                                    sourceRowContent(record)
+                                }
                             }
                         }
-                        .studyListRow(palette)
+                        .studyListRow(palette, highlighted: isSelected)
                         .contextMenu {
                             Button { debuggingSource = record } label: {
                                 Label("分步规则调试", systemImage: "ladybug")
@@ -532,6 +698,9 @@ struct BookSourceManagerView: View {
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
+                                if selectedSourceURL == record.sourceURL {
+                                    selectedSourceURL = nil
+                                }
                                 modelContext.delete(record)
                                 try? modelContext.save()
                             } label: {
@@ -547,173 +716,71 @@ struct BookSourceManagerView: View {
         .animation(AppMotion.snappy, value: isHealthChecking)
         .animation(AppMotion.gentle, value: statusBanner)
         .studyCanvas(palette)
-        )
-        .navigationTitle("书源 3.0 管理")
-        .hidesMainDock()
-        .alert("彻底清理失效书源？", isPresented: $showDeleteFailedConfirm) {
-            Button("取消", role: .cancel) {}
-            Button("删除 \(failedSourceURLs.count) 个失效源", role: .destructive) {
-                deleteFailedSources()
-            }
-        } message: {
-            Text("将永久删除本次体检失败的 \(failedSourceURLs.count) 条书源记录，无法撤销。")
-        }
-        .alert("添加书源订阅", isPresented: $showAddSubscriptionAlert) {
-            TextField("订阅名称（如：精选书源合集）", text: $newSubName)
-            TextField("书源 JSON 订阅 URL (https://...)", text: $newSubURL)
-            Button("取消", role: .cancel) {}
-            Button("保存并订阅") {
-                if let added = subscriptionStore.addSubscription(name: newSubName, urlString: newSubURL) {
-                    statusBanner = "已添加订阅「\(added.name)」，点击「更新全部」拉取最新书源"
-                } else {
-                    statusBanner = "订阅链接格式无效，请输入 http/https 地址"
-                }
-            }
-        } message: {
-            Text("支持任意返回阅读 3.0 JSON 数组的远程链接。")
-        }
-        .confirmationDialog(
-            "删除订阅「\(pendingDeleteSubscription?.name ?? "")」",
-            isPresented: Binding(
-                get: { pendingDeleteSubscription != nil },
-                set: { if !$0 { pendingDeleteSubscription = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let sub = pendingDeleteSubscription {
-                let count = trackedSourceCount(for: sub)
-                Button("仅删除订阅（保留 \(count) 个书源）") {
-                    withAnimation(AppMotion.snappy) {
-                        subscriptionStore.removeSubscription(sub.id)
-                        statusBanner = "已删除订阅「\(sub.name)」，保留已导入书源"
-                    }
-                    pendingDeleteSubscription = nil
-                }
-                Button("删除订阅及 \(count) 个已拉取书源", role: .destructive) {
-                    withAnimation(AppMotion.snappy) {
-                        let removed = subscriptionStore.removeSubscription(sub.id, deleteTrackedSourcesIn: modelContext)
-                        statusBanner = "已删除订阅「\(sub.name)」及 \(removed) 个书源"
-                    }
-                    pendingDeleteSubscription = nil
-                }
-                Button("取消", role: .cancel) {
-                    pendingDeleteSubscription = nil
-                }
-            }
-        } message: {
-            Text("可选择仅取消订阅链接，或一并清理该订阅拉取的书源。")
-        }
-        .searchable(text: $searchText, prompt: "搜索书源名称或分组")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button { prepareJSONExport(filteredSources) } label: {
-                        Label("导出当前筛选 JSON", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(filteredSources.isEmpty)
-                    Divider()
-                    Button {
-                        showPasteSheet = true
-                    } label: {
-                        Label("粘贴 JSON 导入", systemImage: "doc.on.clipboard")
-                    }
-                    Button {
-                        SystemFilePicker.present(contentTypes: [.item], allowsMultipleSelection: false) { urls in
-                            guard let url = urls.first else { return }
-                            do {
-                                let rawData = try SystemFilePicker.readFileData(from: url)
-                                let data = AppFileImport.normalizedJSONData(from: rawData)
-                                importFromData(data)
-                            } catch {
-                                statusBanner = "读取文件失败：\(error.localizedDescription)"
-                            }
-                        }
-                    } label: {
-                        Label("从 JSON 文件导入", systemImage: "folder")
-                    }
-                    Button {
-                        importURLString = ""
-                        showURLAlert = true
-                    } label: {
-                        Label("从网络 URL 导入", systemImage: "link")
-                    }
-                    Button {
-                        showAIGenerateSheet = true
-                    } label: {
-                        Label("AI 从网址生成书源", systemImage: "wand.and.stars")
-                    }
-                    if !sources.isEmpty {
-                        Divider()
-                        Button {
-                            setAllEnabled(true)
-                        } label: {
-                            Label("全部启用", systemImage: "checkmark.circle")
-                        }
-                        Button {
-                            setAllEnabled(false)
-                        } label: {
-                            Label("全部停用", systemImage: "slash.circle")
-                        }
-                    }
-                } label: {
-                    Label("更多操作", systemImage: "plus")
-                }
-                .disabled(isImporting)
-            }
-        }
-        .onDisappear {
-            healthTask?.cancel()
-        }
-        .fileExporter(isPresented: $showJSONExport, document: exportDocument,
-                      contentType: .json, defaultFilename: "Legado书源") { result in
-            switch result {
-            case .success: statusBanner = "书源 JSON 已导出"
-            case .failure(let error): statusBanner = "导出失败：\(error.localizedDescription)"
-            }
-        }
-        .sheet(isPresented: $showHealthCenter) {
-            BookSourceHealthCenterSheet(sources: sources)
-        }
-        .sheet(item: $debuggingSource) { record in
-            BookSourceRuleDebuggerSheet(record: record)
-        }
-        .sheet(isPresented: $showPasteSheet) {
-            PasteBookSourceSheet { rawText in
-                importFromData(Data(rawText.utf8))
-            }
-        }
-        .sheet(isPresented: $showAIGenerateSheet) {
-            BookSourceAIDiagnosticSheet(mode: .generate { prettyJSON in
-                importFromData(Data(prettyJSON.utf8))
-            })
-        }
-        .alert("从 URL 导入书源 JSON", isPresented: $showURLAlert) {
-            TextField("https://.../bookSource.json", text: $importURLString)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) {}
-            Button("导入") {
-                Task { await importFromURL(importURLString) }
-            }
-        }
     }
 
-    private func trackedSourceCount(for sub: BookSourceSubscription) -> Int {
-        let exclusive = subscriptionStore.exclusiveTrackedSourceURLs(for: sub.id)
-        guard !exclusive.isEmpty else { return 0 }
-        return sources.reduce(into: 0) { count, record in
-            if exclusive.contains(record.sourceURL) { count += 1 }
-        }
-    }
-
-    private func requestDeleteSubscription(_ sub: BookSourceSubscription) {
-        if trackedSourceCount(for: sub) > 0 {
-            pendingDeleteSubscription = sub
-        } else {
-            withAnimation(AppMotion.snappy) {
-                subscriptionStore.removeSubscription(sub.id)
-                statusBanner = "已删除订阅「\(sub.name)」"
+    private func sourceRowContent(_ record: BookSourceRecord) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(record.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    if let health = healthResults[record.sourceURL] {
+                        healthBadge(for: health)
+                    }
+                }
+                HStack(spacing: 6) {
+                    if let parsed = record.parsedSource {
+                        if parsed.isAudioSource {
+                            Text("有声")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.accent.opacity(0.14), in: Capsule())
+                        }
+                        if parsed.hasExploreRules {
+                            Text("发现")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.accent.opacity(0.10), in: Capsule())
+                        } else {
+                            Text("仅搜索")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.inkMuted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.cardElevated, in: Capsule())
+                        }
+                    }
+                    if !record.groupName.isEmpty {
+                        Text(record.groupName)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.cardElevated, in: Capsule())
+                    }
+                    Text(record.sourceURL)
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
             }
+            Spacer()
+            Toggle("", isOn: Binding(
+                get: { record.enabled },
+                set: { newVal in
+                    record.enabled = newVal
+                    try? modelContext.save()
+                }
+            ))
+            .labelsHidden()
+            .tint(palette.accent)
         }
+        .contentShape(Rectangle())
     }
 }

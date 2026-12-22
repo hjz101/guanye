@@ -13,9 +13,11 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeIndex: Int = 0
 
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -24,15 +26,25 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
     var body: some View {
         let list = featured
         let count = list.count
+        let stageScale: CGFloat = isWide ? (isFullscreen ? 1.24 : 1.14) : (isFullscreen ? 1.12 : 1.0)
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 510 : 396) : (isFullscreen ? 446 : 318)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack {
                 HStack(spacing: -4) {
+                    if isWide && count > 4 {
+                        wingPanel(
+                            book: list[(safeIndex - 3 + count) % count],
+                            angle: -38,
+                            width: 36,
+                            dim: 0.32
+                        ) { selectIndex((safeIndex - 3 + count) % count) }
+                    }
                     if count > 2 {
                         wingPanel(
                             book: list[(safeIndex - 2 + count) % count],
                             angle: 34,
-                            width: 34,
+                            width: isWide ? 46 : 34,
                             dim: 0.24
                         ) { selectIndex((safeIndex - 2 + count) % count) }
                     }
@@ -40,7 +52,7 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                         wingPanel(
                             book: list[(safeIndex - 1 + count) % count],
                             angle: -28,
-                            width: 44,
+                            width: isWide ? 56 : 44,
                             dim: 0.12
                         ) { selectIndex((safeIndex - 1 + count) % count) }
                     }
@@ -58,7 +70,7 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                         wingPanel(
                             book: list[(safeIndex + 1) % count],
                             angle: 28,
-                            width: 44,
+                            width: isWide ? 56 : 44,
                             dim: 0.12
                         ) { selectIndex((safeIndex + 1) % count) }
                     }
@@ -66,15 +78,23 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                         wingPanel(
                             book: list[(safeIndex + 2) % count],
                             angle: -34,
-                            width: 34,
+                            width: isWide ? 46 : 34,
                             dim: 0.24
                         ) { selectIndex((safeIndex + 2) % count) }
                     }
+                    if isWide && count > 4 {
+                        wingPanel(
+                            book: list[(safeIndex + 3) % count],
+                            angle: 38,
+                            width: 36,
+                            dim: 0.32
+                        ) { selectIndex((safeIndex + 3) % count) }
+                    }
                 }
             }
-            .scaleEffect(isFullscreen ? 1.12 : 1.0)
+            .scaleEffect(stageScale)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 446 : 318)
+            .frame(height: stageHeight)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 14)
@@ -194,22 +214,35 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var rotationAngle: Double = 0
     @State private var dragStartAngle: Double? = nil
     @State private var lastHapticSector: Int = 0
 
-    private var featured: [Book] { isFullscreen ? Array(books.prefix(20)) : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var perTier: Int { isWide ? 6 : 4 }
+    private var featured: [Book] {
+        if isWide {
+            return isFullscreen ? Array(books.prefix(30)) : Array(books.prefix(18))
+        }
+        return isFullscreen ? Array(books.prefix(20)) : Array(books.prefix(12))
+    }
     private var tiers: [[Book]] {
         let list = featured
-        let perTier = 4
-        return stride(from: 0, to: list.count, by: perTier).map {
-            Array(list[$0..<min($0 + perTier, list.count)])
+        let step = perTier
+        return stride(from: 0, to: list.count, by: step).map {
+            Array(list[$0..<min($0 + step, list.count)])
         }
+    }
+
+    private var stepDegrees: Double {
+        let slotsPerTier = max(1, min(perTier, featured.count))
+        return 360.0 / Double(slotsPerTier)
     }
 
     private var frontBookIndex: Int {
         guard !featured.isEmpty else { return 0 }
-        let slotsPerTier = min(4, featured.count)
+        let slotsPerTier = min(perTier, featured.count)
         guard slotsPerTier > 0 else { return 0 }
         let stepDeg = 360.0 / Double(slotsPerTier)
         let normalized = ((-rotationAngle).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
@@ -219,6 +252,8 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
     var body: some View {
         let list = featured
         let allTiers = tiers
+        let stageScale: CGFloat = isWide ? (isFullscreen ? 1.18 : 1.08) : (isFullscreen ? 1.10 : 1.0)
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 520 : 410) : (isFullscreen ? 452 : 332)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack {
@@ -238,22 +273,22 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                 Ellipse()
                     .fill(palette.cardElevated)
                     .overlay(Ellipse().strokeBorder(palette.cardBorder, lineWidth: 1))
-                    .frame(width: 176, height: 28)
+                    .frame(width: isWide ? 268 : 176, height: isWide ? 34 : 28)
                     .shadow(color: palette.shelfShadow.opacity(0.3), radius: 10, y: 6)
-                    .offset(y: 146)
+                    .offset(y: isWide ? 164 : 146)
                     .zIndex(-1)
 
                 // Stacked rotating tiers
-                VStack(spacing: 14) {
+                VStack(spacing: isWide ? 18 : 14) {
                     ForEach(Array(allTiers.enumerated()), id: \.offset) { tierIdx, tierBooks in
                         towerTier(tierBooks: tierBooks, tierOffsetAngle: Double(tierIdx) * 18)
                     }
                 }
                 .offset(y: -8)
             }
-            .scaleEffect(isFullscreen ? 1.10 : 1.0)
+            .scaleEffect(stageScale)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 452 : 332)
+            .frame(height: stageHeight)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8)
@@ -274,7 +309,8 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                         guard let start = dragStartAngle else { return }
                         dragStartAngle = nil
                         let predicted = start + Double(value.predictedEndTranslation.width) * 0.72
-                        let snapped = (predicted / 90.0).rounded() * 90.0
+                        let step = stepDegrees
+                        let snapped = (predicted / step).rounded() * step
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
                             rotationAngle = snapped
                         }
@@ -297,7 +333,7 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.84)) {
-                            rotationAngle -= Double(delta) * 90.0
+                            rotationAngle -= Double(delta) * stepDegrees
                         }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
                     },
@@ -309,14 +345,16 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
 
     private func towerTier(tierBooks: [Book], tierOffsetAngle: Double) -> some View {
         let slotCount = max(1, tierBooks.count)
-        let radiusX: CGFloat = 92
+        let radiusX: CGFloat = isWide ? 156 : 92
+        let coverW: CGFloat = isWide ? 72 : 60
+        let coverH: CGFloat = isWide ? 100 : 84
 
         return ZStack {
             // Wire rack ring
             Ellipse()
                 .strokeBorder(palette.cardBorder.opacity(0.75), lineWidth: 1.5)
-                .frame(width: radiusX * 2 + 28, height: 22)
-                .offset(y: 28)
+                .frame(width: radiusX * 2 + 34, height: isWide ? 28 : 22)
+                .offset(y: isWide ? 34 : 28)
 
             ForEach(Array(tierBooks.enumerated()), id: \.element.id) { idx, book in
                 let deg = rotationAngle + tierOffsetAngle + Double(idx) * (360.0 / Double(slotCount))
@@ -324,12 +362,12 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                 let sinVal = sin(rad)
                 let cosVal = cos(rad) // +1 front, -1 back
                 let xPos = CGFloat(sinVal) * radiusX
-                let yPos = CGFloat(cosVal) * 8
+                let yPos = CGFloat(cosVal) * (isWide ? 10 : 8)
                 let scale = CGFloat(0.74 + 0.26 * (cosVal + 1) * 0.5)
                 let opacity = max(0.32, 0.35 + 0.65 * (cosVal + 1) * 0.5)
 
                 HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: cosVal > 0.3)
-                    .frame(width: 60, height: 84)
+                    .frame(width: coverW, height: coverH)
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .strokeBorder(palette.inkPrimary.opacity(0.18), lineWidth: 0.7)
@@ -344,7 +382,7 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                     .contextMenu { contextMenuBuilder(book) }
             }
         }
-        .frame(height: 88)
+        .frame(height: isWide ? 104 : 88)
     }
 }
 
@@ -367,6 +405,9 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
     let onToggleSelection: (Book) -> Void
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var isWide: Bool { horizontalSizeClass == .regular }
 
     private func dateLabel(for date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "今日" }
@@ -432,7 +473,7 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
                                 }
 
                                 HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: false)
-                                    .frame(width: 56, height: 78)
+                                    .frame(width: isWide ? 68 : 56, height: isWide ? 94 : 78)
                                     .matchedTransitionSource(id: "timeline-\(book.id)", in: shelfNamespace)
 
                                 VStack(alignment: .leading, spacing: 5) {
@@ -481,16 +522,18 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .ipadHoverLift()
                     .contextMenu { contextMenuBuilder(book) }
                     .padding(.bottom, 14)
                 }
             }
         }
+        .adaptiveCenteredContent(maxWidth: 760)
     }
 
     private var sprocketRow: some View {
         HStack(spacing: 10) {
-            ForEach(0..<10, id: \.self) { _ in
+            ForEach(0..<(isWide ? 16 : 10), id: \.self) { _ in
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(palette.canvasTop.opacity(0.75))
                     .frame(width: 10, height: 5)
@@ -513,11 +556,13 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
     let onOpenBook: (Book) -> Void
     @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeIndex: Int = 0
     @State private var orbitPhase: Double = 0
     @State private var dragStartPhase: Double? = nil
 
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(12)) }
+    private var isWide: Bool { horizontalSizeClass == .regular }
+    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
     private var safeIndex: Int {
         guard !featured.isEmpty else { return 0 }
         return min(max(0, activeIndex), featured.count - 1)
@@ -528,8 +573,10 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
         let count = list.count
         let orbiters: [(bookIndex: Int, book: Book)] = (0..<count)
             .filter { $0 != safeIndex }
-            .prefix(7)
+            .prefix(isWide ? 10 : 7)
             .map { ($0, list[$0]) }
+        let stageScale: CGFloat = isWide ? (isFullscreen ? 1.18 : 1.08) : (isFullscreen ? 1.12 : 1.0)
+        let stageHeight: CGFloat = isWide ? (isFullscreen ? 520 : 400) : (isFullscreen ? 448 : 326)
 
         VStack(alignment: .leading, spacing: 14) {
             ZStack {
@@ -538,25 +585,25 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                     colors: [palette.accent.opacity(0.16), .clear],
                     center: .center,
                     startRadius: 12,
-                    endRadius: 155
+                    endRadius: isWide ? 240 : 155
                 )
 
                 // Concentric glowing orbit rings
                 Ellipse()
                     .strokeBorder(palette.inkMuted.opacity(0.22), style: StrokeStyle(lineWidth: 0.9, dash: [4, 4]))
-                    .frame(width: 244, height: 146)
+                    .frame(width: isWide ? 360 : 244, height: isWide ? 190 : 146)
                     .rotationEffect(.degrees(-14))
 
                 Ellipse()
                     .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.85)
-                    .frame(width: 318, height: 212)
+                    .frame(width: isWide ? 484 : 318, height: isWide ? 268 : 212)
                     .rotationEffect(.degrees(10))
 
                 // Orbiting books along outer & inner ellipses
                 ForEach(Array(orbiters.enumerated()), id: \.element.book.id) { slot, item in
                     let isOuter = (slot % 2 == 0)
-                    let rx: CGFloat = isOuter ? 132 : 108
-                    let ry: CGFloat = isOuter ? 98 : 68
+                    let rx: CGFloat = isWide ? (isOuter ? 210 : 156) : (isOuter ? 132 : 108)
+                    let ry: CGFloat = isWide ? (isOuter ? 122 : 84) : (isOuter ? 98 : 68)
                     let baseAngle = Double(slot) * (360.0 / Double(max(1, orbiters.count))) + orbitPhase
                     let rad = baseAngle * .pi / 180.0
                     let x = CGFloat(cos(rad)) * rx
@@ -566,7 +613,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
 
                     VStack(spacing: 3) {
                         HardcoverBookView(book: item.book, showBellyBand: false, cornerRadius: 5, showShadow: false)
-                            .frame(width: 52, height: 72)
+                            .frame(width: isWide ? 62 : 52, height: isWide ? 86 : 72)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                                     .strokeBorder(palette.inkPrimary.opacity(0.2), lineWidth: 0.7)
@@ -575,7 +622,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(palette.inkSecondary)
                             .lineLimit(1)
-                            .frame(maxWidth: 64)
+                            .frame(maxWidth: isWide ? 76 : 64)
                     }
                     .scaleEffect(scale)
                     .opacity(0.55 + 0.45 * depthFactor)
@@ -594,7 +641,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                 if list.indices.contains(safeIndex) {
                     let centerBook = list[safeIndex]
                     HardcoverBookView(book: centerBook, showBellyBand: false, cornerRadius: 8, showShadow: true)
-                        .frame(width: 112, height: 158)
+                        .frame(width: isWide ? 132 : 112, height: isWide ? 186 : 158)
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.2)
@@ -607,9 +654,9 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                         .contextMenu { contextMenuBuilder(centerBook) }
                 }
             }
-            .scaleEffect(isFullscreen ? 1.12 : 1.0)
+            .scaleEffect(stageScale)
             .frame(maxWidth: .infinity)
-            .frame(height: isFullscreen ? 448 : 326)
+            .frame(height: stageHeight)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 8)

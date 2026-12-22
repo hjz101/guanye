@@ -181,8 +181,8 @@ extension ReaderView {
         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake && !appPrivacyLocked
     }
 
-    private var activeScreen: UIScreen? {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
+    var activeScreen: UIScreen? {
+        WindowSceneResolver.screen(for: activeWindowScene)
     }
 
     func adjustBrightness(verticalTranslation: CGFloat) {

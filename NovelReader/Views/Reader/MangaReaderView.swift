@@ -94,6 +94,7 @@ struct MangaReaderView: View {
     @State var progressSaveTask: Task<Void, Never>?
     @State var pendingProgressSave: (chapterIndex: Int, pageIndex: Int)?
     @State private var viewportSize: CGSize = .zero
+    @State private var activeWindowScene: UIWindowScene? = nil
 
     private var effectiveDoublePage: Bool {
         AdaptiveLayoutMetrics.effectiveMangaDoublePage(
@@ -126,6 +127,7 @@ struct MangaReaderView: View {
     var body: some View {
         ZStack {
             palette.canvasBottom.ignoresSafeArea()
+                .onWindowSceneChange { activeWindowScene = $0 }
 
             if privacyRequiresReload {
                 VStack(spacing: 12) {
@@ -1056,7 +1058,7 @@ struct MangaReaderView: View {
     }
 
     private func adjustMangaBrightness(verticalTranslation: CGFloat) {
-        guard let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen else { return }
+        guard let screen = WindowSceneResolver.screen(for: activeWindowScene) else { return }
         if dragStartBrightness == nil { dragStartBrightness = screen.brightness }
         let base = dragStartBrightness ?? screen.brightness
         let next = min(max(0.02, base - verticalTranslation / 280.0), 1.0)

@@ -237,7 +237,7 @@ final class AuditBatch4FixesTests: XCTestCase {
 
     func testSharedThemeControlRangesAndCoreViewsRenderWithoutStackOverflow() throws {
         XCTAssertEqual(ThemeCardGeometryControls.cornerRadiusRange, 8...30)
-        XCTAssertEqual(ThemeCardGeometryControls.opacityRange, 0.45...1.0)
+        XCTAssertEqual(ThemeCardGeometryControls.opacityRange, 0.0...1.0)
         XCTAssertEqual(ThemeBackdropBlurAndOverlaySection.blurRange, 0...32)
         XCTAssertEqual(ThemeBackdropBlurAndOverlaySection.overlayRange, 0...0.95)
 

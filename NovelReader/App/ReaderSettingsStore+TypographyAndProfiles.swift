@@ -542,14 +542,18 @@ extension ReaderSettingsStore {
         applyTypographyPreset(preset, includeFont: includeFont)
     }
 
-    func applyTypographyPreset(_ preset: ThemeTypographyPreset, includeFont: Bool = true) {
+    func applyTypographyPreset(
+        _ preset: ThemeTypographyPreset,
+        includeFont: Bool = true,
+        clearCustomFontWhenPresetNil: Bool = false
+    ) {
         if includeFont {
             fontFamily = preset.fontFamily
             if let psName = preset.customFontPostScriptName,
                !psName.isEmpty,
                importedFonts.contains(where: { $0.postScriptName == psName }) {
                 customFontPostScriptName = psName
-            } else {
+            } else if clearCustomFontWhenPresetNil {
                 customFontPostScriptName = ""
             }
         }

@@ -39,6 +39,10 @@ import SwiftData
             }
         }
         try context.save()
+        let widgetStore = JournalWidgetStore.shared
+        widgetStore.boardEntries.removeAll(where: { $0.builtinModule == .goalsJournal })
+        let insertIndex = min(1, widgetStore.boardEntries.count)
+        widgetStore.boardEntries.insert(JournalBoardEntry(builtinModule: .goalsJournal, size: .large), at: insertIndex)
     }
 }
 #endif

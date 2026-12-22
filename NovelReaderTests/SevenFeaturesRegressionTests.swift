@@ -205,6 +205,10 @@ final class SevenFeaturesRegressionTests: XCTestCase {
 
         // Full settled screen size arrives asynchronously after initial layout.
         vm.updateViewportSize(CGSize(width: 440, height: 860))
+        let deadline = Date().addingTimeInterval(2.0)
+        while vm.lastPaginatedViewportSize != CGSize(width: 440, height: 860), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         XCTAssertEqual(vm.lastPaginatedViewportSize, CGSize(width: 440, height: 860))
         XCTAssertLessThan(vm.pageSlices.count, halfPages)
     }

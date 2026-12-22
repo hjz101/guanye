@@ -33,7 +33,9 @@ final class FeatureInteractionTests: XCTestCase {
             let app = launch(appearance)
             app.buttons["阅读手账"].tap()
             let settings = app.buttons["goals-settings"]
+            for _ in 0..<6 where !settings.isHittable { app.swipeUp() }
             XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            XCTAssertTrue(settings.isHittable)
             capture(app, "journal-\(appearance)")
             settings.tap()
             XCTAssertTrue(app.buttons["goal-save"].waitForExistence(timeout: 5))
@@ -53,13 +55,18 @@ final class FeatureInteractionTests: XCTestCase {
             capture(app, "journal-saved-\(appearance)")
             let today = DateFormatter()
             today.dateFormat = "yyyy-MM-dd"
-            app.buttons["goal-day-" + today.string(from: Date())].tap()
+            let todayButton = app.buttons["goal-day-" + today.string(from: Date())]
+            for _ in 0..<4 where !todayButton.isHittable { app.swipeUp() }
+            todayButton.tap()
             XCTAssertTrue(app.staticTexts["旧版未区分书目"].waitForExistence(timeout: 3))
             capture(app, "day-detail-populated-\(appearance)")
             app.buttons["完成"].tap()
-            app.buttons["goals-previous-month"].tap()
+            let prevMonth = app.buttons["goals-previous-month"]
+            for _ in 0..<4 where !prevMonth.isHittable { app.swipeUp() }
+            prevMonth.tap()
             capture(app, "calendar-history-\(appearance)")
             let day = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'goal-day-'" )).firstMatch
+            for _ in 0..<4 where !day.isHittable { app.swipeUp() }
             day.tap()
             XCTAssertTrue(app.staticTexts["这一天的书房"].waitForExistence(timeout: 5))
             capture(app, "day-detail-empty-\(appearance)")
@@ -148,16 +155,15 @@ final class FeatureInteractionTests: XCTestCase {
             for pending in [false, true] {
                 let app = launch(appearance, pending: pending)
                 app.buttons["设置"].tap()
-                let dataHub = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '同步、缓存与诊断'")).firstMatch
-                XCTAssertTrue(dataHub.waitForExistence(timeout: 5))
-                dataHub.tap()
                 let webDAV = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'WebDAV 云备份'")).firstMatch
-                for _ in 0..<5 where !webDAV.isHittable { app.swipeUp() }
+                for _ in 0..<6 where !webDAV.isHittable { app.swipeUp() }
+                XCTAssertTrue(webDAV.waitForExistence(timeout: 5))
                 XCTAssertTrue(webDAV.isHittable)
                 webDAV.tap()
-                let recovery = app.buttons["待恢复的 TXT 定位"]
+                let recovery = app.buttons.matching(NSPredicate(format: "label CONTAINS 'TXT 定位恢复'")).firstMatch
+                for _ in 0..<6 where !recovery.isHittable { app.swipeUp() }
                 XCTAssertTrue(recovery.waitForExistence(timeout: 5))
-                for _ in 0..<4 where !recovery.isHittable { app.swipeUp() }
+                XCTAssertTrue(recovery.isHittable)
                 recovery.tap()
                 XCTAssertTrue(app.staticTexts["待恢复定位"].waitForExistence(timeout: 5))
                 waitForStableLayout(app.staticTexts["待恢复定位"], in: app)

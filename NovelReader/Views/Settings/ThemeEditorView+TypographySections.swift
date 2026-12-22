@@ -70,6 +70,7 @@ extension ThemeEditorView {
                                 current.fontFamily = font
                                 current.customFontPostScriptName = nil
                                 session.draft.typographyPreset = current
+                                didExplicitlyPickBuiltInFont = true
                             }
                             .font(.caption.weight(selected ? .semibold : .regular))
                             .foregroundStyle(selected ? editorChromePalette.accent : editorChromePalette.inkPrimary)
@@ -89,6 +90,7 @@ extension ThemeEditorView {
                                 var current = session.draft.typographyPreset ?? settings.currentTypographyPreset()
                                 current.customFontPostScriptName = imported.postScriptName
                                 session.draft.typographyPreset = current
+                                didExplicitlyPickBuiltInFont = false
                             } label: {
                                 HStack(spacing: 4) {
                                     Text(imported.displayName)

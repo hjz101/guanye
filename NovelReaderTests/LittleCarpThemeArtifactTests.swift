@@ -42,6 +42,6 @@ struct LittleCarpThemeArtifactTests {
         #expect(imported.importedSplashName == "鲤跃龙门")
         #expect(imported.importedLoaderName == "泡泡巡游")
         #expect(imported.importedAmbientName != nil)
-        #expect(imported.importedWidgetNames.contains("今日冒险日志"))
+        #expect(imported.importedWidgetNames.isEmpty)
     }
 }

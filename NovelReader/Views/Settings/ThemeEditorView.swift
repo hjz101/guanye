@@ -33,6 +33,7 @@ struct ThemeEditorView: View {
     @State var showNineSliceEditor = false
     @State var showChapterTitleDesigner = false
     @State private var isComparingBefore = false
+    @State var didExplicitlyPickBuiltInFont = false
 
     enum CanvasMode: String, CaseIterable, Identifiable {
         case reader = "正文"
@@ -910,7 +911,11 @@ struct ThemeEditorView: View {
             || (themeManager.readerPackID == session.draft.id)
             || (themeManager.readerPackID == nil && themeManager.activePackID == session.draft.id)
         if affectsReader, let preset = session.draft.typographyPreset {
-            settings.applyTypographyPreset(preset)
+            settings.applyTypographyPreset(
+                preset,
+                includeFont: true,
+                clearCustomFontWhenPresetNil: didExplicitlyPickBuiltInFont
+            )
         }
         return true
     }

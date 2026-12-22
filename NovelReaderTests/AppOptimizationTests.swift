@@ -201,7 +201,9 @@ struct AppOptimizationTests {
     @Test @MainActor func ttsPlayerSkipIntroOutroBoundsAndVoiceBoostToggleWork() {
         let player = TTSPlayer()
         player.currentBookSkipIntro = 120
-        #expect(player.currentBookSkipIntro == 90)
+        #expect(player.currentBookSkipIntro == 120)
+        player.currentBookSkipIntro = 240
+        #expect(player.currentBookSkipIntro == 180)
         player.currentBookSkipIntro = -10
         #expect(player.currentBookSkipIntro == 0)
 

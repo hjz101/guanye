@@ -151,7 +151,10 @@ final class ShortDramaPlayerEngineTests: XCTestCase {
 
         engine.selectQualityPreference(.hd720)
         engine.activateEpisode(at: 0, autoPlay: false)
-        try await Task.sleep(for: .milliseconds(120))
+        let preloadDeadline = Date().addingTimeInterval(2.0)
+        while (engine.slots[0]?.item == nil || engine.slots[1]?.item == nil), Date() < preloadDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
 
         let activeItem = try XCTUnwrap(engine.slots[0]?.item)
         let nextItem = try XCTUnwrap(engine.slots[1]?.item)
@@ -189,7 +192,10 @@ final class ShortDramaPlayerEngineTests: XCTestCase {
         }
 
         engine.activateEpisode(at: 0, autoPlay: false)
-        try await Task.sleep(for: .milliseconds(120))
+        let preloadDeadline = Date().addingTimeInterval(2.0)
+        while (engine.slots[0]?.item == nil || engine.slots[1]?.item == nil), Date() < preloadDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
 
         XCTAssertEqual(
             engine.slots[0]?.item?.preferredForwardBufferDuration ?? 0,

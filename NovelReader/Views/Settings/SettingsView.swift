@@ -668,7 +668,7 @@ struct SettingsView: View {
                 Text("观页")
                     .font(.appTitle(size: 12, weight: .semibold, palette: palette))
                     .foregroundStyle(palette.inkSecondary)
-                Text("· v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.3")")
+                Text("· v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.4")")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(palette.inkMuted)
             }

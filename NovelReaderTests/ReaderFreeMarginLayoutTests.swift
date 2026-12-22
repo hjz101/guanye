@@ -284,4 +284,47 @@ struct ReaderFreeMarginLayoutTests {
         #expect(abs(swiftUIMetrics.footerBandTopY - expectedFooterTop) < 0.001)
         #expect(abs(swiftUIMetrics.maxY - expectedMaxY) < 0.001)
     }
+
+    @Test func freeCanvasWidgetsCanReachVeryTopAndVeryBottomScreenEdgesAndPersist() throws {
+        let safeInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
+            boundsSize: CGSize(width: 430, height: 932),
+            safeInsets: safeInsets,
+            leftMargin: 22,
+            rightMargin: 22,
+            headerHeight: 0,
+            footerHeight: 0
+        )
+
+        #expect(metrics.screenTopRatio < 0)
+        #expect(metrics.screenBottomRatio > 1)
+
+        // Dragging past safeTop reaches top screen edge (y = 4pt)
+        let topWidget = ReaderFreeMarginWidget(kind: .time, xRatio: 1.0, yRatio: metrics.screenTopRatio, anchor: .trailing)
+        let topPlaced = ReaderMarginLayoutEngine.placement(for: topWidget, naturalSize: CGSize(width: 42, height: 14), in: metrics)
+        #expect(abs(topPlaced.visualFrame.minY - 4) < 0.5)
+
+        // Dragging past safeBottom reaches bottom screen edge (maxY = 932 - 4 = 928pt)
+        let bottomWidget = ReaderFreeMarginWidget(kind: .progressBar, xRatio: 0.5, yRatio: metrics.screenBottomRatio, anchor: .center)
+        let bottomPlaced = ReaderMarginLayoutEngine.placement(for: bottomWidget, naturalSize: CGSize(width: 380, height: 3), in: metrics)
+        #expect(abs(bottomPlaced.visualFrame.maxY - 928) < 0.5)
+
+        // Snap allows dragging all the way to screenTopRatio & screenBottomRatio
+        let snapTop = ReaderMarginLayoutEngine.snap(rawXRatio: 0.99, rawYRatio: -0.2, widgetID: topWidget.id, siblings: [], in: metrics)
+        #expect(abs(snapTop.yRatio - metrics.screenTopRatio) < 0.001)
+        let snapBottom = ReaderMarginLayoutEngine.snap(rawXRatio: 0.5, rawYRatio: 1.2, widgetID: bottomWidget.id, siblings: [], in: metrics)
+        #expect(abs(snapBottom.yRatio - metrics.screenBottomRatio) < 0.001)
+
+        // Codable preserves negative & >1.0 yRatio and 0pt header/footer heights
+        var cfg = ReaderHeaderFooterConfig.default
+        cfg.layoutMode = .freeCanvas
+        cfg.headerHeight = 0
+        cfg.footerHeight = 0
+        cfg.freeWidgets = [topWidget, bottomWidget]
+        let decoded = try JSONDecoder().decode(ReaderHeaderFooterConfig.self, from: try JSONEncoder().encode(cfg))
+        #expect(decoded.headerHeight == 0)
+        #expect(decoded.footerHeight == 0)
+        #expect(decoded.freeWidgets[0].yRatio < 0)
+        #expect(decoded.freeWidgets[1].yRatio > 1)
+    }
 }

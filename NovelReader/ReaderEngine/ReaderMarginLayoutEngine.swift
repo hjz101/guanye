@@ -163,23 +163,43 @@ enum ReaderMarginLayoutEngine {
         var centerY: CGFloat { minY + usableHeight * 0.5 }
 
         /// Header & footer zone boundaries derived from user-adjustable `headerHeight` / `footerHeight`.
-        var headerBandBottomY: CGFloat { min(maxY - 20, safeTop + max(14, headerHeight)) }
-        var footerBandTopY: CGFloat { max(minY + 20, boundsSize.height - safeBottom - max(14, footerHeight)) }
+        var headerBandBottomY: CGFloat { min(maxY - 20, safeTop + max(0, headerHeight)) }
+        var footerBandTopY: CGFloat { max(minY + 20, boundsSize.height - safeBottom - max(0, footerHeight)) }
         var headerBandCenterRatio: Double {
-            let y = safeTop + max(14, headerHeight) * 0.5
-            return Double(min(max((y - minY) / max(1, usableHeight), 0), 1))
+            let y = safeTop + max(0, headerHeight) * 0.5
+            return Double(min(max((y - minY) / max(1, usableHeight), -0.25), 1.25))
         }
         var footerBandCenterRatio: Double {
-            let y = boundsSize.height - safeBottom - max(14, footerHeight) * 0.5
-            return Double(min(max((y - minY) / max(1, usableHeight), 0), 1))
+            let y = boundsSize.height - safeBottom - max(0, footerHeight) * 0.5
+            return Double(min(max((y - minY) / max(1, usableHeight), -0.25), 1.25))
         }
 
-        /// Absolute outer safe bounds (allows widgets to tuck cleanly into side white margins when rotated).
+        /// Normalized `yRatio` corresponding to the very top / very bottom edges of the physical screen
+        /// (allowing free-canvas widgets to sit above `safeTop` or below `safeBottom` in full-screen reading).
+        var screenTopRatio: Double {
+            let raw = Double((fullScreenRect.minY - minY) / max(1, usableHeight))
+            return min(max(raw, -0.25), 0.0)
+        }
+        var screenBottomRatio: Double {
+            let raw = Double((fullScreenRect.maxY - minY) / max(1, usableHeight))
+            return min(max(raw, 1.0), 1.25)
+        }
+
+        /// Absolute outer safe bounds (used by default safe-area layout and magnetic guides).
         var safeRect: CGRect {
             let x = safeLeft + 4
             let y = safeTop + 4
             let w = max(20, boundsSize.width - safeLeft - safeRight - 8)
             let h = max(40, boundsSize.height - safeTop - safeBottom - 8)
+            return CGRect(x: x, y: y, width: w, height: h)
+        }
+
+        /// Full-screen vertical bounds allowing widgets to tuck all the way to the top/bottom screen edges.
+        var fullScreenRect: CGRect {
+            let x = safeLeft + 4
+            let y: CGFloat = 4
+            let w = max(20, boundsSize.width - safeLeft - safeRight - 8)
+            let h = max(40, boundsSize.height - 8)
             return CGRect(x: x, y: y, width: w, height: h)
         }
 
@@ -199,8 +219,8 @@ enum ReaderMarginLayoutEngine {
                 safeRight: max(0, safeInsets.right),
                 contentLeft: max(safeInsets.left + 8, leftMargin),
                 contentRight: max(safeInsets.right + 8, rightMargin),
-                headerHeight: min(max(headerHeight, 14), 72),
-                footerHeight: min(max(footerHeight, 14), 72)
+                headerHeight: min(max(headerHeight, 0), 72),
+                footerHeight: min(max(footerHeight, 0), 72)
             )
         }
     }
@@ -245,7 +265,8 @@ enum ReaderMarginLayoutEngine {
         let visualH = isVertical ? unrotatedSize.width : unrotatedSize.height
 
         let rawAnchorX = metrics.minX + CGFloat(min(max(widget.xRatio, 0), 1)) * metrics.usableWidth
-        let rawY = metrics.minY + CGFloat(min(max(widget.yRatio, 0), 1)) * metrics.usableHeight
+        let yRatioBounded = min(max(widget.yRatio, metrics.screenTopRatio), metrics.screenBottomRatio)
+        let rawY = metrics.minY + CGFloat(yRatioBounded) * metrics.usableHeight
 
         var centerX: CGFloat
         switch widget.anchor {
@@ -257,22 +278,22 @@ enum ReaderMarginLayoutEngine {
             centerX = rawAnchorX - visualW * 0.5
         }
 
-        // Interpolate vertical edge anchoring: top (0) aligns top edge, middle (0.5) centers, bottom (1) aligns bottom edge.
-        let yRatioClamped = CGFloat(min(max(widget.yRatio, 0), 1))
-        var centerY = rawY + (0.5 - yRatioClamped) * visualH
+        // Interpolate vertical edge anchoring: top (<=0) aligns top edge, middle (0.5) centers, bottom (>=1) aligns bottom edge.
+        let yRatioEdge = CGFloat(min(max(yRatioBounded, 0), 1))
+        var centerY = rawY + (0.5 - yRatioEdge) * visualH
 
-        let safe = metrics.safeRect
+        let bounds = metrics.fullScreenRect
         let halfW = visualW * 0.5
         let halfH = visualH * 0.5
-        if safe.width > visualW {
-            centerX = min(max(centerX, safe.minX + halfW), safe.maxX - halfW)
+        if bounds.width > visualW {
+            centerX = min(max(centerX, bounds.minX + halfW), bounds.maxX - halfW)
         } else {
-            centerX = safe.midX
+            centerX = bounds.midX
         }
-        if safe.height > visualH {
-            centerY = min(max(centerY, safe.minY + halfH), safe.maxY - halfH)
+        if bounds.height > visualH {
+            centerY = min(max(centerY, bounds.minY + halfH), bounds.maxY - halfH)
         } else {
-            centerY = safe.midY
+            centerY = bounds.midY
         }
 
         let visualFrame = CGRect(
@@ -298,16 +319,18 @@ enum ReaderMarginLayoutEngine {
         thresholdPt: CGFloat = 7
     ) -> SnapResult {
         let clampedX = min(max(rawXRatio, 0), 1)
-        let clampedY = min(max(rawYRatio, 0), 1)
+        let clampedY = min(max(rawYRatio, metrics.screenTopRatio), metrics.screenBottomRatio)
 
         var xTargets: [Double] = [0.0, 0.5, 1.0]
         var yTargets: [Double] = [
+            metrics.screenTopRatio,
             0.0,
             metrics.headerBandCenterRatio,
             0.5,
             metrics.footerBandCenterRatio,
             0.985,
-            1.0
+            1.0,
+            metrics.screenBottomRatio
         ]
         for sib in siblings where sib.id != widgetID {
             xTargets.append(sib.xRatio)

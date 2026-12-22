@@ -217,6 +217,7 @@ struct ReaderMarginStatusOverlay: View {
     let showTimeAndBattery: Bool
 
     @StateObject private var clock = MarginStatusClockBridge()
+    @State private var measuredSafeAreaInsets: EdgeInsets = .init()
 
     private var activeWidgets: [ReaderFreeMarginWidget] {
         if headerFooter.layoutMode == .freeCanvas {
@@ -230,79 +231,83 @@ struct ReaderMarginStatusOverlay: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let safeInsets = UIEdgeInsets(
-                top: geo.safeAreaInsets.top,
-                left: geo.safeAreaInsets.leading,
-                bottom: geo.safeAreaInsets.bottom,
-                right: geo.safeAreaInsets.trailing
-            )
-            let fullBoundsSize = ReaderMarginLayoutEngine.CanvasMetrics.fullBoundsSize(
-                safeAreaSize: geo.size,
-                safeInsets: safeInsets
-            )
-            let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
-                boundsSize: fullBoundsSize,
-                safeInsets: safeInsets,
-                leftMargin: leftMargin,
-                rightMargin: rightMargin,
-                headerHeight: CGFloat(headerFooter.headerHeight),
-                footerHeight: CGFloat(headerFooter.footerHeight)
-            )
-            let liveContext = ReaderMarginDisplayContext(
-                bookTitle: displayContext.bookTitle,
-                chapterTitle: displayContext.chapterTitle,
-                pageIndex: displayContext.pageIndex,
-                pageCount: displayContext.pageCount,
-                chapterIndex: displayContext.chapterIndex,
-                totalChapters: displayContext.totalChapters,
-                chapterProgressText: displayContext.chapterProgressText,
-                sessionReadingMinutes: clock.snapshot.sessionReadingMinutes,
-                remainingChapterMinutes: displayContext.remainingChapterMinutes,
-                chapterProgressFractionOverride: displayContext.chapterProgressFractionOverride
-            )
+        ZStack {
+            GeometryReader { safeGeo in
+                Color.clear
+                    .onAppear { measuredSafeAreaInsets = safeGeo.safeAreaInsets }
+                    .onChange(of: safeGeo.safeAreaInsets) { _, newVal in measuredSafeAreaInsets = newVal }
+            }
 
-            ZStack(alignment: .topLeading) {
-                ForEach(activeWidgets) { widget in
-                    if shouldDisplay(widget.kind) {
-                        let natural = MarginWidgetSwiftUIRenderer.estimatedNaturalSize(
-                            for: widget,
-                            headerFooter: headerFooter,
-                            context: liveContext,
-                            snapshot: clock.snapshot,
-                            metrics: metrics
-                        )
-                        let effectiveWidget: ReaderFreeMarginWidget = {
-                            var copy = widget
-                            if widget.kind == .progressBar {
-                                let customRatio = min(max(headerFooter.progressBarWidthRatio, 0.2), 1.0)
-                                if abs(customRatio - 1.0) > 0.01 {
-                                    copy.widthRatio = customRatio
+            GeometryReader { fullGeo in
+                let safeInsets = UIEdgeInsets(
+                    top: measuredSafeAreaInsets.top,
+                    left: measuredSafeAreaInsets.leading,
+                    bottom: measuredSafeAreaInsets.bottom,
+                    right: measuredSafeAreaInsets.trailing
+                )
+                let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
+                    boundsSize: fullGeo.size,
+                    safeInsets: safeInsets,
+                    leftMargin: leftMargin,
+                    rightMargin: rightMargin,
+                    headerHeight: CGFloat(headerFooter.headerHeight),
+                    footerHeight: CGFloat(headerFooter.footerHeight)
+                )
+                let liveContext = ReaderMarginDisplayContext(
+                    bookTitle: displayContext.bookTitle,
+                    chapterTitle: displayContext.chapterTitle,
+                    pageIndex: displayContext.pageIndex,
+                    pageCount: displayContext.pageCount,
+                    chapterIndex: displayContext.chapterIndex,
+                    totalChapters: displayContext.totalChapters,
+                    chapterProgressText: displayContext.chapterProgressText,
+                    sessionReadingMinutes: clock.snapshot.sessionReadingMinutes,
+                    remainingChapterMinutes: displayContext.remainingChapterMinutes,
+                    chapterProgressFractionOverride: displayContext.chapterProgressFractionOverride
+                )
+
+                ZStack(alignment: .topLeading) {
+                    ForEach(activeWidgets) { widget in
+                        if shouldDisplay(widget.kind) {
+                            let natural = MarginWidgetSwiftUIRenderer.estimatedNaturalSize(
+                                for: widget,
+                                headerFooter: headerFooter,
+                                context: liveContext,
+                                snapshot: clock.snapshot,
+                                metrics: metrics
+                            )
+                            let effectiveWidget: ReaderFreeMarginWidget = {
+                                var copy = widget
+                                if widget.kind == .progressBar {
+                                    let customRatio = min(max(headerFooter.progressBarWidthRatio, 0.2), 1.0)
+                                    if abs(customRatio - 1.0) > 0.01 {
+                                        copy.widthRatio = customRatio
+                                    }
                                 }
-                            }
-                            return copy
-                        }()
-                        let placed = ReaderMarginLayoutEngine.placement(
-                            for: effectiveWidget,
-                            naturalSize: natural,
-                            in: metrics
-                        )
-                        MarginWidgetSwiftUIRenderer.contentView(
-                            widget: effectiveWidget,
-                            headerFooter: headerFooter,
-                            context: liveContext,
-                            snapshot: clock.snapshot,
-                            placed: placed,
-                            textColor: textColor,
-                            accentColor: Color.accentColor
-                        )
-                        .rotationEffect(.degrees(widget.rotationDegrees))
-                        .position(placed.center)
+                                return copy
+                            }()
+                            let placed = ReaderMarginLayoutEngine.placement(
+                                for: effectiveWidget,
+                                naturalSize: natural,
+                                in: metrics
+                            )
+                            MarginWidgetSwiftUIRenderer.contentView(
+                                widget: effectiveWidget,
+                                headerFooter: headerFooter,
+                                context: liveContext,
+                                snapshot: clock.snapshot,
+                                placed: placed,
+                                textColor: textColor,
+                                accentColor: Color.accentColor
+                            )
+                            .rotationEffect(.degrees(widget.rotationDegrees))
+                            .position(placed.center)
+                        }
                     }
                 }
+                .frame(width: fullGeo.size.width, height: fullGeo.size.height, alignment: .topLeading)
             }
-            .frame(width: fullBoundsSize.width, height: fullBoundsSize.height, alignment: .topLeading)
-            .offset(x: -safeInsets.left, y: -safeInsets.top)
+            .ignoresSafeArea()
         }
         .allowsHitTesting(false)
         .onAppear { clock.start(needsSeconds: needsSecondUpdates) }
@@ -350,6 +355,7 @@ struct ReaderFreeMarginEditorOverlay: View {
     @State private var dragStartRatio: (x: Double, y: Double)?
     @State private var headerDragStartHeight: Double?
     @State private var footerDragStartHeight: Double?
+    @State private var measuredSafeAreaInsets: EdgeInsets = .init()
     @State private var verticalGuideX: CGFloat?
     @State private var horizontalGuideY: CGFloat?
     @State private var lastSnapSignature: String = ""
@@ -402,114 +408,120 @@ struct ReaderFreeMarginEditorOverlay: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let safeInsets = UIEdgeInsets(
-                top: geo.safeAreaInsets.top,
-                left: geo.safeAreaInsets.leading,
-                bottom: geo.safeAreaInsets.bottom,
-                right: geo.safeAreaInsets.trailing
-            )
-            let fullBoundsSize = ReaderMarginLayoutEngine.CanvasMetrics.fullBoundsSize(
-                safeAreaSize: geo.size,
-                safeInsets: safeInsets
-            )
-            let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
-                boundsSize: fullBoundsSize,
-                safeInsets: safeInsets,
-                leftMargin: leftMargin,
-                rightMargin: rightMargin,
-                headerHeight: CGFloat(draft.headerHeight),
-                footerHeight: CGFloat(draft.footerHeight)
-            )
-            let liveContext = ReaderMarginDisplayContext(
-                bookTitle: displayContext.bookTitle,
-                chapterTitle: displayContext.chapterTitle,
-                pageIndex: scope == .firstPage ? 0 : max(1, displayContext.pageIndex),
-                pageCount: displayContext.pageCount,
-                chapterIndex: displayContext.chapterIndex,
-                totalChapters: displayContext.totalChapters,
-                chapterProgressText: displayContext.chapterProgressText,
-                sessionReadingMinutes: clock.snapshot.sessionReadingMinutes,
-                remainingChapterMinutes: displayContext.remainingChapterMinutes,
-                chapterProgressFractionOverride: displayContext.chapterProgressFractionOverride
-            )
-
-            ZStack {
-                // Clear full-canvas tap catcher to deselect without obscuring live novel text
+        ZStack {
+            GeometryReader { safeGeo in
                 Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(AppMotion.snappy) {
-                            selectedWidgetID = nil
+                    .onAppear { measuredSafeAreaInsets = safeGeo.safeAreaInsets }
+                    .onChange(of: safeGeo.safeAreaInsets) { _, newVal in measuredSafeAreaInsets = newVal }
+            }
+            .allowsHitTesting(false)
+
+            GeometryReader { fullGeo in
+                let safeInsets = UIEdgeInsets(
+                    top: measuredSafeAreaInsets.top,
+                    left: measuredSafeAreaInsets.leading,
+                    bottom: measuredSafeAreaInsets.bottom,
+                    right: measuredSafeAreaInsets.trailing
+                )
+                let fullBoundsSize = fullGeo.size
+                let metrics = ReaderMarginLayoutEngine.CanvasMetrics.make(
+                    boundsSize: fullBoundsSize,
+                    safeInsets: safeInsets,
+                    leftMargin: leftMargin,
+                    rightMargin: rightMargin,
+                    headerHeight: CGFloat(draft.headerHeight),
+                    footerHeight: CGFloat(draft.footerHeight)
+                )
+                let liveContext = ReaderMarginDisplayContext(
+                    bookTitle: displayContext.bookTitle,
+                    chapterTitle: displayContext.chapterTitle,
+                    pageIndex: scope == .firstPage ? 0 : max(1, displayContext.pageIndex),
+                    pageCount: displayContext.pageCount,
+                    chapterIndex: displayContext.chapterIndex,
+                    totalChapters: displayContext.totalChapters,
+                    chapterProgressText: displayContext.chapterProgressText,
+                    sessionReadingMinutes: clock.snapshot.sessionReadingMinutes,
+                    remainingChapterMinutes: displayContext.remainingChapterMinutes,
+                    chapterProgressFractionOverride: displayContext.chapterProgressFractionOverride
+                )
+
+                ZStack {
+                    // Clear full-canvas tap catcher to deselect without obscuring live novel text
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(AppMotion.snappy) {
+                                selectedWidgetID = nil
+                            }
                         }
-                    }
 
-                // Adjustable Header & Footer Zone Boundary Lines (draggable vertically!)
-                zoneHeightBoundaryRuler(
-                    label: "页眉高度 \(Int(draft.headerHeight.rounded()))pt",
-                    y: metrics.headerBandBottomY,
-                    width: fullBoundsSize.width,
-                    isHeader: true
-                )
-
-                zoneHeightBoundaryRuler(
-                    label: "页脚高度 \(Int(draft.footerHeight.rounded()))pt",
-                    y: metrics.footerBandTopY,
-                    width: fullBoundsSize.width,
-                    isHeader: false
-                )
-
-                // Magnetic Snap Alignment Guides
-                if let vx = verticalGuideX {
-                    Path { p in
-                        p.move(to: CGPoint(x: vx, y: metrics.safeRect.minY))
-                        p.addLine(to: CGPoint(x: vx, y: metrics.safeRect.maxY))
-                    }
-                    .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .allowsHitTesting(false)
-                }
-
-                if let hy = horizontalGuideY {
-                    Path { p in
-                        p.move(to: CGPoint(x: metrics.safeRect.minX, y: hy))
-                        p.addLine(to: CGPoint(x: metrics.safeRect.maxX, y: hy))
-                    }
-                    .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .allowsHitTesting(false)
-                }
-
-                // Center Floating Liquid Glass Controls (keeps top header & bottom footer 100% unobstructed!)
-                centerFloatingControlCluster
-                    .zIndex(5)
-
-                // Draggable Live Header/Footer Widgets (above center cluster so dragging across center never clips)
-                ForEach(activeWidgets) { widget in
-                    draggableWidgetView(
-                        widget: widget,
-                        context: liveContext,
-                        metrics: metrics
+                    // Adjustable Header & Footer Zone Boundary Lines (draggable vertically!)
+                    zoneHeightBoundaryRuler(
+                        label: "页眉高度 \(Int(draft.headerHeight.rounded()))pt",
+                        y: metrics.headerBandBottomY,
+                        width: fullBoundsSize.width,
+                        isHeader: true
                     )
+
+                    zoneHeightBoundaryRuler(
+                        label: "页脚高度 \(Int(draft.footerHeight.rounded()))pt",
+                        y: metrics.footerBandTopY,
+                        width: fullBoundsSize.width,
+                        isHeader: false
+                    )
+
+                    // Magnetic Snap Alignment Guides
+                    if let vx = verticalGuideX {
+                        Path { p in
+                            p.move(to: CGPoint(x: vx, y: metrics.fullScreenRect.minY))
+                            p.addLine(to: CGPoint(x: vx, y: metrics.fullScreenRect.maxY))
+                        }
+                        .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .allowsHitTesting(false)
+                    }
+
+                    if let hy = horizontalGuideY {
+                        Path { p in
+                            p.move(to: CGPoint(x: metrics.fullScreenRect.minX, y: hy))
+                            p.addLine(to: CGPoint(x: metrics.fullScreenRect.maxX, y: hy))
+                        }
+                        .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .allowsHitTesting(false)
+                    }
+
+                    // Center Floating Liquid Glass Controls (keeps top header & bottom footer 100% unobstructed!)
+                    centerFloatingControlCluster
+                        .zIndex(5)
+
+                    // Draggable Live Header/Footer Widgets (above center cluster so dragging across center never clips)
+                    ForEach(activeWidgets) { widget in
+                        draggableWidgetView(
+                            widget: widget,
+                            context: liveContext,
+                            metrics: metrics
+                        )
+                    }
+                }
+                .frame(width: fullBoundsSize.width, height: fullBoundsSize.height)
+                .background {
+                    // iPad hardware keyboard fine-nudge shortcuts (2pt steps) + Esc to exit
+                    Group {
+                        Button("") { nudgeSelected(dxPt: -2, dyPt: 0, metrics: metrics) }
+                            .keyboardShortcut(.leftArrow, modifiers: [])
+                        Button("") { nudgeSelected(dxPt: 2, dyPt: 0, metrics: metrics) }
+                            .keyboardShortcut(.rightArrow, modifiers: [])
+                        Button("") { nudgeSelected(dxPt: 0, dyPt: -2, metrics: metrics) }
+                            .keyboardShortcut(.upArrow, modifiers: [])
+                        Button("") { nudgeSelected(dxPt: 0, dyPt: 2, metrics: metrics) }
+                            .keyboardShortcut(.downArrow, modifiers: [])
+                        Button("") { commitAndExit() }
+                            .keyboardShortcut(.escape, modifiers: [])
+                    }
+                    .opacity(0.001)
+                    .frame(width: 0, height: 0)
                 }
             }
-            .frame(width: fullBoundsSize.width, height: fullBoundsSize.height)
-            .offset(x: -safeInsets.left, y: -safeInsets.top)
-            .background {
-                // iPad hardware keyboard fine-nudge shortcuts (2pt steps) + Esc to exit
-                Group {
-                    Button("") { nudgeSelected(dxPt: -2, dyPt: 0, metrics: metrics) }
-                        .keyboardShortcut(.leftArrow, modifiers: [])
-                    Button("") { nudgeSelected(dxPt: 2, dyPt: 0, metrics: metrics) }
-                        .keyboardShortcut(.rightArrow, modifiers: [])
-                    Button("") { nudgeSelected(dxPt: 0, dyPt: -2, metrics: metrics) }
-                        .keyboardShortcut(.upArrow, modifiers: [])
-                    Button("") { nudgeSelected(dxPt: 0, dyPt: 2, metrics: metrics) }
-                        .keyboardShortcut(.downArrow, modifiers: [])
-                    Button("") { commitAndExit() }
-                        .keyboardShortcut(.escape, modifiers: [])
-                }
-                .opacity(0.001)
-                .frame(width: 0, height: 0)
-            }
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showAddComponentSheet) {
             addComponentSheet
@@ -715,11 +727,11 @@ struct ReaderFreeMarginEditorOverlay: View {
                     if isHeader {
                         if headerDragStartHeight == nil { headerDragStartHeight = draft.headerHeight }
                         let base = headerDragStartHeight ?? draft.headerHeight
-                        draft.headerHeight = min(max(14, (base + Double(value.translation.height)).rounded()), 72)
+                        draft.headerHeight = min(max(0, (base + Double(value.translation.height)).rounded()), 72)
                     } else {
                         if footerDragStartHeight == nil { footerDragStartHeight = draft.footerHeight }
                         let base = footerDragStartHeight ?? draft.footerHeight
-                        draft.footerHeight = min(max(14, (base - Double(value.translation.height)).rounded()), 72)
+                        draft.footerHeight = min(max(0, (base - Double(value.translation.height)).rounded()), 72)
                     }
                 }
                 .onEnded { _ in
@@ -1174,7 +1186,7 @@ struct ReaderFreeMarginEditorOverlay: View {
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(palette.accent)
                     }
-                    Slider(value: $draft.headerHeight, in: 14...72, step: 1)
+                    Slider(value: $draft.headerHeight, in: 0...72, step: 1)
                         .tint(palette.accent)
                 }
 
@@ -1188,7 +1200,7 @@ struct ReaderFreeMarginEditorOverlay: View {
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(palette.accent)
                     }
-                    Slider(value: $draft.footerHeight, in: 14...72, step: 1)
+                    Slider(value: $draft.footerHeight, in: 0...72, step: 1)
                         .tint(palette.accent)
                 }
 
@@ -1242,7 +1254,10 @@ struct ReaderFreeMarginEditorOverlay: View {
         var list = activeWidgets
         guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
         list[idx].xRatio = min(max(0, list[idx].xRatio + Double(dxPt / max(1, metrics.usableWidth))), 1)
-        list[idx].yRatio = min(max(0, list[idx].yRatio + Double(dyPt / max(1, metrics.usableHeight))), 1)
+        list[idx].yRatio = min(
+            max(metrics.screenTopRatio, list[idx].yRatio + Double(dyPt / max(1, metrics.usableHeight))),
+            metrics.screenBottomRatio
+        )
         setActiveWidgets(list)
     }
 

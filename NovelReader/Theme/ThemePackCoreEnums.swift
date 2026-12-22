@@ -657,7 +657,7 @@ struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
         self.id = id
         self.kind = kind
         self.xRatio = min(max(xRatio, 0), 1)
-        self.yRatio = min(max(yRatio, 0), 1)
+        self.yRatio = min(max(yRatio, -0.25), 1.25)
         self.anchor = anchor
         self.fontSize = fontSize.map { min(max($0, 8), 22) }
         self.opacity = opacity.map { min(max($0, 0.15), 1.0) }
@@ -672,7 +672,7 @@ struct ReaderFreeMarginWidget: Codable, Hashable, Identifiable, Sendable {
         id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
         kind = decodeLenientEnum(ReaderFreeWidgetKind.self, c, key: .kind, fallback: .chapterTitle)
         xRatio = clampedThemePercentage(c, key: .xRatio, fallback: 0.0)
-        yRatio = clampedThemePercentage(c, key: .yRatio, fallback: 0.0)
+        yRatio = clampedThemeDouble(c, key: .yRatio, fallback: 0.0, min: -0.25, max: 1.25)
         anchor = decodeLenientEnum(ReaderMarginHorizontalAnchor.self, c, key: .anchor, fallback: .leading)
         if let fs = try c.decodeIfPresent(Double.self, forKey: .fontSize), fs.isFinite {
             fontSize = min(max(fs, 8), 22)
@@ -770,8 +770,8 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         self.freeWidgets = freeWidgets
         self.firstPageWidgets = firstPageWidgets
         self.useSeparateFirstPageLayout = useSeparateFirstPageLayout
-        self.headerHeight = min(max(headerHeight, 14), 72)
-        self.footerHeight = min(max(footerHeight, 14), 72)
+        self.headerHeight = min(max(headerHeight, 0), 72)
+        self.footerHeight = min(max(footerHeight, 0), 72)
         self.progressBarHeight = min(max(progressBarHeight, 1.0), 8.0)
         self.progressBarCornerRadius = min(max(progressBarCornerRadius, 0.0), 4.0)
         self.progressBarWidthRatio = min(max(progressBarWidthRatio, 0.2), 1.0)
@@ -796,8 +796,8 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         freeWidgets = (try? c.decodeIfPresent([ReaderFreeMarginWidget].self, forKey: .freeWidgets)) ?? []
         firstPageWidgets = (try? c.decodeIfPresent([ReaderFreeMarginWidget].self, forKey: .firstPageWidgets)) ?? []
         useSeparateFirstPageLayout = try c.decodeIfPresent(Bool.self, forKey: .useSeparateFirstPageLayout) ?? false
-        headerHeight = clampedThemeDouble(c, key: .headerHeight, fallback: 28, min: 14, max: 72)
-        footerHeight = clampedThemeDouble(c, key: .footerHeight, fallback: 26, min: 14, max: 72)
+        headerHeight = clampedThemeDouble(c, key: .headerHeight, fallback: 28, min: 0, max: 72)
+        footerHeight = clampedThemeDouble(c, key: .footerHeight, fallback: 26, min: 0, max: 72)
         progressBarHeight = clampedThemeDouble(c, key: .progressBarHeight, fallback: 2.0, min: 1.0, max: 8.0)
         progressBarCornerRadius = clampedThemeDouble(c, key: .progressBarCornerRadius, fallback: 1.0, min: 0.0, max: 4.0)
         progressBarWidthRatio = clampedThemeDouble(c, key: .progressBarWidthRatio, fallback: 1.0, min: 0.2, max: 1.0)

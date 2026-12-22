@@ -96,6 +96,7 @@ struct DiagnosticLogsView: View {
     @State private var searchText = ""
     @State private var displayLimit = 150
     @State private var selectedEntry: AppDiagnosticLog.Entry?
+    @State private var isWideSplitLayout = false
 
     @State private var statusBanner: String?
     @State private var showClearConfirm = false
@@ -184,19 +185,35 @@ struct DiagnosticLogsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Top segmented switcher pinned cleanly under nav bar
-            segmentedTabBar
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
+        AnyView(
+            GeometryReader { geo in
+                let isWide = AdaptiveLayoutMetrics.isWideSplitEligible(width: geo.size.width)
+                VStack(spacing: 0) {
+                    // Top segmented switcher pinned cleanly under nav bar
+                    segmentedTabBar
+                        .adaptiveHUDWidth(maxWidth: 460)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 10)
 
-            if activeTab == .health {
-                healthOverviewScrollView
-            } else {
-                liveLogsScrollView
+                    if activeTab == .health {
+                        if isWide {
+                            wideHealthOverviewScrollView
+                        } else {
+                            healthOverviewScrollView
+                        }
+                    } else {
+                        if isWide {
+                            wideLogsSplitWorkspace(totalWidth: geo.size.width)
+                        } else {
+                            liveLogsScrollView
+                        }
+                    }
+                }
+                .onAppear { isWideSplitLayout = isWide }
+                .onChange(of: isWide) { _, newValue in isWideSplitLayout = newValue }
             }
-        }
+        )
         .studyCanvas(palette)
         .navigationTitle("诊断与运行日志")
         .navigationBarTitleDisplayMode(.inline)
@@ -243,7 +260,10 @@ struct DiagnosticLogsView: View {
         } message: {
             Text("在复现问题前打一个标记，方便在导出日志中快速定位问题区间。")
         }
-        .sheet(item: $selectedEntry) { entry in
+        .sheet(item: Binding(
+            get: { isWideSplitLayout ? nil : selectedEntry },
+            set: { selectedEntry = $0 }
+        )) { entry in
             entryDetailSheet(entry)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -331,6 +351,37 @@ struct DiagnosticLogsView: View {
     }
 
     // MARK: - Tab 1: Health Overview (6E)
+
+    private var wideHealthOverviewScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let statusBanner {
+                    statusBannerView(statusBanner)
+                }
+
+                if crashReportText != nil || abnormalExitNote != nil {
+                    crashAlertCard
+                }
+
+                HStack(alignment: .top, spacing: 14) {
+                    healthScoreHeroCard
+                        .frame(maxWidth: .infinity)
+                    bentoMetricsGrid
+                        .frame(maxWidth: .infinity)
+                }
+
+                HStack(alignment: .top, spacing: 14) {
+                    storageAndChecksCard
+                        .frame(maxWidth: .infinity)
+                    logRecordingSettingsCard
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .adaptiveCenteredContent(maxWidth: 980)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+    }
 
     private var healthOverviewScrollView: some View {
         ScrollView {
@@ -689,6 +740,113 @@ struct DiagnosticLogsView: View {
 
     // MARK: - Tab 2: Live Logs Stream (6E)
 
+    private func wideLogsSplitWorkspace(totalWidth: CGFloat) -> some View {
+        let visible = Array(filteredEntries.prefix(displayLimit))
+        let leftWidth = min(max(totalWidth * 0.48, 380), 520)
+        let activeEntry: AppDiagnosticLog.Entry? = {
+            if let selectedEntry, visible.contains(where: { $0.id == selectedEntry.id }) {
+                return selectedEntry
+            }
+            return selectedEntry ?? visible.first
+        }()
+
+        return HStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if let statusBanner {
+                        statusBannerView(statusBanner)
+                    }
+
+                    filterCard
+
+                    HStack {
+                        Text("最近日志（最新在前 · 显示 \(visible.count) / \(filteredEntries.count) 条）")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 4)
+
+                    if visible.isEmpty {
+                        emptyLogsPlaceholderCard
+                    } else {
+                        ForEach(visible) { entry in
+                            let isSelected = activeEntry?.id == entry.id
+                            Button {
+                                selectedEntry = entry
+                            } label: {
+                                logEntryCard(entry, highlighted: isSelected)
+                            }
+                            .buttonStyle(.plain)
+                            .ipadHoverHighlight()
+                        }
+
+                        if filteredEntries.count > displayLimit {
+                            Button {
+                                displayLimit += 200
+                            } label: {
+                                Text("加载更多（剩余 \(filteredEntries.count - displayLimit) 条）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .studyCard(palette, cornerRadius: 14, showOrnament: false)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 86)
+            }
+            .frame(width: leftWidth)
+
+            Divider().opacity(0.22)
+
+            Group {
+                if let entry = activeEntry {
+                    ScrollView {
+                        entryDetailContent(entry, dismissOnAction: false)
+                            .padding(20)
+                            .padding(.bottom, 72)
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "选择一条日志查看详情",
+                        systemImage: "doc.text.magnifyingglass",
+                        description: Text("点击左侧任意日志条目，即可在右侧查看完整时间戳、上下文与可复制原文。")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var emptyLogsPlaceholderCard: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(palette.inkMuted)
+            Text(entries.isEmpty ? "暂无持久诊断日志" : "当前筛选条件下无匹配日志")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(palette.inkSecondary)
+            if selectedLevel != .all || selectedCategory != nil || !searchText.isEmpty {
+                Button("重置筛选条件") {
+                    selectedLevel = .all
+                    selectedCategory = nil
+                    searchText = ""
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
+    }
+
     private var liveLogsScrollView: some View {
         let visible = Array(filteredEntries.prefix(displayLimit))
         return ScrollView {
@@ -819,7 +977,7 @@ struct DiagnosticLogsView: View {
         .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
-    private func logEntryCard(_ entry: AppDiagnosticLog.Entry) -> some View {
+    private func logEntryCard(_ entry: AppDiagnosticLog.Entry, highlighted: Bool = false) -> some View {
         let badgeColor = levelColor(entry.level)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
@@ -857,6 +1015,10 @@ struct DiagnosticLogsView: View {
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .studyCard(palette, cornerRadius: 14, showOrnament: false)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(highlighted ? palette.accent : Color.clear, lineWidth: highlighted ? 1.5 : 0)
+        )
     }
 
     // MARK: - Floating Liquid Glass Logs Toolbar
@@ -890,6 +1052,7 @@ struct DiagnosticLogsView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        .adaptiveHUDWidth(maxWidth: 520)
         .padding(.horizontal, 28)
         .padding(.bottom, 8)
     }
@@ -1044,81 +1207,85 @@ struct DiagnosticLogsView: View {
 
     // MARK: - Detail Sheets
 
+    private func entryDetailContent(_ entry: AppDiagnosticLog.Entry, dismissOnAction: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text(entry.level.rawValue)
+                    .font(.caption.weight(.bold).monospaced())
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(levelColor(entry.level), in: Capsule())
+
+                Text(entry.category.rawValue)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(palette.cardElevated, in: Capsule())
+
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("时间戳")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                Text(entry.timestampString.isEmpty ? AppDiagnosticLog.formatTimestamp(entry.timestamp) : entry.timestampString)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(palette.inkPrimary)
+                    .textSelection(.enabled)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("日志内容")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                Text(entry.message)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(palette.inkPrimary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    UIPasteboard.general.string = entry.rawLine
+                    statusBanner = "已复制该条日志"
+                    if dismissOnAction { selectedEntry = nil }
+                } label: {
+                    Label("复制此条", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.primaryButtonBg, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    selectedCategory = entry.category
+                    if dismissOnAction { selectedEntry = nil }
+                } label: {
+                    Label("仅看「\(entry.category.rawValue)」", systemImage: "line.3.horizontal.decrease")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private func entryDetailSheet(_ entry: AppDiagnosticLog.Entry) -> some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 8) {
-                        Text(entry.level.rawValue)
-                            .font(.caption.weight(.bold).monospaced())
-                            .foregroundStyle(palette.primaryButtonFg)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(levelColor(entry.level), in: Capsule())
-
-                        Text(entry.category.rawValue)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(palette.cardElevated, in: Capsule())
-
-                        Spacer()
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("时间戳")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                        Text(entry.timestampString.isEmpty ? AppDiagnosticLog.formatTimestamp(entry.timestamp) : entry.timestampString)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("日志内容")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                        Text(entry.message)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-
-                    HStack(spacing: 10) {
-                        Button {
-                            UIPasteboard.general.string = entry.rawLine
-                            statusBanner = "已复制该条日志"
-                            selectedEntry = nil
-                        } label: {
-                            Label("复制此条", systemImage: "doc.on.doc")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.primaryButtonFg)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(palette.primaryButtonBg, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            selectedCategory = entry.category
-                            selectedEntry = nil
-                        } label: {
-                            Label("仅看「\(entry.category.rawValue)」", systemImage: "line.3.horizontal.decrease")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(palette.accent.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(18)
+                entryDetailContent(entry, dismissOnAction: true)
+                    .padding(18)
             }
             .studyCanvas(palette)
             .navigationTitle("日志详情")

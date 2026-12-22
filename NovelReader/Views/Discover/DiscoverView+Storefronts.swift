@@ -677,6 +677,7 @@ extension DiscoverView {
             }
             .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
             .disabled(isLoadingFocused)
+            .adaptiveCenteredContent(maxWidth: 420)
             .padding(.horizontal, 18)
         }
     }

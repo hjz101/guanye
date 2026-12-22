@@ -60,7 +60,7 @@ struct TTSEngineConfigView: View {
                     AnyView(engineDirectorySection)
                     AnyView(quickToolsSection)
                 }
-                .frame(maxWidth: .infinity)
+                .adaptiveCenteredContent(maxWidth: 820)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 34)
@@ -475,7 +475,7 @@ struct TTSEngineDetailSubpage: View {
                         AnyView(customHTTPSection)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .adaptiveCenteredContent(maxWidth: 820)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 34)

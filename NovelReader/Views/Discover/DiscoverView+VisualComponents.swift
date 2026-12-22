@@ -205,9 +205,11 @@ extension DiscoverView {
                 .padding(.horizontal, 18)
         } else if useCompactColumns {
             // App Store-style 3-Row Horizontal Paged Rank Columns (LazyHStack avoids off-screen cover storms)
+            let isWide = horizontalSizeClass == .regular
             let filtered = Self.tasteFilteredShelfBooks(shelf.books)
-            let capped = Array(filtered.prefix(12))
+            let capped = Array(filtered.prefix(isWide ? 18 : 12))
             let columnCount = Int(ceil(Double(capped.count) / 3.0))
+            let cardWidth: CGFloat = isWide ? 324 : 286
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
@@ -262,6 +264,7 @@ extension DiscoverView {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .ipadHoverHighlight()
 
                                 if localIdx + 1 < slice.count {
                                     Divider().opacity(0.28).padding(.leading, 28)
@@ -270,7 +273,7 @@ extension DiscoverView {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .frame(width: 286)
+                        .frame(width: cardWidth)
                         .studyCard(palette, cornerRadius: 18)
                     }
                 }
@@ -278,10 +281,13 @@ extension DiscoverView {
             }
         } else {
             // Horizontal 3D Hardcover Gallery Shelf (LazyHStack avoids upfront materialization of off-screen covers)
+            let isWide = horizontalSizeClass == .regular
+            let coverW: CGFloat = isWide ? 116 : 96
+            let coverH: CGFloat = isWide ? 160 : 132
             let filtered = Self.tasteFilteredShelfBooks(shelf.books)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 13) {
-                    ForEach(Array(filtered.prefix(12).enumerated()), id: \.element.id) { idx, item in
+                LazyHStack(alignment: .top, spacing: isWide ? 16 : 13) {
+                    ForEach(Array(filtered.prefix(isWide ? 18 : 12).enumerated()), id: \.element.id) { idx, item in
                         NavigationLink {
                             BookDetailView(result: item)
                         } label: {
@@ -295,10 +301,10 @@ extension DiscoverView {
                                     palette: palette
                                 )
                                 .equatable()
-                                .frame(width: 96, height: 132)
+                                .frame(width: coverW, height: coverH)
 
                                 Text(item.title)
-                                    .font(.bookSerif(size: 13, weight: .semibold))
+                                    .font(.bookSerif(size: isWide ? 14 : 13, weight: .semibold))
                                     .foregroundStyle(palette.inkPrimary)
                                     .lineLimit(1)
 
@@ -307,9 +313,10 @@ extension DiscoverView {
                                     .foregroundStyle(palette.inkMuted)
                                     .lineLimit(1)
                             }
-                            .frame(width: 96, alignment: .leading)
+                            .frame(width: coverW, alignment: .leading)
                         }
                         .buttonStyle(.plain)
+                        .ipadHoverLift()
                     }
                 }
                 .padding(.horizontal, 18)

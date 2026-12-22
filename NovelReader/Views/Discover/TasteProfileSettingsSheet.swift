@@ -484,37 +484,74 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
 
     var body: some View {
         let split = partitioned
+        let gridColumnCount: Int = {
+            if containerWidth >= 1020 { return 3 }
+            if containerWidth >= 680 { return 2 }
+            return 1
+        }()
         VStack(spacing: 12) {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(split.visible.enumerated()), id: \.element.0.id) { idx, entry in
-                    NavigationLink {
-                        BookDetailView(result: entry.0)
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            rowContent(entry.0, idx + 1, entry.1)
-                            if entry.1 {
-                                Text("契合")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(palette.accent)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(palette.accent.opacity(0.12), in: Capsule())
-                                    .padding(.top, 10)
+            if gridColumnCount > 1 {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: gridColumnCount),
+                    spacing: 14
+                ) {
+                    ForEach(Array(split.visible.enumerated()), id: \.element.0.id) { idx, entry in
+                        NavigationLink {
+                            BookDetailView(result: entry.0)
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                rowContent(entry.0, idx + 1, entry.1)
+                                if entry.1 {
+                                    Text("契合")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                        .padding(.top, 10)
+                                }
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 18)
                         }
-                    }
-                    .buttonStyle(.plain)
-
-                    if idx + 1 < split.visible.count {
-                        Divider()
-                            .opacity(0.32)
-                            .padding(.leading, 44)
+                        .buttonStyle(.plain)
+                        .ipadHoverLift()
                     }
                 }
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(split.visible.enumerated()), id: \.element.0.id) { idx, entry in
+                        NavigationLink {
+                            BookDetailView(result: entry.0)
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                rowContent(entry.0, idx + 1, entry.1)
+                                if entry.1 {
+                                    Text("契合")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                        .padding(.top, 10)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if idx + 1 < split.visible.count {
+                            Divider()
+                                .opacity(0.32)
+                                .padding(.leading, 44)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .studyCard(palette, cornerRadius: 20)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .studyCard(palette, cornerRadius: 20)
 
             if !split.blocked.isEmpty {
                 Button {
@@ -563,6 +600,13 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                     .padding(.vertical, 6)
                     .studyCard(palette, cornerRadius: 20)
                 }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if abs(newWidth - containerWidth) > 4 {
+                containerWidth = newWidth
             }
         }
     }

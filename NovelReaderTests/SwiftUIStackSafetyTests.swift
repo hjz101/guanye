@@ -60,7 +60,8 @@ struct SwiftUIStackSafetyTests {
             ("LegadoVerificationCodeSheet", MemoryLayout<LegadoVerificationCodeSheet.Body>.size),
             ("BookCoverStudioSheet", MemoryLayout<BookCoverStudioSheet.Body>.size),
             ("BatchCoverFillSheet", MemoryLayout<BatchCoverFillSheet.Body>.size),
-            ("WebDAVSettingsView", MemoryLayout<WebDAVSettingsView.Body>.size)
+            ("WebDAVSettingsView", MemoryLayout<WebDAVSettingsView.Body>.size),
+            ("DiagnosticLogsView", MemoryLayout<DiagnosticLogsView.Body>.size)
         ]
 
         for (name, bytes) in sizes.sorted(by: { $0.1 > $1.1 }) {

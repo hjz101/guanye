@@ -6,6 +6,7 @@ import SwiftUI
 struct WebDAVSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
@@ -87,6 +88,7 @@ struct WebDAVSettingsView: View {
                         statusFeedbackCard
                     }
                 }
+                .adaptiveCenteredContent(maxWidth: 820)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 96)
@@ -191,8 +193,9 @@ struct WebDAVSettingsView: View {
     // MARK: - 2x2 Bento Grid
 
     private var bentoActionGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+        let columnCount = horizontalSizeClass == .regular ? 3 : 2
+        return LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columnCount),
             spacing: 12
         ) {
             // 1. Account & Server Configuration
@@ -608,6 +611,7 @@ struct WebDAVSettingsView: View {
         }
         .padding(8)
         .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        .adaptiveHUDWidth(maxWidth: 540)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }

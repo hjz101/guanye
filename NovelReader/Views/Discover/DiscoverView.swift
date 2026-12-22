@@ -67,6 +67,7 @@ struct DiscoverView: View {
 
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.appPrivacyLocked) private var appPrivacyLocked
+    @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(ReaderSettingsStore.self) var settings
     @Environment(CustomAPIConfigStore.self) var apiConfig
     @Environment(ThemeManager.self) private var themeManager

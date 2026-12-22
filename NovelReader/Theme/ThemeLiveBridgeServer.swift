@@ -432,7 +432,7 @@ final class ThemeLiveBridgeCoordinator {
     func handle(_ request: ThemeLiveBridgeServer.Request, themeManager: ThemeManager) -> ThemeLiveBridgeServer.Response {
         switch (request.method, request.path) {
         case ("GET", "/api/ping"):
-            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.1"
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.2"
             return .json([
                 "ok": true,
                 "app": "观页",

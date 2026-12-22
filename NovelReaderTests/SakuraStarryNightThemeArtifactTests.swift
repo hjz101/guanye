@@ -94,6 +94,7 @@ struct SakuraStarryNightThemeArtifactTests {
         #expect(imported.importedLoaderName == "樱猫捧书加载")
         #expect(loadingStore.customItems.first(where: { $0.name == "樱猫捧书加载" })?.kind == .customSticker)
         #expect(imported.importedAmbientName != nil)
-        #expect(imported.importedWidgetNames.contains("樱雪阅读手账"))
+        #expect(imported.importedWidgetNames.isEmpty)
+        #expect(widgetStore.boardEntries.allSatisfy { $0.customWidgetID == nil })
     }
 }

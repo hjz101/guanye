@@ -13,12 +13,12 @@ enum ThemeAIPromptHelper {
 你现在是「观页（Guanye）」iOS 27 液态玻璃阅读器的首席视觉美术与主题设计师。\(userStyleHint)，为我设计一套**高度贴合主题、日夜双态完整**的主题。
 
 ## 视觉铁律（严禁普通线条敷衍！）
-1. **禁止简单线条应付**：卡片角花（`ornamentCSS`）、顶边装饰、章节标题（`chapterTitleCSS`）、段评气泡（`commentBubbleCSS`）、神评卡片（`godCommentCSS`）、手帐小组件、启幕启动动画与加载动画**一律禁止**只用普通直角折线、单调横线、空白圆圈或通用字符（如 `✦`）敷衍！所有装饰必须围绕我指定的主题形象/IP/意象定制。
+1. **禁止简单线条应付**：卡片角花（`ornamentCSS`）、顶边装饰、章节标题（`chapterTitleCSS`）、段评气泡（`commentBubbleCSS`）、神评卡片（`godCommentCSS`）、启幕启动动画与加载动画**一律禁止**只用普通直角折线、单调横线、空白圆圈或通用字符（如 `✦`）敷衍！所有装饰必须围绕我指定的主题形象/IP/意象定制；**严禁在主题包中附带阅读手帐小组件（不要生成 `widgets/*.guanyewidget.json`）**。
 2. **分工原则（CSS 为骨架与动效 × 透明底 PNG 贴纸为主体插画 × 具象 SVG 为兜底）**：
    - **若你支持生图/抠图/打包 `.qtheme` 压缩包（强烈推荐）**：请生成一整套统一画风的**真透明背景 PNG 贴纸（RGBA 透明通道，无白底/假棋盘格，主体占画布 80%–90%）**，并全部落地：
      * 全站 \(slotCount) 个图标槽位中核心图标放 `assets/icon_*.png`（`useOriginalColors: true`）；
      * `ornamentCSS` / `iconBadgeCSS` / `chapterTitleCSS` / `commentBubbleCSS`（浅深双模）/ `godCommentCSS` 均支持 `background-image: url("data:image/png;base64,..."); background-size: contain; background-repeat: no-repeat;`（气泡可配 `commentStyle.bubbleWidth`/`bubbleHeight`/`bubbleTextOffsetX`/`bubbleTextOffsetY` 精调数字居中）；
-     * 手帐小组件（`widgets/*.guanyewidget.json`）与启幕动画（`splash/*.guanyesplash`）均支持 `<img src="data:image/png;base64,...">` + CSS `@keyframes`；
+     * 启幕动画（`splash/*.guanyesplash`）支持 `<img src="data:image/png;base64,...">` + CSS `@keyframes`；
      * 加载动画（`loader/*.guanyeloader`）首选 `kind: "customSticker"`（透明 PNG `mediaBase64` + `stickerMotion: "bounce"|"pulse"|"spin"`）或 `animatedImage` 透明动图。
    - **若当前仅为纯文本对话（无法输出 PNG）**：请用 **原生 CSS 负责盒模型/玻璃/排版/日夜切换 + 具象主题多层彩色内联 SVG**（画出呼应主题的云朵/樱花/萌宠/折扇/印章/船舵等真实物件，带多层填色与描边，单个 ≤ 12 KB，上限 32 KB，带 `viewBox`、禁 `<script>` 与外链），只输出一个合法 JSON 代码块（无注释、无尾逗号，可直接粘贴导入）。
 3. **动态变量（精确拼写）**：`var(--accent)`、`var(--ink)`、`var(--ink-secondary)`、`var(--paper)`。

@@ -107,21 +107,8 @@ enum ThemeArchiveService {
             try loaderData.write(to: loaderDir.appendingPathComponent("loader.guanyeloader"), options: .atomic)
         }
 
-        if !bundle.widgetPackages.isEmpty {
-            let widgetsDir = stagingDir.appendingPathComponent("widgets", isDirectory: true)
-            try fm.createDirectory(at: widgetsDir, withIntermediateDirectories: true)
-            var usedNames = Set<String>()
-            for (index, item) in bundle.widgetPackages.prefix(maxBundledWidgets).enumerated() {
-                let rawBase = sanitizeArchiveFilename(item.filename, fallback: "widget-\(index + 1)")
-                let hasExt = rawBase.lowercased().hasSuffix(".json") || rawBase.lowercased().hasSuffix(".guanyewidget")
-                var candidate = hasExt ? rawBase : "\(rawBase).guanyewidget.json"
-                if usedNames.contains(candidate.lowercased()) {
-                    candidate = "\(index + 1)_\(candidate)"
-                }
-                usedNames.insert(candidate.lowercased())
-                try item.data.write(to: widgetsDir.appendingPathComponent(candidate), options: .atomic)
-            }
-        }
+        // Journal widgets are no longer bundled inside `.qtheme` theme archives
+        // so adding or importing themes never pollutes the user's Reading Journal board.
 
         if !bundle.fontFileURLs.isEmpty {
             let fontsDir = stagingDir.appendingPathComponent("fonts", isDirectory: true)
@@ -310,7 +297,7 @@ enum ThemeArchiveService {
         var importedSplashName: String?
         var importedLoaderName: String?
         var importedAmbientName: String?
-        var importedWidgetNames: [String] = []
+        let importedWidgetNames: [String] = []
         var importedFontNames: [String] = []
         var importedFonts: [ImportedFont] = []
 
@@ -429,21 +416,9 @@ enum ThemeArchiveService {
             }
         }
 
-        // 5. Optional bundled journal widgets (`widgets/*.json|guanyewidget`)
-        if let widgetStore {
-            let widgetFiles = safeFiles(
-                in: bundleRoot.appendingPathComponent("widgets", isDirectory: true),
-                inside: extractDir,
-                allowedExtensions: ["json", "guanyewidget"],
-                limit: maxBundledWidgets
-            )
-            for widgetFile in widgetFiles {
-                if let data = try? Data(contentsOf: widgetFile),
-                   let widget = try? widgetStore.importWidget(from: data, addToBoard: true) {
-                    importedWidgetNames.append(widget.name)
-                }
-            }
-        }
+        // 5. Legacy `widgets/` directories inside `.qtheme` archives are intentionally ignored
+        // so importing themes never auto-adds widgets to the user's Reading Journal board.
+        _ = widgetStore
 
         return ThemeArchiveImportResult(
             pack: pack,

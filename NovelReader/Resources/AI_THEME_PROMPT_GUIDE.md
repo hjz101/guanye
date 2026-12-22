@@ -24,18 +24,18 @@
 [在这里写你的主题风格描述，例如：玉桂狗晴空奶油风，浅色像软绵云朵与浅天蓝水彩，深色像星夜深蓝梦境，全套配件统一为软萌手绘水彩风的透明底玉桂狗贴纸（茶杯/云朵/星星/小书本挂件元素）]
 
 【视觉美术铁律：禁止单调线条敷衍，全站落地透明主题贴纸！】
-1. **严禁敷衍式几何线条**：卡片角花、顶边装饰、章节标题、段评气泡、神评卡片、手帐小组件、启幕启动动画、加载动画**一律禁止**只用普通 `border` 折角线、单调直线、空白圆环或通用符号（如 `✦`）应付！每一处视觉位都必须带有鲜明、统一的主题元素与形象。
-2. **「CSS 骨架 × 透明底 PNG 贴纸插画 × SVG 辅助」三维分工**：
+1. **严禁敷衍式几何线条**：卡片角花、顶边装饰、章节标题、段评气泡、神评卡片、启幕启动动画、加载动画**一律禁止**只用普通 `border` 折角线、单调直线、空白圆环或通用符号（如 `✦`）应付！每一处视觉位都必须带有鲜明、统一的主题元素与形象。
+2. **严禁附带阅读手帐小组件**：`.qtheme` 主题包**不要生成或打包** `widgets/*.guanyewidget.json` 手帐小组件（客户端导入主题时已忽略手帐小组件，避免污染用户的阅读手帐看板）。
+3. **「CSS 骨架 × 透明底 PNG 贴纸插画 × SVG 辅助」三维分工**：
    - **CSS 负责骨架与动效（优先）**：用原生 CSS 编写卡片盒模型、液态玻璃渐变、圆角阴影、字体排版、定位缩放、`.dark` / `@media (prefers-color-scheme: dark)` 日夜切换与 `@keyframes` 动画。
-   - **透明底 PNG 贴纸负责主体形象（核心必选）**：围绕主题生成一整套**画风完全一致（线稿粗细、笔触质感、配色、光影统一）的真透明背景 PNG（RGBA 透明通道，严禁白底、灰底或假棋盘格底，主体占画布 80%–90%）**，并全部嵌入到以下 8 大视觉位：
+   - **透明底 PNG 贴纸负责主体形象（核心必选）**：围绕主题生成一整套**画风完全一致（线稿粗细、笔触质感、配色、光影统一）的真透明背景 PNG（RGBA 透明通道，严禁白底、灰底或假棋盘格底，主体占画布 80%–90%）**，并全部嵌入到以下 7 大视觉位：
      1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 5 Tab + 书架/发现/手帐顶栏 + 阅读器 HUD + 听书控制台 + 设置高频入口，完整支持 74 槽位）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
      2) **卡片角花 / 顶边装饰（`settingsCard.ornamentCSS`）**：在 `.card-ornament` 中通过 `background-image: url("data:image/png;base64,...")` 嵌入压缩后的透明底主题角标贴纸（如角色探头、云朵小杯、花枝印章、武器徽记；推荐 `96–160px`、`10–35 KB`，必须写 `background-size: contain; background-position: center; background-repeat: no-repeat;` 防止拉伸；可选为 `.dark .card-ornament` 替换深色版贴纸）。
      3) **图标底座（`settingsCard.iconBadgeCSS`）**：用 CSS 柔光渐变/描边或透明 PNG 主题徽章底座，烘托未替换为 PNG 的系统符号图标。
      4) **章节标题插画（`chapterTitleCSS`）**：CSS 控制眉题 `.chapter-kicker` 与主标题字体/间距，同时用 `background-image: url("data:image/png;base64,...")` + `background-size: 132px 114px; background-position: bottom center; background-repeat: no-repeat; padding-bottom: 122px;` 在标题下方/上方放置一张透明底主题插画贴纸（推荐 `240–320px`，`18–55 KB`）。
      5) **段评气泡贴纸（`commentBubbleCSS` + `commentStyle`）**：为浅色和深色分别制作透明底主题异形气泡 PNG（如云朵耳气泡、花瓣泡泡、剑气印牌、星月对话泡，`128–192px`，`8–30 KB`），嵌入 `.comment-bubble` 与 `.dark .comment-bubble` 的 `background-image: url("data:image/png;base64,...")`，并配套调好 `commentStyle.bubbleWidth` / `bubbleHeight` / `bubbleTextSize` / `bubbleTextOffsetX` / `bubbleTextOffsetY`，确保评论数字稳稳居中在气泡空白区，不被图案遮挡。
      6) **神评卡片 / 章末热评栏（`godCommentCSS` / `commentStyle.chapterBar.customCSS`）**：CSS 磨砂渐变卡片 + 角落透明底主题小角标 PNG（`background-position: right bottom; background-size: 44px 44px; background-repeat: no-repeat; padding-right: 52px;`）。
-     7) **手帐小组件（`widgets/*.guanyewidget.json`）**：`engine: "html"`，CSS 打造主题色液态玻璃卡片排版，并在卡片右侧/角落用 `<img class="mascot" src="data:image/png;base64,..." />` 嵌入透明底主题吉祥物/挂件插画（`128–200px`，单组件总模板 ≤ `256 KB`），严禁 `<script>` 与外链。
-     8) **启幕启动动画（`splash/*.guanyesplash`）与加载动画（`loader/*.guanyeloader`）**：
+     7) **启幕启动动画（`splash/*.guanyesplash`）与加载动画（`loader/*.guanyeloader`）**：
         - 启动动画：`kind: "htmlBundle"`（≤ `256 KB`），用 CSS `@keyframes` 做入场浮现/漂浮/光晕背景，中心用 `<img class="mascot" src="data:image/png;base64,..." />` 展示透明底主题主视觉角色（或直接用 `kind: "animatedImage"` 透明动图，≤ `12 MB`）；
         - 加载动画：**优先用 `kind: "customSticker"`**（直接塞入透明底主题贴纸 `mediaBase64` + `mediaExtension: "png"` + `stickerMotion: "bounce" | "pulse" | "spin"`，≤ `8 MB`）或 `kind: "animatedImage"`（透明多帧 GIF/APNG/WebP），让章节加载变成活泼的主题小贴纸动效！
    - **SVG 仅作轻量辅助**：仅在需随 `var(--accent)` 变色的零星点缀（如星光、飘雪、背景光斑）时使用极简 SVG（≤ 12 KB，上限 32 KB，带 `viewBox`，禁 `<script>` 和外链）。
@@ -43,7 +43,7 @@
 【全量输出清单（严格遵守 Schema v5 规范）】
 1. `theme.json`（`version: 5`，`isBuiltIn: false`）：完整填写 `surfaceTokens`、`chrome`（含 `canvasGlowIntensity`、`backgroundImageFilename`/`darkBackgroundImageFilename`、`defaultCoverLightFilenames`/`defaultCoverDarkFilenames`、`settingsCard`）、`readerPaper`（`linkPaperColors: true` + 日夜双模纸面）、`chapterTitle` + `chapterTitleCSS`、`commentStyle`（含 `chapterBar`）+ `commentBubbleCSS` + `godCommentCSS`、`headerFooter`、`typographyPreset`、`iconOverrides`。
 2. `assets/`：浅/深全局壁纸、浅/深阅读纸壁纸、浅/深默认封面池、透明底 PNG 图标集（JSON 内只写纯文件名，不写 `assets/` 前缀）。
-3. `splash/*.guanyesplash`、`loader/*.guanyeloader`、`widgets/*.guanyewidget.json`、`bundle.json`（绑定匹配氛围的内置伴读白噪音 `builtin.ambient.nightRain` / `fireplace` / `oceanWave` / `breezeLeaves` 或 `ambient/` 音频）。
+3. `splash/*.guanyesplash`、`loader/*.guanyeloader`、`bundle.json`（绑定匹配氛围的内置伴读白噪音 `builtin.ambient.nightRain` / `fireplace` / `oceanWave` / `breezeLeaves` 或 `ambient/` 音频；**不要生成 `widgets/` 手帐小组件**）。
 4. 严格校验：
    - 所有透明 PNG 用程序确认含 Alpha 透明通道且无残留纯白底块；
    - 次级墨色 CSS 变量严格写 `var(--ink-secondary)`（不是 `--secondary-ink`）；
@@ -59,27 +59,27 @@
 
 ````markdown
 你是「观页（NovelReader）」iOS 27 液态玻璃阅读器的资深主题设计师。
-当前为纯文本直出模式，请根据我描述的主题风格，输出**1 份完整合法、可直接粘贴导入的 Schema v5 `theme.json`**（以及可选 `launch.guanyesplash` / `loader.guanyeloader` / `widget.guanyewidget.json`）。
+当前为纯文本直出模式，请根据我描述的主题风格，输出**1 份完整合法、可直接粘贴导入的 Schema v5 `theme.json`**（以及可选 `launch.guanyesplash` / `loader.guanyeloader`；**不要**生成阅读手帐小组件）。
 
 【我的主题风格需求】
 [在这里写你的主题风格描述]
 
 【严格美术与技术规则（CSS 骨架 + 具象主题多层 SVG，严禁普通线条敷衍！）】
-1. **禁止冷冰冰的几何线条**：角花、章节标题、段评气泡、神评卡片、手帐小组件、启幕与加载动效**严禁**只画直线、折角边框或空白圆圈！
+1. **禁止冷冰冰的几何线条**：角花、章节标题、段评气泡、神评卡片、启幕与加载动效**严禁**只画直线、折角边框或空白圆圈！
 2. **CSS 为骨架与动效层（优先）**：卡片盒模型、圆角、液态玻璃渐变、阴影、字体、间距、`.dark` 日夜联动与 `@keyframes` 全部用原生 CSS 编写。
 3. **具象主题多层彩色 SVG 承担视觉主角**：因为纯文本模式无法附带 PNG 文件，请为以下部位**手写精致、具象、呼应主题的多层彩色内联 SVG**（用 6–25 个 `<path>`/`<circle>`/`<ellipse>`/`<g>` 搭配温暖描边、高光与主体配色画出真实可辨认的主题物件——如云朵小狗耳、樱花花瓣枝、古风印章折扇、猫爪咖啡杯、帆船罗盘、星月魔法瓶，单个 SVG 控制在 1.5–12 KB，上限 32 KB，带清晰 `viewBox`，严禁 `<script>` / `<foreignObject>` / 外链）：
    - **卡片角花 `settingsCard.ornamentCSS`**：通过 `background-image: url("data:image/svg+xml,...")` + `width: 44px; height: 44px; background-size: contain; background-repeat: no-repeat;` 渲染具象主题角标（支持 `.dark .card-ornament` 换色）；
    - **章节标题 `chapterTitleCSS`**：CSS 排版 + 底部/顶部具象主题插画 SVG；
    - **段评气泡 `commentBubbleCSS`**：用具象主题异形轮廓 SVG（如云朵、猫耳、花瓣、印牌）作为气泡底图 + 配套 `svg-cap-insets` 或固定尺寸与 `commentStyle.bubbleTextOffsetX/Y` 保证数字清晰居中；
-   - **手帐小组件 / 启幕与加载动效**：CSS 卡片与 `@keyframes` 动效 + 具象主题 SVG 吉祥物/徽章插画。
-4. **纯 JSON 强约束**：所有 `*Filename` 图片字段必须填 `null`；用 `canvasGlowIntensity`（`0.35–0.65`）+ `readerPaper.texture` 营造纸面氛围；`iconOverrides` 仅填真实存在的 iOS SF Symbols 名称；次级文字变量名为 `var(--ink-secondary)`；浅色对比度 ≥ 7:1、深色 ≥ 6:1；`readerPaper.linkPaperColors: true`；JSON 内无注释无尾逗号。
+   - **启幕与加载动效**：CSS 舞台与 `@keyframes` 动效 + 具象主题 SVG 吉祥物/徽章插画。
+4. **纯 JSON 强约束**：所有 `*Filename` 图片字段必须填 `null`；用 `canvasGlowIntensity`（`0.35–0.65`）营造柔和光晕氛围；`iconOverrides` 仅填真实存在的 iOS SF Symbols 名称；次级文字变量名为 `var(--ink-secondary)`；浅色对比度 ≥ 7:1、深色 ≥ 6:1；`readerPaper.linkPaperColors: true`；JSON 内无注释无尾逗号；**不要附带阅读手帐小组件**。
 ````
 
 ---
 
 ## 二、视觉架构分工矩阵、透明贴纸工艺与渲染优先级
 
-### 2.1 全站 8 大视觉位「禁止线条 vs 透明贴纸 × CSS」标准分工表
+### 2.1 全站 7 大视觉位「禁止线条 vs 透明贴纸 × CSS」标准分工表
 
 | 视觉部位 | ❌ 禁止的敷衍做法 | ✅ 全量 `.qtheme` 首选（CSS 骨架 × 透明底 PNG 贴纸） | ✅ 纯文本 JSON 兜底（CSS × 具象多层 SVG） |
 | :--- | :--- | :--- | :--- |
@@ -89,8 +89,7 @@
 | **4. 章节标题** | 仅一条 `border-bottom` 横线 | **`chapterTitleCSS`**：CSS 眉题/字体排版 + `background-image: url("data:image/png;base64,...")` 放置透明底主题插画（如角色礼盒、山水卷轴、花环，底部或顶部居中） | `chapterTitleCSS`：CSS 排版 + 具象主题多层 SVG 插画（非单调菱形线） |
 | **5. 段评气泡** | 单调单色椭圆胶囊 | **`commentBubbleCSS`**：浅/深双模透明底主题异形气泡 PNG（如云朵耳/花瓣/星月/竹简牌）+ `commentStyle` 固定宽高与文字偏移微调 | `commentBubbleCSS`：具象主题异形轮廓多层 SVG 气泡 + `svg-cap-insets` |
 | **6. 神评卡片 / 章末热评栏** | 仅一根左竖条 | **`godCommentCSS` / `chapterBar.customCSS`**：CSS 液态玻璃渐变卡片 + 右下/右上角透明底主题小角标 PNG | CSS 渐变卡片 + 具象主题角花 SVG（`chapterBar.decorationSVG` 或 CSS 嵌入） |
-| **7. 手帐小组件** | 只有纯文字和枯燥横条 | **`widgets/*.guanyewidget.json`**（`engine: "html"`）：CSS 液态玻璃布局 + `<img class="mascot" src="data:image/png;base64,..." />` 透明底主题吉祥物/挂件插画 | CSS 液态玻璃布局 + 具象主题多层彩色 SVG 插画与进度环 |
-| **8. 启幕启动动画 & 加载动画** | 纯文字淡入 / 单调几何转圈 | **启幕**：`htmlBundle` 内嵌 `<img class="mascot" src="data:image/png;base64,...">` + CSS `@keyframes` 跃出/漂浮动效（或透明 GIF/APNG）；<br>**加载**：**首选 `kind: "customSticker"`**（透明 PNG 贴纸 + `bounce`/`pulse`/`spin`）或 `animatedImage`（透明多帧动图） | **启幕 & 加载**：`htmlBundle` 纯 CSS `@keyframes` 舞台 + 具象主题多层彩色 SVG 角色/徽章动效 |
+| **7. 启幕启动动画 & 加载动画** | 纯文字淡入 / 单调几何转圈 | **启幕**：`htmlBundle` 内嵌 `<img class="mascot" src="data:image/png;base64,...">` + CSS `@keyframes` 跃出/漂浮动效（或透明 GIF/APNG）；<br>**加载**：**首选 `kind: "customSticker"`**（透明 PNG 贴纸 + `bounce`/`pulse`/`spin`）或 `animatedImage`（透明多帧动图） | **启幕 & 加载**：`htmlBundle` 纯 CSS `@keyframes` 舞台 + 具象主题多层彩色 SVG 角色/徽章动效 |
 
 ### 2.2 透明底 PNG 主题贴纸制作与压缩红线（防糊、防白边、防超限）
 
@@ -110,13 +109,12 @@
 | 章节标题插画（`chapterTitleCSS`） | CSS `data:image/png;base64,...` | `240×200` – `360×280` | `18–55 KB` | 同上 |
 | 段评气泡（`commentBubbleCSS` 浅/深） | CSS `data:image/png;base64,...` | `128×96` – `192×140` | `8–28 KB` | 同上（注意气泡中心留白放数字） |
 | 神评角标（`godCommentCSS`） | CSS `data:image/png;base64,...` | `96×96` – `128×128` | `8–25 KB` | 同上 |
-| 手帐小组件吉祥物（`widgets/*.guanyewidget.json`） | HTML `<img src="data:image/png;base64,...">` | `140×140` – `220×220` | `12–45 KB` | 单组件 HTML+CSS ≤ `256 KB` |
 | 启幕主视觉（`splash/*.guanyesplash`） | `htmlBundle` 嵌 Base64 或 `animatedImage` | `280×280` – `400×360` | `25–120 KB` | `htmlBundle` ≤ `256 KB`；`animatedImage` ≤ `12 MB` |
 | 加载贴纸（`loader/*.guanyeloader`） | **`customSticker`** `mediaBase64` 或 `animatedImage` | `160×160` – `256×256` | `15–120 KB` | 媒体 ≤ `8 MB`；`htmlBundle` ≤ `128 KB` |
 
 > **关键防踩坑提示**：
 > - `ReaderCSSStyleSheet` 中 `background-size` 默认值是 **`100% 100%`（拉伸铺满）**！因此在 `ornamentCSS`、`chapterTitleCSS`、`godCommentCSS` 嵌入透明贴纸时，**必须显式写 `background-size: contain;`**（或精确 `132px 114px`）与 `background-repeat: no-repeat;`，避免把圆形/角色贴纸压扁！
-> - 内嵌在 CSS / HTML / `.guanyewidget.json` / `.guanyesplash` 中的图片**必须写成 Base64 Data URI**（`data:image/png;base64,...` 或 `data:image/webp;base64,...`），不支持写相对路径 `url("assets/xxx.png")`；而 `iconOverrides`、壁纸、默认封面、卡片九宫格底图放在 `assets/` 目录内并在 JSON 中写**纯文件名**。
+> - 内嵌在 CSS / HTML / `.guanyesplash` 中的图片**必须写成 Base64 Data URI**（`data:image/png;base64,...` 或 `data:image/webp;base64,...`），不支持写相对路径 `url("assets/xxx.png")`；而 `iconOverrides`、壁纸、默认封面、卡片九宫格底图放在 `assets/` 目录内并在 JSON 中写**纯文件名**。
 
 ### 2.3 源码级渲染优先级（冲突时谁生效）
 
@@ -632,34 +630,9 @@
   可用 ID：`"builtin.ambient.nightRain"`（听雨书斋）｜`"builtin.ambient.fireplace"`（松木炉火）｜`"builtin.ambient.oceanWave"`（远洋海浪）｜`"builtin.ambient.breezeLeaves"`（竹林清风）。
 - 或在 `.qtheme` 的 `ambient/` 放入 1 条循环音频（`mp3`/`m4a`/`wav`/`aac`/`caf`/`aiff`，≤ `20 MB`）。
 
-### 6.4 配套手帐小组件 `widgets/*.guanyewidget.json`（透明主题吉祥物 × 液态玻璃卡片）
+### 6.4 严禁在主题包中包含手帐小组件
 
-支持 `"html"`（推荐，CSP 允许 `img-src data:`，总模板上限 `256 KB`，严格禁用 `<script>` 与外链，通过 `@media (prefers-color-scheme: dark)` 适配深色）与 `"declarative"` 原生积木。**必须在卡片中放入贴合主题的透明底 PNG 吉祥物/装饰插画（或纯文本模式下放具象多层 SVG）**，绝不只是几行枯燥文字：
-
-```json
-{
-  "schemaVersion": 1,
-  "id": "widget.theme.daily-mascot",
-  "name": "萌宠今日手账",
-  "author": "AI 主题工坊",
-  "version": "1.0",
-  "summary": "透明主题贴纸陪伴的日夜双模阅读时长与打卡卡片",
-  "engine": "html",
-  "supportedSizes": ["small", "medium", "large"],
-  "defaultSize": "medium",
-  "accentHex": "#2B8AE8",
-  "backgroundHex": null,
-  "useLiquidGlass": true,
-  "blocks": [],
-  "htmlTemplate": "<div class=\"card\"><div class=\"main\"><div class=\"head\"><span>{{monthLabel}}</span><span>{{todayDate}}</span></div><div class=\"num\">{{todayMinutes}}<small>分钟</small></div><div class=\"bar\"><i style=\"width:{{goalProgress}}%\"></i></div><div class=\"foot\"><span>连续 {{streakDays}} 天</span><span>藏书 {{booksCount}} 本</span></div></div><img class=\"mascot\" src=\"data:image/png;base64,<透明主题吉祥物PNG>\" alt=\"\"/></div>",
-  "cssTemplate": ".card{height:100%;box-sizing:border-box;padding:14px 14px 14px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink);font-family:-apple-system,\"PingFang SC\",sans-serif}.main{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:space-between}.head,.foot{display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-secondary)}.num{font-size:32px;font-weight:700;color:var(--accent);line-height:1.1}.num small{font-size:12px;margin-left:4px;color:var(--ink-secondary)}.bar{height:6px;border-radius:999px;background:var(--ring-track);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:999px}.mascot{width:76px;height:76px;object-fit:contain;flex-shrink:0;filter:drop-shadow(0 6px 10px rgba(0,0,0,.10))}"
-}
-```
-
-**手帐 HTML 模板全部可用变量**（自动 HTML 转义）：
-- 数值与文案：`{{todayMinutes}}`、`{{goalMinutes}}`、`{{goalProgress}}`（百分比数字）、`{{streakDays}}`、`{{longestStreakDays}}`、`{{totalMinutes}}`、`{{totalHours}}`、`{{weekTotalMinutes}}`、`{{booksCount}}`、`{{notesCount}}`、`{{recentBookTitle}}`、`{{latestQuote}}`、`{{topMediaLabel}}`、`{{topMediaPercent}}`、`{{todayDate}}`、`{{monthLabel}}`
-- 内置安全片段：`{{progressRingSVG}}`、`{{weekSparklineSVG}}`、`{{miniHeatmapHTML}}`
-- 注入 CSS 变量：`--accent`、`--ink`、`--ink-secondary`、`--border`、`--ring-track`、`--bar-muted`
+> **重要红线**：`.qtheme` 主题包**禁止包含** `widgets/*.guanyewidget.json` 目录或文件。客户端导入主题包时已主动忽略 `widgets/` 目录，不会再自动向「阅读手帐」添加小组件，避免用户每次导入新主题都弄乱手帐排版。如需制作独立手帐小组件，请在用户明确要求时单独输出 `.guanyewidget.json` 文件，不要打包进 `.qtheme`。
 
 ### 6.5 独立书籍详情页模板（`.guanyedetail.json` / AI 一键粘贴批量入库）
 
@@ -698,10 +671,10 @@
 ├── splash/                    # 推荐：.guanyesplash（含透明主视觉） / .mp4 / .gif / .html
 ├── loader/                    # 推荐：.guanyeloader（customSticker 透明贴纸 / animatedImage 动图）
 ├── ambient/                   # 可选：伴读白噪音音频（≤ 20 MB）
-├── widgets/                   # 推荐：*.guanyewidget.json（含透明吉祥物，≤ 24 个）
 ├── fonts/                     # 可选：.ttf / .otf / .ttc（≤ 8 个，单文件 ≤ 25 MB）
 └── bundle.json                # 可选：内置动效/内置白噪音绑定元数据
 ```
+> 注意：**不要**在 `.qtheme` 中包含 `widgets/` 目录（手帐小组件不再随主题打包/自动安装）。
 
 - **素材库自动归类**：导入后所有壁纸、底纹、透明图标、SVG 与 CSS（含 `ornamentCSS` / `iconBadgeCSS`）均自动按主题名归档到「外观与主题 → 主题素材库」独立折叠组。
 - **自带字体与导入预览行为（v0.3.1+）**：
@@ -715,8 +688,8 @@
 1. **抠图与透明验证**：确认所有贴纸为 `RGBA` 模式、四角像素 Alpha = `0`、裁去多余透明边并统一留 `8%` 内边距居中到目标画布。
 2. **分级压缩**：
    - 存入 `assets/` 的图标压至 `192×192` 或 `256×256`（PNG 量化 / `optimize=True`）；
-   - 嵌入 CSS / HTML / 手帐小组件的贴纸压至 `96–220px`（`10–45 KB`），再转为单行 Base64 拼进 `data:image/png;base64,...`。
-3. **JSON 与体积验收**：用 `json.loads` 验证 `theme.json`、`bundle.json`、`.guanyesplash`、`.guanyeloader`、`*.guanyewidget.json` 全部合法，确认 `htmlBundle` ≤ `256 KB`（加载动画 ≤ `128 KB`）、小组件 ≤ `256 KB`、ZIP 无绝对路径或 `../`。
+   - 嵌入 CSS / HTML 的贴纸压至 `96–220px`（`10–45 KB`），再转为单行 Base64 拼进 `data:image/png;base64,...`。
+3. **JSON 与体积验收**：用 `json.loads` 验证 `theme.json`、`bundle.json`、`.guanyesplash`、`.guanyeloader` 全部合法，确认 `htmlBundle` ≤ `256 KB`（加载动画 ≤ `128 KB`）、不含 `widgets/` 目录、ZIP 无绝对路径或 `../`。
 
 ### 7.3 输出前自检与常见排错表
 

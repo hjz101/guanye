@@ -574,15 +574,13 @@ extension ThemeStudioView {
     func exportPack(_ pack: ThemePack) {
         let launchStore = LaunchAnimationStore.shared
         let loadingStore = LoadingAnimationStore.shared
-        let widgetStore = JournalWidgetStore.shared
         let hasSplashOption = launchStore.boundAnimationID(forThemePackID: pack.id) != nil
             || !launchStore.customItems.isEmpty
         let hasLoaderOption = loadingStore.boundAnimationID(forThemePackID: pack.id) != nil
             || !loadingStore.customItems.isEmpty
-        let hasCustomWidgets = widgetStore.customWidgets.contains(where: { !$0.isBuiltInTemplate })
         let hasCustomFonts = !CustomFontManager.listImportedFonts().isEmpty
 
-        if hasSplashOption || hasLoaderOption || hasCustomWidgets || hasCustomFonts {
+        if hasSplashOption || hasLoaderOption || hasCustomFonts {
             packPendingExport = pack
             return
         }
@@ -789,20 +787,14 @@ struct ThemeBundleExportSheet: View {
 
     @State private var launchStore = LaunchAnimationStore.shared
     @State private var loadingStore = LoadingAnimationStore.shared
-    @State private var widgetStore = JournalWidgetStore.shared
 
     @State private var selectedSplashID: String?
     @State private var selectedLoaderID: String?
-    @State private var selectedWidgetIDs: Set<String> = []
     @State private var selectedFontPSNames: Set<String> = []
     @State private var initialized = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
-    }
-
-    private var userWidgets: [JournalWidgetDefinition] {
-        widgetStore.customWidgets.filter { !$0.isBuiltInTemplate }
     }
 
     private var importedFonts: [ImportedFont] {
@@ -888,30 +880,6 @@ struct ThemeBundleExportSheet: View {
                         .groupedStudyCard(palette)
                     }
 
-                    if !userWidgets.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("自定义手帐小组件（\(selectedWidgetIDs.count)/\(userWidgets.count)）")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.inkSecondary)
-                            ForEach(userWidgets) { widget in
-                                Toggle(isOn: Binding(
-                                    get: { selectedWidgetIDs.contains(widget.id) },
-                                    set: { on in
-                                        if on { selectedWidgetIDs.insert(widget.id) } else { selectedWidgetIDs.remove(widget.id) }
-                                    }
-                                )) {
-                                    Text(widget.name)
-                                        .font(.subheadline)
-                                        .foregroundStyle(palette.inkPrimary)
-                                }
-                                .tint(palette.accent)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .groupedStudyCard(palette)
-                    }
-
                     if !importedFonts.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("自定义阅读字体（\(selectedFontPSNames.count)/\(importedFonts.count)）")
@@ -939,7 +907,6 @@ struct ThemeBundleExportSheet: View {
                     Button {
                         let splashItem = selectedSplashID.flatMap { launchStore.item(forID: $0) }
                         let loaderItem = selectedLoaderID.flatMap { loadingStore.item(forID: $0) }
-                        let pickedWidgets = userWidgets.filter { selectedWidgetIDs.contains($0.id) }
                         let pickedFontURLs = selectedFontPSNames.compactMap { CustomFontManager.fontFileURL(forPostScriptName: $0) }
                         let bundle = themeManager.buildExportBundle(
                             for: pack,
@@ -947,11 +914,10 @@ struct ThemeBundleExportSheet: View {
                             overrideSplashItem: splashItem,
                             includeBoundLoader: false,
                             overrideLoaderItem: loaderItem,
-                            widgets: pickedWidgets,
+                            widgets: [],
                             fontURLs: pickedFontURLs,
                             launchStore: launchStore,
-                            loadingStore: loadingStore,
-                            widgetStore: widgetStore
+                            loadingStore: loadingStore
                         )
                         onExport(bundle)
                     } label: {
@@ -985,7 +951,6 @@ struct ThemeBundleExportSheet: View {
                 } else if let active = loadingStore.item(forID: loadingStore.activeAnimationID), !active.isBuiltIn {
                     selectedLoaderID = active.id
                 }
-                selectedWidgetIDs = Set(userWidgets.map(\.id))
                 if let presetFont = pack.typographyPreset?.customFontPostScriptName,
                    importedFonts.contains(where: { $0.postScriptName == presetFont }) {
                     selectedFontPSNames.insert(presetFont)

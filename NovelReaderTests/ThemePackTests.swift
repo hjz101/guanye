@@ -1087,10 +1087,9 @@ struct ThemePackTests {
         #expect(result.pack.name == "一体测试主题")
         #expect(result.importedSplashName == "测试启动页")
         #expect(result.importedLoaderName == "测试加载器")
-        #expect(result.importedWidgetNames == ["测试手帐卡"])
+        #expect(result.importedWidgetNames.isEmpty)
         #expect(result.extrasSummaryText?.contains("测试启动页") == true)
         #expect(result.extrasSummaryText?.contains("测试加载器") == true)
-        #expect(result.extrasSummaryText?.contains("1 个手帐小组件") == true)
 
         // Verify splash & loader are automatically bound to the newly imported pack ID
         let boundSplashID = try #require(dstLaunch.boundAnimationID(forThemePackID: result.pack.id))
@@ -1098,9 +1097,9 @@ struct ThemePackTests {
         let boundLoaderID = try #require(dstLoader.boundAnimationID(forThemePackID: result.pack.id))
         #expect(dstLoader.item(forID: boundLoaderID)?.name == "测试加载器")
 
-        // Verify widget was imported and placed on the journal board
-        #expect(dstWidgets.customWidgets.contains(where: { $0.name == "测试手帐卡" }))
-        #expect(dstWidgets.boardEntries.contains(where: { entry in
+        // Verify theme import no longer pollutes the user's Reading Journal with bundled widgets
+        #expect(!dstWidgets.customWidgets.contains(where: { $0.name == "测试手帐卡" }))
+        #expect(!dstWidgets.boardEntries.contains(where: { entry in
             entry.customWidgetID.flatMap { dstWidgets.widget(for: $0)?.name } == "测试手帐卡"
         }))
     }

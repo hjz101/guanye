@@ -78,6 +78,7 @@ struct CinnamorollThemeArtifactTests {
         #expect(imported.importedSplashName == "云朵礼盒启幕")
         #expect(imported.importedLoaderName == "玉桂狗爱心加载")
         #expect(imported.importedAmbientName != nil)
-        #expect(imported.importedWidgetNames.contains("云朵阅读手账"))
+        #expect(imported.importedWidgetNames.isEmpty)
+        #expect(widgetStore.boardEntries.allSatisfy { $0.customWidgetID == nil })
     }
 }

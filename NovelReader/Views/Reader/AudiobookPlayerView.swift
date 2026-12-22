@@ -469,6 +469,8 @@ struct AudiobookPlayerView: View {
                         } label: {
                             Text(page.rawValue)
                                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 6.5)
@@ -547,6 +549,8 @@ struct AudiobookPlayerView: View {
                         } label: {
                             Text(mode.rawValue)
                                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 6.5)
@@ -567,42 +571,52 @@ struct AudiobookPlayerView: View {
 
                 Spacer()
 
-                LiquidGlassIconOrb(palette: palette) {
-                    showCommuteMode = true
-                } label: {
-                    Image(systemName: "car.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                }
-                .accessibilityLabel("盲操驾驶模式")
+                // Consolidated Level-2 Action Menu Orb (symmetric with left dismiss orb)
+                let theaterActive = TTSMultiCharacterCastStore.shared.isEnabled
+                Menu {
+                    Button {
+                        if let onReadOriginal {
+                            onReadOriginal()
+                        } else {
+                            dismiss()
+                        }
+                    } label: {
+                        Label("回到原文阅读", systemImage: "book.pages")
+                    }
 
-                LiquidGlassIconOrb(palette: palette) {
-                    showTheaterOfflineSheet = true
-                } label: {
-                    Image(systemName: "theatermasks")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(TTSMultiCharacterCastStore.shared.isEnabled ? palette.accent : palette.inkPrimary)
-                }
-                .accessibilityLabel("多角色剧场与离线合成")
+                    Divider()
 
-                Button {
-                    if let onReadOriginal {
-                        onReadOriginal()
-                    } else {
-                        dismiss()
+                    Button {
+                        showCommuteMode = true
+                    } label: {
+                        Label("盲操 / 车载大字模式", systemImage: "car.fill")
+                    }
+
+                    Button {
+                        showTheaterOfflineSheet = true
+                    } label: {
+                        Label(
+                            theaterActive ? "多角色剧场与离线合成（已开启）" : "多角色剧场与离线合成",
+                            systemImage: "theatermasks"
+                        )
                     }
                 } label: {
-                    Text("看原文")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 13)
-                        .frame(minHeight: 36)
-                        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 44, height: 44)
+                        .overlay(alignment: .topTrailing) {
+                            if theaterActive {
+                                Circle()
+                                    .fill(palette.accent)
+                                    .frame(width: 6, height: 6)
+                                    .padding(9)
+                            }
+                        }
+                        .contentShape(Circle())
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 }
-                .buttonStyle(.plain)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .accessibilityLabel("回到原文阅读")
+                .accessibilityLabel("更多听书操作")
             }
         }
         .padding(.horizontal, 18)

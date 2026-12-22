@@ -136,19 +136,10 @@ extension AudiobookPlayerView {
                             .foregroundStyle(palette.inkSecondary)
                             .lineLimit(1)
                     }
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text(player.formattedRate)
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                        Text("·")
-                        Text(player.selectedVoiceDisplayName)
-                            .font(.caption2)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(palette.inkSecondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(palette.cardElevated, in: Capsule())
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

@@ -502,6 +502,40 @@ struct BookshelfView: View {
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        } else if settings.shelfLayoutMode == .woodenPlank {
+            BookshelfWoodenPlankView(
+                books: displayedBooks,
+                palette: palette,
+                shelfNamespace: shelfNamespace,
+                isBatchEditing: isBatchEditing,
+                selectedBookIDs: selectedBookIDs,
+                isRefreshingUpdates: updateRadar.isRunning,
+                availableGroups: snapshot.availableGroups,
+                selectedGroup: selectedGroup,
+                selectedMediaFilter: selectedMediaFilter,
+                shelfSortOrder: settings.shelfSortOrder,
+                onSelectGroup: { group in
+                    withAnimation(.easeInOut(duration: 0.18)) { selectedGroup = group }
+                },
+                onSelectMediaFilter: { category in
+                    withAnimation(.easeInOut(duration: 0.18)) { selectedMediaFilter = category }
+                },
+                onSelectSortOrder: { order in
+                    withAnimation(.easeInOut(duration: 0.18)) { settings.shelfSortOrder = order }
+                },
+                onRefreshUpdates: {
+                    if updateRadar.isRunning {
+                        updateRadar.cancel()
+                    } else {
+                        withAnimation(AppMotion.snappy) { showRadarPanel = true }
+                        Task { await checkOnlineBooksForUpdates() }
+                    }
+                },
+                onToggleSelection: { book in toggleBatchSelection(for: book) },
+                onOpenBook: { book, sourceID in openBook(book, zoomSourceID: sourceID) },
+                contextMenuBuilder: { book in bookContextMenu(for: book) }
+            )
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
         } else if settings.shelfLayoutMode == .readingTimeline {
             timelineFilmstripSection(snapshot: snapshot)
                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -627,7 +661,7 @@ struct BookshelfView: View {
                 onOpenBook: { book in openBook(book, zoomSourceID: "orbit-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
-        case .readingTimeline, .grid, .list:
+        case .woodenPlank, .readingTimeline, .grid, .list:
             EmptyView()
         }
     }

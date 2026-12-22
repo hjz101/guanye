@@ -145,7 +145,32 @@ struct Bookshelf3DRingLayoutTests {
     func stackBudgetIsSafe() {
         let spineSize = MemoryLayout<Bookshelf3DSpineCarouselView<EmptyView>.Body>.size
         let kaleidoscopeSize = MemoryLayout<BookshelfKaleidoscopeCarouselView<EmptyView>.Body>.size
+        let woodenPlankSize = MemoryLayout<BookshelfWoodenPlankView<EmptyView>.Body>.size
         #expect(spineSize < 8192)
         #expect(kaleidoscopeSize < 8192)
+        #expect(woodenPlankSize < 8192)
+    }
+
+    @Test("Wooden plank bookshelf mode provides deterministic spine heights and 4-column shelf rows")
+    func woodenPlankShelfMetricsAndChunking() {
+        #expect(BookshelfLayoutMode.woodenPlank.displayName == "实木书架")
+        #expect(!BookshelfLayoutMode.woodenPlank.isInteractiveShowcase)
+        #expect(BookshelfLayoutMode.allCases.contains(.woodenPlank))
+
+        let id = UUID()
+        let m1 = BookshelfWoodenPlankView<EmptyView>.spineMetrics(for: id, index: 2, isLeaning: false)
+        let m2 = BookshelfWoodenPlankView<EmptyView>.spineMetrics(for: id, index: 2, isLeaning: false)
+        #expect(m1 == m2)
+        #expect(m1.width >= 26 && m1.width <= 34)
+        #expect(m1.height >= 116 && m1.height <= 188)
+
+        let leaning = BookshelfWoodenPlankView<EmptyView>.spineMetrics(for: id, index: 10, isLeaning: true)
+        #expect(leaning.height <= 138)
+
+        let rows = BookshelfWoodenPlankView<EmptyView>.chunkIntoRows(Array(1...10), columns: 4)
+        #expect(rows.count == 3)
+        #expect(rows[0] == [1, 2, 3, 4])
+        #expect(rows[1] == [5, 6, 7, 8])
+        #expect(rows[2] == [9, 10])
     }
 }

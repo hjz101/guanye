@@ -233,7 +233,7 @@ extension BookshelfView {
         .padding(.vertical, 32)
     }
 
-    private func toggleBatchSelection(for book: Book) {
+    func toggleBatchSelection(for book: Book) {
         if selectedBookIDs.contains(book.id) {
             selectedBookIDs.remove(book.id)
         } else {

@@ -37,6 +37,7 @@ enum BookshelfProgressStyle: String, CaseIterable, Identifiable, Codable, Sendab
 }
 
 enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case woodenPlank = "woodenPlank"
     case spine3D = "spine3d"
     case kaleidoscope = "kaleidoscope"
     case vinylCrate = "vinylCrate"
@@ -54,6 +55,7 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
 
     var displayName: String {
         switch self {
+        case .woodenPlank: return "实木书架"
         case .spine3D: return "立体书脊"
         case .kaleidoscope: return "万花筒"
         case .vinylCrate: return "黑胶唱片箱"
@@ -71,6 +73,7 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
 
     var systemImage: String {
         switch self {
+        case .woodenPlank: return "books.vertical.fill"
         case .spine3D: return "books.vertical"
         case .kaleidoscope: return "circle.hexagongrid"
         case .vinylCrate: return "tray.full"
@@ -92,7 +95,7 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
         case .spine3D, .kaleidoscope, .vinylCrate, .deskFlatLay, .coverFlowArc,
              .indexCardBox, .foldingScreen, .rotatingTower, .orbitalBookshelf:
             return true
-        case .readingTimeline, .grid, .list:
+        case .woodenPlank, .readingTimeline, .grid, .list:
             return false
         }
     }

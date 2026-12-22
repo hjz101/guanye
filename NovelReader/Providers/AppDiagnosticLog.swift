@@ -202,7 +202,7 @@ final class AppDiagnosticLog: @unchecked Sendable {
         }
         guard shouldInstall else { return }
 
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.4"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.5"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
 
         // Detect whether previous foreground session terminated without entering background cleanly.
@@ -632,7 +632,7 @@ final class AppDiagnosticLog: @unchecked Sendable {
         healthChecks: [DiagnosticHealthCheckItem] = [],
         customLines: [String]? = nil
     ) -> String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.4"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.5"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let sizeStr = ByteCountFormatter.string(fromByteCount: totalLogBytes(), countStyle: .file)
@@ -718,7 +718,7 @@ final class AppDiagnosticLog: @unchecked Sendable {
         healthChecks: [DiagnosticHealthCheckItem] = [],
         entries: [Entry]? = nil
     ) -> String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.4"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.5"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         let bundle = DiagnosticJSONBundle(
             exportedAt: Self.formatTimestamp(Date()),

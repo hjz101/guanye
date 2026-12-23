@@ -232,6 +232,21 @@ struct BookAIArchiveDetailView: View {
                         }
                     }
 
+                    if !characters.isEmpty || !bookCodex.isEmpty {
+                        Button {
+                            let count = HighlightRuleStore.shared.importFromAIArchive(
+                                characterNames: characters.map(\.name),
+                                codexNames: bookCodex.map(\.name),
+                                bookTitle: book.title
+                            )
+                            exportMessage = count > 0
+                                ? "已将本书 AI 人物与设定同步为 \(count) 组正文高亮规则。"
+                                : "本书 AI 人物/设定高亮规则已是最新。"
+                        } label: {
+                            Label("同步人物/设定至正文高亮", systemImage: "highlighter")
+                        }
+                    }
+
                     Divider()
 
                     Button {

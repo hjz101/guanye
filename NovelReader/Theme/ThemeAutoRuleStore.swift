@@ -256,8 +256,12 @@ final class ThemeAutoRuleStore {
 struct ThemeAutoRuleHostView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(ReaderSettingsStore.self) private var settings
 
     let book: Book
+
+    @State private var previousAmbientSoundID: String? = nil
+    @State private var didApplyPerBookAmbient = false
 
     var body: some View {
         Color.clear
@@ -272,6 +276,13 @@ struct ThemeAutoRuleHostView: View {
                     isDarkMode: colorScheme == .dark,
                     themeManager: themeManager
                 )
+                if let soundID = settings.bookProfile(for: book.id)?.preferredAmbientSoundID,
+                   !soundID.isEmpty,
+                   let item = AmbientSoundItem.builtInItems.first(where: { $0.id == soundID }) {
+                    previousAmbientSoundID = AmbientSoundPlayer.shared.store.selectedSoundID
+                    didApplyPerBookAmbient = true
+                    AmbientSoundPlayer.shared.selectSound(item)
+                }
             }
             .onChange(of: colorScheme) { _, newScheme in
                 ThemeAutoRuleStore.shared.enterReader(
@@ -288,6 +299,12 @@ struct ThemeAutoRuleHostView: View {
                     bookID: book.id,
                     themeManager: themeManager
                 )
+                if didApplyPerBookAmbient,
+                   let prevID = previousAmbientSoundID,
+                   let prevItem = AmbientSoundItem.builtInItems.first(where: { $0.id == prevID }) {
+                    AmbientSoundPlayer.shared.selectSound(prevItem)
+                }
+                didApplyPerBookAmbient = false
             }
     }
 }

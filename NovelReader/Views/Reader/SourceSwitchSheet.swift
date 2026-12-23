@@ -59,7 +59,8 @@ struct SourceSwitchSheet: View {
             targetAuthor: book.author,
             currentSourceURL: book.sourceIdentifier,
             currentBookURL: book.bookURL,
-            prioritizeAlternatives: autoSwitchBest
+            prioritizeAlternatives: autoSwitchBest,
+            healthRecords: BookSourceHealthStore.shared.records
         ))
     }
 
@@ -330,7 +331,8 @@ struct SourceSwitchSheet: View {
             targetAuthor: book.author,
             currentSourceURL: book.sourceIdentifier,
             currentBookURL: book.bookURL,
-            prioritizeAlternatives: autoSwitchBest
+            prioritizeAlternatives: autoSwitchBest,
+            healthRecords: BookSourceHealthStore.shared.records
         )
     }
 

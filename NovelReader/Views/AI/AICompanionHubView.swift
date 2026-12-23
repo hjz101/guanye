@@ -227,6 +227,9 @@ struct AICompanionHubView: View {
                     BookAIArchiveDetailView(book: book, palette: palette)
                 }
             }
+            .onAppear {
+                TasteProfileStore.shared.rebuildIfNeeded(modelContext: modelContext)
+            }
             .sheet(isPresented: $showMascotPicker) {
                 AIMascotPickerSheet(palette: palette)
             }

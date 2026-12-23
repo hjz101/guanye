@@ -19,10 +19,12 @@ struct BookReadingProfile: Codable, Equatable, Sendable {
     var pageTurnMode: PageTurnMode
     var chineseScriptMode: ChineseScriptMode
     var replaceRulesEnabled: Bool
-    /// Optional per-book narration voice overrides (nil / empty = inherit global engine voice).
+    /// Optional per-book narration voice & scene overrides (nil / empty = inherit global settings).
     var ttsSystemVoiceID: String?
     var ttsEdgeVoiceID: String?
     var ttsOpenAIVoice: String?
+    var ttsCustomHTTPProfileID: String?
+    var preferredAmbientSoundID: String?
 
     init(
         fontFamily: ReaderFontFamily,
@@ -42,7 +44,9 @@ struct BookReadingProfile: Codable, Equatable, Sendable {
         replaceRulesEnabled: Bool = true,
         ttsSystemVoiceID: String? = nil,
         ttsEdgeVoiceID: String? = nil,
-        ttsOpenAIVoice: String? = nil
+        ttsOpenAIVoice: String? = nil,
+        ttsCustomHTTPProfileID: String? = nil,
+        preferredAmbientSoundID: String? = nil
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -62,6 +66,8 @@ struct BookReadingProfile: Codable, Equatable, Sendable {
         self.ttsSystemVoiceID = ttsSystemVoiceID
         self.ttsEdgeVoiceID = ttsEdgeVoiceID
         self.ttsOpenAIVoice = ttsOpenAIVoice
+        self.ttsCustomHTTPProfileID = ttsCustomHTTPProfileID
+        self.preferredAmbientSoundID = preferredAmbientSoundID
     }
 
     init(from decoder: Decoder) throws {
@@ -84,5 +90,7 @@ struct BookReadingProfile: Codable, Equatable, Sendable {
         ttsSystemVoiceID = try? c.decodeIfPresent(String.self, forKey: .ttsSystemVoiceID)
         ttsEdgeVoiceID = try? c.decodeIfPresent(String.self, forKey: .ttsEdgeVoiceID)
         ttsOpenAIVoice = try? c.decodeIfPresent(String.self, forKey: .ttsOpenAIVoice)
+        ttsCustomHTTPProfileID = try? c.decodeIfPresent(String.self, forKey: .ttsCustomHTTPProfileID)
+        preferredAmbientSoundID = try? c.decodeIfPresent(String.self, forKey: .preferredAmbientSoundID)
     }
 }

@@ -112,10 +112,13 @@ struct ReaderBookProfileOverridesCard: View {
                 .foregroundStyle(palette.inkPrimary)
                 .tint(palette.accent)
 
-                if activeEngine != .customHTTP {
+                if activeEngine != .customHTTP || !ttsPlayer.engineConfig.savedCustomHTTPProfiles.isEmpty {
                     Divider().opacity(0.35)
                     voicePickerRow(profile: currentProfile)
                 }
+
+                Divider().opacity(0.35)
+                ambientPickerRow(profile: currentProfile)
             }
         }
         .padding(14)
@@ -204,7 +207,70 @@ struct ReaderBookProfileOverridesCard: View {
                 }
             }
         case .customHTTP:
-            EmptyView()
+            ForEach(ttsPlayer.engineConfig.savedCustomHTTPProfiles) { item in
+                Button {
+                    setVoiceOverride(item.id.uuidString)
+                } label: {
+                    HStack {
+                        Text(item.name)
+                        if profile.ttsCustomHTTPProfileID == item.id.uuidString {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func ambientPickerRow(profile: BookReadingProfile) -> some View {
+        let currentLabel = profile.preferredAmbientSoundID
+            .flatMap { id in AmbientSoundItem.builtInItems.first(where: { $0.id == id })?.name }
+            ?? "跟随全局"
+        HStack {
+            Text("本书专属白噪音")
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+            Spacer(minLength: 8)
+            Menu {
+                Button {
+                    settings.updateBookProfile(for: bookID) { $0.preferredAmbientSoundID = nil }
+                } label: {
+                    HStack {
+                        Text("跟随全局白噪音")
+                        if profile.preferredAmbientSoundID == nil {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                Divider()
+                ForEach(AmbientSoundItem.builtInItems) { item in
+                    Button {
+                        settings.updateBookProfile(for: bookID) { $0.preferredAmbientSoundID = item.id }
+                        AmbientSoundPlayer.shared.selectSound(item)
+                    } label: {
+                        HStack {
+                            Text(item.name)
+                            if profile.preferredAmbientSoundID == item.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(currentLabel)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
+                .background(palette.accent.opacity(0.12), in: Capsule())
+            }
+            .frame(minHeight: 44)
         }
     }
 
@@ -220,7 +286,8 @@ struct ReaderBookProfileOverridesCard: View {
             guard let id = profile.ttsSystemVoiceID, !id.isEmpty else { return "跟随全局" }
             return AVSpeechSynthesisVoice(identifier: id)?.name ?? "专属系统音色"
         case .customHTTP:
-            return "跟随全局"
+            guard let id = profile.ttsCustomHTTPProfileID, !id.isEmpty else { return "跟随全局" }
+            return ttsPlayer.engineConfig.savedCustomHTTPProfiles.first(where: { $0.id.uuidString == id })?.name ?? "专属语音"
         }
     }
 
@@ -230,7 +297,7 @@ struct ReaderBookProfileOverridesCard: View {
             case .edgeTTS: draft.ttsEdgeVoiceID = value
             case .openAICompat: draft.ttsOpenAIVoice = value
             case .system: draft.ttsSystemVoiceID = value
-            case .customHTTP: break
+            case .customHTTP: draft.ttsCustomHTTPProfileID = value
             }
         }
         if ttsPlayer.isActive && ttsPlayer.activeBook?.id == bookID && ttsPlayer.isPlaying && !ttsPlayer.isAudioStreamMode {

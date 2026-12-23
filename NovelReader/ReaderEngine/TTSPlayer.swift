@@ -494,6 +494,18 @@ final class TTSPlayer: NSObject {
         self.boundAPIConfig = apiConfigSnapshot
         self.lastSeekAnchor = nil
         applyPerBookRateIfAvailable(for: book.id)
+        TTSMultiCharacterCastStore.shared.syncIfEnabled(
+            bookID: book.id,
+            modelContext: modelContext,
+            engineConfig: engineConfig
+        )
+        let sceneAuto = SceneAutomationStore.shared
+        if sceneAuto.isEnabled,
+           sceneAuto.currentPeriod() == .night,
+           sceneAuto.nightSleepTimerMinutes > 0,
+           sleepTimerMode == .off {
+            setSleepTimer(minutes: sceneAuto.nightSleepTimerMinutes)
+        }
 
         startTextPlayback(
             bookTitle: book.title,

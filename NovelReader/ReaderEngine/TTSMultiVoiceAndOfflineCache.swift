@@ -53,8 +53,8 @@ final class TTSMultiCharacterCastStore {
         "连忙", "顿时", "不由", "不禁", "一边", "一面", "同时", "最后", "终于", "已经"
     ]
 
-    private nonisolated static let femaleMarkers = ["她", "少女", "女子", "姑娘", "师姐", "师妹", "夫人", "小姐", "公主", "女帝", "仙子", "娘", "姐", "妹", "妃", "后"]
-    private nonisolated static let maleMarkers = ["他", "少年", "男子", "老者", "老人", "师兄", "师弟", "公子", "少爷", "长老", "掌门", "皇帝", "将军", "大汉", "兄", "叔", "爷"]
+    private nonisolated static let femaleMarkers = ["她", "女", "少女", "女子", "姑娘", "师姐", "师妹", "夫人", "小姐", "公主", "女帝", "仙子", "御姐", "萝莉", "娘", "姐", "妹", "妃", "后"]
+    private nonisolated static let maleMarkers = ["他", "男", "少年", "男子", "老者", "老人", "大叔", "青年", "书生", "师兄", "师弟", "公子", "少爷", "长老", "掌门", "皇帝", "将军", "大汉", "兄", "叔", "爷"]
 
     private nonisolated static let beforeSpeakerRegex = try? NSRegularExpression(
         pattern: #"([\p{Han}]{2,4})(?:微微|淡淡|轻声|低声|沉声|冷冷|冷哼|皱眉|苦笑|微笑|笑了笑|摇头|点头|看着[^，。：:]{0,6}|缓缓|突然|连忙)?(?:说道|开口道|开口|问道|笑道|喝道|冷笑道|叹道|答道|回道|叫道|喊道|低语道|轻语道|沉声道|喃喃道|怒道|道|说|问|笑|叹|哼|喊)[：:，,\s]*$"#
@@ -366,6 +366,38 @@ final class TTSMultiCharacterCastStore {
             persist()
         }
         return assigned
+    }
+
+    /// Automatically syncs archived AI characters into the multi-character theater voice cast
+    /// whenever multi-character theater mode is enabled.
+    @discardableResult
+    func syncIfEnabled(
+        bookID: UUID,
+        modelContext: ModelContext,
+        engineConfig: TTSEngineConfigStore = TTSEngineConfigStore(),
+        throughChapterIndex: Int = Int.max
+    ) -> Int {
+        guard isEnabled else { return 0 }
+        let entries = BookCharacterStore.entries(
+            bookID: bookID,
+            throughChapterIndex: throughChapterIndex,
+            in: modelContext
+        )
+        guard !entries.isEmpty else { return 0 }
+        let narrationVoice: String
+        switch engineConfig.activeEngine {
+        case .edgeTTS: narrationVoice = engineConfig.edgeVoiceID
+        case .openAICompat: narrationVoice = engineConfig.openAIVoice
+        case .customHTTP: narrationVoice = engineConfig.customHTTP.id.uuidString
+        case .system: narrationVoice = ""
+        }
+        return syncFromCharacterArchive(
+            entries: entries,
+            for: bookID,
+            engine: engineConfig.activeEngine,
+            narrationVoice: narrationVoice,
+            customProfiles: engineConfig.savedCustomHTTPProfiles
+        )
     }
 
     /// Batch-assigns gender-aware voices from the active engine pool for discovered/imported

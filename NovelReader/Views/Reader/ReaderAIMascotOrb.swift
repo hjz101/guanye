@@ -118,6 +118,8 @@ struct ReaderAIMascotOrbHostView: View {
     @State private var autoDismissToastTask: Task<Void, Never>?
     @State private var sessionStartedAt = Date()
     @State private var activeReminder: ReaderButlerReminder? = nil
+    @State private var echoedClue: ForeshadowingClue? = nil
+    @State private var shownEchoChapters: Set<Int> = []
     @State private var chapterDwellTask: Task<Void, Never>? = nil
     @State private var verifiedReadChapters: Set<Int> = []
     @State private var showPickerSheet = false
@@ -173,6 +175,7 @@ struct ReaderAIMascotOrbHostView: View {
                             && !status.isRunning
                             && status.phase == .idle
                             && activeReminder == nil
+                            && echoedClue == nil
                         let peekOffset: CGFloat = shouldPeek ? (isLeadingEdge ? -18 : 18) : 0
                         return CGPoint(x: restPoint.x + peekOffset, y: restPoint.y)
                     }()
@@ -183,6 +186,9 @@ struct ReaderAIMascotOrbHostView: View {
                                 .transition(.scale(scale: 0.92).combined(with: .opacity))
                         } else if let reminder = activeReminder {
                             reminderBubble(reminder, at: activePoint, canvasSize: proxy.size)
+                                .transition(.scale(scale: 0.92).combined(with: .opacity))
+                        } else if let clue = echoedClue {
+                            foreshadowingEchoBubble(clue, at: activePoint, canvasSize: proxy.size)
                                 .transition(.scale(scale: 0.92).combined(with: .opacity))
                         }
 
@@ -231,6 +237,7 @@ struct ReaderAIMascotOrbHostView: View {
                     .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isMergedTTSCapsule)
                     .animation(.easeInOut(duration: 0.2), value: status.phase)
                     .animation(.easeInOut(duration: 0.2), value: activeReminder?.id)
+                    .animation(.easeInOut(duration: 0.2), value: echoedClue?.id)
                 }
             }
         }
@@ -239,9 +246,15 @@ struct ReaderAIMascotOrbHostView: View {
             butler.resetSessionEyeRestCounter()
             scheduleIdleDock()
             scheduleChapterDwellVerification(for: currentChapterIndex)
+            evaluateForeshadowingEcho(for: currentChapterIndex)
         }
         .onChange(of: currentChapterIndex) { _, newChapter in
+            echoedClue = nil
             scheduleChapterDwellVerification(for: newChapter)
+            evaluateForeshadowingEcho(for: newChapter)
+        }
+        .onChange(of: currentChapterParagraphs.count) { _, _ in
+            evaluateForeshadowingEcho(for: currentChapterIndex)
         }
         .onDisappear {
             idleDockTask?.cancel()
@@ -596,6 +609,100 @@ struct ReaderAIMascotOrbHostView: View {
         .position(x: bubbleX, y: bubbleY)
     }
 
+    @ViewBuilder
+    private func foreshadowingEchoBubble(_ clue: ForeshadowingClue, at orbPoint: CGPoint, canvasSize: CGSize) -> some View {
+        let bubbleWidth = min(256, max(196, canvasSize.width - 96))
+        let placeAbove = orbPoint.y > 160
+        let bubbleX = isLeadingEdge
+            ? min(canvasSize.width - bubbleWidth / 2 - 14, max(bubbleWidth / 2 + 14, orbPoint.x + bubbleWidth / 2 - 20))
+            : max(bubbleWidth / 2 + 14, min(canvasSize.width - bubbleWidth / 2 - 14, orbPoint.x - bubbleWidth / 2 + 20))
+        let bubbleY = placeAbove ? orbPoint.y - 72 : orbPoint.y + 72
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkle.magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+                Text("伏笔回响 · 第 \(clue.chapterIndex + 1) 章埋笔")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    echoedClue = nil
+                    scheduleIdleDock()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            Text(clue.note.isEmpty ? clue.excerpt : clue.note)
+                .font(.caption2)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(2)
+            HStack(spacing: 10) {
+                Button("回看埋笔") {
+                    let target = clue.chapterIndex
+                    echoedClue = nil
+                    scheduleIdleDock()
+                    onJumpToChapter(target)
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button("标记回收") {
+                    ForeshadowingStore.shared.markResolved(
+                        id: clue.id,
+                        atChapterIndex: currentChapterIndex,
+                        chapterTitle: currentChapterTitle,
+                        resolutionNote: "阅读第 \(currentChapterIndex + 1) 章时回响回收"
+                    )
+                    echoedClue = nil
+                    scheduleIdleDock()
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.primaryButtonFg)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 26)
+                .background(palette.accent, in: Capsule())
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(width: bubbleWidth, alignment: .leading)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+        .shadow(color: palette.shelfShadow.opacity(0.18), radius: 12, y: 4)
+        .position(x: bubbleX, y: bubbleY)
+    }
+
+    private func evaluateForeshadowingEcho(for chapterIndex: Int) {
+        guard !hidden,
+              chapterIndex > 0,
+              !shownEchoChapters.contains(chapterIndex),
+              !currentChapterParagraphs.isEmpty,
+              status.phase == .idle,
+              activeReminder == nil else { return }
+        let sample = currentChapterParagraphs.prefix(40).joined(separator: "\n")
+        if let hit = ForeshadowingStore.shared.matchingPendingClues(
+            for: book.id,
+            inChapterText: sample,
+            currentChapterIndex: chapterIndex
+        ).first {
+            shownEchoChapters.insert(chapterIndex)
+            cancelIdleDock()
+            isDockedHalfHidden = false
+            echoedClue = hit
+        }
+    }
+
     private var mascotOrbButton: some View {
         Button {
             handlePrimaryTap()
@@ -819,10 +926,10 @@ struct ReaderAIMascotOrbHostView: View {
 
     private func scheduleIdleDock() {
         idleDockTask?.cancel()
-        guard !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
+        guard !status.isRunning, status.phase == .idle, activeReminder == nil, echoedClue == nil else { return }
         idleDockTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3.2))
-            guard !Task.isCancelled, !isDragging, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
+            guard !Task.isCancelled, !isDragging, !status.isRunning, status.phase == .idle, activeReminder == nil, echoedClue == nil else { return }
             withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
                 isDockedHalfHidden = true
             }

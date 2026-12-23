@@ -206,7 +206,8 @@ enum SilentSourceFailoverEngine {
             targetAuthor: bookAuthor,
             currentSourceURL: currentSourceURL,
             currentBookURL: currentBookURL,
-            prioritizeAlternatives: true
+            prioritizeAlternatives: true,
+            healthRecords: healthScores
         )
         let topCandidates = ranked
             .filter { !$0.isCurrent && $0.score >= 45 }

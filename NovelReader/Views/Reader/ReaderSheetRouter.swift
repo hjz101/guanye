@@ -160,6 +160,7 @@ extension ReaderView {
                     lightweightChapterRows: true,
                     bookmarks: appPrivacyLocked || vm.isPrivacyLocked ? [] : book.sortedBookmarks,
                     notes: appPrivacyLocked ? [] : vm.tocNotes,
+                    foreshadowingChapterIndices: appPrivacyLocked ? [] : ForeshadowingStore.shared.clueChapterIndices(for: book.id),
                     onSelectBookmark: { bookmark in
                         guard !appPrivacyLocked, !vm.isPrivacyLocked,
                               book.bookmarks.contains(where: { $0.id == bookmark.id }) else { return }

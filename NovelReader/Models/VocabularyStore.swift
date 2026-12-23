@@ -36,11 +36,13 @@ final class VocabularyStore {
         translation: String,
         contextSentence: String = "",
         bookTitle: String = "",
-        chapterTitle: String = ""
+        chapterTitle: String = "",
+        syncToSpacedRepetition: Bool = true
     ) {
         let trimmedWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedWord.isEmpty else { return }
         let trimmedTranslation = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedEntry: VocabularyEntry
         if let idx = entries.firstIndex(where: { $0.word.caseInsensitiveCompare(trimmedWord) == .orderedSame }) {
             if !trimmedTranslation.isEmpty {
                 entries[idx].translation = trimmedTranslation
@@ -49,19 +51,22 @@ final class VocabularyStore {
                 entries[idx].contextSentence = contextSentence
             }
             entries[idx].isMastered = false
+            savedEntry = entries[idx]
         } else {
-            entries.insert(
-                VocabularyEntry(
-                    word: trimmedWord,
-                    translation: trimmedTranslation,
-                    contextSentence: contextSentence,
-                    bookTitle: bookTitle,
-                    chapterTitle: chapterTitle
-                ),
-                at: 0
+            let entry = VocabularyEntry(
+                word: trimmedWord,
+                translation: trimmedTranslation,
+                contextSentence: contextSentence,
+                bookTitle: bookTitle,
+                chapterTitle: chapterTitle
             )
+            entries.insert(entry, at: 0)
+            savedEntry = entry
         }
         persist()
+        if syncToSpacedRepetition && defaults === UserDefaults.standard {
+            SpacedRepetitionStore.shared.syncFromVocabularyAndHighlights(vocabularyEntries: [savedEntry])
+        }
     }
 
     func toggleMastered(id: UUID) {

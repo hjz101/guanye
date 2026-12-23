@@ -741,6 +741,9 @@ final class AICompanionAutoCollector {
                 into: modelContext
             )) ?? 0
             try? modelContext.save()
+            if addedChars > 0 {
+                TTSMultiCharacterCastStore.shared.syncIfEnabled(bookID: bookID, modelContext: modelContext)
+            }
         }
 
         var addedClues = 0

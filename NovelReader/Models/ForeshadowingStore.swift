@@ -102,6 +102,105 @@ final class ForeshadowingStore {
         clues.filter { $0.bookID == bookID && $0.status == .pending }.count
     }
 
+    func clueChapterIndices(for bookID: UUID) -> Set<Int> {
+        var indices: Set<Int> = []
+        for clue in clues where clue.bookID == bookID {
+            indices.insert(clue.chapterIndex)
+            if let resolved = clue.resolvedChapterIndex {
+                indices.insert(resolved)
+            }
+        }
+        return indices
+    }
+
+    func matchingPendingClues(
+        for bookID: UUID,
+        inChapterText chapterText: String,
+        currentChapterIndex: Int
+    ) -> [ForeshadowingClue] {
+        Self.matchingPendingClues(
+            in: clues(for: bookID),
+            chapterText: chapterText,
+            currentChapterIndex: currentChapterIndex
+        )
+    }
+
+    /// Pure deterministic matcher detecting whether a later chapter's prose echoes any earlier
+    /// unresolved foreshadowing clue via distinctive quoted/named anchor tokens.
+    nonisolated static func matchingPendingClues(
+        in clues: [ForeshadowingClue],
+        chapterText: String,
+        currentChapterIndex: Int
+    ) -> [ForeshadowingClue] {
+        guard !chapterText.isEmpty, currentChapterIndex > 0 else { return [] }
+        let stopWords: Set<String> = [
+            "这个", "那个", "什么", "怎么", "为什么", "似乎", "可能", "应该", "已经", "但是",
+            "不过", "因为", "所以", "如果", "而且", "还是", "没有", "不是", "他们", "她们",
+            "自己", "这里", "那里", "时候", "事情", "问题", "地方", "东西", "之后", "之前",
+            "伏笔", "线索", "疑点", "隐情", "设定", "神秘", "隐藏", "身份", "背后", "真相"
+        ]
+        let separators = CharacterSet.alphanumerics.inverted
+
+        func anchorTokens(for clue: ForeshadowingClue) -> [String] {
+            var tokens: [String] = []
+            var seen: Set<String> = []
+            // 1. Prefer explicitly quoted terms (「...」, 《...》, “...”) from note/excerpt.
+            let combined = "\(clue.note) \(clue.excerpt)"
+            if let quoteRegex = try? NSRegularExpression(pattern: #"[「『《“"【]([^」』》”"】]{2,8})[」』》”"】]"#) {
+                let ns = combined as NSString
+                for m in quoteRegex.matches(in: combined, range: NSRange(location: 0, length: ns.length)) where m.numberOfRanges >= 2 {
+                    let t = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if t.count >= 2, !stopWords.contains(t), !seen.contains(t) {
+                        seen.insert(t)
+                        tokens.append(t)
+                    }
+                }
+            }
+            // 2. Fallback to distinctive 2-6 character chunks from note first, then excerpt.
+            for raw in combined.components(separatedBy: separators) {
+                let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard t.count >= 2 else { continue }
+                if t.count <= 6 {
+                    if !stopWords.contains(t), !seen.contains(t) {
+                        seen.insert(t)
+                        tokens.append(t)
+                    }
+                } else {
+                    // Slide 3-char distinctive windows over short phrases in the note only.
+                    let chars = Array(t)
+                    if chars.count <= 14 {
+                        let head = String(chars.prefix(4))
+                        let tail = String(chars.suffix(4))
+                        for piece in [head, tail] where !stopWords.contains(piece) && !seen.contains(piece) {
+                            seen.insert(piece)
+                            tokens.append(piece)
+                        }
+                    }
+                }
+                if tokens.count >= 8 { break }
+            }
+            return tokens
+        }
+
+        return clues.filter { clue in
+            guard clue.status == .pending, clue.chapterIndex < currentChapterIndex else { return false }
+            let anchors = anchorTokens(for: clue)
+            guard !anchors.isEmpty else { return false }
+            var strongHit = false
+            var shortHits = 0
+            for token in anchors where chapterText.contains(token) {
+                if token.count >= 3 {
+                    strongHit = true
+                    break
+                } else {
+                    shortHits += 1
+                    if shortHits >= 2 { break }
+                }
+            }
+            return strongHit || shortHits >= 2
+        }
+    }
+
     @discardableResult
     func addClue(
         bookID: UUID,

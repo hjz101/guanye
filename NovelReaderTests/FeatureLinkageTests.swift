@@ -1,0 +1,174 @@
+import Foundation
+import Testing
+@testable import NovelReader
+
+@Suite("Cross-Feature Linkage Tests")
+struct FeatureLinkageTests {
+
+    @Test func mimoVoiceGenderHintMatchesStandaloneChineseGenderTokens() {
+        #expect(TTSMultiCharacterCastStore.detectGenderHint(in: "MiMo-雪栀（女，23岁，清冷疏离）") == .female)
+        #expect(TTSMultiCharacterCastStore.detectGenderHint(in: "MiMo-青峰（男，32岁，沉稳磁性）") == .male)
+        #expect(TTSMultiCharacterCastStore.detectGenderHint(in: "男女混音播报") == .unknown)
+    }
+
+    @Test @MainActor func highlightRuleStoreImportsAndDeduplicatesAIArchive() {
+        let suite = "test.linkage.highlight.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = HighlightRuleStore(defaults: defaults)
+        let added = store.importFromAIArchive(
+            characterNames: ["赵玖", "岳飞", "韩世忠", "林景默", "赵鼎", "李纲", "完颜宗翰", "赵玖"],
+            codexNames: ["靖康之变", "御营司", "靖康之变"],
+            bookTitle: "绍宋"
+        )
+        #expect(added == 3)
+        #expect(store.enabledRules(forBookTitle: "绍宋").count == 3)
+        #expect(store.enabledRules(forBookTitle: "其他书籍").isEmpty)
+
+        // Second identical import must be idempotent (0 changes).
+        let repeated = store.importFromAIArchive(
+            characterNames: ["赵玖", "岳飞", "韩世忠", "林景默", "赵鼎", "李纲", "完颜宗翰"],
+            codexNames: ["靖康之变", "御营司"],
+            bookTitle: "绍宋"
+        )
+        #expect(repeated == 0)
+    }
+
+    @Test func foreshadowingMatcherDetectsLaterChapterEchoOnly() {
+        let bookID = UUID()
+        let pending = ForeshadowingClue(
+            bookID: bookID,
+            bookTitle: "绍宋",
+            chapterIndex: 5,
+            chapterTitle: "第六章",
+            excerpt: "怀中藏着半块「青龙玉佩」",
+            note: "青龙玉佩的真实来历",
+            status: .pending
+        )
+        let resolved = ForeshadowingClue(
+            bookID: bookID,
+            bookTitle: "绍宋",
+            chapterIndex: 3,
+            chapterTitle: "第四章",
+            excerpt: "黑衣剑客留下断剑",
+            note: "断剑主人",
+            status: .resolved
+        )
+
+        // Same chapter (5) must NOT echo back immediately.
+        let sameChapter = ForeshadowingStore.matchingPendingClues(
+            in: [pending, resolved],
+            chapterText: "赵玖取出青龙玉佩细看。",
+            currentChapterIndex: 5
+        )
+        #expect(sameChapter.isEmpty)
+
+        // Later chapter (42) echoing the pending clue must match; resolved clue must be skipped.
+        let laterChapter = ForeshadowingStore.matchingPendingClues(
+            in: [pending, resolved],
+            chapterText: "那使臣竟也掏出半块青龙玉佩，与断剑主人同出一脉。",
+            currentChapterIndex: 42
+        )
+        #expect(laterChapter.count == 1)
+        #expect(laterChapter.first?.id == pending.id)
+    }
+
+    @Test func tasteWeightsRewardDeepReadingAndHealthScoreAffectsSourceRanker() {
+        let deepHistory = TasteBookSample(
+            title: "绍宋",
+            intro: "穿越南宋抗金历史权谋",
+            tags: ["历史", "权谋"],
+            readingStatus: .reading,
+            starRating: 0,
+            readChapters: 334,
+            readingMinutes: 420
+        )
+        let skimmedModern = TasteBookSample(
+            title: "某都市文",
+            intro: "都市日常",
+            tags: ["都市"],
+            readingStatus: .reading,
+            starRating: 0,
+            readChapters: 2,
+            readingMinutes: 3
+        )
+        let weights = TasteProfileEngine.computeTagWeights(from: [deepHistory, skimmedModern])
+        #expect((weights["历史"] ?? 0) > (weights["都市"] ?? 0) + 1.5)
+
+        let fastCandidate = SearchBookResult(
+            id: "fast-1",
+            title: "绍宋",
+            author: "榴弹怕水",
+            intro: "",
+            coverURL: nil,
+            bookURL: "https://fast.example/1",
+            tocURL: "",
+            latestChapter: "第800章",
+            sourceName: "极速源",
+            sourceIdentifier: "https://fast.example",
+            sourceType: .legadoSource,
+            wordCount: nil,
+            kind: nil
+        )
+        let failedCandidate = SearchBookResult(
+            id: "bad-1",
+            title: "绍宋",
+            author: "榴弹怕水",
+            intro: "",
+            coverURL: nil,
+            bookURL: "https://bad.example/1",
+            tocURL: "",
+            latestChapter: "第800章",
+            sourceName: "失效源",
+            sourceIdentifier: "https://bad.example",
+            sourceType: .legadoSource,
+            wordCount: nil,
+            kind: nil
+        )
+        let records: [String: BookSourceHealthRecord] = [
+            "https://fast.example": BookSourceHealthRecord(
+                sourceURL: "https://fast.example",
+                latencyMs: 280,
+                tier: .fast,
+                lastError: nil,
+                resultCount: 5,
+                successCount: 10,
+                failCount: 0,
+                lastCheckedAt: .now
+            ),
+            "https://bad.example": BookSourceHealthRecord(
+                sourceURL: "https://bad.example",
+                latencyMs: nil,
+                tier: .failed,
+                lastError: "timeout",
+                resultCount: 0,
+                successCount: 0,
+                failCount: 5,
+                lastCheckedAt: .now
+            )
+        ]
+        let ranked = SourceSwitchRanker.rank(
+            candidates: [(failedCandidate, 500), (fastCandidate, 500)],
+            targetTitle: "绍宋",
+            targetAuthor: "榴弹怕水",
+            currentSourceURL: "https://other.example",
+            currentBookURL: "https://other.example/1",
+            healthRecords: records
+        )
+        #expect(ranked.first?.item.sourceIdentifier == "https://fast.example")
+        #expect((ranked.first?.score ?? 0) > (ranked.last?.score ?? 0) + 20)
+    }
+
+    @Test func bookReadingProfileDecodesLegacyJSONAndPreservesSceneFields() throws {
+        let profile = BookReadingProfile(
+            fontFamily: .songti,
+            ttsCustomHTTPProfileID: "mimo-1",
+            preferredAmbientSoundID: AmbientSoundItem.builtInNightRainID
+        )
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(BookReadingProfile.self, from: data)
+        #expect(decoded.ttsCustomHTTPProfileID == "mimo-1")
+        #expect(decoded.preferredAmbientSoundID == AmbientSoundItem.builtInNightRainID)
+    }
+}

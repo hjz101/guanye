@@ -5,9 +5,13 @@ extension DiscoverView {
     func applyDiscoverSourceOrderingToLoadedShelves() {
         guard !aggregatedShelves.isEmpty else { return }
         let rankByURL = Dictionary(uniqueKeysWithValues: exploreSources.enumerated().map { ($1.bookSourceUrl, $0) })
+        let healthRecords = BookSourceHealthStore.shared.records
         let reordered = aggregatedShelves.enumerated().sorted { lhs, rhs in
             if lhs.element.sourceURL == "__custom_api__" { return false }
             if rhs.element.sourceURL == "__custom_api__" { return true }
+            let lFailed = healthRecords[lhs.element.sourceURL]?.tier == .failed
+            let rFailed = healthRecords[rhs.element.sourceURL]?.tier == .failed
+            if lFailed != rFailed { return !lFailed }
             let lRank = rankByURL[lhs.element.sourceURL] ?? (exploreSources.count + lhs.offset)
             let rRank = rankByURL[rhs.element.sourceURL] ?? (exploreSources.count + rhs.offset)
             return lRank < rRank

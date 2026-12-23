@@ -19,6 +19,7 @@ struct ReaderTOCView: View {
     var lightweightChapterRows: Bool = true
     var bookmarks: [Bookmark]? = nil
     var notes: [LocalReaderNote]? = nil
+    var foreshadowingChapterIndices: Set<Int> = []
     var onSelectBookmark: ((Bookmark) -> Void)? = nil
     var onDeleteBookmark: ((Bookmark) -> Void)? = nil
     var onSelectNote: ((LocalReaderNote) -> Void)? = nil
@@ -45,6 +46,7 @@ struct ReaderTOCView: View {
         lightweightChapterRows: Bool = true,
         bookmarks: [Bookmark]? = nil,
         notes: [LocalReaderNote]? = nil,
+        foreshadowingChapterIndices: Set<Int> = [],
         onSelectBookmark: ((Bookmark) -> Void)? = nil,
         onDeleteBookmark: ((Bookmark) -> Void)? = nil,
         onSelectNote: ((LocalReaderNote) -> Void)? = nil,
@@ -64,6 +66,7 @@ struct ReaderTOCView: View {
         self.lightweightChapterRows = lightweightChapterRows
         self.bookmarks = bookmarks
         self.notes = notes
+        self.foreshadowingChapterIndices = foreshadowingChapterIndices
         self.onSelectBookmark = onSelectBookmark
         self.onDeleteBookmark = onDeleteBookmark
         self.onSelectNote = onSelectNote
@@ -318,6 +321,12 @@ struct ReaderTOCView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
+                        let annotatedChapters: Set<Int> = {
+                            var s: Set<Int> = []
+                            for bm in (bookmarks ?? []) { s.insert(bm.chapterIndex) }
+                            for n in (notes ?? []) { s.insert(n.chapterIndex) }
+                            return s
+                        }()
                         ScrollViewReader { proxy in
                             ZStack(alignment: .bottomTrailing) {
                                 List(displayedEntries) { entry in
@@ -331,6 +340,8 @@ struct ReaderTOCView: View {
                                             isCurrent: isCurrent,
                                             isCached: entry.isCached,
                                             isAudioBook: isAudioBook,
+                                            hasForeshadowing: foreshadowingChapterIndices.contains(entry.position),
+                                            hasAnnotation: annotatedChapters.contains(entry.position),
                                             titleFont: isCurrent ? currentTitleFont : regularTitleFont,
                                             accent: currentPalette.accent,
                                             inkPrimary: currentPalette.inkPrimary,
@@ -560,6 +571,8 @@ private struct TOCChapterRowLabel: View, Equatable {
     let isCurrent: Bool
     let isCached: Bool
     let isAudioBook: Bool
+    let hasForeshadowing: Bool
+    let hasAnnotation: Bool
     let titleFont: Font
     let accent: Color
     let inkPrimary: Color
@@ -579,6 +592,18 @@ private struct TOCChapterRowLabel: View, Equatable {
                 .lineLimit(1)
 
             Spacer()
+
+            if hasForeshadowing {
+                Image(systemName: "sparkle.magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(accent.opacity(0.88))
+            }
+
+            if hasAnnotation {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(inkMuted.opacity(0.85))
+            }
 
             if isCached {
                 Image(systemName: "checkmark.circle.fill")

@@ -66,6 +66,7 @@ struct DiscoverView: View {
     }
 
     @Environment(\.colorScheme) var colorScheme
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.appPrivacyLocked) private var appPrivacyLocked
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(ReaderSettingsStore.self) var settings
@@ -209,6 +210,9 @@ struct DiscoverView: View {
                 focusedLoadTask = nil
                 cancelAllLazySingleStoreShelfLoads()
                 isApplyingFilter = false
+            }
+            .onAppear {
+                TasteProfileStore.shared.rebuildIfNeeded(modelContext: modelContext)
             }
             .onChange(of: settings.discoverSourceOrder) { _, _ in
                 applyDiscoverSourceOrderingToLoadedShelves()

@@ -223,6 +223,10 @@ extension TTSPlayer {
             if let openAI = profile.ttsOpenAIVoice, !openAI.isEmpty {
                 snap.openAIVoice = openAI
             }
+            if let customID = profile.ttsCustomHTTPProfileID, !customID.isEmpty,
+               let matched = engineConfig.savedCustomHTTPProfiles.first(where: { $0.id.uuidString == customID }) {
+                snap.customHTTP = matched
+            }
         }
         return snap
     }

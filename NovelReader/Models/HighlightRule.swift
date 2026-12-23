@@ -279,6 +279,72 @@ final class HighlightRuleStore {
         persist()
     }
 
+    /// Generates deduplicated, color-coded book-scoped highlight rules directly from AI companion
+    /// character & worldbuilding archives (returns the number of new/updated rules applied).
+    @discardableResult
+    func importFromAIArchive(
+        characterNames: [String],
+        codexNames: [String],
+        bookTitle: String
+    ) -> Int {
+        let trimmedBook = bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBook.isEmpty else { return 0 }
+
+        func cleanUnique(_ raw: [String], maxCount: Int) -> [String] {
+            var seen: Set<String> = []
+            var out: [String] = []
+            for item in raw {
+                let t = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard t.count >= 2, t.count <= 12, !seen.contains(t) else { continue }
+                seen.insert(t)
+                out.append(t)
+                if out.count >= maxCount { break }
+            }
+            return out
+        }
+
+        let chars = cleanUnique(characterNames, maxCount: 24)
+        let coreChars = Array(chars.prefix(6))
+        let sideChars = Array(chars.dropFirst(6))
+        let codex = cleanUnique(codexNames, maxCount: 20)
+
+        let buckets: [(name: String, terms: [String], color: HighlightInkColor, style: HighlightRuleStyle)] = [
+            ("AI 人物 · 核心", coreChars, .cinnabar, .textColor),
+            ("AI 人物 · 配角", sideChars, .indigo, .textColor),
+            ("AI 设定 · 世界观", codex, .celadon, .underline)
+        ]
+
+        var touched = 0
+        for bucket in buckets where !bucket.terms.isEmpty {
+            let pattern = bucket.terms.joined(separator: ",")
+            if let idx = rules.firstIndex(where: { $0.name == bucket.name && $0.scope == trimmedBook }) {
+                if rules[idx].pattern != pattern {
+                    rules[idx].pattern = pattern
+                    rules[idx].isEnabled = true
+                    touched += 1
+                }
+            } else {
+                rules.insert(
+                    HighlightRule(
+                        name: bucket.name,
+                        pattern: pattern,
+                        isRegex: false,
+                        colorHex: bucket.color.hex,
+                        style: bucket.style,
+                        isEnabled: true,
+                        scope: trimmedBook
+                    ),
+                    at: 0
+                )
+                touched += 1
+            }
+        }
+        if touched > 0 {
+            persist()
+        }
+        return touched
+    }
+
     private func load() {
         guard let data = defaults.data(forKey: Keys.rulesJSON),
               let decoded = try? JSONDecoder().decode([HighlightRule].self, from: data) else {

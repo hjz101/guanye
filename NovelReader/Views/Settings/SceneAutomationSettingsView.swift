@@ -62,7 +62,8 @@ struct SceneAutomationSettingsView: View {
                             themePackID: $store.nightThemePackID,
                             readerTheme: $store.nightReaderTheme,
                             shelfLayout: $store.nightShelfLayout,
-                            shelfFullscreen: $store.nightShelfFullscreen
+                            shelfFullscreen: $store.nightShelfFullscreen,
+                            isNightPeriod: true
                         )
                     }
 
@@ -352,7 +353,8 @@ struct SceneAutomationSettingsView: View {
         themePackID: Binding<String>,
         readerTheme: Binding<ReaderTheme>,
         shelfLayout: Binding<BookshelfLayoutMode>,
-        shelfFullscreen: Binding<Bool>
+        shelfFullscreen: Binding<Bool>,
+        isNightPeriod: Bool = false
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -433,6 +435,56 @@ struct SceneAutomationSettingsView: View {
                     Toggle("", isOn: shelfFullscreen)
                         .labelsHidden()
                         .tint(palette.accent)
+                }
+            }
+
+            if isNightPeriod {
+                Divider().opacity(0.18).padding(.leading, 34)
+
+                HStack(spacing: 10) {
+                    Image(systemName: "eye.trianglebadge.exclamationmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("夜间自动开启护眼滤镜")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("切入夜间自动开启暖光护眼，日间自动恢复")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $store.nightEnableEyeCare)
+                        .labelsHidden()
+                        .tint(palette.accent)
+                }
+
+                Divider().opacity(0.18).padding(.leading, 34)
+
+                configRow(icon: "moon.zzz", label: "夜间听书定时") {
+                    Picker("夜间听书定时", selection: $store.nightSleepTimerMinutes) {
+                        Text("不自动定时").tag(0)
+                        Text("15 分钟").tag(15)
+                        Text("30 分钟").tag(30)
+                        Text("45 分钟").tag(45)
+                        Text("60 分钟").tag(60)
+                    }
+                    .pickerStyle(.menu)
+                    .tint(palette.accent)
+                }
+
+                Divider().opacity(0.18).padding(.leading, 34)
+
+                configRow(icon: "cloud.rain", label: "夜间默认白噪音") {
+                    Picker("夜间默认白噪音", selection: $store.nightAmbientSoundID) {
+                        Text("保持当前").tag("")
+                        ForEach(AmbientSoundItem.builtInItems) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(palette.accent)
                 }
             }
         }

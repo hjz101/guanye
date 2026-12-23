@@ -18,7 +18,8 @@ enum SourceSwitchRanker {
         targetAuthor: String,
         currentSourceURL: String,
         currentBookURL: String,
-        prioritizeAlternatives: Bool = false
+        prioritizeAlternatives: Bool = false,
+        healthRecords: [String: BookSourceHealthRecord] = [:]
     ) -> [RankedEntry] {
         let entries = candidates.map { entry -> RankedEntry in
             let isCurrent = (entry.item.sourceIdentifier == currentSourceURL && entry.item.bookURL == currentBookURL)
@@ -27,7 +28,8 @@ enum SourceSwitchRanker {
                 latencyMs: entry.latencyMs,
                 targetTitle: targetTitle,
                 targetAuthor: targetAuthor,
-                isCurrent: isCurrent
+                isCurrent: isCurrent,
+                healthRecord: healthRecords[entry.item.sourceIdentifier]
             )
             return RankedEntry(item: entry.item, latencyMs: entry.latencyMs, score: s, isCurrent: isCurrent)
         }
@@ -50,7 +52,8 @@ enum SourceSwitchRanker {
         latencyMs: Int,
         targetTitle: String,
         targetAuthor: String,
-        isCurrent: Bool
+        isCurrent: Bool,
+        healthRecord: BookSourceHealthRecord? = nil
     ) -> Int {
         var total = 0
         let normTarget = AggregatedSearchBook.normalizeTitle(targetTitle)
@@ -84,6 +87,15 @@ enum SourceSwitchRanker {
             total += 16
         } else if latencyMs <= 2200 {
             total += 8
+        }
+
+        if let record = healthRecord {
+            switch record.tier {
+            case .fast: total += 10
+            case .normal: total += 4
+            case .slow: total -= 8
+            case .failed: total -= 22
+            }
         }
 
         if isCurrent {

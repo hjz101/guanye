@@ -20,6 +20,9 @@ final class SceneAutomationStore {
         static let nightShelfLayout = "sceneAutomation.nightShelfLayout.v1"
         static let dayShelfFullscreen = "sceneAutomation.dayShelfFullscreen.v1"
         static let nightShelfFullscreen = "sceneAutomation.nightShelfFullscreen.v1"
+        static let nightEnableEyeCare = "sceneAutomation.nightEnableEyeCare.v1"
+        static let nightSleepTimerMinutes = "sceneAutomation.nightSleepTimerMinutes.v1"
+        static let nightAmbientSoundID = "sceneAutomation.nightAmbientSoundID.v1"
     }
 
     enum Period: String {
@@ -63,6 +66,15 @@ final class SceneAutomationStore {
     var nightShelfFullscreen: Bool {
         didSet { defaults.set(nightShelfFullscreen, forKey: Keys.nightShelfFullscreen) }
     }
+    var nightEnableEyeCare: Bool {
+        didSet { defaults.set(nightEnableEyeCare, forKey: Keys.nightEnableEyeCare) }
+    }
+    var nightSleepTimerMinutes: Int {
+        didSet { defaults.set(nightSleepTimerMinutes, forKey: Keys.nightSleepTimerMinutes) }
+    }
+    var nightAmbientSoundID: String {
+        didSet { defaults.set(nightAmbientSoundID, forKey: Keys.nightAmbientSoundID) }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -77,6 +89,9 @@ final class SceneAutomationStore {
         self.nightShelfLayout = defaults.string(forKey: Keys.nightShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .deskFlatLay
         self.dayShelfFullscreen = defaults.object(forKey: Keys.dayShelfFullscreen) as? Bool ?? false
         self.nightShelfFullscreen = defaults.object(forKey: Keys.nightShelfFullscreen) as? Bool ?? true
+        self.nightEnableEyeCare = defaults.object(forKey: Keys.nightEnableEyeCare) as? Bool ?? false
+        self.nightSleepTimerMinutes = defaults.object(forKey: Keys.nightSleepTimerMinutes) as? Int ?? 0
+        self.nightAmbientSoundID = defaults.string(forKey: Keys.nightAmbientSoundID) ?? ""
     }
 
     func currentPeriod(now: Date = .now) -> Period {
@@ -113,6 +128,9 @@ final class SceneAutomationStore {
             settings.theme = dayReaderTheme
             settings.shelfLayoutMode = dayShelfLayout
             settings.shelfShowcaseFullscreen = dayShelfFullscreen
+            if nightEnableEyeCare && EyeCareSettingsStore.shared.isEnabled {
+                EyeCareSettingsStore.shared.isEnabled = false
+            }
         case .night:
             themeManager.appearanceMode = .dark
             if !nightThemePackID.isEmpty, themeManager.allPacks.contains(where: { $0.id == nightThemePackID }) {
@@ -121,6 +139,13 @@ final class SceneAutomationStore {
             settings.theme = nightReaderTheme
             settings.shelfLayoutMode = nightShelfLayout
             settings.shelfShowcaseFullscreen = nightShelfFullscreen
+            if nightEnableEyeCare {
+                EyeCareSettingsStore.shared.isEnabled = true
+            }
+            if !nightAmbientSoundID.isEmpty,
+               let item = AmbientSoundItem.builtInItems.first(where: { $0.id == nightAmbientSoundID }) {
+                AmbientSoundPlayer.shared.selectSound(item)
+            }
         }
     }
 }

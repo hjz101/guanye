@@ -474,6 +474,22 @@ extension ReaderView {
                         paragraphActionPill(title: "人物", icon: "person.text.rectangle") {
                             openCharacterQuickLookup(for: selection.text, vm: vm)
                         }
+                        paragraphActionPill(title: "记伏笔", icon: "sparkle.magnifyingglass") {
+                            let excerpt = selection.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !excerpt.isEmpty {
+                                ForeshadowingStore.shared.addClue(
+                                    bookID: book.id,
+                                    bookTitle: book.title,
+                                    chapterIndex: vm.currentChapterIndex,
+                                    chapterTitle: vm.currentChapterTitle,
+                                    excerpt: excerpt,
+                                    note: String(excerpt.prefix(80)),
+                                    category: .foreshadowing
+                                )
+                                showQuickToast("已记入本书伏笔线索")
+                            }
+                            selectedText = nil
+                        }
                         paragraphActionPill(title: "加高亮", icon: "capsule.inset.filled") {
                             let term = selection.text.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !term.isEmpty {

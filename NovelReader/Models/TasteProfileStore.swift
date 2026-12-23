@@ -10,6 +10,8 @@ struct TasteBookSample: Sendable, Hashable {
     let wordCountWan: Double?
     let readingStatus: BookReadingStatus
     let starRating: Int
+    let readChapters: Int
+    let readingMinutes: Double
 
     init(
         title: String,
@@ -17,7 +19,9 @@ struct TasteBookSample: Sendable, Hashable {
         tags: [String] = [],
         wordCountWan: Double? = nil,
         readingStatus: BookReadingStatus = .reading,
-        starRating: Int = 0
+        starRating: Int = 0,
+        readChapters: Int = 0,
+        readingMinutes: Double = 0
     ) {
         self.title = title
         self.intro = intro
@@ -25,6 +29,8 @@ struct TasteBookSample: Sendable, Hashable {
         self.wordCountWan = wordCountWan
         self.readingStatus = readingStatus
         self.starRating = starRating
+        self.readChapters = readChapters
+        self.readingMinutes = readingMinutes
     }
 }
 
@@ -138,6 +144,17 @@ enum TasteProfileEngine {
                 delta -= 1.5
             }
 
+            // Reward genuine deep-reading engagement (chapters read / minutes spent) when not dropped.
+            if sample.readingStatus != .dropped {
+                if sample.readChapters >= 200 || sample.readingMinutes >= 300 {
+                    delta += 2.5
+                } else if sample.readChapters >= 80 || sample.readingMinutes >= 120 {
+                    delta += 1.5
+                } else if sample.readChapters >= 20 || sample.readingMinutes >= 30 {
+                    delta += 0.6
+                }
+            }
+
             guard delta != 0 else { continue }
             let tags = sample.tags.isEmpty
                 ? extractTags(from: nil, intro: sample.intro, title: sample.title)
@@ -235,12 +252,21 @@ final class TasteProfileStore {
             .map { (tag: $0.key, weight: $0.value) }
     }
 
-    func rebuild(from books: [Book], reviewStore: BookReviewMetaStore = .shared) {
+    func rebuild(
+        from books: [Book],
+        sessions: [ReadingSession] = [],
+        reviewStore: BookReviewMetaStore = .shared
+    ) {
         let shelfBooks = books.filter(\.isInBookshelf)
         guard !shelfBooks.isEmpty else {
             tagWeights = [:]
             preferredWordCountRangeHint = nil
             return
+        }
+
+        var minutesByBook: [UUID: Double] = [:]
+        for session in sessions {
+            minutesByBook[session.bookID, default: 0] += Double(max(0, session.durationSeconds)) / 60.0
         }
 
         let samples: [TasteBookSample] = shelfBooks.map { book in
@@ -256,10 +282,20 @@ final class TasteProfileStore {
                 tags: tags,
                 wordCountWan: book.totalChapters > 0 ? Double(book.totalChapters) * 0.3 : nil,
                 readingStatus: book.readingStatus,
-                starRating: meta.starRating
+                starRating: meta.starRating,
+                readChapters: max(0, book.currentChapterIndex + (book.lastReadAt != nil ? 1 : 0)),
+                readingMinutes: minutesByBook[book.id] ?? 0
             )
         }
         rebuild(fromSamples: samples)
+    }
+
+    /// Rebuilds taste weights from persisted SwiftData books & reading sessions so Discover
+    /// and AI Companion recommendations automatically learn from real reading depth.
+    func rebuildIfNeeded(modelContext: ModelContext) {
+        let books = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        let sessions = (try? modelContext.fetch(FetchDescriptor<ReadingSession>())) ?? []
+        rebuild(from: books, sessions: sessions)
     }
 
     func rebuild(fromSamples samples: [TasteBookSample]) {

@@ -1,9 +1,11 @@
+import SwiftData
 import SwiftUI
 
 /// Management UI for automatic prose highlight rules (accessible from both Settings and inside ReaderView).
 struct HighlightRulesView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
 
     var currentBookID: UUID? = nil
@@ -189,13 +191,14 @@ struct HighlightRulesView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // 0. Quick Toolbox: Offline Character Scanner + Share/Import
+                // 0. Quick Toolbox: Offline Character Scanner + AI Archive Import + Share/Import
                 HStack(spacing: 8) {
                     Button {
                         showCharacterScanner = true
                     } label: {
                         Label("扫描高频人名", systemImage: "person.crop.rectangle.stack")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                             .foregroundStyle(palette.primaryButtonFg)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -203,11 +206,42 @@ struct HighlightRulesView: View {
                     }
                     .buttonStyle(.plain)
 
+                    if let bookID = currentBookID, !currentBookTitle.isEmpty {
+                        Button {
+                            let chars = BookCharacterStore.entries(
+                                bookID: bookID,
+                                throughChapterIndex: Int.max,
+                                in: modelContext
+                            ).map(\.name)
+                            let codex = WorldbuildingCodexStore.shared.entries(for: bookID).map(\.name)
+                            let count = store.importFromAIArchive(
+                                characterNames: chars,
+                                codexNames: codex,
+                                bookTitle: currentBookTitle
+                            )
+                            if chars.isEmpty && codex.isEmpty {
+                                showBanner("本书暂无 AI 伴读档案，请先在伴读页收集")
+                            } else {
+                                showBanner(count > 0 ? "已同步 \(count) 组 AI 人物/设定高亮规则" : "AI 档案高亮规则已是最新")
+                            }
+                        } label: {
+                            Label("AI 档案导入", systemImage: "sparkles")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .studyCard(palette, cornerRadius: 12)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     Button {
                         exportRulesToClipboard()
                     } label: {
                         Label("分享口令", systemImage: "square.and.arrow.up")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                             .foregroundStyle(palette.inkPrimary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
@@ -225,6 +259,7 @@ struct HighlightRulesView: View {
                     } label: {
                         Label("导入", systemImage: "square.and.arrow.down")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                             .foregroundStyle(palette.accent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)

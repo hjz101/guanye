@@ -503,6 +503,7 @@ struct LegadoHttpTTSImportSheet: View {
     @State private var rawJSON = ""
     @State private var feedback: String?
     @State private var isError = false
+    @State private var isImporting = false
 
     private var config: TTSEngineConfigStore { player.engineConfig }
 
@@ -510,20 +511,9 @@ struct LegadoHttpTTSImportSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("粘贴阅读 Legado 的 httpTTS JSON（支持单条或数组批量导入），将直接存入「自定义音频接口」已保存列表，不会覆盖已有配置：")
+                    Text("选择文件会自动解析保存，也可粘贴阅读 Legado httpTTS JSON 后点击「解析并保存」（支持批量导入，不覆盖已有配置）。")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
-
-                    TextEditor(text: $rawJSON)
-                        .font(.caption.monospaced())
-                        .frame(minHeight: 160)
-                        .scrollContentBackground(.hidden)
-                        .padding(10)
-                        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(palette.cardBorder, lineWidth: 0.8)
-                        )
 
                     HStack(spacing: 10) {
                         Button {
@@ -532,33 +522,31 @@ struct LegadoHttpTTSImportSheet: View {
                             Label("从文件导入", systemImage: "doc")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                                .frame(maxWidth: .infinity, minHeight: 42)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(palette.cardElevated, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .disabled(isImporting)
 
                         Button {
-                            let imported = config.importLegadoHttpTTSProfiles(rawJSON)
-                            if imported.isEmpty {
-                                isError = true
-                                feedback = "JSON 格式无效或缺少 url 字段"
-                            } else {
-                                isError = false
-                                feedback = imported.count == 1
-                                    ? "已保存接口「\(imported[0].name)」"
-                                    : "已批量保存 \(imported.count) 个自定义音频接口"
-                                if config.activeEngine == .customHTTP {
-                                    player.applyEngineSettingsChange()
-                                }
-                            }
+                            parseAndSavePastedJSON()
                         } label: {
-                            Text("解析并保存")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.primaryButtonFg)
-                                .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(palette.accent, in: Capsule())
+                            HStack(spacing: 6) {
+                                if isImporting {
+                                    ProgressView()
+                                        .tint(palette.primaryButtonFg)
+                                        .scaleEffect(0.8)
+                                }
+                                Text(isImporting ? "解析中..." : "解析并保存")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(palette.accent, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .disabled(isImporting || rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .opacity(isImporting || rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1)
                     }
 
                     if let feedback {
@@ -575,9 +563,39 @@ struct LegadoHttpTTSImportSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .groupedStudyCard(palette)
                     }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("粘贴 JSON（可选）")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            if !rawJSON.isEmpty {
+                                Button("清空") {
+                                    rawJSON = ""
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.accent)
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        TextEditor(text: $rawJSON)
+                            .font(.caption.monospaced())
+                            .frame(height: 180)
+                            .scrollContentBackground(.hidden)
+                            .padding(10)
+                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(palette.cardBorder, lineWidth: 0.8)
+                            )
+                    }
                 }
                 .padding(18)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollDismissesKeyboard(.interactively)
             .groupedStudyCanvas(palette)
             .navigationTitle("导入 Legado httpTTS")
             .navigationBarTitleDisplayMode(.inline)
@@ -590,28 +608,66 @@ struct LegadoHttpTTSImportSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .presentationBackground(palette.groupedCanvas)
+    }
+
+    private func parseAndSavePastedJSON() {
+        let snapshot = rawJSON
+        guard !snapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isImporting else { return }
+        isImporting = true
+        Task {
+            let parsed = await Task.detached(priority: .userInitiated) {
+                CustomHTTPTTSConfig.parseLegadoHttpTTSList(snapshot)
+            }.value
+            isImporting = false
+            let imported = config.importParsedLegadoHttpTTSProfiles(parsed)
+            if imported.isEmpty {
+                isError = true
+                feedback = "JSON 格式无效或缺少 url 字段"
+            } else {
+                isError = false
+                feedback = imported.count == 1
+                    ? "已保存接口「\(imported[0].name)」"
+                    : "已批量保存 \(imported.count) 个自定义音频接口"
+                if config.activeEngine == .customHTTP {
+                    player.applyEngineSettingsChange()
+                }
+            }
+        }
     }
 
     private func importFromFile() {
         SystemFilePicker.present(contentTypes: [.json, .plainText, .data], allowsMultipleSelection: true) { urls in
             guard !urls.isEmpty else { return }
-            var totalImported = 0
-            var lastRaw = ""
-            for url in urls {
-                guard let data = try? Data(contentsOf: url),
-                      let raw = String(data: data, encoding: .utf8) else { continue }
-                lastRaw = raw
-                totalImported += config.importLegadoHttpTTSProfiles(raw).count
-            }
-            if !lastRaw.isEmpty { rawJSON = lastRaw }
-            if totalImported == 0 {
-                isError = true
-                feedback = "所选文件内未发现有效的 httpTTS 配置"
-            } else {
-                isError = false
-                feedback = "已从 \(urls.count) 个文件导入并保存 \(totalImported) 个接口"
-                if config.activeEngine == .customHTTP {
-                    player.applyEngineSettingsChange()
+            isImporting = true
+            feedback = nil
+            Task {
+                // Read and parse off MainActor; never dump huge JSON files into TextEditor (prevents UI freeze).
+                let parsed: [CustomHTTPTTSConfig] = await Task.detached(priority: .userInitiated) {
+                    var collected: [CustomHTTPTTSConfig] = []
+                    for url in urls {
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        guard let rawData = try? Data(contentsOf: url) else { continue }
+                        let normalized = AppFileImport.normalizedJSONData(from: rawData)
+                        guard let text = String(data: normalized, encoding: .utf8)
+                                ?? String(data: rawData, encoding: .utf8) else { continue }
+                        collected.append(contentsOf: CustomHTTPTTSConfig.parseLegadoHttpTTSList(text))
+                    }
+                    return collected
+                }.value
+
+                isImporting = false
+                let imported = config.importParsedLegadoHttpTTSProfiles(parsed)
+                if imported.isEmpty {
+                    isError = true
+                    feedback = "所选文件内未发现有效的 httpTTS 配置"
+                } else {
+                    isError = false
+                    feedback = "已从 \(urls.count) 个文件导入并保存 \(imported.count) 个接口"
+                    if config.activeEngine == .customHTTP {
+                        player.applyEngineSettingsChange()
+                    }
                 }
             }
         }

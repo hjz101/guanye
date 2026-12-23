@@ -427,6 +427,13 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     func clearAllCookies(sourceKey: String?) {
         _ = lock.withLock { saveLocked([], sourceKey: sourceKey) }
+        if self === LegadoRuntimeStore.shared,
+           let key = sourceKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !key.isEmpty {
+            Task { @MainActor in
+                await LegadoBrowserRequest.removePersistentWebData(for: key)
+            }
+        }
     }
 
     func exportCookiesJSON(sourceKey: String?) -> String {

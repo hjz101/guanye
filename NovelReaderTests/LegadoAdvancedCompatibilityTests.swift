@@ -443,6 +443,45 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertEqual(summary.updated, 1)
         XCTAssertEqual(summary.sourceNames, ["syiism聚合", "新书源"])
     }
+
+    // MARK: - Per-Source Persistent WebView DataStore & Batch httpTTS Import
+
+    @MainActor
+    func testPersistentWebViewDataStoreIsolationAndBatchHttpTTSImport() async throws {
+        // 1. Source-scoped WebView identifiers are deterministic & distinct across sources
+        let keyA = "persist-test-source-A-\(UUID().uuidString)"
+        let keyB = "persist-test-source-B-\(UUID().uuidString)"
+        let idA1 = LegadoBrowserRequest.websiteDataStoreIdentifier(for: keyA)
+        let idA2 = LegadoBrowserRequest.websiteDataStoreIdentifier(for: keyA)
+        let idB = LegadoBrowserRequest.websiteDataStoreIdentifier(for: keyB)
+        XCTAssertEqual(idA1, idA2)
+        XCTAssertNotEqual(idA1, idB)
+
+        // 2. Shared-store web login gets a persistent source-scoped WKWebsiteDataStore; HTML modal stays non-persistent
+        let webReqA = LegadoBrowserRequest(id: UUID(), url: "https://loomproxy.dpdns.org/panel", title: "仪表盘", htmlContent: nil, sourceKey: keyA, enabledCookieJar: true, store: .shared)
+        let htmlReqA = LegadoBrowserRequest(id: UUID(), url: "about:blank", title: "说明", htmlContent: "<h1>Hi</h1>", sourceKey: keyA, enabledCookieJar: true, store: .shared)
+        let webConfigA = webReqA.makeWebConfiguration()
+        let htmlConfigA = htmlReqA.makeWebConfiguration()
+        XCTAssertTrue(webConfigA.websiteDataStore.isPersistent)
+        XCTAssertEqual(webConfigA.websiteDataStore.identifier, idA1)
+        XCTAssertFalse(htmlConfigA.websiteDataStore.isPersistent)
+        await LegadoBrowserRequest.removePersistentWebData(for: keyA)
+
+        // 3. Batch httpTTS import deduplicates and commits cleanly in one pass
+        let suite = "BatchTTSImport.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ttsStore = TTSEngineConfigStore(defaults: defaults)
+        let rawList = (1...50).map { i in
+            CustomHTTPTTSConfig(name: "音色\(i)", urlTemplate: "https://tts.example.com/v1?id=\(i)&text={{speakText}}")
+        }
+        let firstPass = ttsStore.importParsedLegadoHttpTTSProfiles(rawList)
+        XCTAssertEqual(firstPass.count, 50)
+        XCTAssertEqual(ttsStore.savedCustomHTTPProfiles.count, 50)
+        let secondPass = ttsStore.importParsedLegadoHttpTTSProfiles(rawList)
+        XCTAssertEqual(secondPass.count, 50)
+        XCTAssertEqual(ttsStore.savedCustomHTTPProfiles.count, 50, "Duplicate imports should update in place without duplicating")
+    }
 }
 
 private final class MowanMockURLProtocol: URLProtocol {

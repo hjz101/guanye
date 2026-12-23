@@ -371,26 +371,41 @@ final class TTSEngineConfigStore {
     /// without overwriting unrelated existing profiles, and activates the first imported profile.
     @discardableResult
     func importLegadoHttpTTSProfiles(_ raw: String) -> [CustomHTTPTTSConfig] {
-        let parsedList = CustomHTTPTTSConfig.parseLegadoHttpTTSList(raw).map(normalizedCustomHTTP(_:))
+        let parsedList = CustomHTTPTTSConfig.parseLegadoHttpTTSList(raw)
+        return importParsedLegadoHttpTTSProfiles(parsedList)
+    }
+
+    /// Batch-commits pre-parsed `httpTTS` profiles with a single `UserDefaults` write and O(N) dedup.
+    @discardableResult
+    func importParsedLegadoHttpTTSProfiles(_ rawList: [CustomHTTPTTSConfig]) -> [CustomHTTPTTSConfig] {
+        let parsedList = rawList.map(normalizedCustomHTTP(_:))
         guard !parsedList.isEmpty else { return [] }
 
+        var profiles = savedCustomHTTPProfiles
+        var indexByKey: [String: Int] = Dictionary(
+            profiles.enumerated().map { ("\($0.element.name)\0\($0.element.urlTemplate)", $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
         var imported: [CustomHTTPTTSConfig] = []
+        imported.reserveCapacity(parsedList.count)
         for item in parsedList {
-            if let existingIdx = savedCustomHTTPProfiles.firstIndex(where: {
-                $0.name == item.name && $0.urlTemplate == item.urlTemplate
-            }) {
+            let key = "\(item.name)\0\(item.urlTemplate)"
+            if let existingIdx = indexByKey[key] {
                 var updated = item
-                updated.id = savedCustomHTTPProfiles[existingIdx].id
-                savedCustomHTTPProfiles[existingIdx] = updated
+                updated.id = profiles[existingIdx].id
+                profiles[existingIdx] = updated
                 imported.append(updated)
             } else {
                 var fresh = item
                 fresh.id = UUID()
-                savedCustomHTTPProfiles.append(fresh)
+                indexByKey[key] = profiles.count
+                profiles.append(fresh)
                 imported.append(fresh)
             }
         }
 
+        savedCustomHTTPProfiles = profiles
         if let first = imported.first {
             selectCustomHTTPProfile(first)
         }

@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftData
 import SwiftUI
 import WebKit
@@ -399,12 +400,45 @@ extension LegadoBrowserRequest {
         }
     }
 
+    /// Deterministic UUID per `sourceKey` for an isolated persistent `WKWebsiteDataStore(forIdentifier:)`.
+    /// Keeps cookies, `localStorage`, and `IndexedDB` logged-in across browser reopenings while strictly
+    /// isolating different book sources from each other and from `WKWebsiteDataStore.default()`.
+    static func websiteDataStoreIdentifier(for sourceKey: String) -> UUID {
+        let normalized = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let digest = Array(SHA256.hash(data: Data("guanye.legado.webview.v1:\(normalized)".utf8)))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50 // version 5 style
+        bytes[8] = (bytes[8] & 0x3F) | 0x80 // RFC 4122 variant
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+
+    @MainActor
+    static func removePersistentWebData(for sourceKey: String) async {
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let id = websiteDataStoreIdentifier(for: trimmed)
+        try? await WKWebsiteDataStore.remove(forIdentifier: id)
+    }
+
     @MainActor
     func makeWebConfiguration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        // Every presentation has a fresh store. Only this source's structured jar is
-        // explicitly seeded; local storage, service workers and shared WK cookies leak none.
-        configuration.websiteDataStore = .nonPersistent()
+        // Use a source-isolated persistent store for interactive web logins (keeps localStorage/JWT/cookies
+        // across reopenings without leaking between sources); transient HTML modals & ephemeral test stores
+        // stay non-persistent.
+        if let key = sourceKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !key.isEmpty,
+           (htmlContent?.isEmpty ?? true),
+           store === LegadoRuntimeStore.shared {
+            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.websiteDataStoreIdentifier(for: key))
+        } else {
+            configuration.websiteDataStore = .nonPersistent()
+        }
         return configuration
     }
 

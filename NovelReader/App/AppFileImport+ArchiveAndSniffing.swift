@@ -364,6 +364,11 @@ extension AppFileImport {
         return items.contains { item in
             // Must not be a book source or theme
             guard item["bookSourceUrl"] == nil, item["chrome"] == nil else { return false }
+            if let html = item["html"] as? String,
+               (html.contains("<script") || html.contains("getttsurl")),
+               item["name"] != nil {
+                return true
+            }
             guard let url = item["url"] as? String, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return false
             }

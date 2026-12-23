@@ -200,7 +200,7 @@ extension TTSEngineDetailSubpage {
                                 .foregroundStyle(palette.inkPrimary)
                                 .lineLimit(1)
 
-                            Text(profile.isLegadoJSScript ? "JS" : profile.method.uppercased())
+                            Text(profile.isQingYueHTMLScript ? "轻悦JS" : (profile.isLegadoJSScript ? "JS" : profile.method.uppercased()))
                                 .font(.system(size: 9.5, weight: .semibold).monospaced())
                                 .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
                                 .padding(.horizontal, 6)
@@ -210,7 +210,7 @@ extension TTSEngineDetailSubpage {
                                     in: Capsule()
                                 )
                         }
-                        Text(profile.isLegadoJSScript ? "Legado JS 动态语音引擎" : profile.urlTemplate)
+                        Text(profile.isQingYueHTMLScript ? "轻悦时光 HTML/JS 语音引擎" : (profile.isLegadoJSScript ? "Legado JS 动态语音引擎" : profile.urlTemplate))
                             .font(.caption2.monospaced())
                             .foregroundStyle(palette.inkMuted)
                             .lineLimit(1)
@@ -249,6 +249,7 @@ extension TTSEngineDetailSubpage {
             .accessibilityLabel("编辑接口 \(profile.name)")
 
             Button {
+                QingYueTTSRuntimePool.shared.invalidate(sourceKey: profile.effectiveSourceKey)
                 withAnimation(AppMotion.snappy) {
                     config.deleteCustomHTTPProfile(id: profile.id)
                     customSaveFeedback = nil
@@ -511,7 +512,7 @@ struct LegadoHttpTTSImportSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("选择文件会自动解析保存，也可粘贴阅读 Legado httpTTS JSON 后点击「解析并保存」（支持批量导入，不覆盖已有配置）。")
+                    Text("支持 Legado httpTTS 与轻悦时光 HTML TTS 音源（单条或数组批量导入，不覆盖已有配置）；选择文件会自动解析保存。")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
 
@@ -597,7 +598,7 @@ struct LegadoHttpTTSImportSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollDismissesKeyboard(.interactively)
             .groupedStudyCanvas(palette)
-            .navigationTitle("导入 Legado httpTTS")
+            .navigationTitle("导入第三方 TTS 音源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

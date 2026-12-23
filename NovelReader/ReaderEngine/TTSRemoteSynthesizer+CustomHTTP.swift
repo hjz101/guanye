@@ -10,6 +10,16 @@ extension TTSRemoteSynthesizer {
         session: URLSession = .shared,
         store: LegadoRuntimeStore = .shared
     ) async throws -> Data {
+        if config.isQingYueHTMLScript {
+            return try await QingYueTTSRuntimePool.shared.synthesize(
+                text: text,
+                rateMultiplier: rateMultiplier,
+                config: config,
+                session: session,
+                store: store
+            )
+        }
+
         let rawTemplate = config.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawTemplate.isEmpty else {
             throw TTSSynthesisError.invalidConfiguration("请先填写自定义音频接口 URL 模板")
@@ -356,7 +366,7 @@ extension TTSRemoteSynthesizer {
         return result
     }
 
-    private static func decodeCustomAudioResponse(
+    static func decodeCustomAudioResponse(
         data: Data,
         contentType: String,
         mode: CustomHTTPResponseMode,

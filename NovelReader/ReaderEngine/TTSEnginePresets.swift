@@ -143,6 +143,8 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
     var responseMode: CustomHTTPResponseMode = .auto
     var jsonFieldPath: String = ""
 
+    static let qingyueHTMLMarker = "@qysg-html:\n"
+
     /// Full Legado 3.0 `httpTTS` runtime fields so `@js:`/`<js>`, `loginUi` voice switchers,
     /// `loginUrl` scripts, `jsLib`, and `source.getLoginHeader()` / `source.getVariable()` work natively.
     var loginUrl: String = ""
@@ -150,6 +152,12 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
     var jsLib: String = ""
     var contentType: String = ""
     var sourceKey: String = ""
+    /// Full HTML+JS document for QingYueShiGuang (`轻悦时光`) `flutter_inappwebview` TTS sources.
+    var htmlScript: String = ""
+
+    var isQingYueHTMLScript: Bool {
+        !htmlScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var isLegadoJSScript: Bool {
         let t = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -157,19 +165,31 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
     }
 
     var hasLoginConfig: Bool {
-        !loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isQingYueHTMLScript
+            || !loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var effectiveSourceKey: String {
         let k = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        return k.isEmpty ? "httpTTS:\(id.uuidString)" : k
+        if !k.isEmpty { return k }
+        if isQingYueHTMLScript {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmedName.isEmpty ? "qysgTTS:\(id.uuidString)" : "qysgTTS:\(trimmedName)"
+        }
+        return "httpTTS:\(id.uuidString)"
     }
 
-    /// Bridges this `httpTTS` profile into a `LegadoBookSource` so `LegadoJSSandbox` and
-    /// `BookSourceLoginView` execute its `loginUi` / `loginUrl` / `jsLib` seamlessly.
+    /// Bridges this `httpTTS` / QingYue HTML TTS profile into a `LegadoBookSource` so `LegadoJSSandbox`,
+    /// `QingYueTTSRuntimePool`, and `BookSourceLoginView` execute its login panel seamlessly.
     func asLegadoBookSource() -> LegadoBookSource {
-        LegadoBookSource(
+        let bridgedLoginURL: String? = {
+            if isQingYueHTMLScript {
+                return Self.qingyueHTMLMarker + htmlScript
+            }
+            return loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : loginUrl
+        }()
+        return LegadoBookSource(
             bookSourceUrl: effectiveSourceKey,
             bookSourceName: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "自定义语音接口" : name,
             bookSourceType: 1,
@@ -177,7 +197,7 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
             enabledCookieJar: true,
             header: headersJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : headersJSON,
             jsLib: jsLib.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : jsLib,
-            loginUrl: loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : loginUrl,
+            loginUrl: bridgedLoginURL,
             loginUi: loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : loginUi
         )
     }
@@ -196,7 +216,8 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
         loginUi: String = "",
         jsLib: String = "",
         contentType: String = "",
-        sourceKey: String = ""
+        sourceKey: String = "",
+        htmlScript: String = ""
     ) {
         self.id = id
         self.name = name
@@ -212,11 +233,12 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
         self.jsLib = jsLib
         self.contentType = contentType
         self.sourceKey = sourceKey
+        self.htmlScript = htmlScript
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, method, urlTemplate, headersJSON, bodyTemplate, voiceName, responseMode, jsonFieldPath
-        case loginUrl, loginUi, jsLib, contentType, sourceKey
+        case loginUrl, loginUi, jsLib, contentType, sourceKey, htmlScript
     }
 
     init(from decoder: Decoder) throws {
@@ -235,6 +257,7 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
         self.jsLib = try c.decodeIfPresent(String.self, forKey: .jsLib) ?? ""
         self.contentType = try c.decodeIfPresent(String.self, forKey: .contentType) ?? ""
         self.sourceKey = try c.decodeIfPresent(String.self, forKey: .sourceKey) ?? ""
+        self.htmlScript = try c.decodeIfPresent(String.self, forKey: .htmlScript) ?? ""
     }
 
     /// Compares all endpoint parameters ignoring `id`.
@@ -252,33 +275,90 @@ struct CustomHTTPTTSConfig: Identifiable, Codable, Equatable, Sendable {
             && jsLib == other.jsLib
             && contentType == other.contentType
             && sourceKey == other.sourceKey
+            && htmlScript == other.htmlScript
     }
 
-    /// Parses standard Legado `httpTTS` JSON (single object or array of objects) into one or more configs.
+    /// Parses standard Legado `httpTTS` JSON AND QingYueShiGuang (`轻悦时光`) HTML+JS TTS JSON
+    /// (single object, array, or concatenated JSON arrays `[...][...]`).
     static func parseLegadoHttpTTSList(_ raw: String) -> [CustomHTTPTTSConfig] {
-        guard let data = raw.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: data) else {
-            return []
-        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
 
-        let dicts: [[String: Any]]
-        if let obj = parsed as? [String: Any] {
-            dicts = [obj]
-        } else if let arr = parsed as? [[String: Any]] {
-            dicts = arr
-        } else {
-            return []
-        }
-
+        let dicts = decodeTopLevelJSONDictionaries(from: trimmed)
         return dicts.compactMap(parseLegadoHttpTTSDict(_:))
     }
 
-    /// Parses the first valid entry from Legado `httpTTS` JSON.
+    private static func decodeTopLevelJSONDictionaries(from trimmed: String) -> [[String: Any]] {
+        if let data = trimmed.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) {
+            if let obj = parsed as? [String: Any] { return [obj] }
+            if let arr = parsed as? [[String: Any]] { return arr }
+        }
+        // Fallback: split concatenated top-level JSON values (e.g. `[...][...]`) cleanly outside strings.
+        var segments: [String] = []
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var startIdx: String.Index?
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "[" || ch == "{" {
+                    if depth == 0 { startIdx = idx }
+                    depth += 1
+                } else if ch == "]" || ch == "}" {
+                    depth -= 1
+                    if depth == 0, let s = startIdx {
+                        segments.append(String(trimmed[s...idx]))
+                        startIdx = nil
+                    } else if depth < 0 {
+                        break
+                    }
+                }
+            }
+            idx = trimmed.index(after: idx)
+        }
+        guard segments.count > 1 else { return [] }
+        var out: [[String: Any]] = []
+        for seg in segments {
+            guard let data = seg.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: data) else { continue }
+            if let obj = parsed as? [String: Any] { out.append(obj) }
+            else if let arr = parsed as? [[String: Any]] { out.append(contentsOf: arr) }
+        }
+        return out
+    }
+
+    /// Parses the first valid entry from Legado `httpTTS` or QingYue HTML TTS JSON.
     static func parseLegadoHttpTTSJSON(_ raw: String) -> CustomHTTPTTSConfig? {
         parseLegadoHttpTTSList(raw).first
     }
 
     private static func parseLegadoHttpTTSDict(_ dict: [String: Any]) -> CustomHTTPTTSConfig? {
+        // QingYueShiGuang (`轻悦时光`) HTML+JS TTS format: `{ "name": "...", "html": "<!DOCTYPE html>...<script>...getttsurl...", "login": true }`
+        if let rawHTML = dict["html"] as? String {
+            let trimmedHTML = rawHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedHTML.isEmpty && (trimmedHTML.contains("<script") || trimmedHTML.contains("getttsurl")) {
+                var config = CustomHTTPTTSConfig()
+                let resolvedName = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                config.name = (resolvedName?.isEmpty == false) ? resolvedName! : "轻悦语音音源"
+                config.htmlScript = trimmedHTML
+                config.urlTemplate = "qysg://\(config.name)"
+                config.method = "POST"
+                config.bodyTemplate = ""
+                config.headersJSON = ""
+                config.sourceKey = "qysgTTS:\(config.name)"
+                return config
+            }
+        }
+
         guard let rawURL = dict["url"] as? String else {
             return nil
         }

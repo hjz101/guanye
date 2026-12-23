@@ -217,6 +217,14 @@ extension TTSPlayer {
         guard wantsPlayback, previewToken == nil else { updateNowPlayingInfo(); return }
 
         let base = effectiveEngineSnapshotForActiveBook()
+        if let book = activeBook {
+            QingYueTTSRuntimePool.shared.activeReadBook = QingYueReadBookSnapshot(
+                bookUrl: book.bookURL.isEmpty ? book.id.uuidString : book.bookURL,
+                name: book.title,
+                durChapterIndex: currentChapterIndex,
+                chapterTitle: currentChapterTitle
+            )
+        }
         let snapshot = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(
             for: segment,
             base: base,

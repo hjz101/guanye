@@ -161,6 +161,16 @@ extension BookSourceLoginView {
 
     // MARK: - Form State & JS Execution
 
+    static func isQingYueReadOnlyInfoItem(_ item: LegadoLoginUIItem) -> Bool {
+        guard item.type.lowercased() == "text" else { return false }
+        let n = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if n.isEmpty { return true }
+        if n.allSatisfy({ $0 == "─" || $0 == "-" || $0 == "—" }) { return true }
+        if n.hasSuffix("。") { return true }
+        let infoPrefixes = ["MiMo ·", "人物角色：", "语调：", "语速：", "语气：", "氛围：", "尾音：", "✅", "⚠️", "如需更换"]
+        return infoPrefixes.contains { n.hasPrefix($0) }
+    }
+
     static func isOptionalAdvancedField(_ item: LegadoLoginUIItem) -> Bool {
         let n = item.name
         return n.contains("可不填")
@@ -337,7 +347,7 @@ extension BookSourceLoginView {
         guard persistFormValues() else { return }
 
         let currentSource = activeSource
-        if let loginUrl = currentSource.loginUrl, loginUrl.contains("function login(") {
+        if currentSource.qingyueHTMLScript != nil || (currentSource.loginUrl?.contains("function login(") == true) {
             let provider = LegadoProvider(source: currentSource)
             do {
                 let output = try await provider.executeLoginAction(action: "login()", formValues: formValues)

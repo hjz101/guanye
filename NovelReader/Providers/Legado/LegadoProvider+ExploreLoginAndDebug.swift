@@ -54,8 +54,16 @@ extension LegadoProvider {
     // MARK: - Login UI Resolution & Action Runner
 
     /// Resolves `source.loginUi` into structured items, evaluating dynamic `@js:` / `<js>` scripts
-    /// inside the source's `jsLib` + `loginUrl` sandbox when needed.
+    /// inside the source's `jsLib` + `loginUrl` sandbox (or QingYue HTML TTS runtime) when needed.
     func resolveLoginUI() async -> [LegadoLoginUIItem] {
+        if let html = source.qingyueHTMLScript {
+            return await QingYueTTSRuntimePool.shared.resolveLoginUI(
+                sourceKey: source.bookSourceUrl,
+                html: html,
+                store: store
+            )
+        }
+
         guard let raw = source.loginUi?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
             return []
@@ -193,6 +201,16 @@ extension LegadoProvider {
     }
 
     func executeLoginAction(action: String, formValues: [String: String]) async throws -> String {
+        if let html = source.qingyueHTMLScript {
+            return try await QingYueTTSRuntimePool.shared.executeLoginAction(
+                action: action,
+                sourceKey: source.bookSourceUrl,
+                html: html,
+                formValues: formValues,
+                store: store
+            )
+        }
+
         let jsonData = try JSONSerialization.data(withJSONObject: formValues)
         let formJSON = String(data: jsonData, encoding: .utf8) ?? "{}"
 

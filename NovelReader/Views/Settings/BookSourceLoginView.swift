@@ -42,8 +42,17 @@ struct BookSourceLoginView: View {
         uiItems.filter(\.isOptionControl)
     }
 
+    private var infoNoteItems: [LegadoLoginUIItem] {
+        guard activeSource.qingyueHTMLScript != nil else { return [] }
+        return uiItems.filter { Self.isQingYueReadOnlyInfoItem($0) }
+    }
+
     private var allInputItems: [LegadoLoginUIItem] {
-        uiItems.filter { $0.type == "text" || $0.type == "password" }
+        let isQingYue = activeSource.qingyueHTMLScript != nil
+        return uiItems.filter { item in
+            guard item.type == "text" || item.type == "password" else { return false }
+            return !isQingYue || !Self.isQingYueReadOnlyInfoItem(item)
+        }
     }
 
     private var primaryInputItems: [LegadoLoginUIItem] {
@@ -94,6 +103,10 @@ struct BookSourceLoginView: View {
                     }
                     .padding(16)
                     .studyCard(palette, cornerRadius: 18)
+                }
+
+                if !infoNoteItems.isEmpty {
+                    infoNotesCard
                 }
 
                 if !selectItems.isEmpty {
@@ -148,6 +161,27 @@ struct BookSourceLoginView: View {
                 lastActionOutput = newToast
             }
         }
+    }
+
+    // MARK: - QingYue Read-Only Description / Status Card
+
+    private var infoNotesCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(infoNoteItems.enumerated()), id: \.offset) { _, item in
+                let line = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.allSatisfy({ $0 == "─" || $0 == "-" || $0 == "—" }) {
+                    Divider().opacity(0.32).padding(.vertical, 2)
+                } else {
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(line.hasPrefix("MiMo ·") || line.hasPrefix("✅") || line.hasPrefix("⚠️") ? palette.inkPrimary : palette.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studyCard(palette, cornerRadius: 18)
     }
 
     // MARK: - Dynamic Select Options Card (e.g. 评论 / 作家说)

@@ -71,6 +71,13 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
             || !(loginUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
+    /// Extracts the embedded QingYueShiGuang HTML+JS TTS payload when bridged from `CustomHTTPTTSConfig`.
+    var qingyueHTMLScript: String? {
+        guard let raw = loginUrl, raw.hasPrefix(CustomHTTPTTSConfig.qingyueHTMLMarker) else { return nil }
+        let html = String(raw.dropFirst(CustomHTTPTTSConfig.qingyueHTMLMarker.count))
+        return html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : html
+    }
+
     enum CodingKeys: String, CodingKey {
         case bookSourceUrl, bookSourceName, bookSourceGroup, bookSourceComment, bookSourceType, customOrder
         case enabled, enabledCookieJar, customButton, eventListener, concurrentRate, header, jsLib, loginUrl, loginUi

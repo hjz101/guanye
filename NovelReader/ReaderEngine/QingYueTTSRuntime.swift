@@ -1,0 +1,817 @@
+import CryptoKit
+import Foundation
+import WebKit
+
+/// Lightweight snapshot of the active book exposed to QingYueShiGuang (`轻悦时光`) HTML TTS scripts via `getReadBook`.
+struct QingYueReadBookSnapshot: Sendable, Equatable {
+    var bookUrl: String = ""
+    var name: String = ""
+    var durChapterIndex: Int = 0
+    var chapterTitle: String = ""
+
+    func toJSONString() -> String {
+        let dict: [String: Any] = [
+            "bookUrl": bookUrl,
+            "name": name,
+            "durChapterIndex": durChapterIndex,
+            "chapterTitle": chapterTitle
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+}
+
+/// Manages a small LRU pool of warm headless `WKWebView` runtimes for QingYueShiGuang HTML+JS TTS plugins.
+@MainActor
+final class QingYueTTSRuntimePool {
+    static let shared = QingYueTTSRuntimePool()
+
+    var activeReadBook = QingYueReadBookSnapshot()
+
+    private struct CacheEntry {
+        let htmlHash: String
+        let runtime: QingYueTTSRuntime
+        var lastUsed: Date
+    }
+
+    private var entries: [String: CacheEntry] = [:]
+    private let maxCachedRuntimes = 2
+
+    private init() {}
+
+    func invalidate(sourceKey: String) {
+        entries.removeValue(forKey: sourceKey)?.runtime.teardown()
+    }
+
+    func invalidateAll() {
+        for entry in entries.values {
+            entry.runtime.teardown()
+        }
+        entries.removeAll()
+    }
+
+    func runtime(
+        sourceKey: String,
+        html: String,
+        store: LegadoRuntimeStore = .shared,
+        session: URLSession = .shared
+    ) async throws -> QingYueTTSRuntime {
+        let hash = Self.sha256Hex(html)
+        if var hit = entries[sourceKey], hit.htmlHash == hash, hit.runtime.store === store, hit.runtime.session === session {
+            hit.lastUsed = .now
+            entries[sourceKey] = hit
+            return hit.runtime
+        }
+
+        // Evict stale or LRU runtime to keep memory tightly bounded.
+        if let old = entries.removeValue(forKey: sourceKey) {
+            old.runtime.teardown()
+        }
+        while entries.count >= maxCachedRuntimes,
+              let oldestKey = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+            entries.removeValue(forKey: oldestKey)?.runtime.teardown()
+        }
+
+        let rt = QingYueTTSRuntime(sourceKey: sourceKey, html: html, store: store, session: session)
+        try await rt.loadIfNeeded()
+        entries[sourceKey] = CacheEntry(htmlHash: hash, runtime: rt, lastUsed: .now)
+        return rt
+    }
+
+    func resolveLoginUI(
+        sourceKey: String,
+        html: String,
+        store: LegadoRuntimeStore = .shared
+    ) async -> [LegadoLoginUIItem] {
+        do {
+            let rt = try await runtime(sourceKey: sourceKey, html: html, store: store)
+            return try await rt.resolveLoginUI()
+        } catch {
+            LegadoUIBridge.shared.appendLog("[QingYueTTS loginUI error] \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    func executeLoginAction(
+        action: String,
+        sourceKey: String,
+        html: String,
+        formValues: [String: String],
+        store: LegadoRuntimeStore = .shared
+    ) async throws -> String {
+        if !formValues.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: formValues),
+           let json = String(data: data, encoding: .utf8) {
+            _ = store.putLoginInfo(json, sourceKey: sourceKey)
+        }
+        let rt = try await runtime(sourceKey: sourceKey, html: html, store: store)
+        return try await rt.executeAction(action)
+    }
+
+    func synthesize(
+        text: String,
+        rateMultiplier: Double,
+        config: CustomHTTPTTSConfig,
+        speaker: String? = nil,
+        gender: String? = nil,
+        session: URLSession = .shared,
+        store: LegadoRuntimeStore = .shared
+    ) async throws -> Data {
+        let rt = try await runtime(sourceKey: config.effectiveSourceKey, html: config.htmlScript, store: store, session: session)
+        return try await rt.synthesize(
+            text: text,
+            rateMultiplier: rateMultiplier,
+            speaker: speaker,
+            gender: gender
+        )
+    }
+
+    private static func sha256Hex(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Headless `WKWebView` sandbox executing QingYueShiGuang (`轻悦时光`) HTML+JS TTS plugins
+/// with `window.flutter_inappwebview.callHandler(...)` bridging.
+@MainActor
+final class QingYueTTSRuntime: NSObject {
+    let sourceKey: String
+    let html: String
+    let store: LegadoRuntimeStore
+    let session: URLSession
+
+    private var webView: WKWebView?
+    private var messageProxy: WeakMessageHandler?
+    private var isLoaded = false
+    private var loadContinuation: CheckedContinuation<Void, Error>?
+    private var isCookieJar = true
+
+    private static let sharedSecretPrefix = "qysg.shared.secret."
+    private static let sharedDiskPrefix = "qysg.shared::"
+    private static let localDiskPrefix = "qysg.local::"
+
+    init(sourceKey: String, html: String, store: LegadoRuntimeStore, session: URLSession) {
+        self.sourceKey = sourceKey
+        self.html = html
+        self.store = store
+        self.session = session
+        super.init()
+    }
+
+    func teardown() {
+        if let cont = loadContinuation {
+            loadContinuation = nil
+            cont.resume(throwing: CancellationError())
+        }
+        if let webView {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "qysgBridge")
+            webView.stopLoading()
+            webView.navigationDelegate = nil
+        }
+        webView = nil
+        messageProxy = nil
+        isLoaded = false
+    }
+
+    func loadIfNeeded() async throws {
+        if isLoaded, webView != nil { return }
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+
+        let ucc = WKUserContentController()
+        let proxy = WeakMessageHandler(target: self)
+        self.messageProxy = proxy
+        ucc.add(proxy, name: "qysgBridge")
+        ucc.addUserScript(WKUserScript(
+            source: Self.flutterBridgeBootstrapJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        config.userContentController = ucc
+
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
+        wv.customUserAgent = LegadoNetwork.defaultUserAgent
+        wv.navigationDelegate = self
+        self.webView = wv
+
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            self.loadContinuation = cont
+            wv.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
+        }
+
+        _ = try? await wv.evaluateJavaScript("window.dispatchEvent(new Event('flutterInAppWebViewPlatformReady')); true;")
+        isLoaded = true
+    }
+
+    // MARK: - Login UI & Actions
+
+    func resolveLoginUI() async throws -> [LegadoLoginUIItem] {
+        try await loadIfNeeded()
+        guard let webView else { return [] }
+        let raw = try await webView.callAsyncJavaScript(
+            "return (typeof getloginurl === 'function') ? await getloginurl() : '[]';",
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+        let jsonStr = Self.stringifyJSResult(raw)
+        return LegadoBookSource.decodeLoginUI(from: jsonStr)
+    }
+
+    func executeAction(_ action: String) async throws -> String {
+        try await loadIfNeeded()
+        guard let webView else { return "" }
+        let trimmed = action.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let raw = try await webView.callAsyncJavaScript(
+            "var __r = await (\(trimmed)); return (__r === undefined || __r === null) ? '' : (typeof __r === 'string' ? __r : JSON.stringify(__r));",
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+        return Self.stringifyJSResult(raw)
+    }
+
+    // MARK: - TTS Synthesis (`getttsurl`)
+
+    func synthesize(
+        text: String,
+        rateMultiplier: Double,
+        speaker: String?,
+        gender: String?
+    ) async throws -> Data {
+        try await loadIfNeeded()
+        guard let webView else {
+            throw TTSSynthesisError.invalidConfiguration("轻悦语音引擎初始化失败")
+        }
+
+        let clampedRate = min(max(rateMultiplier, 0.5), 2.0)
+        let raw = try await webView.callAsyncJavaScript(
+            """
+            if (typeof getttsurl !== 'function') {
+              throw new Error('音源脚本缺少 getttsurl 函数');
+            }
+            var __out = await getttsurl(speakText, speechRate, juese, gender);
+            return (__out === undefined || __out === null) ? '' : (typeof __out === 'string' ? __out : JSON.stringify(__out));
+            """,
+            arguments: [
+                "speakText": text,
+                "speechRate": clampedRate,
+                "juese": speaker ?? "",
+                "gender": gender ?? ""
+            ],
+            in: nil,
+            contentWorld: .page
+        )
+
+        let resultStr = Self.stringifyJSResult(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !resultStr.isEmpty else {
+            throw TTSSynthesisError.emptyAudio("轻悦语音脚本未返回音频数据")
+        }
+        return try await resolveSynthesisDescriptor(resultStr, text: text, rateMultiplier: clampedRate)
+    }
+
+    private func resolveSynthesisDescriptor(
+        _ rawJSON: String,
+        text: String,
+        rateMultiplier: Double
+    ) async throws -> Data {
+        guard let data = rawJSON.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw TTSSynthesisError.protocolError("轻悦语音脚本返回格式无效")
+        }
+
+        let method = (dict["method"] as? String ?? "data")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let urlStr = (dict["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyStr = (dict["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let headers = (dict["headers"] as? [String: Any])?.reduce(into: [String: String]()) { acc, pair in
+            acc[pair.key] = String(describing: pair.value)
+        } ?? [:]
+
+        switch method {
+        case "data", "base64":
+            guard !bodyStr.isEmpty else {
+                throw TTSSynthesisError.emptyAudio("轻悦语音合成未返回音频（请检查 API Key / 网络配置）")
+            }
+            return try Self.decodeBase64Audio(bodyStr)
+
+        case "edge":
+            let voice = bodyStr.isEmpty ? "zh-CN-YunxiNeural" : bodyStr
+            return try await TTSRemoteSynthesizer.synthesizeEdgeTTS(
+                text: text,
+                voice: voice,
+                rateMultiplier: rateMultiplier,
+                session: session
+            )
+
+        case "mimo":
+            return try await synthesizeMiMoNative(
+                text: text,
+                model: "mimo-v2.5-tts",
+                presetVoice: bodyStr,
+                instruction: urlStr
+            )
+
+        case "mimovoicedesign":
+            let prompt = [bodyStr, urlStr].filter { !$0.isEmpty }.joined(separator: "\n")
+            return try await synthesizeMiMoNative(
+                text: text,
+                model: "mimo-v2.5-tts-voicedesign",
+                presetVoice: nil,
+                instruction: prompt
+            )
+
+        case "get", "post", "put":
+            guard let url = URL(string: urlStr),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                throw TTSSynthesisError.invalidConfiguration("轻悦语音返回的音频地址无效：\(urlStr)")
+            }
+            var req = URLRequest(url: url, timeoutInterval: 30)
+            req.httpMethod = method.uppercased()
+            for (k, v) in headers {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+            if req.value(forHTTPHeaderField: "User-Agent") == nil {
+                req.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+            }
+            if method != "get", !bodyStr.isEmpty {
+                req.httpBody = bodyStr.data(using: .utf8)
+            }
+            let (respData, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                throw TTSSynthesisError.networkFailure("轻悦语音请求失败（HTTP \(code)）")
+            }
+            return try await TTSRemoteSynthesizer.decodeCustomAudioResponse(
+                data: respData,
+                contentType: http.value(forHTTPHeaderField: "Content-Type") ?? "",
+                mode: .auto,
+                jsonFieldPath: "",
+                session: session
+            )
+
+        default:
+            throw TTSSynthesisError.protocolError("不支持的轻悦语音返回方式：\(method)")
+        }
+    }
+
+    /// Native fallback for QingYueShiGuang host-builtin `method: "mimo"` / `"mimovoicedesign"` descriptors.
+    private func synthesizeMiMoNative(
+        text: String,
+        model: String,
+        presetVoice: String?,
+        instruction: String
+    ) async throws -> Data {
+        let apiKey = resolveMiMoAPIKey()
+        guard !apiKey.isEmpty else {
+            throw TTSSynthesisError.invalidConfiguration("请先在接口配置中填写小米 MiMo API Key")
+        }
+        guard let url = URL(string: "https://api.xiaomimimo.com/v1/chat/completions") else {
+            throw TTSSynthesisError.invalidConfiguration("MiMo 接口地址无效")
+        }
+
+        var audioObj: [String: Any] = ["format": "wav"]
+        if let presetVoice, !presetVoice.isEmpty {
+            audioObj["voice"] = presetVoice
+        }
+        let userPrompt = instruction.isEmpty
+            ? "自然流畅地朗读正文，只朗读原文，不解释、不增删、不改写。"
+            : instruction
+        let payload: [String: Any] = [
+            "model": model,
+            "messages": [
+                ["role": "user", "content": userPrompt],
+                ["role": "assistant", "content": text]
+            ],
+            "audio": audioObj,
+            "gain": 5
+        ]
+        var req = URLRequest(url: url, timeoutInterval: 35)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "api-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+                .flatMap { ($0["error"] as? [String: Any])?["message"] as? String }
+            throw TTSSynthesisError.networkFailure("MiMo TTS 报错：\(msg ?? "HTTP \(code)")")
+        }
+
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = obj["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let audio = message["audio"] as? [String: Any],
+              let b64 = audio["data"] as? String,
+              !b64.isEmpty else {
+            throw TTSSynthesisError.emptyAudio("MiMo TTS 未返回有效 audio.data")
+        }
+        return try Self.decodeBase64Audio(b64)
+    }
+
+    private func resolveMiMoAPIKey() -> String {
+        let loginMap = store.getLoginInfoMap(sourceKey: sourceKey)
+        for keyName in ["小米 MiMo TTS API Key（必填）", "小米 MiMo API Key", "AI密钥", "小米AI密钥", "小米密钥", "MiMo密钥"] {
+            if let v = loginMap[keyName]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+                return v
+            }
+        }
+        if let shared = readSharedCache(key: "mimo_shared_api_key")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !shared.isEmpty {
+            return shared
+        }
+        return ""
+    }
+
+    // MARK: - Flutter Bridge Handler Dispatch
+
+    fileprivate func handleBridgeCall(id: String, name: String, args: [Any]) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.dispatchHandler(name: name, args: args)
+                self.resolveJS(id: id, ok: true, payload: result)
+            } catch {
+                self.resolveJS(id: id, ok: false, payload: error.localizedDescription)
+            }
+        }
+    }
+
+    private func dispatchHandler(name: String, args: [Any]) async throws -> Any {
+        switch name {
+        case "CookieJar":
+            if let flag = args.first as? Bool {
+                isCookieJar = flag
+            }
+            return true
+
+        case "log":
+            let msg = Self.argString(args, 0)
+            LegadoUIBridge.shared.appendLog(msg)
+            return true
+
+        case "showToast":
+            LegadoUIBridge.shared.showToast(Self.argString(args, 0), long: false)
+            return true
+
+        case "showLongToast":
+            LegadoUIBridge.shared.showToast(Self.argString(args, 0), long: true)
+            return true
+
+        case "cache.get":
+            let key = Self.argString(args, 0)
+            if key == "LoginInfo" {
+                let raw = store.getLoginInfoJSON(sourceKey: sourceKey)
+                return raw.isEmpty ? "{}" : raw
+            }
+            return store.getDiskCacheOptional(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)") ?? NSNull()
+
+        case "cache.set":
+            let key = Self.argString(args, 0)
+            let val = Self.argString(args, 1)
+            if key == "LoginInfo" {
+                _ = store.putLoginInfo(val, sourceKey: sourceKey)
+            } else {
+                store.putDiskCache(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)", value: val, ttlSeconds: 0)
+            }
+            return true
+
+        case "cache.remove":
+            let key = Self.argString(args, 0)
+            if key == "LoginInfo" {
+                store.removeLoginInfo(sourceKey: sourceKey)
+            } else {
+                store.deleteDiskCache(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)")
+            }
+            return true
+
+        case "cache.allget":
+            let key = Self.argString(args, 0)
+            return readSharedCache(key: key) ?? NSNull()
+
+        case "cache.allset":
+            let key = Self.argString(args, 0)
+            let val = Self.argString(args, 1)
+            writeSharedCache(key: key, value: val)
+            return true
+
+        case "cache.allremove":
+            let key = Self.argString(args, 0)
+            removeSharedCache(key: key)
+            return true
+
+        case "cookie.get":
+            let url = Self.argString(args, 0)
+            return store.getCookie(for: url, sourceKey: sourceKey)
+
+        case "cookie.set":
+            let url = Self.argString(args, 0)
+            let cookie = Self.argString(args, 1)
+            store.setCookie(cookie, for: url, sourceKey: sourceKey)
+            return true
+
+        case "getReadBook":
+            return QingYueTTSRuntimePool.shared.activeReadBook.toJSONString()
+
+        case "startBrowser":
+            let rawURL = Self.argString(args, 0)
+            let title = Self.argString(args, 1)
+            let headersJSON = Self.argString(args, 2)
+            let spec: String = {
+                guard !headersJSON.isEmpty, headersJSON.hasPrefix("{") else { return rawURL }
+                return "\(rawURL),{\"headers\":\(headersJSON)}"
+            }()
+            let result: LegadoBrowserResult = await withCheckedContinuation { cont in
+                LegadoUIBridge.shared.openBrowser(
+                    url: spec,
+                    title: title.isEmpty ? "登录" : title,
+                    sourceKey: sourceKey,
+                    enabledCookieJar: isCookieJar,
+                    store: store
+                ) { res in
+                    cont.resume(returning: res)
+                }
+            }
+            return ["url": result.url, "body": result.body]
+
+        case "http":
+            return try await performBridgedHTTP(args: args)
+
+        default:
+            return NSNull()
+        }
+    }
+
+    private func performBridgedHTTP(args: [Any]) async throws -> [String: Any] {
+        // Signature: callHandler('http', method, url, body, headersJSON, followRedirects, contentType)
+        let method = Self.argString(args, 0).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let urlStr = Self.argString(args, 1).trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyStr = Self.argString(args, 2)
+        let headersJSON = Self.argString(args, 3)
+        let contentTypeArg = Self.argString(args, 5)
+
+        guard let url = URL(string: urlStr),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            throw TTSSynthesisError.invalidConfiguration("无效请求地址：\(urlStr)")
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 35)
+        req.httpMethod = method.isEmpty ? "GET" : method
+
+        var explicitCookie = false
+        if !headersJSON.isEmpty,
+           let hData = headersJSON.data(using: .utf8),
+           let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+            for (k, v) in hDict {
+                let val = String(describing: v)
+                req.setValue(val, forHTTPHeaderField: k)
+                if k.caseInsensitiveCompare("Cookie") == .orderedSame {
+                    explicitCookie = true
+                    req.httpShouldHandleCookies = false
+                }
+            }
+        }
+        if !explicitCookie && isCookieJar {
+            let jarCookie = store.requestCookieHeader(for: urlStr, sourceKey: sourceKey)
+            if !jarCookie.isEmpty {
+                req.setValue(jarCookie, forHTTPHeaderField: "Cookie")
+                req.httpShouldHandleCookies = false
+            }
+        }
+        if req.value(forHTTPHeaderField: "User-Agent") == nil {
+            req.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if !contentTypeArg.isEmpty && req.value(forHTTPHeaderField: "Content-Type") == nil {
+            req.setValue(contentTypeArg, forHTTPHeaderField: "Content-Type")
+        }
+        if req.httpMethod != "GET" && req.httpMethod != "HEAD" && !bodyStr.isEmpty {
+            req.httpBody = bodyStr.data(using: .utf8)
+        }
+
+        let (data, response) = try await session.data(for: req)
+        let http = response as? HTTPURLResponse
+        let statusCode = http?.statusCode ?? 0
+        if let http, isCookieJar {
+            store.captureResponseCookies(from: http, url: http.url ?? url, sourceKey: sourceKey)
+        }
+
+        let ct = (http?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        let isBinaryAudio = ct.contains("audio/") || ct.contains("octet-stream") || Self.looksLikeBinaryAudio(data)
+        let payloadStr: String = {
+            if isBinaryAudio {
+                return data.base64EncodedString()
+            }
+            if let text = String(data: data, encoding: .utf8) {
+                return text
+            }
+            return data.base64EncodedString()
+        }()
+
+        var respHeaders: [String: String] = [:]
+        if let allHeaders = http?.allHeaderFields {
+            for (k, v) in allHeaders {
+                respHeaders[String(describing: k).lowercased()] = String(describing: v)
+            }
+        }
+
+        return [
+            "statusCode": statusCode,
+            "data": payloadStr,
+            "body": payloadStr,
+            "headers": respHeaders
+        ]
+    }
+
+    // MARK: - Shared Cache (Keychain for Secrets, Disk Cache for Context)
+
+    private static func isSecretSharedKey(_ key: String) -> Bool {
+        let lower = key.lowercased()
+        return lower.contains("key") || lower.contains("secret") || lower.contains("token") || lower.contains("cookie")
+    }
+
+    private func readSharedCache(key: String) -> String? {
+        if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
+            if case .value(let val) = KeychainHelper.read(account: Self.sharedSecretPrefix + key), !val.isEmpty {
+                return val
+            }
+            return nil
+        }
+        return store.getDiskCacheOptional(key: Self.sharedDiskPrefix + key)
+    }
+
+    private func writeSharedCache(key: String, value: String) {
+        if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
+            _ = KeychainHelper.save(value, account: Self.sharedSecretPrefix + key)
+            return
+        }
+        store.putDiskCache(key: Self.sharedDiskPrefix + key, value: value, ttlSeconds: 0)
+    }
+
+    private func removeSharedCache(key: String) {
+        if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
+            _ = KeychainHelper.save("", account: Self.sharedSecretPrefix + key)
+            return
+        }
+        store.deleteDiskCache(key: Self.sharedDiskPrefix + key)
+    }
+
+    // MARK: - Helpers
+
+    private func resolveJS(id: String, ok: Bool, payload: Any) {
+        guard let webView else { return }
+        let jsonLiteral: String = {
+            if payload is NSNull { return "null" }
+            if let s = payload as? String {
+                if let d = try? JSONSerialization.data(withJSONObject: [s]),
+                   let arr = String(data: d, encoding: .utf8),
+                   arr.count >= 2 {
+                    return String(arr.dropFirst().dropLast())
+                }
+                return "null"
+            }
+            if let b = payload as? Bool { return b ? "true" : "false" }
+            if let n = payload as? NSNumber { return n.stringValue }
+            if JSONSerialization.isValidJSONObject(payload),
+               let d = try? JSONSerialization.data(withJSONObject: payload),
+               let str = String(data: d, encoding: .utf8) {
+                return str
+            }
+            return "null"
+        }()
+        let escapedID = id.replacingOccurrences(of: "'", with: "\\'")
+        let js = "window.__qysgResolve && window.__qysgResolve('\(escapedID)', \(ok ? "true" : "false"), \(jsonLiteral));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func argString(_ args: [Any], _ index: Int) -> String {
+        guard args.indices.contains(index) else { return "" }
+        let value = args[index]
+        if value is NSNull { return "" }
+        if let str = value as? String { return str }
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return String(describing: value)
+    }
+
+    private static func stringifyJSResult(_ raw: Any?) -> String {
+        guard let raw, !(raw is NSNull) else { return "" }
+        if let s = raw as? String { return s }
+        if JSONSerialization.isValidJSONObject(raw),
+           let d = try? JSONSerialization.data(withJSONObject: raw),
+           let s = String(data: d, encoding: .utf8) {
+            return s
+        }
+        return String(describing: raw)
+    }
+
+    private static func looksLikeBinaryAudio(_ data: Data) -> Bool {
+        guard data.count >= 4 else { return false }
+        let b = [UInt8](data.prefix(4))
+        // RIFF (WAV), ID3 (MP3), MP3 sync (0xFF 0xFB/F3/F2), OggS, fLaC
+        if b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 { return true }
+        if b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33 { return true }
+        if b[0] == 0xFF && (b[1] & 0xE0) == 0xE0 { return true }
+        if b[0] == 0x4F && b[1] == 0x67 && b[2] == 0x67 && b[3] == 0x53 { return true }
+        if b[0] == 0x66 && b[1] == 0x4C && b[2] == 0x61 && b[3] == 0x43 { return true }
+        return false
+    }
+
+    private static func decodeBase64Audio(_ raw: String) throws -> Data {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let comma = cleaned.range(of: ";base64,") {
+            cleaned = String(cleaned[comma.upperBound...])
+        }
+        cleaned = cleaned.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+        guard let decoded = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters),
+              decoded.count > 64 else {
+            throw TTSSynthesisError.emptyAudio("Base64 音频解码失败或内容为空")
+        }
+        return decoded
+    }
+
+    private static let flutterBridgeBootstrapJS = """
+    (function() {
+      if (window.flutter_inappwebview) return;
+      window.__qysgCallbacks = Object.create(null);
+      window.__qysgNextId = 1;
+      window.__qysgResolve = function(id, ok, payload) {
+        var cb = window.__qysgCallbacks[id];
+        if (!cb) return;
+        delete window.__qysgCallbacks[id];
+        if (ok) cb.resolve(payload);
+        else cb.reject(new Error(String(payload || 'native bridge error')));
+      };
+      window.flutter_inappwebview = {
+        callHandler: function(name) {
+          var args = Array.prototype.slice.call(arguments, 1);
+          var id = String(window.__qysgNextId++);
+          return new Promise(function(resolve, reject) {
+            window.__qysgCallbacks[id] = { resolve: resolve, reject: reject };
+            try {
+              window.webkit.messageHandlers.qysgBridge.postMessage({
+                id: id,
+                name: String(name || ''),
+                args: args
+              });
+            } catch (err) {
+              delete window.__qysgCallbacks[id];
+              reject(err);
+            }
+          });
+        }
+      };
+    })();
+    """
+
+    private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+        weak var target: QingYueTTSRuntime?
+        init(target: QingYueTTSRuntime) { self.target = target }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any],
+                  let id = body["id"] as? String,
+                  let name = body["name"] as? String else { return }
+            let args = body["args"] as? [Any] ?? []
+            target?.handleBridgeCall(id: id, name: name, args: args)
+        }
+    }
+}
+
+extension QingYueTTSRuntime: WKNavigationDelegate {
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor [weak self] in
+            guard let self, let cont = self.loadContinuation else { return }
+            self.loadContinuation = nil
+            cont.resume(returning: ())
+        }
+    }
+
+    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor [weak self] in
+            guard let self, let cont = self.loadContinuation else { return }
+            self.loadContinuation = nil
+            cont.resume(throwing: error)
+        }
+    }
+
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor [weak self] in
+            guard let self, let cont = self.loadContinuation else { return }
+            self.loadContinuation = nil
+            cont.resume(throwing: error)
+        }
+    }
+}

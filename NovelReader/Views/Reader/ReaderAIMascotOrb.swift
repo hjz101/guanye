@@ -522,6 +522,7 @@ struct AIMascotPickerSheet: View {
                     toggleCard
                     builtInGridCard
                     customUploadCard
+                    AIMascotCharacterAvatarDefaultsCard(palette: palette)
                     if let feedbackMessage {
                         Text(feedbackMessage)
                             .font(.caption)
@@ -705,5 +706,65 @@ struct AIMascotPickerSheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .studyCard(palette, cornerRadius: 16)
+    }
+}
+
+private struct AIMascotCharacterAvatarDefaultsCard: View {
+    let palette: AppSkinPalette
+    @State private var avatarStore = CharacterAvatarStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("书内人物头像生成")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("默认生成画风")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(avatarStore.globalStyle.shortHint)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    Spacer()
+                    Picker("默认画风", selection: Binding(
+                        get: { avatarStore.globalStyle },
+                        set: { avatarStore.globalStyle = $0 }
+                    )) {
+                        ForEach(CharacterAvatarArtStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(palette.accent)
+                }
+
+                Divider().opacity(0.35)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("收集新人物时自动生成头像")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("默认关闭以节省生图额度；开启后单次收集最多自动补齐 3 位新角色")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { avatarStore.autoGenerateOnCollect },
+                        set: { avatarStore.autoGenerateOnCollect = $0 }
+                    ))
+                    .labelsHidden()
+                    .tint(palette.accent)
+                }
+            }
+            .padding(14)
+            .studyCard(palette, cornerRadius: 16)
+        }
     }
 }

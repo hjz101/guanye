@@ -540,6 +540,73 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertFalse(reloaded.useCustomImage)
     }
 
+    // MARK: - 13. Character Avatar Auto-Style Matching & Persistence
+
+    @MainActor
+    func testCharacterAvatarAutoStyleMatchingAndDiskPersistence() {
+        // History -> Guofeng
+        XCTAssertEqual(
+            CharacterAvatarArtStyle.resolveStyle(preferred: .auto, bookTitle: "绍宋", bookIntro: "建炎南渡历史北伐"),
+            .orientalGuofeng
+        )
+        // Xianxia -> Anime illustration
+        XCTAssertEqual(
+            CharacterAvatarArtStyle.resolveStyle(preferred: .auto, bookTitle: "凡人修仙传", bookIntro: "灵根筑基结丹修真"),
+            .animeIllustration
+        )
+        // Modern suspense -> Realistic portrait
+        XCTAssertEqual(
+            CharacterAvatarArtStyle.resolveStyle(preferred: .auto, bookTitle: "都市刑侦档案", bookIntro: "现代警探破案"),
+            .realisticPortrait
+        )
+        // Cute cozy -> Chibi cartoon
+        XCTAssertEqual(
+            CharacterAvatarArtStyle.resolveStyle(preferred: .auto, bookTitle: "萌宠治愈日常", bookIntro: "轻松搞笑"),
+            .chibiCartoon
+        )
+        // Explicit override always wins over auto matching
+        XCTAssertEqual(
+            CharacterAvatarArtStyle.resolveStyle(preferred: .chibiCartoon, bookTitle: "绍宋"),
+            .chibiCartoon
+        )
+
+        let suiteName = "CharAvatarTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CharAvatarDir-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = CharacterAvatarStore(defaults: defaults, directoryURL: dir)
+        let bookID = UUID()
+        let charID = UUID()
+        XCTAssertFalse(store.autoGenerateOnCollect)
+        XCTAssertEqual(store.stylePreference(for: bookID), .auto)
+
+        store.setStylePreference(.animeIllustration, for: bookID)
+        XCTAssertEqual(store.stylePreference(for: bookID), .animeIllustration)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 32))
+        let img = renderer.image { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 48, height: 32))
+        }
+        XCTAssertTrue(store.saveAvatar(img, for: charID))
+        XCTAssertTrue(store.hasAvatar(for: charID))
+
+        let reloaded = CharacterAvatarStore(defaults: defaults, directoryURL: dir)
+        XCTAssertTrue(reloaded.hasAvatar(for: charID))
+        let loadedImg = reloaded.avatarImage(for: charID)
+        XCTAssertNotNil(loadedImg)
+        XCTAssertEqual(loadedImg?.size.width, loadedImg?.size.height)
+
+        reloaded.deleteAvatar(for: charID)
+        XCTAssertFalse(reloaded.hasAvatar(for: charID))
+
+        XCTAssertLessThan(MemoryLayout<CharacterAvatarStudioSheet.Body>.size, 8_192)
+    }
+
     // MARK: - 11. Character Graph Multi-Ring Layout (No 24-Node Truncation)
 
     func testCharacterGraphMultiRingPositionsIncludeAllFiftyCharactersWithoutOverlap() {

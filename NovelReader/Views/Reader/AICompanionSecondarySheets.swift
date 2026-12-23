@@ -194,6 +194,7 @@ struct AICompanionMemoryDrawerView: View {
                         switch selectedTab {
                         case .characters:
                             AICompanionCharactersTabView(
+                                book: book,
                                 currentChapterIndex: currentChapterIndex,
                                 characters: characters,
                                 isExtractingCharacters: isExtractingCharacters,
@@ -365,6 +366,7 @@ struct AICompanionMemoryDrawerView: View {
 }
 
 private struct AICompanionCharactersTabView: View {
+    let book: Book
     let currentChapterIndex: Int
     let characters: [BookCharacterEntry]
     let isExtractingCharacters: Bool
@@ -373,6 +375,8 @@ private struct AICompanionCharactersTabView: View {
     let onExtractCharacters: () -> Void
     let onAskCharacter: (String) -> Void
     let onOpenGraph: () -> Void
+
+    @State private var avatarStudioTarget: BookCharacterEntry? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -435,42 +439,69 @@ private struct AICompanionCharactersTabView: View {
                 .studyCard(palette, cornerRadius: 16)
             } else {
                 ForEach(characters) { entry in
-                    Button {
-                        onAskCharacter(entry.name)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text(entry.name)
-                                    .font(.bookSerif(size: 15, weight: .semibold))
-                                    .foregroundStyle(palette.inkPrimary)
-                                if !entry.aliasList.isEmpty {
-                                    Text(entry.aliasList.joined(separator: " · "))
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.inkMuted)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Text(entry.firstSeenChapterIndex == entry.lastSeenChapterIndex
-                                     ? "第\(entry.firstSeenChapterIndex + 1)章"
-                                     : "第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(palette.accent)
-                            }
-                            if !entry.summary.isEmpty {
-                                Text(entry.summary)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .multilineTextAlignment(.leading)
-                                    .lineSpacing(2.5)
-                            }
+                    HStack(alignment: .top, spacing: 10) {
+                        Button {
+                            avatarStudioTarget = entry
+                        } label: {
+                            CharacterAvatarView(
+                                characterID: entry.id,
+                                name: entry.name,
+                                size: 40,
+                                palette: palette
+                            )
                         }
-                        .padding(13)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .studyCard(palette, cornerRadius: 14)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("生成或更换\(entry.name)的头像")
+
+                        Button {
+                            onAskCharacter(entry.name)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(entry.name)
+                                        .font(.bookSerif(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if !entry.aliasList.isEmpty {
+                                        Text(entry.aliasList.joined(separator: " · "))
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(entry.firstSeenChapterIndex == entry.lastSeenChapterIndex
+                                         ? "第\(entry.firstSeenChapterIndex + 1)章"
+                                         : "第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(palette.accent)
+                                }
+                                if !entry.summary.isEmpty {
+                                    Text(entry.summary)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .multilineTextAlignment(.leading)
+                                        .lineSpacing(2.5)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .studyCard(palette, cornerRadius: 14)
                 }
             }
+        }
+        .sheet(item: $avatarStudioTarget) { entry in
+            CharacterAvatarStudioSheet(
+                entry: entry,
+                bookTitle: book.title,
+                bookIntro: book.intro,
+                palette: palette
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

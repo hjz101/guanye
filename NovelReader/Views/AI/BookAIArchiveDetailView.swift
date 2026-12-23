@@ -286,6 +286,7 @@ struct BookAIArchiveDetailView: View {
         switch selectedSection {
         case .characters:
             BookArchiveCharactersSection(
+                book: book,
                 characters: characters,
                 ceilingChapterIndex: spoilerCeilingIndex,
                 palette: palette,
@@ -528,22 +529,44 @@ private struct BookAIArchiveHeaderCard: View {
 }
 
 private struct BookArchiveCharactersSection: View {
+    let book: Book
     let characters: [BookCharacterEntry]
     let ceilingChapterIndex: Int
     let palette: AppSkinPalette
     let onOpenGraph: () -> Void
     let onAskCharacter: (String) -> Void
 
+    @State private var avatarStore = CharacterAvatarStore.shared
+    @State private var avatarStudioTarget: BookCharacterEntry? = nil
+
+    private var preferredStyle: CharacterAvatarArtStyle {
+        _ = avatarStore.revision
+        return avatarStore.stylePreference(for: book.id)
+    }
+
+    private var resolvedStyle: CharacterAvatarArtStyle {
+        avatarStore.resolvedConcreteStyle(for: book.id, bookTitle: book.title, bookIntro: book.intro)
+    }
+
+    private var missingAvatarCount: Int {
+        _ = avatarStore.revision
+        return characters.filter { !avatarStore.hasAvatar(for: $0.id) }.count
+    }
+
+    private var batchProgress: CharacterAvatarBatchProgress? {
+        avatarStore.batchProgressByBook[book.id]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("严格防剧透 · 截至第 \(max(1, ceilingChapterIndex + 1)) 章")
+            HStack(spacing: 8) {
+                Text("防剧透 · 截至第 \(max(1, ceilingChapterIndex + 1)) 章")
                     .font(.caption2)
                     .foregroundStyle(palette.inkMuted)
                 Spacer()
                 if !characters.isEmpty {
                     Button(action: onOpenGraph) {
-                        Label("查看关系图谱", systemImage: "point.3.connected.trianglepath.dotted")
+                        Label("关系图谱", systemImage: "point.3.connected.trianglepath.dotted")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.accent)
                             .padding(.horizontal, 10)
@@ -551,6 +574,95 @@ private struct BookArchiveCharactersSection: View {
                             .background(palette.accent.opacity(0.10), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                }
+            }
+
+            if !characters.isEmpty {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(CharacterAvatarArtStyle.allCases) { style in
+                            Button {
+                                avatarStore.setStylePreference(style, for: book.id)
+                            } label: {
+                                Label(
+                                    style == .auto
+                                        ? "智能匹配（当前：\(CharacterAvatarArtStyle.resolveStyle(preferred: .auto, bookTitle: book.title, bookIntro: book.intro).displayName)）"
+                                        : "\(style.displayName) · \(style.shortHint)",
+                                    systemImage: preferredStyle == style ? "checkmark" : style.systemImage
+                                )
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: preferredStyle.systemImage)
+                                .font(.caption2)
+                            Text(preferredStyle == .auto ? "画风：自动(\(resolvedStyle.displayName))" : "画风：\(preferredStyle.displayName)")
+                                .font(.caption2.weight(.semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(palette.cardSurface.opacity(palette.isDarkAppearance ? 0.72 : 0.92), in: Capsule())
+                        .overlay(Capsule().stroke(palette.cardBorder, lineWidth: 0.6))
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if batchProgress?.isRunning == true {
+                        Button {
+                            avatarStore.cancelBatch(bookID: book.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.mini).tint(palette.primaryButtonFg)
+                                Text("取消生成")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 32)
+                            .background(palette.accent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    } else if missingAvatarCount > 0 {
+                        Button {
+                            avatarStore.generateMissingAvatars(
+                                for: characters,
+                                bookID: book.id,
+                                bookTitle: book.title,
+                                bookIntro: book.intro
+                            )
+                        } label: {
+                            Label("批量生成头像 (\(missingAvatarCount))", systemImage: "sparkles")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.primaryButtonFg)
+                                .padding(.horizontal, 11)
+                                .frame(minHeight: 32)
+                                .background(palette.accent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let batchProgress, !batchProgress.message.isEmpty {
+                    HStack(spacing: 7) {
+                        if batchProgress.isRunning {
+                            ProgressView().controlSize(.mini).tint(palette.accent)
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.caption2)
+                                .foregroundStyle(palette.accent)
+                        }
+                        Text(batchProgress.message)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
 
@@ -563,42 +675,78 @@ private struct BookArchiveCharactersSection: View {
                 )
             } else {
                 ForEach(characters) { entry in
-                    Button {
-                        onAskCharacter(entry.name)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text(entry.name)
-                                    .font(.bookSerif(size: 15, weight: .semibold))
-                                    .foregroundStyle(palette.inkPrimary)
-                                if !entry.aliasList.isEmpty {
-                                    Text(entry.aliasList.joined(separator: " · "))
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.inkMuted)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Text(entry.firstSeenChapterIndex == entry.lastSeenChapterIndex
-                                     ? "第\(entry.firstSeenChapterIndex + 1)章"
-                                     : "第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(palette.accent)
+                    HStack(alignment: .top, spacing: 11) {
+                        Button {
+                            avatarStudioTarget = entry
+                        } label: {
+                            ZStack(alignment: .bottomTrailing) {
+                                CharacterAvatarView(
+                                    characterID: entry.id,
+                                    name: entry.name,
+                                    size: 46,
+                                    palette: palette
+                                )
+                                Image(systemName: avatarStore.hasAvatar(for: entry.id) ? "paintbrush.fill" : "sparkles")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(palette.primaryButtonFg)
+                                    .padding(3.5)
+                                    .background(palette.accent, in: Circle())
+                                    .offset(x: 2, y: 2)
                             }
-                            if !entry.summary.isEmpty {
-                                Text(entry.summary)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .multilineTextAlignment(.leading)
-                                    .lineSpacing(2.5)
-                            }
+                            .frame(width: 46, height: 46)
                         }
-                        .padding(13)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .studyCard(palette, cornerRadius: 14)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("为\(entry.name)生成或更换头像")
+
+                        Button {
+                            onAskCharacter(entry.name)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(entry.name)
+                                        .font(.bookSerif(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if !entry.aliasList.isEmpty {
+                                        Text(entry.aliasList.joined(separator: " · "))
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(entry.firstSeenChapterIndex == entry.lastSeenChapterIndex
+                                         ? "第\(entry.firstSeenChapterIndex + 1)章"
+                                         : "第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(palette.accent)
+                                }
+                                if !entry.summary.isEmpty {
+                                    Text(entry.summary)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .multilineTextAlignment(.leading)
+                                        .lineSpacing(2.5)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .studyCard(palette, cornerRadius: 14)
                 }
             }
+        }
+        .sheet(item: $avatarStudioTarget) { entry in
+            CharacterAvatarStudioSheet(
+                entry: entry,
+                bookTitle: book.title,
+                bookIntro: book.intro,
+                palette: palette
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

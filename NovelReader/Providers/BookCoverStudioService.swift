@@ -853,24 +853,26 @@ enum BookCoverStudioService {
         prompt: String,
         styleOnlyFallbackPrompt: String,
         config: AICoverResolvedConfig,
+        openAISize: String = "1024x1536",
         session: URLSession = .shared
     ) async throws -> UIImage {
         do {
-            return try await executeImageRequest(prompt: prompt, config: config, session: session)
+            return try await executeImageRequest(prompt: prompt, config: config, openAISize: openAISize, session: session)
         } catch BookCoverStudioError.safetyBlocked {
             // Auto-downgrade to a pure scenic style-only prompt when the book title/excerpt triggers safety filtering.
-            return try await executeImageRequest(prompt: styleOnlyFallbackPrompt, config: config, session: session)
+            return try await executeImageRequest(prompt: styleOnlyFallbackPrompt, config: config, openAISize: openAISize, session: session)
         }
     }
 
     private static func executeImageRequest(
         prompt: String,
         config: AICoverResolvedConfig,
+        openAISize: String,
         session: URLSession
     ) async throws -> UIImage {
         switch config.apiProtocol {
         case .openAIImages:
-            return try await requestOpenAIImage(prompt: prompt, config: config, session: session)
+            return try await requestOpenAIImage(prompt: prompt, config: config, size: openAISize, session: session)
         case .geminiNative:
             return try await requestGeminiImage(prompt: prompt, config: config, session: session)
         }
@@ -912,6 +914,7 @@ enum BookCoverStudioService {
     private static func requestOpenAIImage(
         prompt: String,
         config: AICoverResolvedConfig,
+        size: String = "1024x1536",
         session: URLSession
     ) async throws -> UIImage {
         guard let url = resolveOpenAIImagesURL(from: config.baseURL) else {
@@ -926,7 +929,7 @@ enum BookCoverStudioService {
             "model": config.modelName,
             "prompt": prompt,
             "n": 1,
-            "size": "1024x1536"
+            "size": size
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
@@ -937,7 +940,7 @@ enum BookCoverStudioService {
                 throw BookCoverStudioError.safetyBlocked(msg)
             }
             // Some third-party gateways reject 1024x1536 and expect 1024x1024; retry once with 1024x1024.
-            if http.statusCode == 400, msg.lowercased().contains("size") {
+            if http.statusCode == 400, size != "1024x1024", msg.lowercased().contains("size") {
                 var retryPayload = payload
                 retryPayload["size"] = "1024x1024"
                 request.httpBody = try JSONSerialization.data(withJSONObject: retryPayload)

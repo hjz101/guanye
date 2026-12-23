@@ -41,6 +41,7 @@ struct CharacterRelationGraphSheet: View {
     @State private var cache = GraphCache()
     @State private var displayMode: DisplayMode = .graph
     @State private var arcTimelineTarget: BookCharacterEntry? = nil
+    @State private var avatarStudioTarget: BookCharacterEntry? = nil
     @State private var selectedID: UUID? = nil
     @State private var searchText: String = ""
     @State private var zoomScale: CGFloat = 1.0
@@ -109,6 +110,9 @@ struct CharacterRelationGraphSheet: View {
                             onOpenArcTimeline: {
                                 arcTimelineTarget = current
                             },
+                            onEditAvatar: {
+                                avatarStudioTarget = current
+                            },
                             onShowToast: { msg in
                                 showToast(msg)
                             }
@@ -154,6 +158,16 @@ struct CharacterRelationGraphSheet: View {
                     dismiss()
                     onJumpToChapter?(chIdx, offset)
                 }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $avatarStudioTarget) { target in
+                CharacterAvatarStudioSheet(
+                    entry: target,
+                    bookTitle: book.title,
+                    bookIntro: book.intro,
+                    palette: palette
+                )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
@@ -460,20 +474,13 @@ private struct CharacterGraphCanvasView: View {
                                 onSelectNode(entry.id)
                             } label: {
                                 VStack(spacing: 3) {
-                                    ZStack {
-                                        Circle()
-                                            .fill(isSelected ? palette.accent : palette.cardElevated)
-                                            .frame(width: isSelected ? 44 : 34, height: isSelected ? 44 : 34)
-                                            .overlay(
-                                                Circle().strokeBorder(
-                                                    isSelected ? palette.primaryButtonFg.opacity(0.6) : (isNeighbor ? palette.accent : palette.cardBorder),
-                                                    lineWidth: isSelected ? 2 : 1.1
-                                                )
-                                            )
-                                        Text(String(entry.name.prefix(1)))
-                                            .font(.bookSerif(size: isSelected ? 16 : 13, weight: .bold))
-                                            .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
-                                    }
+                                    CharacterAvatarView(
+                                        characterID: entry.id,
+                                        name: entry.name,
+                                        size: isSelected ? 46 : 36,
+                                        palette: palette,
+                                        isHighlighted: isSelected || isNeighbor
+                                    )
 
                                     Text(entry.name)
                                         .font(.system(size: isSelected ? 11 : 10, weight: isSelected ? .bold : .medium))
@@ -562,14 +569,13 @@ private struct CharacterRosterListView: View {
                         onSelect(entry)
                     } label: {
                         HStack(alignment: .top, spacing: 11) {
-                            ZStack {
-                                Circle()
-                                    .fill(isSelected ? palette.accent : palette.accent.opacity(0.12))
-                                    .frame(width: 38, height: 38)
-                                Text(String(entry.name.prefix(1)))
-                                    .font(.bookSerif(size: 15, weight: .bold))
-                                    .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.accent)
-                            }
+                            CharacterAvatarView(
+                                characterID: entry.id,
+                                name: entry.name,
+                                size: 40,
+                                palette: palette,
+                                isHighlighted: isSelected
+                            )
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(entry.name)
@@ -620,11 +626,32 @@ private struct CharacterRelationFloatingCard: View {
     let palette: AppSkinPalette
     let onSelectNeighbor: (BookCharacterEntry) -> Void
     let onOpenArcTimeline: () -> Void
+    let onEditAvatar: () -> Void
     let onShowToast: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                Button(action: onEditAvatar) {
+                    ZStack(alignment: .bottomTrailing) {
+                        CharacterAvatarView(
+                            characterID: entry.id,
+                            name: entry.name,
+                            size: 42,
+                            palette: palette,
+                            isHighlighted: true
+                        )
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(3)
+                            .background(palette.accent, in: Circle())
+                            .offset(x: 2, y: 2)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("生成或更换\(entry.name)的头像")
+
                 Text(entry.name)
                     .font(.bookSerif(size: 18, weight: .bold))
                     .foregroundStyle(palette.inkPrimary)

@@ -428,7 +428,15 @@ struct ReaderCharacterQuickLookupCard: View {
 
                 if let entry = activeEntry {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .center, spacing: 9) {
+                            CharacterAvatarView(
+                                characterID: entry.id,
+                                name: entry.name,
+                                size: 38,
+                                palette: palette,
+                                isHighlighted: true
+                            )
+
                             Text(entry.name)
                                 .font(.bookSerif(size: 18, weight: .bold))
                                 .foregroundStyle(palette.inkPrimary)

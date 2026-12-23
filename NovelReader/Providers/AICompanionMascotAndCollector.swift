@@ -613,6 +613,22 @@ final class AICompanionAutoCollector {
                 addedDigests: totalDigests
             )
 
+            // Opt-in auto portrait generation for newly collected characters (off by default to protect API quota).
+            if totalChars > 0 && CharacterAvatarStore.shared.autoGenerateOnCollect {
+                let latestChars = BookCharacterStore.entries(
+                    bookID: bookID,
+                    throughChapterIndex: pendingRange.upperBound,
+                    in: modelContext
+                )
+                CharacterAvatarStore.shared.generateMissingAvatars(
+                    for: latestChars,
+                    bookID: bookID,
+                    bookTitle: bookTitle,
+                    bookIntro: book.intro,
+                    maxCount: 3
+                )
+            }
+
             self.statusByBook[bookID] = AICompanionBookCollectionStatus(
                 phase: .completed,
                 startChapterIndex: pendingRange.lowerBound,

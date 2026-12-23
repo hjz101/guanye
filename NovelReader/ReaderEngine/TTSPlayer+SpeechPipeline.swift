@@ -190,6 +190,11 @@ extension TTSPlayer {
             task.cancel()
         }
         inFlightPrefetches.removeAll()
+        preparedNextClip?.stop()
+        preparedNextClip = nil
+        preparedNextClipKey = nil
+        chapterWarmupTask?.cancel()
+        chapterWarmupTask = nil
     }
 
     func cancelActiveSpeechOutputs(cancelPrefetches: Bool = true) {
@@ -278,7 +283,8 @@ extension TTSPlayer {
         let snapshot = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(
             for: segment,
             base: base,
-            bookID: activeBook?.id
+            bookID: activeBook?.id,
+            savedCustomProfiles: engineConfig.savedCustomHTTPProfiles
         )
         let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
         let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
@@ -321,7 +327,13 @@ extension TTSPlayer {
                 self.storeInAudioCache(key: key, data: data)
                 self.isSynthesizingAudio = false
                 self.statusNotice = nil
-                self.playSynthesizedAudio(data, at: self.currentSegmentIndex, snapshot: snapshot, requestedRate: segmentRate)
+                self.playSynthesizedAudio(
+                    data,
+                    cacheKey: key,
+                    at: self.currentSegmentIndex,
+                    snapshot: snapshot,
+                    requestedRate: segmentRate
+                )
             } catch {
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 if self.activeSynthesisKey == key { self.activeSynthesisKey = nil }
@@ -398,12 +410,20 @@ extension TTSPlayer {
 
     private func playSynthesizedAudio(
         _ data: Data,
+        cacheKey: String,
         at segmentIndex: Int,
         snapshot: TTSEngineConfigSnapshot,
         requestedRate: Double
     ) {
         do {
-            let player = try environment.makeClip(data)
+            let player: any TTSAudioClip
+            if preparedNextClipKey == cacheKey, let ready = preparedNextClip {
+                player = ready
+                preparedNextClip = nil
+                preparedNextClipKey = nil
+            } else {
+                player = try environment.makeClip(data)
+            }
             let serverBakedRate: Double
             if snapshot.activeEngine == .customHTTP {
                 let urlLower = snapshot.customHTTP.urlTemplate.lowercased()
@@ -437,6 +457,8 @@ extension TTSPlayer {
             guard player.play() else { throw TTSSynthesisError.protocolError("音频无法开始播放") }
             markOutputStarted(epoch: epoch)
             scheduleUpcomingPrefetches()
+            prepareNextClipIfWarm()
+            scheduleMultiCharacterChapterWarmupIfNeeded()
         } catch {
             audioPlayer?.stop()
             audioPlayer = nil
@@ -463,6 +485,14 @@ extension TTSPlayer {
     private func upcomingPrefetchCandidates(limit: Int) -> [PrefetchCandidate] {
         guard limit > 0, isActive, !isPrivacyLocked else { return [] }
         let base = effectiveEngineSnapshotForActiveBook()
+        let savedProfiles = engineConfig.savedCustomHTTPProfiles
+        let knownCharacters: [String] = {
+            guard TTSMultiCharacterCastStore.shared.isEnabled, let book = activeBook else { return [] }
+            return TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(
+                for: book.id,
+                bookTitle: book.title
+            )
+        }()
         var results: [PrefetchCandidate] = []
         results.reserveCapacity(limit)
 
@@ -470,7 +500,8 @@ extension TTSPlayer {
             let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(
                 for: segment,
                 base: base,
-                bookID: activeBook?.id
+                bookID: activeBook?.id,
+                savedCustomProfiles: savedProfiles
             )
             guard voice.activeEngine != .system else { return }
             let rate = base.rate(for: segment.role, base: rateMultiplier)
@@ -488,8 +519,11 @@ extension TTSPlayer {
         // 2. Upcoming paragraphs in the active chapter
         var paraIdx = currentParagraphIndex + 1
         while results.count < limit && paragraphs.indices.contains(paraIdx) {
-            let paraSegments = segments(ofParagraphAt: paraIdx, snapshot: base)
-                ?? [TTSDialogueSegment(role: .narration, text: paragraphs[paraIdx])]
+            let paraSegments = segments(
+                ofParagraphAt: paraIdx,
+                snapshot: base,
+                cachedKnownCharacters: knownCharacters
+            ) ?? [TTSDialogueSegment(role: .narration, text: paragraphs[paraIdx])]
             for seg in paraSegments {
                 guard results.count < limit else { break }
                 appendCandidate(for: seg)
@@ -499,8 +533,109 @@ extension TTSPlayer {
         return results
     }
 
+    /// Pre-instantiates and prepares the immediately next segment's `TTSAudioClip` while the
+    /// current clip is playing so segment handoffs skip audio decode/prepare latency (~60–150ms).
+    private func prepareNextClipIfWarm() {
+        guard isActive, wantsPlayback, !isPrivacyLocked, audioPlayer != nil else { return }
+        guard let next = upcomingPrefetchCandidates(limit: 1).first else { return }
+        guard preparedNextClipKey != next.key, let data = audioCache[next.key] else { return }
+        preparedNextClip?.stop()
+        if let clip = try? environment.makeClip(data) {
+            clip.prepareToPlay()
+            preparedNextClip = clip
+            preparedNextClipKey = next.key
+        } else {
+            preparedNextClip = nil
+            preparedNextClipKey = nil
+        }
+    }
+
+    /// In multi-character theater mode on remote engines, gently warms remaining chapter segments
+    /// into `TTSOfflineAudioCache` in a single low-priority background lane so the rest of the
+    /// chapter plays straight from disk with zero network stutter.
+    private func scheduleMultiCharacterChapterWarmupIfNeeded() {
+        guard chapterWarmupTask == nil,
+              TTSMultiCharacterCastStore.shared.isEnabled,
+              isActive,
+              wantsPlayback,
+              !isPrivacyLocked,
+              !isAudioStreamMode,
+              let book = activeBook,
+              paragraphs.count > currentParagraphIndex + 2 else {
+            return
+        }
+        let base = effectiveEngineSnapshotForActiveBook()
+        guard base.activeEngine != .system else { return }
+
+        let bookID = book.id
+        let bookTitle = book.title
+        let chapterIdx = currentChapterIndex
+        let startPara = currentParagraphIndex + 2
+        let snapshotParagraphs = paragraphs
+        let rate = rateMultiplier
+        let savedProfiles = engineConfig.savedCustomHTTPProfiles
+        let env = environment
+
+        chapterWarmupTask = Task { @MainActor [weak self] in
+            defer { self?.chapterWarmupTask = nil }
+            let known = TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(
+                for: bookID,
+                bookTitle: bookTitle
+            )
+            for pIdx in startPara..<snapshotParagraphs.count {
+                guard let self,
+                      !Task.isCancelled,
+                      self.isActive,
+                      self.wantsPlayback,
+                      !self.isPrivacyLocked,
+                      self.currentChapterIndex == chapterIdx,
+                      self.activeBook?.id == bookID else {
+                    break
+                }
+                let paraSegs = self.segments(
+                    ofParagraphAt: pIdx,
+                    snapshot: base,
+                    cachedKnownCharacters: known
+                ) ?? [TTSDialogueSegment(role: .narration, text: snapshotParagraphs[pIdx])]
+                for seg in paraSegs {
+                    guard !Task.isCancelled,
+                          self.isActive,
+                          self.wantsPlayback,
+                          !self.isPrivacyLocked,
+                          self.currentChapterIndex == chapterIdx,
+                          self.activeBook?.id == bookID else {
+                        return
+                    }
+                    let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(
+                        for: seg,
+                        base: base,
+                        bookID: bookID,
+                        savedCustomProfiles: savedProfiles
+                    )
+                    guard voice.activeEngine != .system else { continue }
+                    let segRate = base.rate(for: seg.role, base: rate)
+                    let key = self.cacheKey(for: seg.text, rate: segRate, config: voice)
+                    if self.audioCache[key] != nil
+                        || self.inFlightPrefetches[key] != nil
+                        || TTSOfflineAudioCache.shared.hasAudio(forKey: key) {
+                        continue
+                    }
+                    // Yield politely whenever foreground rolling prefetch is busy so active playback always wins.
+                    while self.inFlightPrefetches.count >= self.effectiveMaxConcurrentPrefetches {
+                        try? await Task.sleep(for: .milliseconds(160))
+                        guard !Task.isCancelled, self.isActive else { return }
+                    }
+                    if let data = try? await env.synthesize(seg.text, segRate, voice) {
+                        await TTSOfflineAudioCache.shared.saveAudioAsync(data, forKey: key)
+                    }
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+            }
+        }
+    }
+
     /// Maintains a rolling lookahead synthesis window (up to `prefetchLookaheadCount` upcoming
-    /// segments with bounded concurrency `maxConcurrentPrefetches`) so advancing paragraphs hits
+    /// segments with bounded concurrency `effectiveMaxConcurrentPrefetches`) so advancing paragraphs hits
     /// warm memory cache or joins an already-in-flight synthesis task with zero stutter.
     func scheduleUpcomingPrefetches() {
         guard isActive, wantsPlayback, previewToken == nil, !isPrivacyLocked else { return }
@@ -519,9 +654,10 @@ extension TTSPlayer {
 
         let currentChapter = currentChapterIndex
         let currentBookID = activeBook?.id
+        let concurrencyLimit = effectiveMaxConcurrentPrefetches
 
         for candidate in candidates {
-            guard inFlightPrefetches.count < maxConcurrentPrefetches else { break }
+            guard inFlightPrefetches.count < concurrencyLimit else { break }
             let key = candidate.key
             guard key != protectedActiveKey,
                   audioCache[key] == nil,
@@ -555,12 +691,17 @@ extension TTSPlayer {
                    self.currentChapterIndex == currentChapter,
                    self.activeBook?.id == currentBookID {
                     self.storeInAudioCache(key: key, data: data)
+                    self.prepareNextClipIfWarm()
                 }
             }
         }
     }
 
-    private func segments(ofParagraphAt index: Int, snapshot: TTSEngineConfigSnapshot) -> [TTSDialogueSegment]? {
+    private func segments(
+        ofParagraphAt index: Int,
+        snapshot: TTSEngineConfigSnapshot,
+        cachedKnownCharacters: [String]? = nil
+    ) -> [TTSDialogueSegment]? {
         guard paragraphs.indices.contains(index) else { return nil }
         let text = paragraphs[index]
         if TTSShadowingStore.shared.mode == .bilingualEcho, let bookID = activeBook?.id {
@@ -586,12 +727,12 @@ extension TTSPlayer {
             }
         }
         if TTSMultiCharacterCastStore.shared.isEnabled {
-            let known = activeBook.map { book in
+            let known = cachedKnownCharacters ?? (activeBook.map { book in
                 TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(
                     for: book.id,
                     bookTitle: book.title
                 )
-            } ?? []
+            } ?? [])
             if let segments = TTSDialogueSplitter.attributedSegments(in: text, knownCharacters: known) {
                 return segments
             }

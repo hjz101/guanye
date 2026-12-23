@@ -626,7 +626,7 @@ struct TTSPlayerTests {
         #expect(callCounts[p3, default: 0] >= 1)
 
         // Finish paragraph 0 WHILE paragraph 1 is still in-flight: must JOIN, never cancel & restart!
-        activeClips.last?.onFinish?(true)
+        player.audioPlayer?.onFinish?(true)
         try await Task.sleep(for: .milliseconds(40))
         #expect(player.currentParagraphIndex == 1)
         #expect(callCounts[p1] == 1, "Advancing while prefetch is in-flight must join the existing request instead of restarting it")
@@ -641,7 +641,7 @@ struct TTSPlayerTests {
         #expect(player.isPlaying)
         #expect(callCounts[p1] == 1)
 
-        activeClips.last?.onFinish?(true)
+        player.audioPlayer?.onFinish?(true)
         #expect(player.currentParagraphIndex == 2)
         #expect(player.isSynthesizingAudio == false, "Warm memory cache hit must transition without spinner flash")
         for _ in 0..<40 {

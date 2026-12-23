@@ -28,6 +28,13 @@ final class TTSMultiCharacterCastStore {
     }
     /// Per-book map: `bookID.uuidString -> [characterName: voiceID]`.
     private(set) var bookCastMap: [String: [String: String]] = [:]
+    @ObservationIgnored private var cachedCustomProfileIDs: [UUID] = []
+    @ObservationIgnored private var cachedCustomFemaleIDs: [String] = []
+    @ObservationIgnored private var cachedCustomMaleIDs: [String] = []
+    @ObservationIgnored private var cachedCustomAllIDs: [String] = []
+    @ObservationIgnored private var cachedCustomByID: [String: CustomHTTPTTSConfig] = [:]
+    @ObservationIgnored private var cachedFallbackProfilesData: Data? = nil
+    @ObservationIgnored private var cachedFallbackProfiles: [CustomHTTPTTSConfig] = []
 
     private static let edgeFemalePool = [
         "zh-CN-XiaoyiNeural",
@@ -187,7 +194,8 @@ final class TTSMultiCharacterCastStore {
     func resolveVoiceSnapshot(
         for segment: TTSDialogueSegment,
         base: TTSEngineConfigSnapshot,
-        bookID: UUID?
+        bookID: UUID?,
+        savedCustomProfiles: [CustomHTTPTTSConfig]? = nil
     ) -> TTSEngineConfigSnapshot {
         guard isEnabled, segment.role == .dialogue else {
             return base.voice(for: segment.role)
@@ -223,21 +231,19 @@ final class TTSMultiCharacterCastStore {
             return copy
 
         case .customHTTP:
-            let profiles = TTSEngineConfigStore().savedCustomHTTPProfiles
+            let profiles = savedCustomProfiles ?? loadCachedFallbackCustomProfiles()
             guard profiles.count > 1 else {
                 return base.voice(for: .dialogue)
             }
-            let femaleIDs = profiles.filter { Self.detectGenderHint(in: $0.name) == .female }.map { $0.id.uuidString }
-            let maleIDs = profiles.filter { Self.detectGenderHint(in: $0.name) == .male }.map { $0.id.uuidString }
-            let allIDs = profiles.map { $0.id.uuidString }
+            refreshCustomProfileIndexIfNeeded(profiles)
             let resolvedID = assignVoiceIfNeeded(
                 forCharacter: speaker,
                 bookID: bookID,
                 narrationVoice: base.customHTTP.id.uuidString,
-                femalePool: femaleIDs.isEmpty ? allIDs : femaleIDs,
-                malePool: maleIDs.isEmpty ? allIDs : maleIDs
+                femalePool: cachedCustomFemaleIDs.isEmpty ? cachedCustomAllIDs : cachedCustomFemaleIDs,
+                malePool: cachedCustomMaleIDs.isEmpty ? cachedCustomAllIDs : cachedCustomMaleIDs
             )
-            if let matchedProfile = profiles.first(where: { $0.id.uuidString == resolvedID }) {
+            if let matchedProfile = cachedCustomByID[resolvedID] {
                 var copy = base
                 copy.customHTTP = matchedProfile
                 return copy
@@ -247,6 +253,30 @@ final class TTSMultiCharacterCastStore {
         case .system:
             return base.voice(for: .dialogue)
         }
+    }
+
+    private func loadCachedFallbackCustomProfiles() -> [CustomHTTPTTSConfig] {
+        let raw = UserDefaults.standard.data(forKey: "tts.customHTTP.savedList")
+        if raw == cachedFallbackProfilesData {
+            return cachedFallbackProfiles
+        }
+        cachedFallbackProfilesData = raw
+        if let raw, let decoded = try? JSONDecoder().decode([CustomHTTPTTSConfig].self, from: raw) {
+            cachedFallbackProfiles = decoded
+        } else {
+            cachedFallbackProfiles = TTSEngineConfigStore().savedCustomHTTPProfiles
+        }
+        return cachedFallbackProfiles
+    }
+
+    private func refreshCustomProfileIndexIfNeeded(_ profiles: [CustomHTTPTTSConfig]) {
+        let ids = profiles.map(\.id)
+        guard ids != cachedCustomProfileIDs else { return }
+        cachedCustomProfileIDs = ids
+        cachedCustomFemaleIDs = profiles.filter { Self.detectGenderHint(in: $0.name) == .female }.map { $0.id.uuidString }
+        cachedCustomMaleIDs = profiles.filter { Self.detectGenderHint(in: $0.name) == .male }.map { $0.id.uuidString }
+        cachedCustomAllIDs = profiles.map { $0.id.uuidString }
+        cachedCustomByID = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id.uuidString, $0) })
     }
 
     func castEntries(for bookID: UUID) -> [(character: String, voiceID: String)] {

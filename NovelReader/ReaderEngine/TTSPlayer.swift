@@ -273,6 +273,11 @@ final class TTSPlayer: NSObject {
     var synthesisTask: Task<Void, Never>?
     @ObservationIgnored var inFlightPrefetches: [String: Task<Data, any Error>] = [:]
     @ObservationIgnored var activeSynthesisKey: String? = nil
+    /// Pre-decoded next `TTSAudioClip` (prepared while current clip plays) for near-0ms gapless handoff.
+    @ObservationIgnored var preparedNextClipKey: String? = nil
+    @ObservationIgnored var preparedNextClip: (any TTSAudioClip)? = nil
+    /// Low-priority background chapter warm-up task writing upcoming multi-character segments to disk cache.
+    @ObservationIgnored var chapterWarmupTask: Task<Void, Never>? = nil
     var playbackEpoch: Int = 0
     var chapterLoadEpoch: Int = 0
 
@@ -308,7 +313,9 @@ final class TTSPlayer: NSObject {
             defaults.set(clamped, forKey: Keys.offlinePreloadChapterCount)
         }
     }
-    let maxConcurrentPrefetches = 2
+    var effectiveMaxConcurrentPrefetches: Int {
+        TTSMultiCharacterCastStore.shared.isEnabled ? 3 : 2
+    }
 
     weak var boundModelContext: ModelContext?
     weak var boundSettings: ReaderSettingsStore?

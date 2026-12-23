@@ -17,9 +17,14 @@ protocol TTSAudioClip: AnyObject {
     var rate: Float { get set }
     var volume: Float { get set }
     var onFinish: ((Bool) -> Void)? { get set }
+    func prepareToPlay()
     func play() -> Bool
     func pause()
     func stop()
+}
+
+extension TTSAudioClip {
+    func prepareToPlay() {}
 }
 
 @MainActor
@@ -87,6 +92,7 @@ final class NativeTTSSpeechOutput: NSObject, TTSSpeechOutput, AVSpeechSynthesize
 @MainActor
 final class NativeTTSAudioClip: NSObject, TTSAudioClip, AVAudioPlayerDelegate {
     private let player: AVAudioPlayer
+    private var isPrepared = false
     var onFinish: ((Bool) -> Void)?
     var rate: Float { get { player.rate } set { player.rate = newValue } }
     var volume: Float { get { player.volume } set { player.volume = newValue } }
@@ -98,9 +104,19 @@ final class NativeTTSAudioClip: NSObject, TTSAudioClip, AVAudioPlayerDelegate {
         player.delegate = self
     }
 
-    func play() -> Bool { player.prepareToPlay(); return player.play() }
+    func prepareToPlay() {
+        guard !isPrepared else { return }
+        isPrepared = player.prepareToPlay()
+    }
+
+    func play() -> Bool {
+        if !isPrepared {
+            isPrepared = player.prepareToPlay()
+        }
+        return player.play()
+    }
     func pause() { player.pause() }
-    func stop() { onFinish = nil; player.stop() }
+    func stop() { onFinish = nil; isPrepared = false; player.stop() }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in self?.onFinish?(flag) }

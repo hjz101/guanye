@@ -32,21 +32,29 @@ final class QingYueTTSRuntimePool {
     var activeReadBook = QingYueReadBookSnapshot()
 
     private struct CacheEntry {
-        let htmlHash: String
+        let html: String
         let runtime: QingYueTTSRuntime
         var lastUsed: Date
     }
 
     private var entries: [String: CacheEntry] = [:]
-    private let maxCachedRuntimes = 2
+    private var loadingTasks: [String: (html: String, task: Task<QingYueTTSRuntime, Error>)] = [:]
+    /// Keep up to 6 warm WKWebView runtimes (narration + 5 active speakers) so multi-character
+    /// dialogue never thrashes & cold-reboots WKWebViews between turns.
+    private let maxCachedRuntimes = 6
 
     private init() {}
 
     func invalidate(sourceKey: String) {
+        loadingTasks.removeValue(forKey: sourceKey)?.task.cancel()
         entries.removeValue(forKey: sourceKey)?.runtime.teardown()
     }
 
     func invalidateAll() {
+        for item in loadingTasks.values {
+            item.task.cancel()
+        }
+        loadingTasks.removeAll()
         for entry in entries.values {
             entry.runtime.teardown()
         }
@@ -59,11 +67,15 @@ final class QingYueTTSRuntimePool {
         store: LegadoRuntimeStore = .shared,
         session: URLSession = .shared
     ) async throws -> QingYueTTSRuntime {
-        let hash = Self.sha256Hex(html)
-        if var hit = entries[sourceKey], hit.htmlHash == hash, hit.runtime.store === store, hit.runtime.session === session {
+        if var hit = entries[sourceKey], hit.html == html, hit.runtime.store === store, hit.runtime.session === session {
             hit.lastUsed = .now
             entries[sourceKey] = hit
             return hit.runtime
+        }
+
+        // Coalesce concurrent cold-starts for the same voice profile so two prefetches never boot two WKWebViews.
+        if let pending = loadingTasks[sourceKey], pending.html == html {
+            return try await pending.task.value
         }
 
         // Evict stale or LRU runtime to keep memory tightly bounded.
@@ -75,9 +87,19 @@ final class QingYueTTSRuntimePool {
             entries.removeValue(forKey: oldestKey)?.runtime.teardown()
         }
 
-        let rt = QingYueTTSRuntime(sourceKey: sourceKey, html: html, store: store, session: session)
-        try await rt.loadIfNeeded()
-        entries[sourceKey] = CacheEntry(htmlHash: hash, runtime: rt, lastUsed: .now)
+        let loadTask = Task<QingYueTTSRuntime, Error> { @MainActor in
+            let rt = QingYueTTSRuntime(sourceKey: sourceKey, html: html, store: store, session: session)
+            try await rt.loadIfNeeded()
+            return rt
+        }
+        loadingTasks[sourceKey] = (html: html, task: loadTask)
+        defer {
+            if loadingTasks[sourceKey]?.task == loadTask {
+                loadingTasks.removeValue(forKey: sourceKey)
+            }
+        }
+        let rt = try await loadTask.value
+        entries[sourceKey] = CacheEntry(html: html, runtime: rt, lastUsed: .now)
         return rt
     }
 

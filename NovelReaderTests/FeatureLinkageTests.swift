@@ -256,4 +256,91 @@ struct FeatureLinkageTests {
             velocity: CGPoint(x: 0, y: -760)
         ))
     }
+
+    @Test func dialogueSplitterCoalescesMicroRepliesAndMergesSameVoiceSegments() {
+        // Ultra-short 1–4 char replies adjacent to narration fold back into narration (1 segment instead of 4!).
+        let microLine = "赵玖点头道：“好。”林景默躬身：“是。”"
+        #expect(TTSDialogueSplitter.attributedSegments(in: microLine, knownCharacters: ["赵玖", "林景默"]) == nil)
+
+        // Longer genuine multi-character dialogue stays properly split with speakers preserved.
+        let realLine = "赵玖淡淡道：“此事关系重大，不可轻举妄动。”林景默笑道：“官家所言极是，臣这便去办。”"
+        let segs = TTSDialogueSplitter.attributedSegments(in: realLine, knownCharacters: ["赵玖", "林景默"])
+        #expect(segs != nil)
+        let dialogues = (segs ?? []).filter { $0.role == .dialogue }
+        #expect(dialogues.count == 2)
+        #expect(dialogues[0].speakerName == "赵玖")
+        #expect(dialogues[1].speakerName == "林景默")
+
+        // Consecutive segments with the exact same role+speaker coalesce into one synthesis request.
+        let merged = TTSDialogueSplitter.coalesceMicroSegments([
+            TTSDialogueSegment(role: .dialogue, text: "“第一句。”", speakerName: "赵玖"),
+            TTSDialogueSegment(role: .dialogue, text: "“第二句。”", speakerName: "赵玖")
+        ])
+        #expect(merged.count == 1)
+        #expect(merged[0].speakerName == "赵玖")
+    }
+
+    @Test @MainActor func doubleBufferedNextClipPrePreparesAndReusesClipWithoutRebuild() async throws {
+        @MainActor
+        final class TrackingClip: TTSAudioClip {
+            var rate: Float = 1.0
+            var volume: Float = 1.0
+            var onFinish: ((Bool) -> Void)?
+            var prepareCount = 0
+            var playCount = 0
+            let payload: Data
+            init(payload: Data) { self.payload = payload }
+            func prepareToPlay() { prepareCount += 1 }
+            func play() -> Bool { playCount += 1; return true }
+            func pause() {}
+            func stop() { onFinish = nil }
+        }
+
+        let suite = "test.tts.doublebuf.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let configStore = TTSEngineConfigStore(defaults: defaults)
+        configStore.activeEngine = .customHTTP
+        configStore.customHTTP = CustomHTTPTTSConfig(
+            name: "MiMo-测试",
+            htmlScript: "<html><script></script></html>"
+        )
+
+        let token = UUID().uuidString.prefix(8)
+        let p0 = "首段-\(token)"
+        let p1 = "次段-\(token)"
+        var createdClips: [TrackingClip] = []
+
+        var env = TTSPlaybackEnvironment()
+        env.audioSession = TTSAudioSession(activate: {}, deactivate: {})
+        env.makeClip = { data in
+            let c = TrackingClip(payload: data)
+            createdClips.append(c)
+            return c
+        }
+        env.synthesize = { text, _, _ in Data(text.utf8) }
+
+        let player = TTSPlayer(engineConfig: configStore, environment: env)
+        defer { player.stop() }
+        player.start(bookTitle: "绍宋", chapterTitle: "", text: "\(p0)\n\(p1)")
+
+        // Wait for p0 playing and p1 prefetched + pre-prepared.
+        for _ in 0..<60 {
+            if player.isPlaying && createdClips.count >= 2 && createdClips[1].prepareCount == 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(createdClips.count == 2)
+        #expect(createdClips[1].prepareCount == 1)
+        #expect(createdClips[1].playCount == 0)
+
+        // Advance to p1: must reuse the pre-prepared clip instead of calling makeClip a 3rd time!
+        createdClips[0].onFinish?(true)
+        for _ in 0..<40 {
+            if player.currentParagraphIndex == 1 && createdClips[1].playCount == 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(createdClips.count == 2)
+        #expect(createdClips[1].playCount == 1)
+    }
 }

@@ -49,9 +49,13 @@ enum TTSDialogueSplitter {
 
     /// Multi-character theater splitter that attributes each quoted dialogue segment to a speaker
     /// inferred from surrounding narration cues and known character names.
+    ///
+    /// Also folds ultra-short micro-replies (<= `minDialogueChars` speakable chars when adjacent
+    /// to narration) and merges consecutive same-voice segments to cut remote TTS roundtrips.
     static func attributedSegments(
         in text: String,
-        knownCharacters: [String] = []
+        knownCharacters: [String] = [],
+        minDialogueChars: Int = 4
     ) -> [TTSDialogueSegment]? {
         let ranges = TextPaginator.dialogueRanges(in: text)
         guard !ranges.isEmpty else { return nil }
@@ -82,8 +86,56 @@ enum TTSDialogueSplitter {
         }
         append(.narration, String(text[cursor...]), speaker: nil, into: &segments)
 
-        guard segments.contains(where: { $0.role == .dialogue }) else { return nil }
-        return segments
+        let coalesced = coalesceMicroSegments(segments, minDialogueChars: minDialogueChars)
+        guard coalesced.contains(where: { $0.role == .dialogue }) else { return nil }
+        return coalesced
+    }
+
+    /// Folds ultra-short interjections (e.g. “是。” / “好。”) into adjacent narration when narration
+    /// is present, and merges adjacent segments sharing the exact same `(role, speakerName)`.
+    static func coalesceMicroSegments(
+        _ raw: [TTSDialogueSegment],
+        minDialogueChars: Int = 4
+    ) -> [TTSDialogueSegment] {
+        guard raw.count > 1 else { return raw }
+        let hasNarration = raw.contains { $0.role == .narration }
+        var normalized: [TTSDialogueSegment] = []
+        normalized.reserveCapacity(raw.count)
+
+        for seg in raw {
+            let effectiveRole: TTSDialogueRole
+            let effectiveSpeaker: String?
+            if hasNarration && minDialogueChars > 0 && seg.role == .dialogue {
+                let speakableCount = seg.text.filter(isSpeakable).count
+                if speakableCount <= minDialogueChars {
+                    effectiveRole = .narration
+                    effectiveSpeaker = nil
+                } else {
+                    effectiveRole = seg.role
+                    effectiveSpeaker = seg.speakerName
+                }
+            } else {
+                effectiveRole = seg.role
+                effectiveSpeaker = seg.speakerName
+            }
+
+            if let prev = normalized.last,
+               prev.role == effectiveRole,
+               prev.speakerName == effectiveSpeaker {
+                normalized[normalized.count - 1] = TTSDialogueSegment(
+                    role: effectiveRole,
+                    text: prev.text + seg.text,
+                    speakerName: effectiveSpeaker
+                )
+            } else {
+                normalized.append(TTSDialogueSegment(
+                    role: effectiveRole,
+                    text: seg.text,
+                    speakerName: effectiveSpeaker
+                ))
+            }
+        }
+        return normalized
     }
 
     /// Drops pieces that carry no speakable character, e.g. the `。` left between two quotes.

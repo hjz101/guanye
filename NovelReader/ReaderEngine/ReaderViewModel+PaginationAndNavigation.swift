@@ -33,9 +33,15 @@ extension ReaderViewModel {
               renderedChapterIndex != nil,
               lastOverflowRepaginationToken != renderToken else { return }
         lastOverflowRepaginationToken = renderToken
+        let sizeDiffers = abs(availableSize.width - lastPaginatedViewportSize.width) > 0.5
+            || abs(availableSize.height - lastPaginatedViewportSize.height) > 0.5
+            || abs(availableSize.width - viewportSize.width) > 0.5
+            || abs(availableSize.height - viewportSize.height) > 0.5
+        guard sizeDiffers else { return }
         viewportSize = availableSize
         typographyTask?.cancel()
         repaginate(preservingOffset: true)
+        lastOverflowRepaginationToken = renderToken
     }
 
     func applyTypographyChange() {
@@ -49,6 +55,8 @@ extension ReaderViewModel {
             currentChapterText = scriptMode.convert(rawChapterText)
         }
         prepaginatedNeighbors.removeAll()
+        previousChapterLastPage = nil
+        nextChapterFirstPage = nil
         activeTailAttributedCache = nil
         scheduleBackgroundRepagination(debounceMilliseconds: 90)
         scheduleRemoteChapterCommentPrefetch(forChapterIndex: currentChapterIndex, commentsBundle: baseChapterComments)
@@ -79,6 +87,8 @@ extension ReaderViewModel {
 
             if content.count >= 2500 {
                 self.prepaginatedNeighbors.removeAll()
+                self.previousChapterLastPage = nil
+                self.nextChapterFirstPage = nil
                 let computed: RepaginatedResultBox = await Task.detached(priority: .userInitiated) {
                     let attr = TextPaginator.buildAttributedChapter(
                         title: title,
@@ -121,6 +131,8 @@ extension ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
         typographyTask?.cancel()
         prepaginatedNeighbors.removeAll()
+        previousChapterLastPage = nil
+        nextChapterFirstPage = nil
         let config = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         let bilingualMode = ChapterBilingualStore.shared.mode
         let bilingualTranslations = ChapterBilingualStore.shared.translations(for: book.id, chapterText: currentChapterText)

@@ -299,6 +299,15 @@ enum TextPaginator {
             }
 
             guard spreadEnd > spreadStart else { return [] }
+            spreadEnd = verifiedRenderedSpreadEnd(
+                in: attributedText,
+                spreadStart: spreadStart,
+                proposedEnd: spreadEnd,
+                columns: columns,
+                columnPaths: columnPaths,
+                config: config
+            )
+            guard spreadEnd > spreadStart else { return [] }
             let range = NSRange(location: spreadStart, length: spreadEnd - spreadStart)
             let previewRange = nsString.rangeOfComposedCharacterSequences(for: NSRange(location: spreadStart, length: min(60, range.length)))
             let preview = nsString.substring(with: previewRange)
@@ -308,6 +317,46 @@ enum TextPaginator {
             currentOffset = spreadEnd
         }
         return slices
+    }
+
+    /// Verifies that `pageAttributedSubstring(from:range:)` fits 100% inside the exact standalone
+    /// CoreText frames used by `ReaderPageRenderCache.renderOpaquePage`. If standalone line-breaking
+    /// (custom font metrics, CJK kinsoku without lookahead, or mid-paragraph style normalization)
+    /// fits fewer UTF-16 code units than the full-chapter `CTFramesetter`, clamps `proposedEnd` so
+    /// trailing characters flow onto the next page instead of being silently clipped.
+    private static func verifiedRenderedSpreadEnd(
+        in attributedText: NSAttributedString,
+        spreadStart: Int,
+        proposedEnd: Int,
+        columns: [CGRect],
+        columnPaths: [CGPath],
+        config: ReaderTypographyConfig
+    ) -> Int {
+        let sliceLength = proposedEnd - spreadStart
+        guard sliceLength > 0 else { return proposedEnd }
+        let pageAttr = pageAttributedSubstring(
+            from: attributedText,
+            range: NSRange(location: spreadStart, length: sliceLength)
+        )
+        let pageLen = pageAttr.length
+        guard pageLen > 0 else { return proposedEnd }
+        let pageFramesetter = CTFramesetterCreateWithAttributedString(pageAttr)
+        var offset = 0
+        for (colIdx, baseRect) in columns.enumerated() {
+            if colIdx > 0 && offset >= pageLen { break }
+            let drawRect = adjustedColumnRect(baseRect, for: pageAttr, at: offset, config: config)
+            let path = drawRect.size == baseRect.size
+                ? columnPaths[colIdx]
+                : CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
+            let frame = CTFramesetterCreateFrame(pageFramesetter, CFRange(location: offset, length: 0), path, nil)
+            if let colEnd = resolvedColumnEndOffset(in: pageAttr, startOffset: offset, frame: frame) {
+                offset = colEnd
+            } else {
+                offset = min(pageLen, offset + max(0, CTFrameGetVisibleStringRange(frame).length))
+            }
+        }
+        guard offset > 0, offset < pageLen else { return proposedEnd }
+        return spreadStart + offset
     }
 
     /// Extracts a single page's attributed text while keeping exact CoreText line-breaking semantics

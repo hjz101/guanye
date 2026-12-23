@@ -993,6 +993,11 @@ private final class ReaderHostPageViewController: UIPageViewController {
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reportAvailableSizeIfNeeded()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         reportAvailableSizeIfNeeded()
@@ -1008,7 +1013,10 @@ private final class ReaderHostPageViewController: UIPageViewController {
     }
 
     private func reportAvailableSizeIfNeeded() {
-        guard view.window != nil, view.bounds.width > 40, view.bounds.height > 80 else { return }
+        guard view.window != nil,
+              view.bounds.width > 40,
+              view.bounds.height > 80,
+              let callback = onAvailableSizeChanged else { return }
         let insets = ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
         let available: CGSize
         if let config = typographyConfig {
@@ -1026,9 +1034,8 @@ private final class ReaderHostPageViewController: UIPageViewController {
         guard available.width > 40, available.height > 80 else { return }
         if abs(available.width - lastReportedSize.width) > 0.5 || abs(available.height - lastReportedSize.height) > 0.5 {
             lastReportedSize = available
-            let callback = onAvailableSizeChanged
             Task { @MainActor in
-                callback?(available)
+                callback(available)
             }
         }
     }

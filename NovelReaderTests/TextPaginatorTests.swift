@@ -1038,4 +1038,158 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertEqual(nlStyle?.firstLineHeadIndent, 14)
         XCTAssertEqual(nlStyle?.paragraphSpacingBefore, 0)
     }
+
+    func testShaoSongInlineDialogueAndContinuationPagesNeverDropCharacters() {
+        let ch83Paragraphs: [String] = [
+            "宣德楼正门缓缓开启，门外百僚士民皆好奇张望，不知道此门为何而开？又有何等人物要从此门中出来？",
+            "莫不是比上次岳鹏举还要荣耀？",
+            "原本以为自己可以为了家族咬牙走到岳台，在祭台前一死以换家门安泰的折可求，临门而惊，一时进退两难，继而彻底惶恐。",
+            "但偏偏不敢停住！",
+            "而其人一边缓步向前，一边回顾身后，只见无数当朝官吏蜂拥在后，或是愕然观望，或是肃立不语，或是冷眼旁观，或是束手感叹，当然，也少不了指指点点议论纷纷，便是自己族侄、已经年逾五旬的折彦质居然也难堪到掩面相对。",
+            "再往前看，只见宣德楼正门之外，无数东京士民蚁聚于御道两侧，人数远超门内，此时都在好奇观望，甚至已经有人随他步伐向前瞥见他身影，正在与同侧之人交头接耳。",
+            "折可求只觉天旋地转，耳边嗡嗡作响，双腿一软，竟如释重负一般，扑倒在地。",
+            "另一个时空中被女真人毒死的边地大将，此番居然为东京百僚士民活生生看杀于宣德楼正门之内。",
+            "“官家有口谕……收尸之后，不许立碑，不许送归，直接在城外寻处地方，填埋于沟壑，与靖康中死无葬身之地的那些人一个结果便可。”杨沂中肃立了许久，许久之后，待地上血水蔓延开来，方才扭头与折彦质交代起了官家吩咐。“此事之后，折氏账销，但无论如何，折氏子弟由生由死，都不可能再归府州了！”",
+            "折彦质身心俱疲，只想早早了断此事，便匆匆点头相对。",
+            "而片刻之后，杨沂中也将此事回报给了赵官家。",
+            "“是吗？”正在看胡寅奏折的赵玖闻言本该不以为意，但真听到这个消息，却又显得有些释然与空虚起来。"
+        ]
+        let body = (ch83Paragraphs + ch83Paragraphs + ch83Paragraphs).joined(separator: "\n")
+        let bounds = CGSize(width: 440, height: 956)
+        let safeTop: CGFloat = 62
+        let safeBottom: CGFloat = 34
+        let backdrop = UIGraphicsImageRenderer(size: bounds).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: bounds))
+        }
+
+        for font in ReaderFontFamily.allCases {
+            for fs in [CGFloat(18), CGFloat(20), CGFloat(22)] {
+                for align in [ReaderTextAlignment.justified, .left] {
+                    let config = ReaderTypographyConfig(
+                        fontFamily: font,
+                        fontSize: fs,
+                        lineSpacing: 11,
+                        paragraphSpacing: 14,
+                        horizontalMargin: 20,
+                        verticalInsetTop: 48,
+                        verticalInsetBottom: 40,
+                        letterSpacing: 0.4,
+                        firstLineIndentEnabled: true,
+                        textAlignment: align,
+                        theme: .paper,
+                        dialogueColorHex: "#2B6CB0",
+                        dialogueHighlightStyle: .textColor,
+                        immersiveEffects: ImmersiveReadingEffectsConfig(emotionVolumeEnabled: true)
+                    )
+                    let avail = ReaderPageRenderCache.availableViewportSize(
+                        boundsSize: bounds,
+                        safeAreaInsets: UIEdgeInsets(top: safeTop, left: 0, bottom: safeBottom, right: 0),
+                        config: config
+                    )
+                    let fullAttr = TextPaginator.buildAttributedChapter(title: "第八十三章 遗篇", content: body, config: config)
+                    let slices = TextPaginator.paginate(attributedText: fullAttr, pageSize: avail, config: config)
+                    XCTAssertGreaterThan(slices.count, 1)
+                    var covered = 0
+                    for slice in slices {
+                        XCTAssertEqual(slice.range.location, covered)
+                        covered = NSMaxRange(slice.range)
+                        let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+                        let entry = ReaderPageRenderCache.renderOpaquePage(
+                            backdropImage: backdrop,
+                            attributedText: pageAttr,
+                            config: config,
+                            size: bounds,
+                            scale: 1,
+                            safeTop: safeTop,
+                            safeBottom: safeBottom,
+                            highlightedParagraphIndex: nil,
+                            paragraphHighlights: [:],
+                            ttsSpokenParagraphIndex: nil
+                        )
+                        XCTAssertEqual(
+                            entry.visibleLength,
+                            pageAttr.length,
+                            "font=\(font.rawValue) fs=\(fs) align=\(align.rawValue) page=\(slice.pageIndex)/\(slices.count) dropped \(pageAttr.length - entry.visibleLength) chars"
+                        )
+                    }
+                    XCTAssertEqual(covered, fullAttr.length)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testPreLayoutBeforeWindowAttachStillTriggersOverflowRecovery() async throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        guard window.safeAreaInsets.top + window.safeAreaInsets.bottom > 10 else { return }
+
+        let para = "宣德楼正门缓缓开启，门外百僚士民皆好奇张望，不知道此门为何而开？又有何等人物要从此门中出来？"
+        let body = Array(repeating: para, count: 28).joined(separator: "\n")
+        let config = ReaderTypographyConfig(
+            fontFamily: .system,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 20,
+            verticalInsetTop: 48,
+            verticalInsetBottom: 40,
+            firstLineIndentEnabled: true,
+            textAlignment: .justified,
+            theme: .paper
+        )
+        let fullAttr = TextPaginator.buildAttributedChapter(title: "第八十三章 遗篇", content: body, config: config)
+        let staleSlices = TextPaginator.paginate(attributedText: fullAttr, pageSize: window.bounds.size, config: config)
+        let slice = staleSlices[1]
+        let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+
+        var recoveredSize: CGSize?
+        let pageVC = ReaderPageContentViewController(
+            pageIndex: 1,
+            pageCount: staleSlices.count,
+            bookTitle: "绍宋",
+            chapterTitle: "第八十三章 遗篇",
+            chapterProgressText: "67.5%",
+            pageAttributedText: pageAttr,
+            config: config,
+            boundaryRole: .current,
+            fallbackSafeAreaInsets: window.safeAreaInsets
+        )
+        pageVC.onRenderedPageOverflow = { recoveredSize = $0 }
+
+        // Mimic production mountSinglePage / preLayoutIfPossible: load & lay out view BEFORE attaching to window.
+        pageVC.view.frame = window.bounds
+        pageVC.view.layoutIfNeeded()
+        XCTAssertNil(recoveredSize, "Off-window pre-layout must not fire overflow prematurely")
+
+        window.rootViewController = pageVC
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        pageVC.view.setNeedsLayout()
+        pageVC.view.layoutIfNeeded()
+
+        for _ in 0..<20 {
+            if recoveredSize != nil { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        let recovered = try XCTUnwrap(
+            recoveredSize,
+            "Pre-laid-out page VC must still report overflow once attached to live window"
+        )
+        let expectedSafe = ReaderPageRenderCache.availableViewportSize(
+            boundsSize: window.bounds.size,
+            safeAreaInsets: window.safeAreaInsets,
+            config: config
+        )
+        XCTAssertEqual(recovered.width, expectedSafe.width, accuracy: 1.0)
+        XCTAssertEqual(recovered.height, expectedSafe.height, accuracy: 1.0)
+    }
 }

@@ -881,6 +881,18 @@ final class ReaderPageContentViewController: UIViewController {
     /// Plain-text copy of the rendered page, matching the UTF-16 indices `characterIndex` returns.
     var selectionText: String { pageAttributedText.string }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshRenderedPageIfNeeded()
+        layoutMarginBars()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        refreshRenderedPageIfNeeded()
+        layoutMarginBars()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         pageImageView?.frame = view.bounds
@@ -900,6 +912,36 @@ final class ReaderPageContentViewController: UIViewController {
         refreshRenderedPageIfNeeded()
     }
 
+    private func reportOverflowIfNeeded(
+        entry: RenderedPageEntry,
+        size: CGSize,
+        safeInsets: UIEdgeInsets
+    ) {
+        guard boundaryRole == .current,
+              !didReportOverflow,
+              view.window != nil,
+              let callback = onRenderedPageOverflow,
+              pageAttributedText.length > 0,
+              entry.visibleLength > 0,
+              entry.visibleLength < pageAttributedText.length else {
+            return
+        }
+        didReportOverflow = true
+        let availableSize = ReaderPageRenderCache.availableViewportSize(
+            boundsSize: size,
+            safeAreaInsets: safeInsets,
+            config: config
+        )
+        let dropped = pageAttributedText.length - entry.visibleLength
+        AppDiagnosticLog.shared.warn(
+            .reader,
+            "检测到页内排版溢出 page=\(pageIndex) dropped=\(dropped) bounds=\(Int(size.width))x\(Int(size.height)) safe=\(Int(safeInsets.top))/\(Int(safeInsets.bottom)) available=\(Int(availableSize.width))x\(Int(availableSize.height))，已触发即时重排"
+        )
+        Task { @MainActor in
+            callback(availableSize)
+        }
+    }
+
     private func refreshRenderedPageIfNeeded() {
         guard let pageImageView else { return }
         let size = view.bounds.size
@@ -913,7 +955,8 @@ final class ReaderPageContentViewController: UIViewController {
 
         let highlightsSignature = ReaderPageRenderCache.paragraphHighlightsSignature(pendingParagraphHighlights)
         let signature = "\(Int(round(size.width)))x\(Int(round(size.height)))@\(Int(round(scale)))|\(Int(round(safeTop)))_\(Int(round(safeBottom)))_\(Int(round(safeLeft)))_\(Int(round(safeRight)))|\(pendingHighlightedParagraphIndex ?? -1)|\(highlightsSignature)|\(pendingTTSSpokenParagraphIndex ?? -1)"
-        if signature == lastRenderKeySignature, renderedEntry != nil {
+        if signature == lastRenderKeySignature, let existing = renderedEntry {
+            reportOverflowIfNeeded(entry: existing, size: size, safeInsets: safeInsets)
             return
         }
         lastRenderKeySignature = signature
@@ -948,29 +991,7 @@ final class ReaderPageContentViewController: UIViewController {
         )
         renderedEntry = entry
         pageImageView.image = entry.image
-
-        if boundaryRole == .current,
-           !didReportOverflow,
-           view.window != nil,
-           pageAttributedText.length > 0,
-           entry.visibleLength > 0,
-           entry.visibleLength < pageAttributedText.length {
-            didReportOverflow = true
-            let availableSize = ReaderPageRenderCache.availableViewportSize(
-                boundsSize: size,
-                safeAreaInsets: safeInsets,
-                config: config
-            )
-            let dropped = pageAttributedText.length - entry.visibleLength
-            AppDiagnosticLog.shared.warn(
-                .reader,
-                "检测到页内排版溢出 page=\(pageIndex) dropped=\(dropped) bounds=\(Int(size.width))x\(Int(size.height)) safe=\(Int(safeTop))/\(Int(safeBottom)) available=\(Int(availableSize.width))x\(Int(availableSize.height))，已触发即时重排"
-            )
-            let callback = onRenderedPageOverflow
-            Task { @MainActor in
-                callback?(availableSize)
-            }
-        }
+        reportOverflowIfNeeded(entry: entry, size: size, safeInsets: safeInsets)
     }
 
     /// Returns a zero-copy mirrored `UIImage` backed directly by the pre-composited page `CGImage`.

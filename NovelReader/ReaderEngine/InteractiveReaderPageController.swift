@@ -188,6 +188,11 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         state?.onPencilBarrelAction?()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reportAvailableSizeIfNeeded()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if activeTransition == nil {
@@ -213,7 +218,10 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     }
 
     private func reportAvailableSizeIfNeeded() {
-        guard view.window != nil, view.bounds.width > 40, view.bounds.height > 80 else { return }
+        guard view.window != nil,
+              view.bounds.width > 40,
+              view.bounds.height > 80,
+              let callback = state?.onAvailableViewportSizeChanged else { return }
         let insets = ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
         let available: CGSize
         if let config = state?.config {
@@ -232,9 +240,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         if abs(available.width - lastReportedAvailableSize.width) > 0.5
             || abs(available.height - lastReportedAvailableSize.height) > 0.5 {
             lastReportedAvailableSize = available
-            let callback = state?.onAvailableViewportSizeChanged
             Task { @MainActor in
-                callback?(available)
+                callback(available)
             }
         }
     }

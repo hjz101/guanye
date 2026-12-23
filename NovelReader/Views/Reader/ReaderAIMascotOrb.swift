@@ -111,8 +111,7 @@ struct ReaderAIMascotOrbHostView: View {
     @AppStorage("reader.aiMascot.isLeadingEdge") private var isLeadingEdge: Bool = false
     @AppStorage("reader.aiMascot.yRatio") private var yRatio: Double = 0.78
 
-    @State private var dragTranslation: CGSize = .zero
-    @State private var isDragging = false
+    @GestureState private var dragState: CGSize? = nil
     @State private var isDockedHalfHidden = true
     @State private var idleDockTask: Task<Void, Never>?
     @State private var autoDismissToastTask: Task<Void, Never>?
@@ -126,8 +125,19 @@ struct ReaderAIMascotOrbHostView: View {
     @State private var showArchiveSheet = false
 
     private let orbDiameter: CGFloat = 52
-    private let unifiedCapsuleWidth: CGFloat = 164
+    private let unifiedCapsuleWidth: CGFloat = 186
     private let unifiedCapsuleHeight: CGFloat = 48
+
+    private var isDragging: Bool { dragState != nil }
+    private var dragTranslation: CGSize { dragState ?? .zero }
+
+    private var hasVisibleStatusBubble: Bool {
+        status.phase != .idle && !status.isSilent
+    }
+
+    private var isBlockedFromDocking: Bool {
+        hasVisibleStatusBubble || activeReminder != nil || echoedClue != nil
+    }
 
     private var isMergedTTSCapsule: Bool {
         ttsPlayer.isActive
@@ -171,17 +181,13 @@ struct ReaderAIMascotOrbHostView: View {
                                 in: proxy.size
                             )
                         }
-                        let shouldPeek = isDockedHalfHidden
-                            && !status.isRunning
-                            && status.phase == .idle
-                            && activeReminder == nil
-                            && echoedClue == nil
+                        let shouldPeek = isDockedHalfHidden && !isBlockedFromDocking
                         let peekOffset: CGFloat = shouldPeek ? (isLeadingEdge ? -18 : 18) : 0
                         return CGPoint(x: restPoint.x + peekOffset, y: restPoint.y)
                     }()
 
                     ZStack {
-                        if status.phase != .idle && !status.isSilent {
+                        if hasVisibleStatusBubble {
                             statusBubble(at: activePoint, canvasSize: proxy.size)
                                 .transition(.scale(scale: 0.92).combined(with: .opacity))
                         } else if let reminder = activeReminder {
@@ -204,11 +210,14 @@ struct ReaderAIMascotOrbHostView: View {
                         .position(activePoint)
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 10)
-                                .onChanged { value in
+                                .updating($dragState) { value, state, _ in
+                                    state = value.translation
+                                }
+                                .onChanged { _ in
                                     cancelIdleDock()
-                                    isDockedHalfHidden = false
-                                    isDragging = true
-                                    dragTranslation = value.translation
+                                    if isDockedHalfHidden {
+                                        isDockedHalfHidden = false
+                                    }
                                 }
                                 .onEnded { value in
                                     let predicted = CGPoint(
@@ -216,14 +225,12 @@ struct ReaderAIMascotOrbHostView: View {
                                         y: restPoint.y + value.translation.height
                                     )
                                     let snapped = snappedEdgeAndRatio(for: predicted, in: proxy.size)
-                                    let swipedIntoEdge = (snapped.isLeadingEdge && value.translation.width < -28)
-                                        || (!snapped.isLeadingEdge && value.translation.width > 28)
+                                    let swipedIntoEdge = (snapped.isLeadingEdge && value.translation.width < -24)
+                                        || (!snapped.isLeadingEdge && value.translation.width > 24)
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
                                         isLeadingEdge = snapped.isLeadingEdge
                                         yRatio = Double(snapped.yRatio)
-                                        dragTranslation = .zero
-                                        isDragging = false
-                                        if swipedIntoEdge && !status.isRunning && status.phase == .idle && activeReminder == nil {
+                                        if swipedIntoEdge && !isBlockedFromDocking {
                                             isDockedHalfHidden = true
                                         }
                                     }
@@ -290,6 +297,11 @@ struct ReaderAIMascotOrbHostView: View {
                 }
             }
         }
+        .onChange(of: hidden) { _, isNowHidden in
+            if !isNowHidden && !isDockedHalfHidden {
+                scheduleIdleDock()
+            }
+        }
         .onChange(of: ttsPlayer.isActive) { _, active in
             if active {
                 cancelIdleDock()
@@ -303,6 +315,10 @@ struct ReaderAIMascotOrbHostView: View {
         }
         .onChange(of: status.phase) { _, newPhase in
             autoDismissToastTask?.cancel()
+            guard !status.isSilent else {
+                if !isDockedHalfHidden { scheduleIdleDock() }
+                return
+            }
             switch newPhase {
             case .collecting:
                 cancelIdleDock()
@@ -398,6 +414,9 @@ struct ReaderAIMascotOrbHostView: View {
 
     private var mergedTTSMascotCapsule: some View {
         HStack(spacing: 0) {
+            if isLeadingEdge {
+                tuckCapsuleEdgeButton
+            }
             // Left: Mascot avatar (tap = collect AI data, long-press = companion menu) or audio icon if mascot hidden
             if mascotStore.showInReader {
                 Button {
@@ -479,16 +498,38 @@ struct ReaderAIMascotOrbHostView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(palette.inkMuted)
-                    .frame(width: 36, height: unifiedCapsuleHeight)
+                    .frame(width: 34, height: unifiedCapsuleHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("停止听书")
+
+            if !isLeadingEdge {
+                tuckCapsuleEdgeButton
+            }
         }
         .padding(.horizontal, 2)
         .frame(width: unifiedCapsuleWidth, height: unifiedCapsuleHeight)
         .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         .shadow(color: palette.shelfShadow.opacity(0.18), radius: 10, y: 3)
+    }
+
+    private var tuckCapsuleEdgeButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            cancelIdleDock()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                isDockedHalfHidden = true
+            }
+        } label: {
+            Image(systemName: isLeadingEdge ? "chevron.compact.left" : "chevron.compact.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(palette.inkMuted)
+                .frame(width: 24, height: unifiedCapsuleHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("收起听书悬浮窗至屏幕边缘")
     }
 
     @ViewBuilder
@@ -926,10 +967,10 @@ struct ReaderAIMascotOrbHostView: View {
 
     private func scheduleIdleDock() {
         idleDockTask?.cancel()
-        guard !status.isRunning, status.phase == .idle, activeReminder == nil, echoedClue == nil else { return }
+        guard !isBlockedFromDocking else { return }
         idleDockTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3.2))
-            guard !Task.isCancelled, !isDragging, !status.isRunning, status.phase == .idle, activeReminder == nil, echoedClue == nil else { return }
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled, !isDragging, !isBlockedFromDocking else { return }
             withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
                 isDockedHalfHidden = true
             }

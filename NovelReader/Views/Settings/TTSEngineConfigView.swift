@@ -378,6 +378,61 @@ struct TTSEngineConfigView: View {
 
                 Divider().opacity(0.28).padding(.leading, 14)
 
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("边听边预加载段数")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.settingsTitleColor)
+                        Text("提前在后台合成后续段落，减少网络卡顿")
+                            .font(.caption)
+                            .foregroundStyle(palette.settingsSubtitleColor)
+                    }
+                    Spacer(minLength: 8)
+                    Picker("边听边预加载段数", selection: Binding(
+                        get: { player.prefetchLookaheadCount },
+                        set: { player.prefetchLookaheadCount = $0 }
+                    )) {
+                        ForEach([2, 4, 6, 8, 12], id: \.self) { count in
+                            Text("提前 \(count) 段").tag(count)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(palette.accent)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+
+                Divider().opacity(0.28).padding(.leading, 14)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("离线批量预合成章数")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.settingsTitleColor)
+                        Text("在剧场/离线缓存页一键预合成连续多章音频")
+                            .font(.caption)
+                            .foregroundStyle(palette.settingsSubtitleColor)
+                    }
+                    Spacer(minLength: 8)
+                    Picker("离线批量预合成章数", selection: Binding(
+                        get: { player.offlinePreloadChapterCount },
+                        set: { player.offlinePreloadChapterCount = $0 }
+                    )) {
+                        Text("1 章").tag(1)
+                        Text("3 章").tag(3)
+                        Text("5 章").tag(5)
+                        Text("10 章").tag(10)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(palette.accent)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+
+                Divider().opacity(0.28).padding(.leading, 14)
+
                 Button {
                     showLegadoImportSheet = true
                 } label: {

@@ -171,4 +171,33 @@ struct FeatureLinkageTests {
         #expect(decoded.ttsCustomHTTPProfileID == "mimo-1")
         #expect(decoded.preferredAmbientSoundID == AmbientSoundItem.builtInNightRainID)
     }
+
+    @Test @MainActor func ttsPreloadSettingsClampBoundsAndScaleMemoryCache() {
+        let suite = "test.tts.preload.bounds.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let oldLookahead = UserDefaults.standard.object(forKey: TTSPlayer.Keys.prefetchLookaheadCount)
+        let oldChapters = UserDefaults.standard.object(forKey: TTSPlayer.Keys.offlinePreloadChapterCount)
+        defer {
+            if let oldLookahead { UserDefaults.standard.set(oldLookahead, forKey: TTSPlayer.Keys.prefetchLookaheadCount) }
+            else { UserDefaults.standard.removeObject(forKey: TTSPlayer.Keys.prefetchLookaheadCount) }
+            if let oldChapters { UserDefaults.standard.set(oldChapters, forKey: TTSPlayer.Keys.offlinePreloadChapterCount) }
+            else { UserDefaults.standard.removeObject(forKey: TTSPlayer.Keys.offlinePreloadChapterCount) }
+        }
+
+        let player = TTSPlayer(engineConfig: TTSEngineConfigStore(defaults: defaults))
+        player.prefetchLookaheadCount = 12
+        #expect(player.prefetchLookaheadCount == 12)
+        #expect(player.maxCachedClips == 36)
+        player.prefetchLookaheadCount = 99
+        #expect(player.prefetchLookaheadCount == 12)
+        player.prefetchLookaheadCount = 0
+        #expect(player.prefetchLookaheadCount == 1)
+
+        player.offlinePreloadChapterCount = 5
+        #expect(player.offlinePreloadChapterCount == 5)
+        player.offlinePreloadChapterCount = 50
+        #expect(player.offlinePreloadChapterCount == 10)
+    }
 }

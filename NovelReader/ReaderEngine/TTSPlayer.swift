@@ -44,6 +44,8 @@ final class TTSPlayer: NSObject {
         static let tonePreset = "audio.tonePreset"
         static let skipStepSeconds = "audio.skipStepSeconds"
         static let perBookRateEnabled = "tts.perBookRateEnabled"
+        static let prefetchLookaheadCount = "tts.prefetchLookaheadCount"
+        static let offlinePreloadChapterCount = "tts.offlinePreloadChapterCount"
         static func bookRate(_ bookID: UUID) -> String { "tts.bookRate.\(bookID.uuidString)" }
         static func skipIntro(_ bookID: UUID) -> String { "audio.skipIntro.\(bookID.uuidString)" }
         static func skipOutro(_ bookID: UUID) -> String { "audio.skipOutro.\(bookID.uuidString)" }
@@ -286,8 +288,26 @@ final class TTSPlayer: NSObject {
     // Lightweight in-memory LRU cache for recently synthesized remote audio chunks
     var audioCache: [String: Data] = [:]
     var audioCacheOrder: [String] = []
-    let maxCachedClips = 24
-    let prefetchLookaheadCount = 4
+    var maxCachedClips: Int { max(24, prefetchLookaheadCount * 3) }
+    /// User-configurable rolling segment lookahead count (2 / 4 / 6 / 8 / 12 segments).
+    var prefetchLookaheadCount: Int {
+        didSet {
+            let clamped = min(max(prefetchLookaheadCount, 1), 12)
+            if clamped != prefetchLookaheadCount { prefetchLookaheadCount = clamped; return }
+            defaults.set(clamped, forKey: Keys.prefetchLookaheadCount)
+            if isActive && wantsPlayback && !isAudioStreamMode {
+                scheduleUpcomingPrefetches()
+            }
+        }
+    }
+    /// User-configurable chapter count for multi-chapter offline TTS pre-synthesis (1 / 3 / 5 / 10 chapters).
+    var offlinePreloadChapterCount: Int {
+        didSet {
+            let clamped = min(max(offlinePreloadChapterCount, 1), 10)
+            if clamped != offlinePreloadChapterCount { offlinePreloadChapterCount = clamped; return }
+            defaults.set(clamped, forKey: Keys.offlinePreloadChapterCount)
+        }
+    }
     let maxConcurrentPrefetches = 2
 
     weak var boundModelContext: ModelContext?
@@ -419,6 +439,10 @@ final class TTSPlayer: NSObject {
         let savedStep = UserDefaults.standard.integer(forKey: Keys.skipStepSeconds)
         self.audioSkipStepSeconds = [10, 15, 30].contains(savedStep) ? savedStep : 15
         self.perBookRateEnabled = UserDefaults.standard.object(forKey: Keys.perBookRateEnabled) as? Bool ?? true
+        let savedLookahead = UserDefaults.standard.object(forKey: Keys.prefetchLookaheadCount) as? Int ?? 4
+        self.prefetchLookaheadCount = min(max(savedLookahead, 1), 12)
+        let savedOfflineChapters = UserDefaults.standard.object(forKey: Keys.offlinePreloadChapterCount) as? Int ?? 3
+        self.offlinePreloadChapterCount = min(max(savedOfflineChapters, 1), 10)
         super.init()
         engineConfig.onDualVoiceChange = { [weak self] in self?.applyDualVoiceChange() }
         installAudioSessionObservers()

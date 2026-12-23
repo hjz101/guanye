@@ -668,21 +668,96 @@ final class TTSOfflineAudioCache {
         return (synthesized, skipped, failed)
     }
 
-    func startChapterPreSynthesis(player: TTSPlayer, knownCharacters: [String]) {
+    func startChapterPreSynthesis(
+        player: TTSPlayer,
+        knownCharacters: [String],
+        chapterCount: Int = 1
+    ) {
         guard !isPreSynthesizing else { return }
-        let bookID = player.activeBook?.id
-        let paragraphs = player.paragraphs
+        let clampedChapters = min(max(chapterCount, 1), 10)
+        let book = player.activeBook
+        let bookID = book?.id
+        let chapters = player.chapters
+        let startIndex = player.currentChapterIndex
+        let initialParagraphs = player.paragraphs
         let rate = player.rateMultiplier
         let snap = player.effectiveEngineSnapshotForActiveBook()
-        preSynthTask = Task { @MainActor [weak self] in
+        let modelContext = player.boundModelContext
+        let apiConfig = player.boundAPIConfig ?? CustomAPISettingsSnapshot(
+            baseURL: "",
+            bearerToken: "",
+            isEnabled: false
+        )
+
+        preSynthTask = Task { @MainActor [weak self, weak player] in
             guard let self else { return }
-            _ = await self.preSynthesizeParagraphs(
-                bookID: bookID,
-                paragraphs: paragraphs,
-                rateMultiplier: rate,
-                baseSnapshot: snap,
-                knownCharacters: knownCharacters
-            )
+            if clampedChapters <= 1 || book == nil || chapters.isEmpty {
+                _ = await self.preSynthesizeParagraphs(
+                    bookID: bookID,
+                    paragraphs: initialParagraphs,
+                    rateMultiplier: rate,
+                    baseSnapshot: snap,
+                    knownCharacters: knownCharacters
+                )
+                return
+            }
+
+            self.isPreSynthesizing = true
+            defer { self.isPreSynthesizing = false }
+            let endIndex = min(chapters.count - 1, startIndex + clampedChapters - 1)
+            let totalChapters = max(1, endIndex - startIndex + 1)
+            var totalSynth = 0
+            var totalSkip = 0
+            var totalFail = 0
+            var doneChapters = 0
+
+            for idx in startIndex...endIndex {
+                if Task.isCancelled { break }
+                let chapterParagraphs: [String]
+                if idx == startIndex {
+                    chapterParagraphs = initialParagraphs
+                } else if let player, let book {
+                    self.statusMessage = "正在加载第 \(doneChapters + 1)/\(totalChapters) 章正文…"
+                    guard let rawText = try? await player.resolveChapterPlainText(
+                        book: book,
+                        chapter: chapters[idx],
+                        modelContext: modelContext,
+                        apiConfigSnapshot: apiConfig,
+                        requestEpoch: player.chapterLoadEpoch,
+                        requestPrivacyGeneration: player.privacyGeneration
+                    ) else {
+                        doneChapters += 1
+                        continue
+                    }
+                    let cleaned = player.applyReplaceRules(to: rawText, bookTitle: book.title, modelContext: modelContext)
+                    chapterParagraphs = TTSPlayer.splitSpeakableChunks(title: chapters[idx].title, text: cleaned)
+                } else {
+                    break
+                }
+
+                guard !chapterParagraphs.isEmpty else {
+                    doneChapters += 1
+                    continue
+                }
+
+                let res = await self.preSynthesizeParagraphs(
+                    bookID: bookID,
+                    paragraphs: chapterParagraphs,
+                    rateMultiplier: rate,
+                    baseSnapshot: snap,
+                    knownCharacters: knownCharacters
+                )
+                self.isPreSynthesizing = !Task.isCancelled
+                totalSynth += res.synthesized
+                totalSkip += res.skippedCached
+                totalFail += res.failed
+                doneChapters += 1
+                self.statusMessage = "已完成 \(doneChapters)/\(totalChapters) 章预合成（新合成 \(totalSynth) 句，复用 \(totalSkip) 句）"
+            }
+
+            self.statusMessage = totalFail == 0
+                ? "连续 \(doneChapters) 章离线音频就绪（新合成 \(totalSynth) 句，复用 \(totalSkip) 句）"
+                : "连续 \(doneChapters) 章预合成完成：成功 \(totalSynth + totalSkip) 句，失败 \(totalFail) 句"
         }
     }
 }
@@ -857,6 +932,43 @@ struct TTSTheaterAndOfflineSheet: View {
                 }
             }
 
+            HStack {
+                Text("边听边预加载段数")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Picker("边听边预加载段数", selection: Binding(
+                    get: { player.prefetchLookaheadCount },
+                    set: { player.prefetchLookaheadCount = $0 }
+                )) {
+                    ForEach([2, 4, 6, 8, 12], id: \.self) { count in
+                        Text("提前 \(count) 段").tag(count)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .tint(palette.accent)
+            }
+
+            HStack {
+                Text("离线预合成章数")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Picker("离线预合成章数", selection: Binding(
+                    get: { player.offlinePreloadChapterCount },
+                    set: { player.offlinePreloadChapterCount = $0 }
+                )) {
+                    Text("仅当前 1 章").tag(1)
+                    Text("连续 3 章").tag(3)
+                    Text("连续 5 章").tag(5)
+                    Text("连续 10 章").tag(10)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .tint(palette.accent)
+            }
+
             if offlineCache.isPreSynthesizing {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(
@@ -877,6 +989,9 @@ struct TTSTheaterAndOfflineSheet: View {
                     }
                 }
             } else {
+                let effectiveChapters = player.chapters.isEmpty
+                    ? 1
+                    : min(player.offlinePreloadChapterCount, max(1, player.chapters.count - player.currentChapterIndex))
                 Button {
                     let known: [String]
                     if let bookID = player.activeBook?.id {
@@ -893,11 +1008,20 @@ struct TTSTheaterAndOfflineSheet: View {
                     } else {
                         known = []
                     }
-                    offlineCache.startChapterPreSynthesis(player: player, knownCharacters: known)
+                    offlineCache.startChapterPreSynthesis(
+                        player: player,
+                        knownCharacters: known,
+                        chapterCount: effectiveChapters
+                    )
                 } label: {
-                    Label("离线预合成当前章（\(player.paragraphs.count) 段）", systemImage: "arrow.down.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Label(
+                        effectiveChapters > 1
+                            ? "离线预合成连续 \(effectiveChapters) 章"
+                            : "离线预合成当前章（\(player.paragraphs.count) 段）",
+                        systemImage: "arrow.down.circle.fill"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 .disabled(player.paragraphs.isEmpty || player.engineConfig.activeEngine == .system)

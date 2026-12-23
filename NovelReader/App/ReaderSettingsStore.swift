@@ -37,6 +37,7 @@ final class ReaderSettingsStore {
         static let volumeKeyPaging = "reader.volumeKeyPaging"
         static let keepScreenAwake = "reader.keepScreenAwake"
         static let brightnessGesture = "reader.brightnessGesture"
+        static let swipeUpToExit = "reader.swipeUpToExit"
         static let autoPageInterval = "reader.autoPageInterval"
         static let pageTurnSpeedScale = "reader.pageTurnSpeedScale"
         static let pageTurnResponsiveness = "reader.pageTurnResponsiveness"
@@ -272,6 +273,9 @@ final class ReaderSettingsStore {
     var brightnessGestureEnabled: Bool {
         didSet { defaults.set(brightnessGestureEnabled, forKey: Keys.brightnessGesture) }
     }
+    var swipeUpToExitEnabled: Bool {
+        didSet { defaults.set(swipeUpToExitEnabled, forKey: Keys.swipeUpToExit) }
+    }
     var autoPageIntervalSeconds: Double {
         didSet { defaults.set(autoPageIntervalSeconds, forKey: Keys.autoPageInterval) }
     }
@@ -489,6 +493,7 @@ final class ReaderSettingsStore {
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? true
         self.brightnessGestureEnabled = defaults.object(forKey: Keys.brightnessGesture) as? Bool ?? true
+        self.swipeUpToExitEnabled = defaults.object(forKey: Keys.swipeUpToExit) as? Bool ?? true
         let storedAuto = defaults.double(forKey: Keys.autoPageInterval)
         self.autoPageIntervalSeconds = storedAuto > 0 ? storedAuto : 8
         let storedSpeed = defaults.object(forKey: Keys.pageTurnSpeedScale) as? Double

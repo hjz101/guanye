@@ -1303,6 +1303,8 @@ extension ReaderSettingsSheet {
                     Divider().opacity(0.35)
                     Toggle("左边缘上下滑调节亮度", isOn: $settings.brightnessGestureEnabled)
                     Divider().opacity(0.35)
+                    Toggle("上滑手势退出阅读", isOn: $settings.swipeUpToExitEnabled)
+                    Divider().opacity(0.35)
                     Toggle("阅读时保持屏幕常亮", isOn: $settings.keepScreenAwake)
                 }
                 .font(.subheadline)

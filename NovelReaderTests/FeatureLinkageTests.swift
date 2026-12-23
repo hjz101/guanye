@@ -200,4 +200,60 @@ struct FeatureLinkageTests {
         player.offlinePreloadChapterCount = 50
         #expect(player.offlinePreloadChapterCount == 10)
     }
+
+    @Test func readerSwipeUpExitPolicyRespectsZonesAndThresholds() {
+        let bounds = CGSize(width: 390, height: 844)
+
+        // Left-edge brightness strip must be excluded.
+        #expect(!ReaderSwipeUpExitPolicy.shouldBegin(
+            location: CGPoint(x: 20, y: 600),
+            bounds: bounds,
+            velocity: CGPoint(x: 0, y: -400),
+            restrictToBottomZone: false
+        ))
+
+        // Horizontal page turn must be rejected.
+        #expect(!ReaderSwipeUpExitPolicy.shouldBegin(
+            location: CGPoint(x: 200, y: 500),
+            bounds: bounds,
+            velocity: CGPoint(x: -500, y: -120),
+            restrictToBottomZone: false
+        ))
+
+        // Paged mode allows mid-screen upward swipe.
+        #expect(ReaderSwipeUpExitPolicy.shouldBegin(
+            location: CGPoint(x: 200, y: 500),
+            bounds: bounds,
+            velocity: CGPoint(x: 20, y: -350),
+            restrictToBottomZone: false
+        ))
+
+        // Vertical scroll mode rejects mid-screen swipe, allows bottom-zone swipe.
+        #expect(!ReaderSwipeUpExitPolicy.shouldBegin(
+            location: CGPoint(x: 200, y: 500),
+            bounds: bounds,
+            velocity: CGPoint(x: 0, y: -350),
+            restrictToBottomZone: true
+        ))
+        #expect(ReaderSwipeUpExitPolicy.shouldBegin(
+            location: CGPoint(x: 200, y: 780),
+            bounds: bounds,
+            velocity: CGPoint(x: 0, y: -350),
+            restrictToBottomZone: true
+        ))
+
+        // Trigger distance & brisk flick thresholds.
+        #expect(!ReaderSwipeUpExitPolicy.shouldTriggerExit(
+            translation: CGPoint(x: 0, y: -40),
+            velocity: CGPoint(x: 0, y: -200)
+        ))
+        #expect(ReaderSwipeUpExitPolicy.shouldTriggerExit(
+            translation: CGPoint(x: 10, y: -96),
+            velocity: CGPoint(x: 0, y: -120)
+        ))
+        #expect(ReaderSwipeUpExitPolicy.shouldTriggerExit(
+            translation: CGPoint(x: 5, y: -58),
+            velocity: CGPoint(x: 0, y: -760)
+        ))
+    }
 }

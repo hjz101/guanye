@@ -30,6 +30,7 @@ struct ReaderSettingsBackupDTO: Codable, Sendable, Equatable {
     var volumeKeyPagingEnabled: Bool?
     var keepScreenAwake: Bool?
     var brightnessGestureEnabled: Bool?
+    var swipeUpToExitEnabled: Bool? = nil
     var autoPageIntervalSeconds: Double?
     var pageTurnSpeedScale: Double?
     var pageTurnResponsiveness: Double?

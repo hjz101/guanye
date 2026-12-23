@@ -283,6 +283,28 @@ extension ReaderView {
                     .ignoresSafeArea()
                 }
 
+                // Optional swipe-up gesture to exit reading (with tactile threshold preview pill)
+                ReaderSwipeUpExitHostView(
+                    isEnabled: settings.swipeUpToExitEnabled
+                        && !showHUD
+                        && !sheetRouter.isSettingsPresented
+                        && !PanicScreenStore.shared.isActive
+                        && selectedText == nil
+                        && selectedParagraph == nil
+                        && inlineAIQuery == nil
+                        && characterLookupRequest == nil
+                        && inlineTranslationText == nil,
+                    restrictToBottomZone: settings.pageTurnMode == .vertical
+                        || settings.pageTurnMode.isVerticalPaged,
+                    palette: palette
+                ) {
+                    if !book.isInBookshelf {
+                        showPreviewShelfPrompt = true
+                    } else {
+                        dismiss()
+                    }
+                }
+
                 // Eye-rest Pomodoro completion glass banner (isolated subview so 1Hz ticks never re-render ReaderView)
                 ReadingFocusCompletedBannerHostView(palette: palette)
 
@@ -451,6 +473,236 @@ private struct ReadingFocusCompletedBannerHostView: View {
                 Spacer()
             }
             .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+/// Pure threshold and gesture-zone policy for the optional swipe-up-to-exit-reading gesture.
+enum ReaderSwipeUpExitPolicy {
+    static let triggerDistance: CGFloat = 92
+    static let flickDistance: CGFloat = 52
+    static let flickVelocity: CGFloat = -680
+    static let leftBrightnessExclusionWidth: CGFloat = 36
+    static let bottomZoneHeight: CGFloat = 104
+
+    nonisolated static func shouldBegin(
+        location: CGPoint,
+        bounds: CGSize,
+        velocity: CGPoint,
+        restrictToBottomZone: Bool
+    ) -> Bool {
+        guard bounds.width > 0, bounds.height > 0 else { return false }
+        // Never collide with the left-edge brightness gesture strip.
+        guard location.x > leftBrightnessExclusionWidth else { return false }
+        // Must be a clear upward gesture (never horizontal page-turn or downward drag).
+        guard velocity.y < -40, abs(velocity.y) > abs(velocity.x) * 1.6 else { return false }
+        if restrictToBottomZone {
+            return location.y >= bounds.height - bottomZoneHeight
+        }
+        return true
+    }
+
+    nonisolated static func shouldTriggerExit(translation: CGPoint, velocity: CGPoint) -> Bool {
+        guard translation.y < 0, abs(translation.y) > abs(translation.x) * 1.4 else { return false }
+        if translation.y <= -triggerDistance { return true }
+        return translation.y <= -flickDistance && velocity.y <= flickVelocity
+    }
+}
+
+/// Isolated swipe-up-to-exit host so drag progress updates never re-render `ReaderView.body`.
+struct ReaderSwipeUpExitHostView: View {
+    let isEnabled: Bool
+    let restrictToBottomZone: Bool
+    let palette: AppSkinPalette
+    let onExit: () -> Void
+
+    @State private var upwardPull: CGFloat = 0
+    @State private var isReadyToExit = false
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ReaderSwipeUpExitRecognizerView(
+                isEnabled: isEnabled,
+                restrictToBottomZone: restrictToBottomZone,
+                onProgress: { pull, ready in
+                    if ready && !isReadyToExit {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    upwardPull = pull
+                    isReadyToExit = ready
+                },
+                onTriggerExit: {
+                    upwardPull = 0
+                    isReadyToExit = false
+                    onExit()
+                }
+            )
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+
+            if isEnabled && upwardPull > 22 {
+                let progress = min(1.0, upwardPull / ReaderSwipeUpExitPolicy.triggerDistance)
+                HStack(spacing: 6) {
+                    Image(systemName: isReadyToExit ? "arrow.up.circle.fill" : "chevron.up")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(isReadyToExit ? palette.primaryButtonFg : palette.accent)
+                    Text(isReadyToExit ? "松手退出阅读" : "继续上滑退出阅读")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isReadyToExit ? palette.primaryButtonFg : palette.inkPrimary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background {
+                    if isReadyToExit {
+                        Capsule().fill(palette.accent)
+                    }
+                }
+                .liquidGlassSurface(palette, in: Capsule())
+                .shadow(color: palette.shelfShadow.opacity(0.22), radius: 10, y: 4)
+                .padding(.bottom, 26 + progress * 22)
+                .opacity(Double(min(1, (upwardPull - 18) / 28)))
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.14), value: isReadyToExit)
+    }
+}
+
+private struct ReaderSwipeUpExitRecognizerView: UIViewRepresentable {
+    let isEnabled: Bool
+    let restrictToBottomZone: Bool
+    let onProgress: (CGFloat, Bool) -> Void
+    let onTriggerExit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> HostProbeView {
+        let view = HostProbeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.onAttachToHost = { [weak coordinator = context.coordinator] host in
+            coordinator?.attach(to: host)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: HostProbeView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.panRecognizer?.isEnabled = isEnabled
+        if !isEnabled {
+            onProgress(0, false)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: HostProbeView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class HostProbeView: UIView {
+        var onAttachToHost: ((UIView?) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else {
+                onAttachToHost?(nil)
+                return
+            }
+            var ancestor = superview
+            while let current = ancestor {
+                if current.isUserInteractionEnabled && current.bounds.height >= 200 {
+                    onAttachToHost?(current)
+                    return
+                }
+                ancestor = current.superview
+            }
+            onAttachToHost?(superview)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: ReaderSwipeUpExitRecognizerView
+        weak var attachedView: UIView?
+        var panRecognizer: UIPanGestureRecognizer?
+
+        init(parent: ReaderSwipeUpExitRecognizerView) {
+            self.parent = parent
+        }
+
+        func attach(to host: UIView?) {
+            if attachedView === host { return }
+            detach()
+            guard let host else { return }
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
+            pan.maximumNumberOfTouches = 1
+            pan.isEnabled = parent.isEnabled
+            pan.delegate = self
+            host.addGestureRecognizer(pan)
+            attachedView = host
+            panRecognizer = pan
+        }
+
+        func detach() {
+            if let pan = panRecognizer, let host = attachedView {
+                host.removeGestureRecognizer(pan)
+            }
+            panRecognizer = nil
+            attachedView = nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.isEnabled,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let view = pan.view else { return false }
+            let location = pan.location(in: view)
+            let velocity = pan.velocity(in: view)
+            return ReaderSwipeUpExitPolicy.shouldBegin(
+                location: location,
+                bounds: view.bounds.size,
+                velocity: velocity,
+                restrictToBottomZone: parent.restrictToBottomZone
+            )
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+            guard parent.isEnabled, let view = gesture.view else {
+                parent.onProgress(0, false)
+                return
+            }
+            let translation = gesture.translation(in: view)
+            let velocity = gesture.velocity(in: view)
+
+            switch gesture.state {
+            case .began, .changed:
+                let validUpward = translation.y < 0 && abs(translation.y) > abs(translation.x) * 1.35
+                let pull = validUpward ? -translation.y : 0
+                let ready = validUpward && pull >= ReaderSwipeUpExitPolicy.triggerDistance
+                parent.onProgress(pull, ready)
+            case .ended:
+                if ReaderSwipeUpExitPolicy.shouldTriggerExit(translation: translation, velocity: velocity) {
+                    parent.onTriggerExit()
+                } else {
+                    parent.onProgress(0, false)
+                }
+            case .cancelled, .failed:
+                parent.onProgress(0, false)
+            default:
+                break
+            }
         }
     }
 }

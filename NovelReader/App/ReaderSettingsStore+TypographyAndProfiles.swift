@@ -33,6 +33,7 @@ extension ReaderSettingsStore {
             volumeKeyPagingEnabled: defaults.object(forKey: Keys.volumeKeyPaging) as? Bool,
             keepScreenAwake: defaults.object(forKey: Keys.keepScreenAwake) as? Bool,
             brightnessGestureEnabled: defaults.object(forKey: Keys.brightnessGesture) as? Bool,
+            swipeUpToExitEnabled: defaults.object(forKey: Keys.swipeUpToExit) as? Bool,
             autoPageIntervalSeconds: defaults.object(forKey: Keys.autoPageInterval) as? Double,
             pageTurnSpeedScale: defaults.object(forKey: Keys.pageTurnSpeedScale) as? Double,
             pageTurnResponsiveness: defaults.object(forKey: Keys.pageTurnResponsiveness) as? Double,
@@ -85,6 +86,7 @@ extension ReaderSettingsStore {
         if let v = dto.volumeKeyPagingEnabled { defaults.set(v, forKey: Keys.volumeKeyPaging) }
         if let v = dto.keepScreenAwake { defaults.set(v, forKey: Keys.keepScreenAwake) }
         if let v = dto.brightnessGestureEnabled { defaults.set(v, forKey: Keys.brightnessGesture) }
+        if let v = dto.swipeUpToExitEnabled { defaults.set(v, forKey: Keys.swipeUpToExit) }
         if let v = dto.autoPageIntervalSeconds { defaults.set(v, forKey: Keys.autoPageInterval) }
         if let v = dto.pageTurnSpeedScale { defaults.set(v, forKey: Keys.pageTurnSpeedScale) }
         if let v = dto.pageTurnResponsiveness { defaults.set(v, forKey: Keys.pageTurnResponsiveness) }
@@ -148,6 +150,7 @@ extension ReaderSettingsStore {
         if let v = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool, volumeKeyPagingEnabled != v { volumeKeyPagingEnabled = v }
         if let v = defaults.object(forKey: Keys.keepScreenAwake) as? Bool, keepScreenAwake != v { keepScreenAwake = v }
         if let v = defaults.object(forKey: Keys.brightnessGesture) as? Bool, brightnessGestureEnabled != v { brightnessGestureEnabled = v }
+        if let v = defaults.object(forKey: Keys.swipeUpToExit) as? Bool, swipeUpToExitEnabled != v { swipeUpToExitEnabled = v }
         if let v = defaults.object(forKey: Keys.autoPageInterval) as? Double, autoPageIntervalSeconds != v { autoPageIntervalSeconds = v }
         if let v = defaults.object(forKey: Keys.showInlineComments) as? Bool, showInlineComments != v { showInlineComments = v }
         if let raw = defaults.string(forKey: Keys.tapPagingLayout), let v = TapPagingLayout(rawValue: raw), tapPagingLayout != v { tapPagingLayout = v }

@@ -547,4 +547,137 @@ struct TTSPlayerTests {
         player.rateMultiplier = 1.5
         #expect(player.formattedRate == "1.5x")
     }
+
+    @Test @MainActor func rollingPrefetchPreloadsUpcomingParagraphsAndJoinsInFlightWithoutRestart() async throws {
+        @MainActor
+        final class FakeClip: TTSAudioClip {
+            var rate: Float = 1.0
+            var volume: Float = 1.0
+            var onFinish: ((Bool) -> Void)?
+            var played = false
+            func play() -> Bool { played = true; return true }
+            func pause() {}
+            func stop() { onFinish = nil }
+        }
+
+        let suite = "test.tts.prefetch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let configStore = TTSEngineConfigStore(defaults: defaults)
+        configStore.activeEngine = .customHTTP
+        configStore.customHTTP = CustomHTTPTTSConfig(
+            name: "MiMo-雪栀",
+            htmlScript: "<html><script>function getttsurl(){}</script></html>"
+        )
+
+        let token = UUID().uuidString.prefix(8)
+        let p0 = "第一段-\(token)"
+        let p1 = "第二段-\(token)"
+        let p2 = "第三段-\(token)"
+        let p3 = "第四段-\(token)"
+        let p4 = "第五段-\(token)"
+        let p5 = "第六段-\(token)"
+
+        var callCounts: [String: Int] = [:]
+        var activeClips: [FakeClip] = []
+        var p1Continuation: CheckedContinuation<Data, any Error>?
+        var p1Started = false
+        defer {
+            p1Continuation?.resume(throwing: CancellationError())
+            p1Continuation = nil
+        }
+
+        var env = TTSPlaybackEnvironment()
+        env.audioSession = TTSAudioSession(activate: {}, deactivate: {})
+        env.makeClip = { _ in
+            let clip = FakeClip()
+            activeClips.append(clip)
+            return clip
+        }
+        env.synthesize = { text, _, _ in
+            callCounts[text, default: 0] += 1
+            if text == p1 {
+                p1Started = true
+                return try await withCheckedThrowingContinuation { cont in
+                    p1Continuation = cont
+                }
+            }
+            return Data(text.utf8)
+        }
+
+        let player = TTSPlayer(engineConfig: configStore, environment: env)
+        defer { player.stop() }
+        player.start(
+            bookTitle: "绍宋",
+            chapterTitle: "",
+            text: [p0, p1, p2, p3, p4, p5].joined(separator: "\n")
+        )
+
+        // Wait until paragraph 0 plays and lookahead prefetches start (paragraph 1 in-flight, paragraph 2 cached).
+        for _ in 0..<60 {
+            if player.isPlaying && p1Started && callCounts[p2, default: 0] >= 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(player.isPlaying)
+        #expect(callCounts[p0] == 1)
+        #expect(callCounts[p1] == 1)
+        #expect(callCounts[p2] == 1)
+        #expect(callCounts[p3, default: 0] >= 1)
+
+        // Finish paragraph 0 WHILE paragraph 1 is still in-flight: must JOIN, never cancel & restart!
+        activeClips.last?.onFinish?(true)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(player.currentParagraphIndex == 1)
+        #expect(callCounts[p1] == 1, "Advancing while prefetch is in-flight must join the existing request instead of restarting it")
+
+        // Complete paragraph 1 synthesis; playback must resume and advancing to cached paragraph 2 must not flash synthesizing.
+        p1Continuation?.resume(returning: Data(p1.utf8))
+        p1Continuation = nil
+        for _ in 0..<40 {
+            if player.isPlaying && player.currentParagraphIndex == 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(player.isPlaying)
+        #expect(callCounts[p1] == 1)
+
+        activeClips.last?.onFinish?(true)
+        #expect(player.currentParagraphIndex == 2)
+        #expect(player.isSynthesizingAudio == false, "Warm memory cache hit must transition without spinner flash")
+        for _ in 0..<40 {
+            if player.isPlaying && player.currentParagraphIndex == 2 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(callCounts[p2] == 1)
+
+        player.stop()
+        #expect(player.inFlightPrefetches.isEmpty)
+    }
+
+    @Test @MainActor func qingYueHTMLCacheKeyIsolatesDistinctVoiceProfiles() {
+        let suite = "test.tts.cachekey.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = TTSEngineConfigStore(defaults: defaults)
+        store.activeEngine = .customHTTP
+        store.customHTTP = CustomHTTPTTSConfig(
+            name: "MiMo-雪栀",
+            urlTemplate: "",
+            voiceName: "default",
+            htmlScript: "<html>a</html>"
+        )
+        let snapA = store.snapshot
+        store.customHTTP = CustomHTTPTTSConfig(
+            name: "MiMo-青岚",
+            urlTemplate: "",
+            voiceName: "default",
+            htmlScript: "<html>b</html>"
+        )
+        let snapB = store.snapshot
+
+        let keyA = TTSPlayer.cacheKey(for: "同一句话", rate: 1.5, config: snapA)
+        let keyB = TTSPlayer.cacheKey(for: "同一句话", rate: 1.5, config: snapB)
+        #expect(keyA != keyB)
+    }
 }

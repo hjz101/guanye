@@ -131,8 +131,12 @@ struct ReaderAIMascotOrbHostView: View {
         ttsPlayer.isActive
     }
 
+    private var isExpandedTTSCapsule: Bool {
+        isMergedTTSCapsule && !isDockedHalfHidden
+    }
+
     private var itemSize: CGSize {
-        isMergedTTSCapsule
+        isExpandedTTSCapsule
             ? CGSize(width: unifiedCapsuleWidth, height: unifiedCapsuleHeight)
             : CGSize(width: orbDiameter, height: orbDiameter)
     }
@@ -165,8 +169,7 @@ struct ReaderAIMascotOrbHostView: View {
                                 in: proxy.size
                             )
                         }
-                        let shouldPeek = !isMergedTTSCapsule
-                            && isDockedHalfHidden
+                        let shouldPeek = isDockedHalfHidden
                             && !status.isRunning
                             && status.phase == .idle
                             && activeReminder == nil
@@ -184,8 +187,10 @@ struct ReaderAIMascotOrbHostView: View {
                         }
 
                         Group {
-                            if isMergedTTSCapsule {
+                            if isExpandedTTSCapsule {
                                 mergedTTSMascotCapsule
+                            } else if isMergedTTSCapsule {
+                                dockedTTSMascotOrb
                             } else {
                                 mascotOrbButton
                             }
@@ -205,13 +210,20 @@ struct ReaderAIMascotOrbHostView: View {
                                         y: restPoint.y + value.translation.height
                                     )
                                     let snapped = snappedEdgeAndRatio(for: predicted, in: proxy.size)
+                                    let swipedIntoEdge = (snapped.isLeadingEdge && value.translation.width < -28)
+                                        || (!snapped.isLeadingEdge && value.translation.width > 28)
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
                                         isLeadingEdge = snapped.isLeadingEdge
                                         yRatio = Double(snapped.yRatio)
                                         dragTranslation = .zero
                                         isDragging = false
+                                        if swipedIntoEdge && !status.isRunning && status.phase == .idle && activeReminder == nil {
+                                            isDockedHalfHidden = true
+                                        }
                                     }
-                                    scheduleIdleDock()
+                                    if !isDockedHalfHidden {
+                                        scheduleIdleDock()
+                                    }
                                 }
                         )
                     }
@@ -268,7 +280,10 @@ struct ReaderAIMascotOrbHostView: View {
         .onChange(of: ttsPlayer.isActive) { _, active in
             if active {
                 cancelIdleDock()
-                isDockedHalfHidden = false
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    isDockedHalfHidden = false
+                }
+                scheduleIdleDock()
             } else {
                 scheduleIdleDock()
             }
@@ -320,6 +335,54 @@ struct ReaderAIMascotOrbHostView: View {
         }
     }
 
+    private var dockedTTSMascotOrb: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            cancelIdleDock()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                isDockedHalfHidden = false
+            }
+            scheduleIdleDock()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(palette.cardSurface.opacity(palette.isDarkAppearance ? 0.58 : 0.76))
+                    .frame(width: orbDiameter, height: orbDiameter)
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                    .overlay {
+                        Circle()
+                            .stroke(
+                                palette.accent.opacity(ttsPlayer.isPlaying ? 0.82 : 0.38),
+                                lineWidth: ttsPlayer.isPlaying ? 2.0 : 1.2
+                            )
+                            .frame(width: orbDiameter + 1, height: orbDiameter + 1)
+                    }
+
+                if mascotStore.showInReader {
+                    AIMascotAvatarView(size: 38)
+                } else {
+                    Image(systemName: ttsPlayer.isPlaying ? "waveform" : "headphones")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+
+                Image(systemName: ttsPlayer.isPlaying ? "waveform" : "pause.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(width: 18, height: 18)
+                    .background(palette.accent, in: Circle())
+                    .offset(x: isLeadingEdge ? 17 : -17, y: 17)
+            }
+            .frame(width: orbDiameter, height: orbDiameter)
+            .opacity(0.68)
+            .shadow(color: palette.shelfShadow.opacity(0.18), radius: 8, y: 3)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { mascotContextMenuItems }
+        .accessibilityLabel("听书悬浮窗已贴边，点击展开控制栏")
+    }
+
     private var mergedTTSMascotCapsule: some View {
         HStack(spacing: 0) {
             // Left: Mascot avatar (tap = collect AI data, long-press = companion menu) or audio icon if mascot hidden
@@ -364,6 +427,7 @@ struct ReaderAIMascotOrbHostView: View {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 ttsPlayer.togglePlayPause()
+                scheduleIdleDock()
             } label: {
                 Group {
                     if ttsPlayer.isLoadingChapter {
@@ -755,10 +819,10 @@ struct ReaderAIMascotOrbHostView: View {
 
     private func scheduleIdleDock() {
         idleDockTask?.cancel()
-        guard !isMergedTTSCapsule, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
+        guard !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
         idleDockTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3.2))
-            guard !Task.isCancelled, !isDragging, !isMergedTTSCapsule, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
+            guard !Task.isCancelled, !isDragging, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
             withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
                 isDockedHalfHidden = true
             }

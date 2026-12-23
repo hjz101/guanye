@@ -168,9 +168,8 @@ extension TTSPlayer {
         if let clip = audioPlayer {
             let relative = min(max(clamped / max(0.25, activeClipSynthesizedRate), 0.5), 2.0)
             clip.rate = Float(relative)
-            prefetchTask?.cancel()
-            prefetchTask = nil
-            scheduleNextParagraphPrefetch(after: currentSegmentIndex, snapshot: effectiveEngineSnapshotForActiveBook())
+            cancelAllPrefetches()
+            scheduleUpcomingPrefetches()
             updateNowPlayingInfo()
             return
         }
@@ -186,15 +185,24 @@ extension TTSPlayer {
 
     // MARK: - Internal Multi-Engine Speech Pipeline
 
-    func cancelActiveSpeechOutputs() {
+    func cancelAllPrefetches() {
+        for task in inFlightPrefetches.values {
+            task.cancel()
+        }
+        inFlightPrefetches.removeAll()
+    }
+
+    func cancelActiveSpeechOutputs(cancelPrefetches: Bool = true) {
         listeningRecorder.suspend(at: environment.now())
         playbackEpoch &+= 1
         resumeTask?.cancel()
         resumeTask = nil
         synthesisTask?.cancel()
         synthesisTask = nil
-        prefetchTask?.cancel()
-        prefetchTask = nil
+        activeSynthesisKey = nil
+        if cancelPrefetches {
+            cancelAllPrefetches()
+        }
         shadowingPauseTask?.cancel()
         shadowingPauseTask = nil
         TTSShadowingStore.shared.setWaitingForRepeatPause(false)
@@ -246,7 +254,7 @@ extension TTSPlayer {
     /// so nothing here touches `currentParagraphIndex`/progress.
     func speakCurrentSegment() {
         guard currentSegments.indices.contains(currentSegmentIndex) else { return }
-        cancelActiveSpeechOutputs()
+        cancelActiveSpeechOutputs(cancelPrefetches: false)
         let epoch = playbackEpoch
         let segment = currentSegments[currentSegmentIndex]
         let text = segment.text
@@ -270,8 +278,17 @@ extension TTSPlayer {
         )
         let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
         let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
-        isSynthesizingAudio = snapshot.activeEngine != .system
+        activeSynthesisKey = key
+        let hasMemoryHit = (audioCache[key] != nil)
+        isSynthesizingAudio = (snapshot.activeEngine != .system) && !hasMemoryHit
         updateNowPlayingInfo()
+
+        if snapshot.activeEngine != .system {
+            // Start / top up the rolling multi-segment lookahead immediately (including while the
+            // current segment is synthesizing) and prune prefetches outside the active window.
+            scheduleUpcomingPrefetches()
+        }
+
         synthesisTask = Task { [weak self] in
             guard let self, await self.activateMainAudioSession(epoch: epoch) else { return }
             if snapshot.activeEngine == .system {
@@ -282,18 +299,28 @@ extension TTSPlayer {
                 let data: Data
                 if let cached = self.audioCache[key] {
                     data = cached
+                } else if let inFlight = self.inFlightPrefetches[key] {
+                    // Join the already-in-flight prefetch so zero synthesis progress is discarded on paragraph advance.
+                    if let prefetched = try? await inFlight.value {
+                        data = prefetched
+                    } else {
+                        guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                        data = try await self.environment.synthesize(text, segmentRate, snapshot)
+                    }
                 } else if let diskCached = await TTSOfflineAudioCache.shared.loadAudioAsync(forKey: key) {
                     data = diskCached
                 } else {
                     data = try await self.environment.synthesize(text, segmentRate, snapshot)
                 }
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                if self.activeSynthesisKey == key { self.activeSynthesisKey = nil }
                 self.storeInAudioCache(key: key, data: data)
                 self.isSynthesizingAudio = false
                 self.statusNotice = nil
                 self.playSynthesizedAudio(data, at: self.currentSegmentIndex, snapshot: snapshot, requestedRate: segmentRate)
             } catch {
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
+                if self.activeSynthesisKey == key { self.activeSynthesisKey = nil }
                 self.isSynthesizingAudio = false
                 if Self.isCancellation(error) {
                     self.wantsPlayback = false
@@ -405,7 +432,7 @@ extension TTSPlayer {
             audioPlayer = player
             guard player.play() else { throw TTSSynthesisError.protocolError("音频无法开始播放") }
             markOutputStarted(epoch: epoch)
-            scheduleNextParagraphPrefetch(after: segmentIndex, snapshot: snapshot)
+            scheduleUpcomingPrefetches()
         } catch {
             audioPlayer?.stop()
             audioPlayer = nil
@@ -422,36 +449,109 @@ extension TTSPlayer {
         }
     }
 
-    /// Prefetches the next segment of this paragraph, or the first one of the next paragraph, so the
-    /// voice switch never waits on a round trip it could have avoided.
-    private func scheduleNextParagraphPrefetch(after segmentIndex: Int, snapshot: TTSEngineConfigSnapshot) {
+    private struct PrefetchCandidate {
+        let key: String
+        let text: String
+        let rate: Double
+        let config: TTSEngineConfigSnapshot
+    }
+
+    private func upcomingPrefetchCandidates(limit: Int) -> [PrefetchCandidate] {
+        guard limit > 0, isActive, !isPrivacyLocked else { return [] }
         let base = effectiveEngineSnapshotForActiveBook()
-        let next: (text: String, role: TTSDialogueRole, rate: Double, config: TTSEngineConfigSnapshot)?
-        let nextSegment = segmentIndex + 1
-        if currentSegments.indices.contains(nextSegment) {
-            let segment = currentSegments[nextSegment]
-            let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(for: segment, base: base, bookID: activeBook?.id)
-            next = (segment.text, segment.role, base.rate(for: segment.role, base: rateMultiplier), voice)
-        } else {
-            let nextParagraph = currentParagraphIndex + 1
-            guard paragraphs.indices.contains(nextParagraph),
-                  let segments = segments(ofParagraphAt: nextParagraph, snapshot: base),
-                  let first = segments.first else { return }
-            let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(for: first, base: base, bookID: activeBook?.id)
-            next = (first.text, first.role, base.rate(for: first.role, base: rateMultiplier), voice)
+        var results: [PrefetchCandidate] = []
+        results.reserveCapacity(limit)
+
+        func appendCandidate(for segment: TTSDialogueSegment) {
+            let voice = TTSMultiCharacterCastStore.shared.resolveVoiceSnapshot(
+                for: segment,
+                base: base,
+                bookID: activeBook?.id
+            )
+            guard voice.activeEngine != .system else { return }
+            let rate = base.rate(for: segment.role, base: rateMultiplier)
+            let key = cacheKey(for: segment.text, rate: rate, config: voice)
+            results.append(PrefetchCandidate(key: key, text: segment.text, rate: rate, config: voice))
         }
-        guard let next, next.config.activeEngine != .system else { return }
 
-        let rate = next.rate
-        let key = cacheKey(for: next.text, rate: rate, config: next.config)
-        guard audioCache[key] == nil, !TTSOfflineAudioCache.shared.hasAudio(forKey: key) else { return }
+        // 1. Remaining segments inside the current paragraph
+        var segIdx = currentSegmentIndex + 1
+        while results.count < limit && currentSegments.indices.contains(segIdx) {
+            appendCandidate(for: currentSegments[segIdx])
+            segIdx += 1
+        }
 
-        let epoch = playbackEpoch
-        prefetchTask?.cancel()
-        prefetchTask = Task { [weak self] in
-            guard let self else { return }
-            if let data = try? await self.environment.synthesize(next.text, rate, next.config), !Task.isCancelled, self.playbackEpoch == epoch {
-                self.storeInAudioCache(key: key, data: data)
+        // 2. Upcoming paragraphs in the active chapter
+        var paraIdx = currentParagraphIndex + 1
+        while results.count < limit && paragraphs.indices.contains(paraIdx) {
+            let paraSegments = segments(ofParagraphAt: paraIdx, snapshot: base)
+                ?? [TTSDialogueSegment(role: .narration, text: paragraphs[paraIdx])]
+            for seg in paraSegments {
+                guard results.count < limit else { break }
+                appendCandidate(for: seg)
+            }
+            paraIdx += 1
+        }
+        return results
+    }
+
+    /// Maintains a rolling lookahead synthesis window (up to `prefetchLookaheadCount` upcoming
+    /// segments with bounded concurrency `maxConcurrentPrefetches`) so advancing paragraphs hits
+    /// warm memory cache or joins an already-in-flight synthesis task with zero stutter.
+    func scheduleUpcomingPrefetches() {
+        guard isActive, wantsPlayback, previewToken == nil, !isPrivacyLocked else { return }
+        let candidates = upcomingPrefetchCandidates(limit: prefetchLookaheadCount)
+        var allowedKeys = Set(candidates.map(\.key))
+        let protectedActiveKey = activeSynthesisKey
+        if let protectedActiveKey {
+            allowedKeys.insert(protectedActiveKey)
+        }
+
+        // Cancel & prune any stale in-flight prefetches that fell outside the new lookahead window (e.g. after scrub/jump).
+        for (key, task) in inFlightPrefetches where !allowedKeys.contains(key) {
+            task.cancel()
+            inFlightPrefetches.removeValue(forKey: key)
+        }
+
+        let currentChapter = currentChapterIndex
+        let currentBookID = activeBook?.id
+
+        for candidate in candidates {
+            guard inFlightPrefetches.count < maxConcurrentPrefetches else { break }
+            let key = candidate.key
+            guard key != protectedActiveKey,
+                  audioCache[key] == nil,
+                  inFlightPrefetches[key] == nil,
+                  !TTSOfflineAudioCache.shared.hasAudio(forKey: key) else {
+                continue
+            }
+
+            let env = environment
+            let task = Task<Data, any Error> {
+                try await env.synthesize(candidate.text, candidate.rate, candidate.config)
+            }
+            inFlightPrefetches[key] = task
+
+            Task { @MainActor [weak self] in
+                defer {
+                    if let self, self.inFlightPrefetches[key] == task {
+                        self.inFlightPrefetches.removeValue(forKey: key)
+                        if self.isActive && self.wantsPlayback && !self.isPrivacyLocked
+                            && self.currentChapterIndex == currentChapter
+                            && self.activeBook?.id == currentBookID {
+                            self.scheduleUpcomingPrefetches()
+                        }
+                    }
+                }
+                if let data = try? await task.value,
+                   let self,
+                   !Task.isCancelled,
+                   self.isActive,
+                   !self.isPrivacyLocked,
+                   self.currentChapterIndex == currentChapter,
+                   self.activeBook?.id == currentBookID {
+                    self.storeInAudioCache(key: key, data: data)
+                }
             }
         }
     }
@@ -507,7 +607,12 @@ extension TTSPlayer {
         case .system: voiceSig = systemVoiceID
         case .edgeTTS: voiceSig = config.edgeVoiceID
         case .openAICompat: voiceSig = "\(config.openAIBaseURL)|\(config.openAIModel)|\(config.openAIVoice)"
-        case .customHTTP: voiceSig = "\(config.customHTTP.urlTemplate)|\(config.customHTTP.voiceName)"
+        case .customHTTP:
+            if config.customHTTP.isQingYueHTMLScript {
+                voiceSig = "\(config.customHTTP.effectiveSourceKey)|\(config.customHTTP.voiceName)"
+            } else {
+                voiceSig = "\(config.customHTTP.urlTemplate)|\(config.customHTTP.voiceName)"
+            }
         }
         return "\(config.activeEngine.rawValue)|\(voiceSig)|\(String(format: "%.1f", rate))|\(text)"
     }

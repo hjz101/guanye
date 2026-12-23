@@ -269,7 +269,8 @@ final class TTSPlayer: NSObject {
     var sleepTimerTask: Task<Void, Never>?
     var chapterLoadTask: Task<Void, Never>?
     var synthesisTask: Task<Void, Never>?
-    var prefetchTask: Task<Void, Never>?
+    @ObservationIgnored var inFlightPrefetches: [String: Task<Data, any Error>] = [:]
+    @ObservationIgnored var activeSynthesisKey: String? = nil
     var playbackEpoch: Int = 0
     var chapterLoadEpoch: Int = 0
 
@@ -285,7 +286,9 @@ final class TTSPlayer: NSObject {
     // Lightweight in-memory LRU cache for recently synthesized remote audio chunks
     var audioCache: [String: Data] = [:]
     var audioCacheOrder: [String] = []
-    let maxCachedClips = 12
+    let maxCachedClips = 24
+    let prefetchLookaheadCount = 4
+    let maxConcurrentPrefetches = 2
 
     weak var boundModelContext: ModelContext?
     weak var boundSettings: ReaderSettingsStore?
@@ -438,6 +441,7 @@ final class TTSPlayer: NSObject {
 
     /// Call after changing engine/voice settings so active playback seamlessly picks up the new voice.
     func applyEngineSettingsChange() {
+        cancelAllPrefetches()
         audioCache.removeAll()
         audioCacheOrder.removeAll()
         statusNotice = nil
@@ -451,6 +455,7 @@ final class TTSPlayer: NSObject {
     /// its beginning — same contract as switching engine. Cache keys include the voice, so the
     /// narration clips of the other voice are still reused.
     private func applyDualVoiceChange() {
+        cancelAllPrefetches()
         audioCache.removeAll()
         audioCacheOrder.removeAll()
         statusNotice = nil
@@ -666,7 +671,10 @@ final class TTSPlayer: NSObject {
                 // timeControlStatus, rather than a play request, begins the listening window.
             } else if let clip = self.audioPlayer {
                 clip.rate = Float(min(max(self.rateMultiplier / max(0.25, self.activeClipSynthesizedRate), 0.5), 2.0))
-                if clip.play() { self.markOutputStarted(epoch: epoch) }
+                if clip.play() {
+                    self.markOutputStarted(epoch: epoch)
+                    self.scheduleUpcomingPrefetches()
+                }
                 else { self.failPlayback("音频无法开始播放") }
             } else if self.needsRestartForRateOnResume {
                 self.needsRestartForRateOnResume = false

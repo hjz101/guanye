@@ -357,6 +357,97 @@ final class AICompanionMemoryStore {
         persist(bookMem)
     }
 
+    func exportAllMemories() -> [AICompanionBookMemory] {
+        var combined: [UUID: AICompanionBookMemory] = cache
+        if let files = try? FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
+            for url in files where url.pathExtension.lowercased() == "json" {
+                let stem = url.deletingPathExtension().lastPathComponent
+                guard let id = UUID(uuidString: stem), combined[id] == nil else { continue }
+                if let data = try? Data(contentsOf: url),
+                   let decoded = try? JSONDecoder().decode(AICompanionBookMemory.self, from: data) {
+                    combined[decoded.bookID] = decoded
+                }
+            }
+        }
+        return combined.values.filter {
+            !$0.sessions.isEmpty || !$0.digests.isEmpty || !$0.linkedPrequelBookIDs.isEmpty || $0.collectionWatermark != nil
+        }
+    }
+
+    func mergeFromBackup(_ incoming: [AICompanionBookMemory], bookIDMapping: [UUID: UUID] = [:]) {
+        guard !incoming.isEmpty else { return }
+        for item in incoming {
+            let mappedID = bookIDMapping[item.bookID] ?? item.bookID
+            var local = memory(for: mappedID)
+            var changed = false
+
+            // Merge sessions by ID (keep newer updatedAt)
+            for s in item.sessions {
+                if let idx = local.sessions.firstIndex(where: { $0.id == s.id }) {
+                    if s.updatedAt > local.sessions[idx].updatedAt {
+                        local.sessions[idx] = s
+                        changed = true
+                    }
+                } else {
+                    local.sessions.append(s)
+                    changed = true
+                }
+            }
+            local.sessions.sort { $0.updatedAt > $1.updatedAt }
+            if local.sessions.count > Self.maxSessionsPerBook {
+                local.sessions = Array(local.sessions.prefix(Self.maxSessionsPerBook))
+            }
+
+            // Merge plot digests by ID or exact chapter range
+            for d in item.digests {
+                if let idx = local.digests.firstIndex(where: {
+                    $0.id == d.id || ($0.startChapterIndex == d.startChapterIndex && $0.endChapterIndex == d.endChapterIndex)
+                }) {
+                    if d.updatedAt > local.digests[idx].updatedAt {
+                        local.digests[idx] = d
+                        changed = true
+                    }
+                } else {
+                    local.digests.append(d)
+                    changed = true
+                }
+            }
+            local.digests.sort {
+                if $0.endChapterIndex != $1.endChapterIndex { return $0.endChapterIndex < $1.endChapterIndex }
+                return $0.startChapterIndex < $1.startChapterIndex
+            }
+            if local.digests.count > Self.maxDigestsPerBook {
+                local.digests = Array(local.digests.suffix(Self.maxDigestsPerBook))
+            }
+
+            // Merge linked prequels
+            for preID in item.linkedPrequelBookIDs {
+                let mappedPre = bookIDMapping[preID] ?? preID
+                if mappedPre != mappedID && !local.linkedPrequelBookIDs.contains(mappedPre) {
+                    local.linkedPrequelBookIDs.append(mappedPre)
+                    changed = true
+                }
+            }
+
+            // Merge collection watermark (keep higher chapter index)
+            if let wm = item.collectionWatermark {
+                if let existingWM = local.collectionWatermark {
+                    if wm.lastCollectedChapterIndex > existingWM.lastCollectedChapterIndex {
+                        local.collectionWatermark = wm
+                        changed = true
+                    }
+                } else {
+                    local.collectionWatermark = wm
+                    changed = true
+                }
+            }
+
+            if changed {
+                persist(local)
+            }
+        }
+    }
+
     func clearBookMemory(bookID: UUID) {
         cache.removeValue(forKey: bookID)
         try? FileManager.default.removeItem(at: fileURL(for: bookID))

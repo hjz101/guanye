@@ -408,14 +408,16 @@ extension ReaderView {
                 alias.count >= 2 && (trimmed.contains(alias) || alias.contains(trimmed))
             }
         }
-        let fallback: String? = (trimmed.count <= 10 && !trimmed.isEmpty) ? trimmed : nil
+        let fallback: String? = (trimmed.count <= 14 && !trimmed.isEmpty) ? trimmed : nil
+        let matchedLore = WorldbuildingCodexStore.shared.matchingEntries(in: trimmed, bookID: book.id)
+        let shouldShowEmptyEntriesForLoreHit = matched.isEmpty && !matchedLore.isEmpty
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             showHUD = false
             sheetRouter.dismissSettingsIfNeeded()
             selectedParagraph = nil
             selectedText = nil
             characterLookupRequest = CharacterLookupRequest(
-                entries: matched.isEmpty ? Array(allEntries.prefix(6)) : matched,
+                entries: shouldShowEmptyEntriesForLoreHit ? [] : (matched.isEmpty ? Array(allEntries.prefix(6)) : matched),
                 fallbackQuery: fallback
             )
         }
@@ -444,6 +446,16 @@ extension ReaderView {
                 }
 
                 Divider().opacity(0.32)
+
+                ReaderSelectionOfflineArchiveBanner(
+                    bookID: book.id,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    selectedText: selection.text,
+                    palette: palette,
+                    onTapOpenFullLookup: {
+                        openCharacterQuickLookup(for: selection.text, vm: vm)
+                    }
+                )
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {

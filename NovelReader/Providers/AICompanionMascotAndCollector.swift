@@ -42,6 +42,15 @@ enum AICompanionMascotPreset: String, CaseIterable, Identifiable, Codable, Senda
     }
 }
 
+struct AIMascotBackupDTO: Codable, Sendable, Equatable {
+    var selectedPresetRaw: String
+    var useCustomImage: Bool
+    var showInReader: Bool
+    var autoCollectEnabled: Bool = false
+    var autoCollectChapterInterval: Int = 5
+    var customImageBase64: String? = nil
+}
+
 @Observable
 @MainActor
 final class AICompanionMascotStore {
@@ -51,6 +60,8 @@ final class AICompanionMascotStore {
         static let selectedPreset = "ai.mascot.selectedPreset.v1"
         static let useCustomImage = "ai.mascot.useCustomImage.v1"
         static let showInReader = "ai.mascot.showInReader.v1"
+        static let autoCollectEnabled = "ai.mascot.autoCollectEnabled.v1"
+        static let autoCollectChapterInterval = "ai.mascot.autoCollectChapterInterval.v1"
     }
 
     private let defaults: UserDefaults
@@ -66,6 +77,15 @@ final class AICompanionMascotStore {
 
     var showInReader: Bool {
         didSet { defaults.set(showInReader, forKey: Keys.showInReader) }
+    }
+
+    /// Opt-in background silent auto-collection after reading `autoCollectChapterInterval` genuine chapters (off by default).
+    var autoCollectEnabled: Bool {
+        didSet { defaults.set(autoCollectEnabled, forKey: Keys.autoCollectEnabled) }
+    }
+
+    var autoCollectChapterInterval: Int {
+        didSet { defaults.set(max(2, min(20, autoCollectChapterInterval)), forKey: Keys.autoCollectChapterInterval) }
     }
 
     private(set) var customImage: UIImage?
@@ -91,7 +111,40 @@ final class AICompanionMascotStore {
         } else {
             self.showInReader = defaults.bool(forKey: Keys.showInReader)
         }
+        self.autoCollectEnabled = defaults.bool(forKey: Keys.autoCollectEnabled)
+        let savedInterval = defaults.integer(forKey: Keys.autoCollectChapterInterval)
+        self.autoCollectChapterInterval = savedInterval >= 2 ? savedInterval : 5
         loadCustomImage()
+    }
+
+    func exportBackupSnapshot() -> AIMascotBackupDTO {
+        let customBase64: String? = {
+            guard let data = try? Data(contentsOf: customImageURL), data.count <= 512 * 1024 else { return nil }
+            return data.base64EncodedString()
+        }()
+        return AIMascotBackupDTO(
+            selectedPresetRaw: selectedPreset.rawValue,
+            useCustomImage: useCustomImage,
+            showInReader: showInReader,
+            autoCollectEnabled: autoCollectEnabled,
+            autoCollectChapterInterval: autoCollectChapterInterval,
+            customImageBase64: customBase64
+        )
+    }
+
+    func restoreFromBackup(_ dto: AIMascotBackupDTO) {
+        if let preset = AICompanionMascotPreset(rawValue: dto.selectedPresetRaw) {
+            selectedPreset = preset
+        }
+        showInReader = dto.showInReader
+        autoCollectEnabled = dto.autoCollectEnabled
+        autoCollectChapterInterval = max(2, min(20, dto.autoCollectChapterInterval))
+        if let b64 = dto.customImageBase64, let data = Data(base64Encoded: b64) {
+            _ = saveCustomImageData(data)
+            useCustomImage = dto.useCustomImage
+        } else {
+            useCustomImage = dto.useCustomImage && customImage != nil
+        }
     }
 
     var hasCustomImage: Bool { customImage != nil }
@@ -274,6 +327,7 @@ struct AICompanionBookCollectionStatus: Equatable, Sendable {
     var addedCodex: Int = 0
     var addedDigests: Int = 0
     var message: String = ""
+    var isSilent: Bool = false
     var updatedAt: Date = Date()
 
     var isRunning: Bool { phase == .collecting }
@@ -387,6 +441,7 @@ final class AICompanionAutoCollector {
         throughChapterIndex: Int,
         currentChapterReadText: String? = nil,
         forceRecollectCurrent: Bool = false,
+        silent: Bool = false,
         modelContext: ModelContext
     ) {
         let bookID = book.id
@@ -459,7 +514,8 @@ final class AICompanionAutoCollector {
             currentBatchLabel: pendingRange.lowerBound == pendingRange.upperBound
                 ? "第\(pendingRange.upperBound + 1)章"
                 : "第\(pendingRange.lowerBound + 1)–\(pendingRange.upperBound + 1)章",
-            message: "正在读取未收集章节…"
+            message: "正在读取未收集章节…",
+            isSilent: silent
         )
 
         activeTasks[bookID]?.cancel()
@@ -527,7 +583,8 @@ final class AICompanionAutoCollector {
                     addedDigests: totalDigests,
                     message: batches.count > 1
                         ? "正在收集 \(batch.rangeLabel)（\(idx + 1)/\(batches.count)）…"
-                        : "正在收集 \(batch.rangeLabel)…"
+                        : "正在收集 \(batch.rangeLabel)…",
+                    isSilent: silent
                 )
 
                 let existingChars = BookCharacterStore.entries(
@@ -642,7 +699,8 @@ final class AICompanionAutoCollector {
                 addedClues: totalClues,
                 addedCodex: totalCodex,
                 addedDigests: totalDigests,
-                message: "已收录至第 \(pendingRange.upperBound + 1) 章"
+                message: "已收录至第 \(pendingRange.upperBound + 1) 章",
+                isSilent: silent
             )
         }
     }

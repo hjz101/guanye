@@ -115,6 +115,8 @@ struct ReaderAIMascotOrbHostView: View {
     @State private var autoDismissToastTask: Task<Void, Never>?
     @State private var sessionStartedAt = Date()
     @State private var activeReminder: ReaderButlerReminder? = nil
+    @State private var chapterDwellTask: Task<Void, Never>? = nil
+    @State private var verifiedReadChapters: Set<Int> = []
     @State private var showPickerSheet = false
     @State private var showArchiveSheet = false
 
@@ -170,7 +172,7 @@ struct ReaderAIMascotOrbHostView: View {
                     }()
 
                     ZStack {
-                        if status.phase != .idle {
+                        if status.phase != .idle && !status.isSilent {
                             statusBubble(at: activePoint, canvasSize: proxy.size)
                                 .transition(.scale(scale: 0.92).combined(with: .opacity))
                         } else if let reminder = activeReminder {
@@ -221,10 +223,16 @@ struct ReaderAIMascotOrbHostView: View {
             sessionStartedAt = Date()
             butler.resetSessionEyeRestCounter()
             scheduleIdleDock()
+            scheduleChapterDwellVerification(for: currentChapterIndex)
+        }
+        .onChange(of: currentChapterIndex) { _, newChapter in
+            scheduleChapterDwellVerification(for: newChapter)
         }
         .onDisappear {
             idleDockTask?.cancel()
             autoDismissToastTask?.cancel()
+            chapterDwellTask?.cancel()
+            triggerSilentAutoCollectIfEligible(onExit: true)
         }
         .task {
             // Lightweight 60s butler poll for continuous eye-rest & late-night gentle reminders.
@@ -673,6 +681,37 @@ struct ReaderAIMascotOrbHostView: View {
         )
     }
 
+    private func scheduleChapterDwellVerification(for chapterIndex: Int) {
+        chapterDwellTask?.cancel()
+        guard chapterIndex >= 0 else { return }
+        chapterDwellTask = Task { @MainActor in
+            // Require >= 30s genuine reading dwell before counting a chapter so rapid skimming never burns tokens.
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            verifiedReadChapters.insert(chapterIndex)
+            triggerSilentAutoCollectIfEligible(onExit: false)
+        }
+    }
+
+    private func triggerSilentAutoCollectIfEligible(onExit: Bool) {
+        guard mascotStore.autoCollectEnabled,
+              !collector.isCollecting(bookID: book.id),
+              !verifiedReadChapters.isEmpty else { return }
+        let threshold = max(2, mascotStore.autoCollectChapterInterval)
+        guard onExit || verifiedReadChapters.count >= threshold else { return }
+        let highestVerified = verifiedReadChapters.max() ?? currentChapterIndex
+        guard memoryStore.pendingCollectionRange(for: book.id, throughChapterIndex: highestVerified) != nil else { return }
+        verifiedReadChapters.removeAll()
+        collector.collect(
+            book: book,
+            throughChapterIndex: highestVerified,
+            currentChapterReadText: currentChapterReadText,
+            forceRecollectCurrent: false,
+            silent: true,
+            modelContext: modelContext
+        )
+    }
+
     private func scheduleIdleDock() {
         idleDockTask?.cancel()
         guard !isMergedTTSCapsule, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
@@ -937,59 +976,116 @@ struct AIMascotPickerSheet: View {
 private struct AIMascotCharacterAvatarDefaultsCard: View {
     let palette: AppSkinPalette
     @State private var avatarStore = CharacterAvatarStore.shared
+    @State private var mascotStore = AICompanionMascotStore.shared
+
+    private let intervalOptions = [3, 5, 10]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("书内人物头像生成")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkSecondary)
-                .padding(.horizontal, 4)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("无感后台自动收集")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 4)
 
-            VStack(spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("默认生成画风")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text(avatarStore.globalStyle.shortHint)
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkSecondary)
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("静默自动收集已读章节")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("默认关闭；仅统计停留 ≥ 30 秒的真实已读章，防快翻误触发")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { mascotStore.autoCollectEnabled },
+                            set: { mascotStore.autoCollectEnabled = $0 }
+                        ))
+                        .labelsHidden()
+                        .tint(palette.accent)
                     }
-                    Spacer()
-                    Picker("默认画风", selection: Binding(
-                        get: { avatarStore.globalStyle },
-                        set: { avatarStore.globalStyle = $0 }
-                    )) {
-                        ForEach(CharacterAvatarArtStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
+
+                    if mascotStore.autoCollectEnabled {
+                        HStack(spacing: 8) {
+                            Text("触发频率")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            ForEach(intervalOptions, id: \.self) { count in
+                                let active = mascotStore.autoCollectChapterInterval == count
+                                Button {
+                                    mascotStore.autoCollectChapterInterval = count
+                                } label: {
+                                    Text("每 \(count) 章")
+                                        .font(.caption2.weight(active ? .semibold : .medium))
+                                        .foregroundStyle(active ? palette.primaryButtonFg : palette.inkSecondary)
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 28)
+                                        .background(active ? palette.accent : palette.cardElevated, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
-                    .pickerStyle(.menu)
-                    .tint(palette.accent)
                 }
-
-                Divider().opacity(0.35)
-
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("收集新人物时自动生成头像")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text("默认关闭以节省生图额度；开启后单次收集最多自动补齐 3 位新角色")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkSecondary)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle("", isOn: Binding(
-                        get: { avatarStore.autoGenerateOnCollect },
-                        set: { avatarStore.autoGenerateOnCollect = $0 }
-                    ))
-                    .labelsHidden()
-                    .tint(palette.accent)
-                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
             }
-            .padding(14)
-            .studyCard(palette, cornerRadius: 16)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("书内人物头像生成")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 4)
+
+                VStack(spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("默认生成画风")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(avatarStore.globalStyle.shortHint)
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer()
+                        Picker("默认画风", selection: Binding(
+                            get: { avatarStore.globalStyle },
+                            set: { avatarStore.globalStyle = $0 }
+                        )) {
+                            ForEach(CharacterAvatarArtStyle.allCases) { style in
+                                Text(style.displayName).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(palette.accent)
+                    }
+
+                    Divider().opacity(0.35)
+
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("收集新人物时自动生成头像")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("默认关闭以节省生图额度；开启后单次收集最多自动补齐 3 位新角色")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { avatarStore.autoGenerateOnCollect },
+                            set: { avatarStore.autoGenerateOnCollect = $0 }
+                        ))
+                        .labelsHidden()
+                        .tint(palette.accent)
+                    }
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+            }
         }
     }
 }

@@ -374,6 +374,7 @@ final class LocalBackupSnapshotService {
         moduleFiles["chapter_dwell.json"] = ChapterDwellHeatStore.shared.exportJSONData()
         moduleFiles["study_notes_bundle.json"] = ChapterStudyNotesStore.shared.exportAllBooksBundleData()
         moduleFiles["feature_prefs.json"] = Self.exportFeaturePrefsData(defaults: defaults)
+        moduleFiles["ai_companion_bundle.json"] = Self.exportAICompanionBundleData()
 
         var checksums: [String: String] = [:]
         for (path, data) in moduleFiles {
@@ -619,6 +620,9 @@ final class LocalBackupSnapshotService {
         if let featurePrefsData = extracted.featurePrefsData {
             Self.restoreFeaturePrefsData(featurePrefsData, defaults: defaults)
         }
+        if let aiBundleData = extracted.aiCompanionBundleData {
+            Self.restoreAICompanionBundleData(aiBundleData)
+        }
         if let s = extracted.readerSettings {
             settings.fontSize = s.fontSize
             settings.lineSpacing = s.lineSpacing
@@ -652,6 +656,42 @@ final class LocalBackupSnapshotService {
         let chapterDwellData: Data?
         let studyNotesBundleData: Data?
         let featurePrefsData: Data?
+        let aiCompanionBundleData: Data?
+    }
+
+    private struct AICompanionSnapshotBundle: Codable {
+        var memories: [AICompanionBookMemory] = []
+        var foreshadowingClues: [ForeshadowingClue] = []
+        var characterAvatarsBase64: [String: String] = [:]
+        var characterAvatarGlobalStyleRaw: String? = nil
+        var characterAvatarBookStyles: [String: String] = [:]
+        var mascot: AIMascotBackupDTO? = nil
+    }
+
+    private static func exportAICompanionBundleData() -> Data {
+        let bundle = AICompanionSnapshotBundle(
+            memories: AICompanionMemoryStore.shared.exportAllMemories(),
+            foreshadowingClues: ForeshadowingStore.shared.clues,
+            characterAvatarsBase64: CharacterAvatarStore.shared.exportAvatarsBase64(),
+            characterAvatarGlobalStyleRaw: CharacterAvatarStore.shared.globalStyle.rawValue,
+            characterAvatarBookStyles: CharacterAvatarStore.shared.bookStyleOverrides,
+            mascot: AICompanionMascotStore.shared.exportBackupSnapshot()
+        )
+        return (try? JSONEncoder().encode(bundle)) ?? Data("{}".utf8)
+    }
+
+    private static func restoreAICompanionBundleData(_ data: Data) {
+        guard let bundle = try? JSONDecoder().decode(AICompanionSnapshotBundle.self, from: data) else { return }
+        AICompanionMemoryStore.shared.mergeFromBackup(bundle.memories)
+        ForeshadowingStore.shared.mergeFromBackup(bundle.foreshadowingClues)
+        CharacterAvatarStore.shared.mergeAvatarsFromBackup(
+            bundle.characterAvatarsBase64,
+            bookStyleOverrides: bundle.characterAvatarBookStyles,
+            globalStyleRaw: bundle.characterAvatarGlobalStyleRaw
+        )
+        if let mascot = bundle.mascot {
+            AICompanionMascotStore.shared.restoreFromBackup(mascot)
+        }
     }
 
     private struct FeaturePrefsBackupBlob: Codable {
@@ -806,6 +846,7 @@ final class LocalBackupSnapshotService {
         let chapterDwellData = try? Data(contentsOf: extractDir.appendingPathComponent("chapter_dwell.json"))
         let studyNotesBundleData = try? Data(contentsOf: extractDir.appendingPathComponent("study_notes_bundle.json"))
         let featurePrefsData = try? Data(contentsOf: extractDir.appendingPathComponent("feature_prefs.json"))
+        let aiCompanionBundleData = try? Data(contentsOf: extractDir.appendingPathComponent("ai_companion_bundle.json"))
 
         return ExtractedSnapshot(
             manifest: manifest,
@@ -818,7 +859,8 @@ final class LocalBackupSnapshotService {
             privateShelfData: privateShelfData,
             chapterDwellData: chapterDwellData,
             studyNotesBundleData: studyNotesBundleData,
-            featurePrefsData: featurePrefsData
+            featurePrefsData: featurePrefsData,
+            aiCompanionBundleData: aiCompanionBundleData
         )
     }
 }

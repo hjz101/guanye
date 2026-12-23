@@ -124,6 +124,11 @@ struct ExtendedUserBackupDTO: Codable, Sendable {
     var sceneAutomation: SceneAutomationBackupDTO? = nil
     var themeAutoRulesEnabled: Bool? = nil
     var themeAutoRules: [ThemeAutoRule]? = nil
+    var aiCompanionMemories: [AICompanionBookMemory]? = nil
+    var characterAvatarsBase64: [String: String]? = nil
+    var characterAvatarGlobalStyleRaw: String? = nil
+    var characterAvatarBookStyles: [String: String]? = nil
+    var aiMascotBackup: AIMascotBackupDTO? = nil
 }
 
 // MARK: - Export & Non-Destructive Merge Coordinator
@@ -178,6 +183,9 @@ enum ExtendedUserBackupCoordinator {
 
         let studyData = scope.notesAndStudy ? studyNotes.exportAllBooksBundleData() : Data()
         let dwellData = scope.notesAndStudy ? dwellHeat.exportJSONData() : Data()
+        let aiMemories = scope.notesAndStudy ? AICompanionMemoryStore.shared.exportAllMemories() : []
+        let charAvatars = scope.notesAndStudy ? CharacterAvatarStore.shared.exportAvatarsBase64() : [:]
+        let charStyles = scope.notesAndStudy ? CharacterAvatarStore.shared.bookStyleOverrides : [:]
 
         return ExtendedUserBackupDTO(
             readerSettings: scope.readerPreferences ? ReaderSettingsStore.exportBackupSnapshot(from: defaults) : nil,
@@ -227,7 +235,12 @@ enum ExtendedUserBackupCoordinator {
                 nightShelfFullscreen: sceneAutomation.nightShelfFullscreen
             ) : nil,
             themeAutoRulesEnabled: scope.readerPreferences ? themeAutoRules.isEnabled : nil,
-            themeAutoRules: (scope.readerPreferences && !themeAutoRules.rules.isEmpty) ? themeAutoRules.rules : nil
+            themeAutoRules: (scope.readerPreferences && !themeAutoRules.rules.isEmpty) ? themeAutoRules.rules : nil,
+            aiCompanionMemories: (scope.notesAndStudy && !aiMemories.isEmpty) ? aiMemories : nil,
+            characterAvatarsBase64: (scope.notesAndStudy && !charAvatars.isEmpty) ? charAvatars : nil,
+            characterAvatarGlobalStyleRaw: scope.notesAndStudy ? CharacterAvatarStore.shared.globalStyle.rawValue : nil,
+            characterAvatarBookStyles: (scope.notesAndStudy && !charStyles.isEmpty) ? charStyles : nil,
+            aiMascotBackup: scope.readerPreferences ? AICompanionMascotStore.shared.exportBackupSnapshot() : nil
         )
     }
 
@@ -424,6 +437,21 @@ enum ExtendedUserBackupCoordinator {
                 merged.append(r)
             }
             themeAutoRules.rules = merged
+        }
+        // 10. AI Companion Memories (watermarks/digests/sessions), Character Portraits & Mascot Config
+        if scope.notesAndStudy, let incomingMemories = ext.aiCompanionMemories, !incomingMemories.isEmpty {
+            AICompanionMemoryStore.shared.mergeFromBackup(incomingMemories, bookIDMapping: bookIDMapping)
+        }
+        if scope.notesAndStudy {
+            CharacterAvatarStore.shared.mergeAvatarsFromBackup(
+                ext.characterAvatarsBase64 ?? [:],
+                bookStyleOverrides: ext.characterAvatarBookStyles,
+                globalStyleRaw: ext.characterAvatarGlobalStyleRaw,
+                bookIDMapping: bookIDMapping
+            )
+        }
+        if scope.readerPreferences, let mascotDTO = ext.aiMascotBackup {
+            AICompanionMascotStore.shared.restoreFromBackup(mascotDTO)
         }
     }
 }

@@ -283,6 +283,81 @@ final class CharacterAvatarStore {
         revision &+= 1
     }
 
+    /// Exports persisted character portraits as base64 JPEGs (bounded to keep WebDAV/Time Machine backups lightweight).
+    func exportAvatarsBase64(maxTotalBytes: Int = 6 * 1024 * 1024) -> [String: String] {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
+        ) else {
+            return [:]
+        }
+        let sorted = files
+            .filter { $0.pathExtension.lowercased() == "jpg" }
+            .sorted { lhs, rhs in
+                let ld = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return ld > rd
+            }
+        var out: [String: String] = [:]
+        var total = 0
+        for url in sorted {
+            let key = url.deletingPathExtension().lastPathComponent
+            guard UUID(uuidString: key) != nil,
+                  let data = try? Data(contentsOf: url),
+                  !data.isEmpty,
+                  total + data.count <= maxTotalBytes else { continue }
+            out[key] = data.base64EncodedString()
+            total += data.count
+        }
+        return out
+    }
+
+    func mergeAvatarsFromBackup(
+        _ avatarsBase64: [String: String],
+        bookStyleOverrides incomingStyles: [String: String]? = nil,
+        globalStyleRaw: String? = nil,
+        bookIDMapping: [UUID: UUID] = [:]
+    ) {
+        if let globalStyleRaw, let style = CharacterAvatarArtStyle(rawValue: globalStyleRaw) {
+            globalStyle = style
+        }
+        if let incomingStyles {
+            var changedStyles = false
+            for (rawBookID, rawStyle) in incomingStyles {
+                let mappedKey: String
+                if let uuid = UUID(uuidString: rawBookID), let mapped = bookIDMapping[uuid] {
+                    mappedKey = mapped.uuidString
+                } else {
+                    mappedKey = rawBookID
+                }
+                if bookStyleOverrides[mappedKey] == nil {
+                    bookStyleOverrides[mappedKey] = rawStyle
+                    changedStyles = true
+                }
+            }
+            if changedStyles {
+                defaults.set(bookStyleOverrides, forKey: Keys.bookStyleOverrides)
+            }
+        }
+        guard !avatarsBase64.isEmpty else { return }
+        try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        var restoredAny = false
+        for (rawCharID, b64) in avatarsBase64 {
+            guard let charID = UUID(uuidString: rawCharID),
+                  !hasAvatar(for: charID),
+                  let data = Data(base64Encoded: b64),
+                  let img = UIImage(data: data) else { continue }
+            let dest = fileURL(for: charID)
+            if (try? data.write(to: dest, options: [.atomic])) != nil {
+                memoryCache.setObject(img, forKey: charID.uuidString as NSString)
+                restoredAny = true
+            }
+        }
+        if restoredAny {
+            revision &+= 1
+        }
+    }
+
     // MARK: - AI Portrait Generation
 
     /// Resolves image generation config: prefers explicit `AICoverConfigStore`, falling back to active companion profile if OpenAI/Gemini compatible.

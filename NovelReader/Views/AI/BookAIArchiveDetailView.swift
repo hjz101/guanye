@@ -79,6 +79,7 @@ struct AICompanionBookMiniCover: View {
 /// strict spoiler-bounded reading progress and one-tap incremental full-span collection.
 struct BookAIArchiveDetailView: View {
     enum ArchiveSection: String, CaseIterable, Identifiable {
+        case timeline = "时间线"
         case characters = "人物"
         case clues = "伏笔"
         case codex = "设定"
@@ -107,6 +108,7 @@ struct BookAIArchiveDetailView: View {
     @State private var inspectingSession: AICompanionSessionRecord? = nil
     @State private var exportedMarkdownURL: URL? = nil
     @State private var exportMessage: String? = nil
+    @State private var isRunningCleanup = false
 
     private struct CompanionSheetSeed: Identifiable {
         let id = UUID()
@@ -143,6 +145,14 @@ struct BookAIArchiveDetailView: View {
     private var pendingRange: ClosedRange<Int>? {
         _ = memoryStore.revision
         return memoryStore.pendingCollectionRange(for: book.id, throughChapterIndex: book.currentChapterIndex)
+    }
+
+    private var timelineStages: [BookStoryTimelineStage] {
+        AICompanionArchiveMaintenance.buildStoryTimeline(
+            digests: bookDigests,
+            characters: characters,
+            clues: bookClues
+        )
     }
 
     var body: some View {
@@ -189,13 +199,41 @@ struct BookAIArchiveDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    exportBookArchiveMarkdown()
+                Menu {
+                    Button {
+                        let report = AICompanionArchiveMaintenance.runLocalCleanup(
+                            bookID: book.id,
+                            modelContext: modelContext
+                        )
+                        reloadCharacters()
+                        exportMessage = report.summaryText
+                    } label: {
+                        Label("快速本地去重（零消耗）", systemImage: "wand.and.rays")
+                    }
+
+                    Button {
+                        runAICleanup()
+                    } label: {
+                        Label("AI 合并同人分身（如官家/赵玖）", systemImage: "sparkles")
+                    }
+                    .disabled(isRunningCleanup)
+
+                    Divider()
+
+                    Button {
+                        exportBookArchiveMarkdown()
+                    } label: {
+                        Label("导出本书 Markdown 档案", systemImage: "square.and.arrow.up")
+                    }
                 } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.subheadline)
+                    if isRunningCleanup {
+                        ProgressView().controlSize(.mini).tint(palette.accent)
+                    } else {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.subheadline)
+                    }
                 }
-                .accessibilityLabel("导出本书 Markdown 档案")
+                .accessibilityLabel("档案清洗去重与导出")
 
                 Button {
                     openCompanion(seed: "")
@@ -288,6 +326,15 @@ struct BookAIArchiveDetailView: View {
     @ViewBuilder
     private var activeSectionContent: some View {
         switch selectedSection {
+        case .timeline:
+            BookArchiveTimelineSection(
+                stages: timelineStages,
+                palette: palette,
+                onJumpToChapter: onJumpToChapter,
+                onAskCharacter: { name in
+                    openCompanion(seed: "请帮我梳理「\(name)」截至目前的人物身份、立场变化和关键关系。")
+                }
+            )
         case .characters:
             BookArchiveCharactersSection(
                 book: book,
@@ -347,11 +394,32 @@ struct BookAIArchiveDetailView: View {
 
     private func count(for section: ArchiveSection) -> Int {
         switch section {
+        case .timeline: return timelineStages.count
         case .characters: return characters.count
         case .clues: return bookClues.count
         case .codex: return bookCodex.count
         case .digests: return bookDigests.count
         case .sessions: return bookSessions.count
+        }
+    }
+
+    private func runAICleanup() {
+        guard !isRunningCleanup else { return }
+        isRunningCleanup = true
+        exportMessage = "正在分析重复人物与称谓分身…"
+        Task {
+            do {
+                let report = try await AICompanionArchiveMaintenance.runAISemanticCleanup(
+                    book: book,
+                    throughChapterIndex: max(0, spoilerCeilingIndex),
+                    modelContext: modelContext
+                )
+                reloadCharacters()
+                exportMessage = report.summaryText
+            } catch {
+                exportMessage = "AI 清洗失败：\(error.localizedDescription)"
+            }
+            isRunningCleanup = false
         }
     }
 
@@ -1104,6 +1172,141 @@ private struct BookAISessionTranscriptSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("继续对话", action: onContinueInCompanion)
                         .foregroundStyle(palette.accent)
+                }
+            }
+        }
+    }
+}
+
+private struct BookArchiveTimelineSection: View {
+    let stages: [BookStoryTimelineStage]
+    let palette: AppSkinPalette
+    let onJumpToChapter: ((Int) -> Void)?
+    let onAskCharacter: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if stages.isEmpty {
+                emptyArchivePlaceholder(
+                    icon: "timeline.selection",
+                    title: "暂无剧情时间线",
+                    subtitle: "无需额外 AI 消耗，收集剧情摘要、人物或伏笔后将自动串联成竖向剧情时间轴。",
+                    palette: palette
+                )
+            } else {
+                ForEach(Array(stages.enumerated()), id: \.element.id) { idx, stage in
+                    HStack(alignment: .top, spacing: 11) {
+                        VStack(spacing: 0) {
+                            Circle()
+                                .fill(palette.accent)
+                                .frame(width: 10, height: 10)
+                                .padding(.top, 6)
+                            if idx < stages.count - 1 {
+                                Rectangle()
+                                    .fill(palette.accent.opacity(0.26))
+                                    .frame(width: 2)
+                                    .frame(maxHeight: .infinity)
+                            }
+                        }
+                        .frame(width: 12)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(stage.rangeLabel)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accent.opacity(0.12), in: Capsule())
+
+                                Spacer()
+
+                                if let onJumpToChapter {
+                                    Button {
+                                        onJumpToChapter(stage.startChapterIndex)
+                                    } label: {
+                                        Text("回看本章 ›")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(palette.inkSecondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if !stage.summary.isEmpty {
+                                Text(stage.summary)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineSpacing(3)
+                            }
+
+                            if !stage.introducedCharacters.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(stage.introducedCharacters) { person in
+                                            Button {
+                                                onAskCharacter(person.name)
+                                            } label: {
+                                                HStack(spacing: 5) {
+                                                    CharacterAvatarView(
+                                                        characterID: person.id,
+                                                        name: person.name,
+                                                        size: 24,
+                                                        palette: palette
+                                                    )
+                                                    Text(person.name)
+                                                        .font(.caption2.weight(.medium))
+                                                        .foregroundStyle(palette.inkPrimary)
+                                                        .lineLimit(1)
+                                                }
+                                                .padding(.trailing, 8)
+                                                .padding(.leading, 3)
+                                                .padding(.vertical, 3)
+                                                .background(palette.cardElevated, in: Capsule())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !stage.plantedClues.isEmpty || !stage.resolvedClues.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(stage.plantedClues.prefix(2)) { clue in
+                                        HStack(alignment: .top, spacing: 5) {
+                                            Text("埋下")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(palette.accent)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(palette.accent.opacity(0.12), in: Capsule())
+                                            Text(clue.note)
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    ForEach(stage.resolvedClues.prefix(2)) { clue in
+                                        HStack(alignment: .top, spacing: 5) {
+                                            Text("回收")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(palette.primaryButtonFg)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(palette.accent, in: Capsule())
+                                            Text(clue.note)
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.inkSecondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(13)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studyCard(palette, cornerRadius: 14)
+                    }
                 }
             }
         }

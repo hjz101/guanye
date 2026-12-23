@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import XCTest
 @testable import NovelReader
@@ -667,6 +668,93 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertLessThan(MemoryLayout<AICompanionButlerCarouselCard.Body>.size, 8_192)
         XCTAssertLessThan(MemoryLayout<AICompanionButlerWeeklySheet.Body>.size, 8_192)
         XCTAssertLessThan(MemoryLayout<AICompanionAddBookArchiveSheet.Body>.size, 8_192)
+    }
+
+    // MARK: - 15. Backup Sync, Archive Cleanup Deduplication & Story Timeline
+
+    @MainActor
+    func testBackupMergeCleanupDeduplicationAndTimelineBuilder() throws {
+        // 1. Memory & Avatar backup round-trip
+        let srcMemDir = FileManager.default.temporaryDirectory.appendingPathComponent("MemSrc-\(UUID().uuidString)", isDirectory: true)
+        let dstMemDir = FileManager.default.temporaryDirectory.appendingPathComponent("MemDst-\(UUID().uuidString)", isDirectory: true)
+        let srcAvDir = FileManager.default.temporaryDirectory.appendingPathComponent("AvSrc-\(UUID().uuidString)", isDirectory: true)
+        let dstAvDir = FileManager.default.temporaryDirectory.appendingPathComponent("AvDst-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: srcMemDir)
+            try? FileManager.default.removeItem(at: dstMemDir)
+            try? FileManager.default.removeItem(at: srcAvDir)
+            try? FileManager.default.removeItem(at: dstAvDir)
+        }
+
+        let bookID = UUID()
+        let charID = UUID()
+        let srcMem = AICompanionMemoryStore(directoryURL: srcMemDir)
+        _ = srcMem.upsertPlotDigest(bookID: bookID, startChapterIndex: 0, endChapterIndex: 10, summary: "建炎南渡立稳阵脚。")
+        srcMem.recordCollectionWatermark(bookID: bookID, throughChapterIndex: 10, addedCharacters: 2, addedClues: 1, addedCodex: 1, addedDigests: 1)
+
+        let exportedMemories = srcMem.exportAllMemories()
+        XCTAssertEqual(exportedMemories.count, 1)
+
+        let dstMem = AICompanionMemoryStore(directoryURL: dstMemDir)
+        dstMem.mergeFromBackup(exportedMemories)
+        XCTAssertEqual(dstMem.collectionWatermark(for: bookID)?.lastCollectedChapterIndex, 10)
+        XCTAssertEqual(dstMem.digests(for: bookID, throughChapterIndex: 10).count, 1)
+
+        let suiteA = UserDefaults(suiteName: "AvBackupA-\(UUID().uuidString)")!
+        let suiteB = UserDefaults(suiteName: "AvBackupB-\(UUID().uuidString)")!
+        defer {
+            suiteA.removePersistentDomain(forName: "AvBackupA")
+            suiteB.removePersistentDomain(forName: "AvBackupB")
+        }
+        let srcAv = CharacterAvatarStore(defaults: suiteA, directoryURL: srcAvDir)
+        let sampleImg = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { ctx in
+            UIColor.systemGreen.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        XCTAssertTrue(srcAv.saveAvatar(sampleImg, for: charID))
+        let exportedAvatars = srcAv.exportAvatarsBase64()
+        XCTAssertEqual(exportedAvatars.count, 1)
+
+        let dstAv = CharacterAvatarStore(defaults: suiteB, directoryURL: dstAvDir)
+        dstAv.mergeAvatarsFromBackup(exportedAvatars, globalStyleRaw: CharacterAvatarArtStyle.animeIllustration.rawValue)
+        XCTAssertTrue(dstAv.hasAvatar(for: charID))
+        XCTAssertEqual(dstAv.globalStyle, .animeIllustration)
+
+        // 2. Local deduplication merges duplicate characters by shared alias & migrates portrait
+        let schema = Schema([BookCharacterEntry.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = container.mainContext
+        let c1 = BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 0, lastSeenChapterIndex: 5, name: "赵玖", summary: "大宋官家", aliases: "官家")
+        let c2 = BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 3, lastSeenChapterIndex: 20, name: "官家", summary: "亲率中军北伐的大宋皇帝", aliases: "")
+        ctx.insert(c1)
+        ctx.insert(c2)
+        try ctx.save()
+        XCTAssertTrue(dstAv.saveAvatar(sampleImg, for: c2.id))
+
+        let report = AICompanionArchiveMaintenance.runLocalCleanup(
+            bookID: bookID,
+            modelContext: ctx,
+            avatarStore: dstAv
+        )
+        XCTAssertEqual(report.mergedCharacters, 1)
+        let remaining = try ctx.fetch(FetchDescriptor<BookCharacterEntry>())
+        XCTAssertEqual(remaining.count, 1)
+        XCTAssertEqual(remaining.first?.lastSeenChapterIndex, 20)
+        XCTAssertTrue(dstAv.hasAvatar(for: remaining[0].id), "Merged character must inherit portrait")
+
+        // 3. AI merge directive parser
+        let parsedGroups = AICompanionArchiveMaintenance.parseAIMergeGroups("1. 赵玖｜官家、赵构\n2. 耶律大石｜大石林牙")
+        XCTAssertEqual(parsedGroups.count, 2)
+        XCTAssertEqual(parsedGroups[0].canonical, "赵玖")
+        XCTAssertEqual(parsedGroups[0].duplicates, ["官家", "赵构"])
+
+        // 4. Story timeline builder combines digests + introduced characters + clues
+        let digest = AICompanionPlotDigest(startChapterIndex: 0, endChapterIndex: 10, summary: "北伐序幕拉开。")
+        let clue = ForeshadowingClue(bookID: bookID, bookTitle: "绍宋", chapterIndex: 4, chapterTitle: "第五章", excerpt: "", note: "密信落款不明")
+        let stages = AICompanionArchiveMaintenance.buildStoryTimeline(digests: [digest], characters: remaining, clues: [clue])
+        XCTAssertEqual(stages.count, 1)
+        XCTAssertEqual(stages[0].introducedCharacters.count, 1)
+        XCTAssertEqual(stages[0].plantedClues.count, 1)
     }
 
     // MARK: - 11. Character Graph Multi-Ring Layout (No 24-Node Truncation)

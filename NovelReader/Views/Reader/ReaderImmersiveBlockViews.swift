@@ -588,3 +588,128 @@ struct ReaderCharacterQuickLookupCard: View {
         }
     }
 }
+
+/// Zero-latency offline archive preview strip embedded directly inside `textSelectionDock`.
+/// Instantly surfaces matched local characters (with portraits), worldbuilding terms, or clues without spending any AI token.
+struct ReaderSelectionOfflineArchiveBanner: View {
+    @Environment(\.modelContext) private var modelContext
+
+    let bookID: UUID
+    let currentChapterIndex: Int
+    let selectedText: String
+    let palette: AppSkinPalette
+    let onTapOpenFullLookup: () -> Void
+
+    @State private var result = AICompanionLocalLookupResult(characters: [], worldbuilding: [], clues: [])
+
+    var body: some View {
+        Group {
+            if !result.isEmpty {
+                Button(action: onTapOpenFullLookup) {
+                    HStack(spacing: 10) {
+                        if let firstChar = result.characters.first {
+                            CharacterAvatarView(
+                                characterID: firstChar.id,
+                                name: firstChar.name,
+                                size: 36,
+                                palette: palette,
+                                isHighlighted: true
+                            )
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(firstChar.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text("0秒本地档案")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                }
+                                Text(firstChar.summary.isEmpty ? firstChar.chapterSpan : firstChar.summary)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        } else if let firstLore = result.worldbuilding.first {
+                            ZStack {
+                                Circle()
+                                    .fill(palette.accent.opacity(0.12))
+                                    .frame(width: 34, height: 34)
+                                Image(systemName: "books.vertical.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.accent)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(firstLore.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    Text(firstLore.category.displayName)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(palette.accent.opacity(0.12), in: Capsule())
+                                }
+                                Text(firstLore.summary)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        } else if let firstClue = result.clues.first {
+                            ZStack {
+                                Circle()
+                                    .fill(palette.accent.opacity(0.12))
+                                    .frame(width: 34, height: 34)
+                                Image(systemName: "sparkle.magnifyingglass")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.accent)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("关联伏笔 · 第 \(firstClue.chapterIndex + 1) 章")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                Text(firstClue.note)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.cardElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .task(id: "\(bookID.uuidString)-\(currentChapterIndex)-\(selectedText)") {
+            let chars = BookCharacterStore.entries(
+                bookID: bookID,
+                throughChapterIndex: currentChapterIndex,
+                in: modelContext
+            )
+            let lore = WorldbuildingCodexStore.shared.entries(for: bookID)
+            let clues = ForeshadowingStore.shared.clues(for: bookID)
+            result = AICompanionLocalLookupResult.match(
+                queryText: selectedText,
+                characters: chars,
+                worldbuilding: lore,
+                clues: clues,
+                maxChapterIndex: currentChapterIndex
+            )
+        }
+    }
+}

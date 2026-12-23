@@ -11,6 +11,13 @@ struct CharacterRelationGraphSheet: View {
         var id: String { rawValue }
     }
 
+    enum ScopeFilter: String, CaseIterable, Identifiable {
+        case coreTop20 = "核心 20"
+        case recent20 = "近 20 章"
+        case all = "全部"
+        var id: String { rawValue }
+    }
+
     struct RelationEdge: Identifiable, Sendable {
         let id: String
         let fromID: UUID
@@ -40,6 +47,7 @@ struct CharacterRelationGraphSheet: View {
     @State private var entries: [BookCharacterEntry] = []
     @State private var cache = GraphCache()
     @State private var displayMode: DisplayMode = .graph
+    @State private var scopeFilter: ScopeFilter = .all
     @State private var arcTimelineTarget: BookCharacterEntry? = nil
     @State private var avatarStudioTarget: BookCharacterEntry? = nil
     @State private var selectedID: UUID? = nil
@@ -177,12 +185,19 @@ struct CharacterRelationGraphSheet: View {
                     throughChapterIndex: currentChapterIndex,
                     in: modelContext
                 )
+                scopeFilter = entries.count > 25 ? .coreTop20 : .all
                 rebuildCache()
                 if selectedID == nil {
                     selectedID = cache.nodes.first?.id
                 }
             }
             .onChange(of: searchText) { _, _ in
+                rebuildCache()
+                if let sid = selectedID, cache.nodeByID[sid] == nil {
+                    selectedID = cache.nodes.first?.id
+                }
+            }
+            .onChange(of: scopeFilter) { _, _ in
                 rebuildCache()
                 if let sid = selectedID, cache.nodeByID[sid] == nil {
                     selectedID = cache.nodes.first?.id
@@ -218,6 +233,36 @@ struct CharacterRelationGraphSheet: View {
                     Text("全部名单（\(cache.nodes.count)）").tag(DisplayMode.list)
                 }
                 .pickerStyle(.segmented)
+
+                if entries.count > 12 {
+                    HStack(spacing: 6) {
+                        ForEach(ScopeFilter.allCases) { scope in
+                            let active = scopeFilter == scope
+                            let label: String = {
+                                switch scope {
+                                case .coreTop20: return "核心 Top 20"
+                                case .recent20: return "近 20 章活跃"
+                                case .all: return "全部 \(entries.count) 人"
+                                }
+                            }()
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    scopeFilter = scope
+                                }
+                            } label: {
+                                Text(label)
+                                    .font(.caption2.weight(active ? .semibold : .medium))
+                                    .foregroundStyle(active ? palette.primaryButtonFg : palette.inkSecondary)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 28)
+                                    .background(active ? palette.accent : palette.cardSurface.opacity(0.85), in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : palette.cardBorder, lineWidth: 0.6))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -263,7 +308,7 @@ struct CharacterRelationGraphSheet: View {
 
     private func rebuildCache() {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered: [BookCharacterEntry]
+        var filtered: [BookCharacterEntry]
         if q.isEmpty {
             filtered = entries
         } else {
@@ -271,6 +316,37 @@ struct CharacterRelationGraphSheet: View {
                 entry.name.localizedCaseInsensitiveContains(q) ||
                 entry.aliases.localizedCaseInsensitiveContains(q) ||
                 entry.summary.localizedCaseInsensitiveContains(q)
+            }
+        }
+        // Apply scope filter when not explicitly searching by keyword
+        if q.isEmpty {
+            switch scopeFilter {
+            case .all:
+                break
+            case .recent20:
+                let floorChapter = max(0, currentChapterIndex - 19)
+                let recent = filtered.filter { $0.lastSeenChapterIndex >= floorChapter }
+                if !recent.isEmpty { filtered = recent }
+            case .coreTop20:
+                if filtered.count > 20 {
+                    // Rank by mention connectivity + summary richness + recency so protagonists & core cast stay on top
+                    let names = filtered.map(\.name)
+                    let scored = filtered.map { entry -> (BookCharacterEntry, Int) in
+                        let mentions = names.reduce(0) { acc, other in
+                            acc + (other != entry.name && other.count >= 2 && entry.summary.contains(other) ? 3 : 0)
+                        }
+                        let spanScore = min(10, max(0, entry.lastSeenChapterIndex - entry.firstSeenChapterIndex) / 10)
+                        let summaryScore = min(5, entry.summary.count / 25)
+                        return (entry, mentions + spanScore + summaryScore)
+                    }
+                    filtered = scored
+                        .sorted { lhs, rhs in
+                            if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                            return lhs.0.lastSeenChapterIndex > rhs.0.lastSeenChapterIndex
+                        }
+                        .prefix(20)
+                        .map(\.0)
+                }
             }
         }
 

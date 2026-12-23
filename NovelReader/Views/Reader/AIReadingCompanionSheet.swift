@@ -77,8 +77,10 @@ struct AICompanionChatWorkspaceView: View {
     @State private var activeSessionID = UUID()
     @State private var activeSessionChapterIndex: Int?
     @State private var selectedMode: AICompanionMode = .recap
-    @State private var composerText = ""
+    @State private var composerSeedText = ""
     @State private var configurationError: String?
+    @State private var cachedChapterTitles: [String] = []
+    @State private var lastAutoScrollUptime: TimeInterval = 0
     @State private var characters: [BookCharacterEntry] = []
     @State private var isExtractingCharacters = false
     @State private var characterError: String?
@@ -102,7 +104,6 @@ struct AICompanionChatWorkspaceView: View {
     @State private var showMemorySheet = false
     @State private var showSettingsSheet = false
     @State private var showCharacterGraph = false
-    @FocusState private var composerFocused: Bool
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -113,10 +114,6 @@ struct AICompanionChatWorkspaceView: View {
     private var savedSessionsCount: Int {
         _ = memoryStore.revision
         return memoryStore.sessions(for: book.id).count
-    }
-
-    private var chapterTitles: [String] {
-        book.sortedChapters.map(\.title)
     }
 
     private var uncoveredDigestRange: ClosedRange<Int>? {
@@ -165,12 +162,14 @@ struct AICompanionChatWorkspaceView: View {
                     .padding(.bottom, 10)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: conversation.turns.last?.displayText) { _, _ in
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                    }
+                .onChange(of: conversation.turns.last?.displayText.count) { _, _ in
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard now - lastAutoScrollUptime >= 0.18 else { return }
+                    lastAutoScrollUptime = now
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
                 .onChange(of: conversation.turns.count) { _, _ in
+                    lastAutoScrollUptime = ProcessInfo.processInfo.systemUptime
                     withAnimation(.easeOut(duration: 0.16)) {
                         proxy.scrollTo("bottom-anchor", anchor: .bottom)
                     }
@@ -746,7 +745,7 @@ struct AICompanionChatWorkspaceView: View {
                     isLastAssistant: turn.id == lastAssistantID,
                     isRequestRunning: requestState.isLoading,
                     maxSpoilerChapterIndex: currentChapterIndex,
-                    chapterTitles: chapterTitles,
+                    chapterTitles: cachedChapterTitles,
                     isSavedAsNote: savedNoteTurnIDs.contains(turn.id),
                     isSavedAsDigest: savedDigestTurnIDs.contains(turn.id),
                     isSpeaking: speakingTurnID == turn.id,
@@ -821,42 +820,19 @@ struct AICompanionChatWorkspaceView: View {
                 .padding(.horizontal, isEmbeddedInSidebar ? 12 : 16)
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("直接提问（支持跨章回忆，严防剧透）", text: $composerText, axis: .vertical)
-                    .font(.subheadline)
-                    .lineLimit(1...4)
-                    .focused($composerFocused)
-                    .disabled(requestState.isLoading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .onSubmit {
-                        if !requestState.isLoading { submitComposerText() }
-                    }
-
-                Button {
-                    if requestState.isLoading {
-                        requestState.stopStreaming()
-                        persistCurrentSession()
-                    } else {
-                        submitComposerText()
-                    }
-                } label: {
-                    Image(systemName: requestState.isLoading ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(palette.primaryButtonFg)
-                        .frame(width: 40, height: 40)
-                        .background(palette.primaryButtonBg, in: Circle())
+            AICompanionComposerInputRow(
+                seedText: $composerSeedText,
+                isLoading: requestState.isLoading,
+                isEmbeddedInSidebar: isEmbeddedInSidebar,
+                palette: palette,
+                onSubmit: { text in
+                    submitComposerText(text)
+                },
+                onStop: {
+                    requestState.stopStreaming()
+                    persistCurrentSession()
                 }
-                .buttonStyle(.plain)
-                .disabled(!requestState.isLoading && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel(requestState.isLoading ? "停止生成" : "发送提问")
-            }
-            .padding(.horizontal, isEmbeddedInSidebar ? 10 : 14)
-            .padding(.vertical, 9)
-            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .padding(.horizontal, isEmbeddedInSidebar ? 10 : 12)
-            .padding(.bottom, 8)
+            )
         }
         .padding(.top, 6)
     }
@@ -879,6 +855,9 @@ struct AICompanionChatWorkspaceView: View {
 
     private func bootstrapWorkspace() {
         selectedMode = store.defaultMode
+        if cachedChapterTitles.count != book.chapters.count {
+            cachedChapterTitles = book.sortedChapters.map(\.title)
+        }
         reloadCharacters()
         let trimmedInitial = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedInitial.isEmpty {
@@ -886,7 +865,7 @@ struct AICompanionChatWorkspaceView: View {
             activeSessionID = UUID()
             activeSessionChapterIndex = currentChapterIndex
             if trimmedInitial.count <= 40 && !trimmedInitial.contains("请") {
-                composerText = trimmedInitial
+                composerSeedText = trimmedInitial
             }
         } else if conversation.isEmpty,
                   let latest = memoryStore.sessions(for: book.id).first {
@@ -910,11 +889,9 @@ struct AICompanionChatWorkspaceView: View {
         configurationError = nil
     }
 
-    private func submitComposerText() {
-        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func submitComposerText(_ rawText: String) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        composerText = ""
-        composerFocused = false
         let inferredMode: AICompanionMode = {
             if trimmed.contains("本章") { return .chapterSummary }
             if trimmed.contains("谁") || trimmed.contains("人物") || trimmed.contains("关系") { return .characterLookup }
@@ -1687,5 +1664,77 @@ struct AICompanionChatWorkspaceView: View {
         ) != nil {
             savedDigestTurnIDs.insert(turn.id)
         }
+    }
+}
+
+/// Isolated composer input view so typing never triggers a re-render of the chat transcript or SwiftData queries.
+private struct AICompanionComposerInputRow: View {
+    @Binding var seedText: String
+    let isLoading: Bool
+    let isEmbeddedInSidebar: Bool
+    let palette: AppSkinPalette
+    let onSubmit: (String) -> Void
+    let onStop: () -> Void
+
+    @State private var draftText = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("直接提问（支持跨章回忆，严防剧透）", text: $draftText, axis: .vertical)
+                .font(.subheadline)
+                .lineLimit(1...4)
+                .focused($isFocused)
+                .disabled(isLoading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .onSubmit {
+                    if !isLoading { submit() }
+                }
+
+            Button {
+                if isLoading {
+                    onStop()
+                } else {
+                    submit()
+                }
+            } label: {
+                Image(systemName: isLoading ? "stop.fill" : "arrow.up")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(width: 40, height: 40)
+                    .background(palette.primaryButtonBg, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isLoading && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityLabel(isLoading ? "停止生成" : "发送提问")
+        }
+        .padding(.horizontal, isEmbeddedInSidebar ? 10 : 14)
+        .padding(.vertical, 9)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, isEmbeddedInSidebar ? 10 : 12)
+        .padding(.bottom, 8)
+        .onAppear {
+            applySeedIfNeeded()
+        }
+        .onChange(of: seedText) { _, _ in
+            applySeedIfNeeded()
+        }
+    }
+
+    private func applySeedIfNeeded() {
+        let trimmed = seedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        draftText = trimmed
+        seedText = ""
+    }
+
+    private func submit() {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        draftText = ""
+        isFocused = false
+        onSubmit(trimmed)
     }
 }

@@ -315,157 +315,82 @@ extension ReaderView {
     }
 
     func paragraphActionDock(para: SelectedParagraph, vm: ReaderViewModel) -> some View {
-        VStack(spacing: 0) {
-            Spacer()
-
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(para.text)
-                        .font(.bookSerif(size: 13, weight: .regular))
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            selectedParagraph = nil
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(palette.inkMuted)
-                            .frame(width: 26, height: 26)
-                            .background(palette.cardElevated, in: Circle())
-                    }
-                    .buttonStyle(.plain)
+        ReaderParagraphActionDockView(
+            excerpt: para.text,
+            activeHighlightHex: vm.paragraphHighlights[para.index],
+            palette: palette,
+            onDismiss: {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    selectedParagraph = nil
                 }
-
-                Divider().opacity(0.32)
-
-                // 4-Color Quick Highlight Bar + Quote Card Entry
-                HStack(spacing: 10) {
-                    Text("划线")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.inkMuted)
-
-                    ForEach(HighlightInkColor.allCases) { ink in
-                        let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
-                        let swatchUIColor = UIColor(hexString: ink.hex) ?? UIColor(palette.accent)
-                        let swatch = Color(uiColor: swatchUIColor)
-                        let checkInk = AppSkinPalette.palette(for: .pureGlass, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
-                        Button {
-                            vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
-                            showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")
-                        } label: {
-                            Circle()
-                                .fill(swatch)
-                                .frame(width: 24, height: 24)
-                                .overlay {
-                                    if isActive {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(checkInk)
-                                    }
-                                }
-                                .overlay(
-                                    Circle().strokeBorder(palette.cardBorder, lineWidth: isActive ? 1.5 : 0.6)
-                                )
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(ink.displayName)划线")
-                    }
-
-                    Spacer()
-
-                    Button {
-                        let target = para
-                        selectedParagraph = nil
-                        sheetRouter.present(.quoteCard(target))
-                    } label: {
-                        Label("金句卡片", systemImage: "rectangle.portrait.on.rectangle.portrait")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(palette.accent.opacity(0.11), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                HStack(spacing: 8) {
-                    paragraphActionPill(title: "高亮跟读", icon: "waveform", accent: true) {
-                        selectedParagraph = nil
-                        let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                        startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
-                        showQuickToast("已开始本页高亮跟读")
-                    }
-
-                    paragraphActionPill(title: "听书面板", icon: "headphones") {
-                        selectedParagraph = nil
-                        let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
-                        startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
-                        showAudioPlayer = true
-                    }
-
-                    paragraphActionPill(title: "写段评", icon: "text.bubble") {
-                        selectedParagraph = nil
-                        sheetRouter.present(.comments(vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))))
-                    }
-
-                    paragraphActionPill(title: "人物", icon: "person.text.rectangle") {
-                        openCharacterQuickLookup(for: para.text, vm: vm)
-                    }
-
-                    paragraphActionPill(title: "记入研读", icon: "doc.text.badge.plus") {
-                        let excerpt = para.text
-                        selectedParagraph = nil
-                        ChapterStudyNotesStore.shared.appendQuotedExcerpt(
-                            excerpt,
-                            for: book.id,
-                            chapterIndex: vm.currentChapterIndex,
-                            chapterTitle: vm.currentChapterTitle
-                        )
-                        withAnimation(AppMotion.snappy) {
-                            showSplitCompanionSidebar = true
-                            if horizontalSizeClass == .regular {
-                                settings.readerCompanionSidebarRememberOpen = true
-                            }
-                        }
-                        showQuickToast("已插入伴读研读笔记")
-                    }
-
-                    paragraphActionPill(title: "记伏笔", icon: "sparkle.magnifyingglass") {
-                        let excerpt = para.text
-                        selectedParagraph = nil
-                        sheetRouter.present(.foreshadowing(seedExcerpt: excerpt))
-                    }
-
-                    paragraphActionPill(title: "译文", icon: "translate") {
-                        let target = para.text
-                        selectedParagraph = nil
-                        inlineTranslationText = target
-                    }
-
-                    paragraphActionPill(title: "复制", icon: "doc.on.doc") {
-                        UIPasteboard.general.string = para.text
-                        selectedParagraph = nil
-                        showQuickToast("已复制该段正文")
-                    }
-
-                    paragraphActionPill(title: "净化", icon: "wand.and.stars") {
-                        vm.addQuickReplaceRule(for: para.text)
-                        selectedParagraph = nil
-                        showQuickToast("已加入正文净化规则")
+            },
+            onToggleHighlight: { ink in
+                let isActive = (vm.paragraphHighlights[para.index] == ink.hex)
+                vm.toggleHighlight(paragraphIndex: para.index, paragraphText: para.text, color: ink)
+                showQuickToast(isActive ? "已清除划线" : "已添加「\(ink.displayName)」划线")
+            },
+            onQuoteCard: {
+                let target = para
+                selectedParagraph = nil
+                sheetRouter.present(.quoteCard(target))
+            },
+            onFollowRead: {
+                selectedParagraph = nil
+                let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
+                startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
+                showQuickToast("已开始本页高亮跟读")
+            },
+            onAudioPanel: {
+                selectedParagraph = nil
+                let startIdx = para.index + (vm.currentChapterTitle.isEmpty ? 0 : 1)
+                startTTSForCurrentChapter(vm: vm, startingAt: startIdx)
+                showAudioPlayer = true
+            },
+            onComment: {
+                selectedParagraph = nil
+                sheetRouter.present(.comments(vm.commentSelection(for: vm.paragraphCommentAnchor(for: para.index, paragraphText: para.text))))
+            },
+            onCopy: {
+                UIPasteboard.general.string = para.text
+                selectedParagraph = nil
+                showQuickToast("已复制该段正文")
+            },
+            onCharacterLookup: {
+                openCharacterQuickLookup(for: para.text, vm: vm)
+            },
+            onForeshadowing: {
+                let excerpt = para.text
+                selectedParagraph = nil
+                sheetRouter.present(.foreshadowing(seedExcerpt: excerpt))
+            },
+            onTranslate: {
+                let target = para.text
+                selectedParagraph = nil
+                inlineTranslationText = target
+            },
+            onAddToStudyNote: {
+                let excerpt = para.text
+                selectedParagraph = nil
+                ChapterStudyNotesStore.shared.appendQuotedExcerpt(
+                    excerpt,
+                    for: book.id,
+                    chapterIndex: vm.currentChapterIndex,
+                    chapterTitle: vm.currentChapterTitle
+                )
+                withAnimation(AppMotion.snappy) {
+                    showSplitCompanionSidebar = true
+                    if horizontalSizeClass == .regular {
+                        settings.readerCompanionSidebarRememberOpen = true
                     }
                 }
+                showQuickToast("已插入伴读研读笔记")
+            },
+            onPurify: {
+                vm.addQuickReplaceRule(for: para.text)
+                selectedParagraph = nil
+                showQuickToast("已加入正文净化规则")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
-        }
+        )
     }
 
     /// Action bar for a double-tapped word/phrase. Reuses the frosted study-card dock style so it
@@ -620,14 +545,198 @@ extension ReaderView {
                     .font(.caption2.weight(accent ? .semibold : .medium))
                     .foregroundStyle(accent ? palette.accent : palette.inkSecondary)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 56)
+            .padding(.horizontal, 8)
             .padding(.vertical, 9)
             .background(
                 accent ? palette.accent.opacity(0.11) : palette.cardElevated.opacity(0.72),
                 in: RoundedRectangle(cornerRadius: 14, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Compact bookshelf-long-press-style paragraph action sheet with a clean 2×4 circular orb grid
+/// and an optional expandable "更多" strip so zero labels truncate or overlap.
+private struct ReaderParagraphActionDockView: View {
+    let excerpt: String
+    let activeHighlightHex: String?
+    let palette: AppSkinPalette
+    let onDismiss: () -> Void
+    let onToggleHighlight: (HighlightInkColor) -> Void
+    let onQuoteCard: () -> Void
+    let onFollowRead: () -> Void
+    let onAudioPanel: () -> Void
+    let onComment: () -> Void
+    let onCopy: () -> Void
+    let onCharacterLookup: () -> Void
+    let onForeshadowing: () -> Void
+    let onTranslate: () -> Void
+    let onAddToStudyNote: () -> Void
+    let onPurify: () -> Void
+
+    @State private var showMoreTools = false
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+
+            VStack(spacing: 12) {
+                // 1. Excerpt preview header
+                HStack(spacing: 10) {
+                    Text(excerpt)
+                        .font(.bookSerif(size: 13.5, weight: .regular))
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 30, height: 30)
+                            .background(palette.cardElevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭段落工具栏")
+                }
+
+                // 2. Highlight swatches + Quote Card capsule strip
+                HStack(spacing: 6) {
+                    Text("划线")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                        .padding(.trailing, 2)
+
+                    ForEach(HighlightInkColor.allCases) { ink in
+                        let isActive = (activeHighlightHex == ink.hex)
+                        let swatchUIColor = UIColor(hexString: ink.hex) ?? UIColor(palette.accent)
+                        let swatch = Color(uiColor: swatchUIColor)
+                        let checkInk = AppSkinPalette.palette(for: .pureGlass, colorScheme: swatchUIColor.isPerceivedDark ? .dark : .light).inkPrimary
+                        Button {
+                            onToggleHighlight(ink)
+                        } label: {
+                            Circle()
+                                .fill(swatch)
+                                .frame(width: 22, height: 22)
+                                .overlay {
+                                    if isActive {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(checkInk)
+                                    }
+                                }
+                                .overlay(
+                                    Circle().strokeBorder(palette.cardBorder, lineWidth: isActive ? 1.5 : 0.6)
+                                )
+                                .frame(width: 38, height: 38)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(ink.displayName)划线")
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button(action: onQuoteCard) {
+                        Label("金句卡", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 34)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(palette.cardElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                // 3. Clean 2×4 circular orb grid (matches BookLongPressActionSheet visual language)
+                LazyVGrid(columns: columns, spacing: 12) {
+                    orbButton(title: "跟读", icon: "waveform", highlighted: true, action: onFollowRead)
+                    orbButton(title: "听书", icon: "headphones", action: onAudioPanel)
+                    orbButton(title: "段评", icon: "text.bubble", action: onComment)
+                    orbButton(title: "复制", icon: "doc.on.doc", action: onCopy)
+
+                    orbButton(title: "人物", icon: "person.text.rectangle", action: onCharacterLookup)
+                    orbButton(title: "伏笔", icon: "sparkle.magnifyingglass", action: onForeshadowing)
+                    orbButton(title: "译文", icon: "translate", action: onTranslate)
+                    orbButton(
+                        title: showMoreTools ? "收起" : "更多",
+                        icon: showMoreTools ? "chevron.up" : "ellipsis",
+                        highlighted: showMoreTools
+                    ) {
+                        withAnimation(AppMotion.snappy) {
+                            showMoreTools.toggle()
+                        }
+                    }
+                }
+
+                // 4. Optional L2 inline row for secondary tools (no clutter by default)
+                if showMoreTools {
+                    HStack(spacing: 10) {
+                        secondaryCapsule(title: "记入研读", icon: "note.text.badge.plus", action: onAddToStudyNote)
+                        secondaryCapsule(title: "净化规则", icon: "wand.and.stars", action: onPurify)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func orbButton(
+        title: String,
+        icon: String,
+        highlighted: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle()
+                        .fill(highlighted ? palette.accent.opacity(0.16) : palette.cardElevated.opacity(0.85))
+                        .frame(width: 44, height: 44)
+                    Circle()
+                        .strokeBorder(highlighted ? palette.accent.opacity(0.45) : palette.cardBorder, lineWidth: highlighted ? 1.1 : 0.6)
+                        .frame(width: 44, height: 44)
+                    Image(systemName: icon)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(highlighted ? palette.accent : palette.inkPrimary)
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: highlighted ? .semibold : .medium))
+                    .foregroundStyle(highlighted ? palette.accent : palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func secondaryCapsule(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.inkPrimary)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(palette.cardElevated.opacity(0.85), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.cardBorder, lineWidth: 0.6)
+                )
         }
         .buttonStyle(.plain)
     }

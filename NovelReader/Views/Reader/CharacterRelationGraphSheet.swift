@@ -1,9 +1,33 @@
 import SwiftData
 import SwiftUI
 
-/// Spoiler-safe interactive Character Relation Graph & floating character card ("人物关系图谱 & 人物浮卡").
-/// Strictly bounded to `currentChapterIndex` via `BookCharacterStore.entries(...)`.
+/// Spoiler-safe interactive Character Relation Graph & complete character roster ("人物关系图谱 & 人物浮卡").
+/// Precomputes graph edges, adjacency lookup, and multi-ring coordinates off the gesture hot path so
+/// pan/zoom stays smooth and ALL characters up to `currentChapterIndex` remain accessible.
 struct CharacterRelationGraphSheet: View {
+    enum DisplayMode: String, CaseIterable, Identifiable {
+        case graph = "关系图谱"
+        case list = "全部人物"
+        var id: String { rawValue }
+    }
+
+    struct RelationEdge: Identifiable, Sendable {
+        let id: String
+        let fromID: UUID
+        let toID: UUID
+        let label: String
+    }
+
+    struct GraphCache {
+        var nodes: [BookCharacterEntry] = []
+        var edges: [RelationEdge] = []
+        var neighborIDs: [UUID: Set<UUID>] = [:]
+        var nodeByID: [UUID: BookCharacterEntry] = [:]
+        /// Normalized offsets from canvas center in points (computed once per node set, never during pan/zoom).
+        var relativePositions: [UUID: CGPoint] = [:]
+        var graphDiameter: CGFloat = 320
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var modelContext
@@ -14,6 +38,8 @@ struct CharacterRelationGraphSheet: View {
     var onJumpToChapter: ((Int, Int) -> Void)? = nil
 
     @State private var entries: [BookCharacterEntry] = []
+    @State private var cache = GraphCache()
+    @State private var displayMode: DisplayMode = .graph
     @State private var arcTimelineTarget: BookCharacterEntry? = nil
     @State private var selectedID: UUID? = nil
     @State private var searchText: String = ""
@@ -27,109 +53,67 @@ struct CharacterRelationGraphSheet: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
-    private struct RelationEdge: Identifiable {
-        let id: String
-        let fromID: UUID
-        let toID: UUID
-        let label: String
-    }
-
-    private var filteredEntries: [BookCharacterEntry] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return entries }
-        return entries.filter { entry in
-            entry.name.localizedCaseInsensitiveContains(q) ||
-            entry.aliases.localizedCaseInsensitiveContains(q) ||
-            entry.summary.localizedCaseInsensitiveContains(q)
-        }
-    }
-
-    private var displayedNodes: [BookCharacterEntry] {
-        Array(filteredEntries.prefix(24))
-    }
-
-    private var edges: [RelationEdge] {
-        let nodes = displayedNodes
-        var result: [RelationEdge] = []
-        var seen = Set<String>()
-
-        for i in 0..<nodes.count {
-            let a = nodes[i]
-            let aKeywords = ([a.name] + a.aliasList).filter { $0.count >= 2 }
-            for j in (i + 1)..<nodes.count {
-                let b = nodes[j]
-                let bKeywords = ([b.name] + b.aliasList).filter { $0.count >= 2 }
-                let aMentionsB = bKeywords.contains { a.summary.contains($0) }
-                let bMentionsA = aKeywords.contains { b.summary.contains($0) }
-                let sameChapter = (a.firstSeenChapterIndex == b.firstSeenChapterIndex) ||
-                    (a.lastSeenChapterIndex == b.lastSeenChapterIndex)
-
-                if aMentionsB || bMentionsA || (nodes.count <= 10 && sameChapter) {
-                    let key = "\(a.id.uuidString)-\(b.id.uuidString)"
-                    if seen.insert(key).inserted {
-                        let label = Self.inferRelationLabel(
-                            summaryA: a.summary,
-                            summaryB: b.summary,
-                            aMentionsB: aMentionsB,
-                            bMentionsA: bMentionsA
-                        )
-                        result.append(RelationEdge(id: key, fromID: a.id, toID: b.id, label: label))
-                    }
-                }
-            }
-        }
-        return result
-    }
-
     private var selectedEntry: BookCharacterEntry? {
-        if let selectedID, let hit = displayedNodes.first(where: { $0.id == selectedID }) {
+        if let selectedID, let hit = cache.nodeByID[selectedID] {
             return hit
         }
-        return displayedNodes.first
-    }
-
-    private func relatedEntries(for target: BookCharacterEntry) -> [BookCharacterEntry] {
-        let relatedIDs = Set(edges.compactMap { edge -> UUID? in
-            if edge.fromID == target.id { return edge.toID }
-            if edge.toID == target.id { return edge.fromID }
-            return nil
-        })
-        return displayedNodes.filter { relatedIDs.contains($0.id) }
+        return cache.nodes.first
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkMuted)
-                    TextField("搜索已出场人物、别名或势力…", text: $searchText)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.inkPrimary)
-                    if !searchText.isEmpty {
-                        Button { searchText = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(palette.inkMuted)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .studyCard(palette, cornerRadius: 12)
-                .padding(.horizontal, 16)
+            VStack(spacing: 10) {
+                headerControls
 
-                if displayedNodes.isEmpty {
+                if cache.nodes.isEmpty {
                     emptyGraphState
+                } else if displayMode == .list {
+                    CharacterRosterListView(
+                        nodes: cache.nodes,
+                        neighborIDs: cache.neighborIDs,
+                        selectedID: selectedEntry?.id,
+                        palette: palette,
+                        onSelect: { entry in
+                            selectedID = entry.id
+                            displayMode = .graph
+                            centerOnNode(entry.id)
+                        }
+                    )
                 } else {
-                    graphCanvas
-                        .padding(.horizontal, 16)
+                    CharacterGraphCanvasView(
+                        cache: cache,
+                        activeID: selectedEntry?.id,
+                        palette: palette,
+                        isDark: colorScheme == .dark,
+                        zoomScale: $zoomScale,
+                        lastZoomScale: $lastZoomScale,
+                        panOffset: $panOffset,
+                        lastPanOffset: $lastPanOffset,
+                        onSelectNode: { id in
+                            selectedID = id
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
+                        }
+                    )
+                    .padding(.horizontal, 16)
 
                     if let current = selectedEntry {
-                        characterFloatingCard(for: current)
-                            .padding(.horizontal, 16)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        CharacterRelationFloatingCard(
+                            entry: current,
+                            neighbors: relatedEntries(for: current),
+                            bookID: book.id,
+                            palette: palette,
+                            onSelectNeighbor: { peer in
+                                selectedID = peer.id
+                                centerOnNode(peer.id)
+                            },
+                            onOpenArcTimeline: {
+                                arcTimelineTarget = current
+                            },
+                            onShowToast: { msg in
+                                showToast(msg)
+                            }
+                        )
+                        .padding(.horizontal, 16)
                     }
                 }
             }
@@ -139,7 +123,7 @@ struct CharacterRelationGraphSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Text("防剧透 · 截至第 \(currentChapterIndex + 1) 章")
+                    Text("防剧透 · \(entries.count)人 · 第\(currentChapterIndex + 1)章")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(palette.accent)
                 }
@@ -179,9 +163,50 @@ struct CharacterRelationGraphSheet: View {
                     throughChapterIndex: currentChapterIndex,
                     in: modelContext
                 )
-                selectedID = entries.first?.id
+                rebuildCache()
+                if selectedID == nil {
+                    selectedID = cache.nodes.first?.id
+                }
+            }
+            .onChange(of: searchText) { _, _ in
+                rebuildCache()
+                if let sid = selectedID, cache.nodeByID[sid] == nil {
+                    selectedID = cache.nodes.first?.id
+                }
             }
         }
+    }
+
+    private var headerControls: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                TextField("搜索全部 \(entries.count) 位已出场人物、别名或势力…", text: $searchText)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkPrimary)
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .studyCard(palette, cornerRadius: 12)
+
+            if !entries.isEmpty {
+                Picker("视图模式", selection: $displayMode) {
+                    Text("关系图谱（\(cache.nodes.count)）").tag(DisplayMode.graph)
+                    Text("全部名单（\(cache.nodes.count)）").tag(DisplayMode.list)
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+        .padding(.horizontal, 16)
     }
 
     private var emptyGraphState: some View {
@@ -190,10 +215,12 @@ struct CharacterRelationGraphSheet: View {
             Image(systemName: "point.3.connected.trianglepath.dotted")
                 .font(.system(size: 38))
                 .foregroundStyle(palette.inkMuted)
-            Text("暂无已整理的人物节点")
+            Text(entries.isEmpty ? "暂无已整理的人物节点" : "没有匹配「\(searchText)」的人物")
                 .font(.headline)
                 .foregroundStyle(palette.inkPrimary)
-            Text("在「AI 伴读助手」中点击整理人物志后，系统会按你的当前阅读进度自动生成防剧透人物关系图谱。")
+            Text(entries.isEmpty
+                 ? "在「AI 伴读助手」中点击整理人物志后，系统会按你的当前阅读进度自动生成防剧透人物关系图谱。"
+                 : "可清空搜索关键词查看全部 \(entries.count) 位已出场人物。")
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -203,270 +230,138 @@ struct CharacterRelationGraphSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var graphCanvas: some View {
-        GeometryReader { geo in
-            let nodes = displayedNodes
-            let center = CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
-            let positions = nodePositions(nodes: nodes, center: center, size: geo.size)
-            let activeID = selectedEntry?.id
+    private func relatedEntries(for target: BookCharacterEntry) -> [BookCharacterEntry] {
+        guard let ids = cache.neighborIDs[target.id], !ids.isEmpty else { return [] }
+        return cache.nodes.filter { ids.contains($0.id) }
+    }
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(palette.cardSurface.opacity(colorScheme == .dark ? 0.65 : 0.82))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(palette.cardBorder, lineWidth: 0.9)
+    private func centerOnNode(_ id: UUID) {
+        guard let rel = cache.relativePositions[id] else { return }
+        let targetScale = max(zoomScale, 0.92)
+        let targetOffset = CGSize(width: -rel.x * targetScale, height: -rel.y * targetScale)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+            zoomScale = targetScale
+            lastZoomScale = targetScale
+            panOffset = targetOffset
+            lastPanOffset = targetOffset
+        }
+    }
+
+    private func rebuildCache() {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered: [BookCharacterEntry]
+        if q.isEmpty {
+            filtered = entries
+        } else {
+            filtered = entries.filter { entry in
+                entry.name.localizedCaseInsensitiveContains(q) ||
+                entry.aliases.localizedCaseInsensitiveContains(q) ||
+                entry.summary.localizedCaseInsensitiveContains(q)
+            }
+        }
+
+        // Compute edges ONCE (no O(N^2) work in SwiftUI body or gestures).
+        var edges: [RelationEdge] = []
+        var neighbors: [UUID: Set<UUID>] = [:]
+        var nodeByID: [UUID: BookCharacterEntry] = [:]
+        nodeByID.reserveCapacity(filtered.count)
+        for node in filtered { nodeByID[node.id] = node }
+
+        let keywordTable: [[String]] = filtered.map { node in
+            ([node.name] + node.aliasList).filter { $0.count >= 2 }
+        }
+        let maxEdges = 180
+        outer: for i in 0..<filtered.count {
+            let a = filtered[i]
+            let aKeywords = keywordTable[i]
+            for j in (i + 1)..<filtered.count {
+                let b = filtered[j]
+                let bKeywords = keywordTable[j]
+                let aMentionsB = bKeywords.contains { a.summary.contains($0) }
+                let bMentionsA = aKeywords.contains { b.summary.contains($0) }
+                let sameChapter = filtered.count <= 14 && (
+                    a.firstSeenChapterIndex == b.firstSeenChapterIndex ||
+                    a.lastSeenChapterIndex == b.lastSeenChapterIndex
+                )
+
+                if aMentionsB || bMentionsA || sameChapter {
+                    let key = "\(a.id.uuidString)-\(b.id.uuidString)"
+                    let label = Self.inferRelationLabel(
+                        summaryA: a.summary,
+                        summaryB: b.summary,
+                        aMentionsB: aMentionsB,
+                        bMentionsA: bMentionsA
                     )
-
-                Canvas { context, _ in
-                    for edge in edges {
-                        guard let p1 = positions[edge.fromID], let p2 = positions[edge.toID] else { continue }
-                        let isHighlighted = (edge.fromID == activeID || edge.toID == activeID)
-                        var path = Path()
-                        path.move(to: p1)
-                        let mid = CGPoint(x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 - 12)
-                        path.addQuadCurve(to: p2, control: mid)
-                        context.stroke(
-                            path,
-                            with: .color(isHighlighted ? palette.accent.opacity(0.75) : palette.inkMuted.opacity(0.26)),
-                            style: StrokeStyle(lineWidth: isHighlighted ? 2.0 : 1.0, dash: edge.label == "同章出场" ? [4, 4] : [])
-                        )
-                    }
-                }
-                .scaleEffect(zoomScale)
-                .offset(panOffset)
-
-                ForEach(nodes) { entry in
-                    if let pos = positions[entry.id] {
-                        let isSelected = (entry.id == activeID)
-                        let isNeighbor = edges.contains {
-                            ($0.fromID == activeID && $0.toID == entry.id) ||
-                            ($0.toID == activeID && $0.fromID == entry.id)
-                        }
-                        let dimmed = activeID != nil && !isSelected && !isNeighbor
-
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
-                                selectedID = entry.id
-                            }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
-                        } label: {
-                            VStack(spacing: 4) {
-                                ZStack {
-                                    Circle()
-                                        .fill(isSelected ? palette.accent : palette.cardElevated)
-                                        .frame(width: isSelected ? 46 : 36, height: isSelected ? 46 : 36)
-                                        .overlay(
-                                            Circle().strokeBorder(
-                                                isSelected ? palette.primaryButtonFg.opacity(0.6) : (isNeighbor ? palette.accent : palette.cardBorder),
-                                                lineWidth: isSelected ? 2 : 1.1
-                                            )
-                                        )
-                                        .shadow(color: isSelected ? palette.accent.opacity(0.35) : .clear, radius: 8, y: 3)
-
-                                    Text(String(entry.name.prefix(1)))
-                                        .font(.bookSerif(size: isSelected ? 17 : 14, weight: .bold))
-                                        .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
-                                }
-
-                                Text(entry.name)
-                                    .font(.system(size: isSelected ? 11 : 10, weight: isSelected ? .bold : .medium))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(palette.cardSurface.opacity(0.9), in: Capsule())
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(dimmed ? 0.45 : 1.0)
-                        .position(
-                            x: center.x + (pos.x - center.x) * zoomScale + panOffset.width,
-                            y: center.y + (pos.y - center.y) * zoomScale + panOffset.height
-                        )
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .gesture(
-                DragGesture()
-                    .onChanged { value in
-                        panOffset = CGSize(
-                            width: lastPanOffset.width + value.translation.width,
-                            height: lastPanOffset.height + value.translation.height
-                        )
-                    }
-                    .onEnded { _ in
-                        lastPanOffset = panOffset
-                    }
-            )
-            .simultaneousGesture(
-                MagnificationGesture()
-                    .onChanged { value in
-                        zoomScale = min(max(0.65, lastZoomScale * value), 2.2)
-                    }
-                    .onEnded { _ in
-                        lastZoomScale = zoomScale
-                    }
-            )
-            .overlay(alignment: .topTrailing) {
-                if zoomScale != 1.0 || panOffset != .zero {
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                            zoomScale = 1.0
-                            lastZoomScale = 1.0
-                            panOffset = .zero
-                            lastPanOffset = .zero
-                        }
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                            .frame(width: 34, height: 34)
-                            .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(10)
-                    .accessibilityLabel("重置视图缩放")
+                    edges.append(RelationEdge(id: key, fromID: a.id, toID: b.id, label: label))
+                    neighbors[a.id, default: []].insert(b.id)
+                    neighbors[b.id, default: []].insert(a.id)
+                    if edges.count >= maxEdges { break outer }
                 }
             }
         }
-        .frame(minHeight: 280, maxHeight: .infinity)
+
+        // Order nodes so the most-connected character sits at the center and all nodes fit cleanly on dynamic rings.
+        let ordered = filtered.sorted { lhs, rhs in
+            let lc = neighbors[lhs.id]?.count ?? 0
+            let rc = neighbors[rhs.id]?.count ?? 0
+            if lc != rc { return lc > rc }
+            if lhs.lastSeenChapterIndex != rhs.lastSeenChapterIndex {
+                return lhs.lastSeenChapterIndex > rhs.lastSeenChapterIndex
+            }
+            return lhs.name < rhs.name
+        }
+
+        let (positions, maxRadius) = Self.computeMultiRingPositions(nodes: ordered)
+        cache = GraphCache(
+            nodes: ordered,
+            edges: edges,
+            neighborIDs: neighbors,
+            nodeByID: nodeByID,
+            relativePositions: positions,
+            graphDiameter: max(300, maxRadius * 2 + 120)
+        )
+
+        // Auto-fit initial zoom so all rings remain legible on launch without clipping edges.
+        let initialFit: CGFloat = ordered.count > 22 ? 0.62 : (ordered.count > 12 ? 0.78 : 1.0)
+        zoomScale = initialFit
+        lastZoomScale = initialFit
+        panOffset = .zero
+        lastPanOffset = .zero
     }
 
-    private func nodePositions(nodes: [BookCharacterEntry], center: CGPoint, size: CGSize) -> [UUID: CGPoint] {
+    /// Distributes an unbounded number of nodes across concentric rings with >= 68pt arc spacing per node.
+    nonisolated static func computeMultiRingPositions(nodes: [BookCharacterEntry]) -> ([UUID: CGPoint], CGFloat) {
         var map: [UUID: CGPoint] = [:]
-        guard !nodes.isEmpty else { return map }
-        if nodes.count == 1 {
-            map[nodes[0].id] = center
-            return map
-        }
-        map[nodes[0].id] = center
-        let rest = Array(nodes.dropFirst())
-        let innerCount = min(7, rest.count)
-        let innerR = min(size.width, size.height) * 0.28
-        let outerR = min(size.width, size.height) * 0.42
+        guard !nodes.isEmpty else { return (map, 0) }
+        map[nodes[0].id] = .zero
+        guard nodes.count > 1 else { return (map, 0) }
 
-        for (i, node) in rest.enumerated() {
-            if i < innerCount {
-                let angle = (Double(i) / Double(max(1, innerCount))) * 2 * .pi - .pi / 2
+        let remaining = Array(nodes.dropFirst())
+        var cursor = 0
+        var ringIndex = 1
+        var maxRadius: CGFloat = 0
+
+        while cursor < remaining.count {
+            let radius = CGFloat(ringIndex) * 96.0
+            let circumference = 2.0 * CGFloat.pi * radius
+            let capacity = max(6, Int(circumference / 78.0))
+            let sliceEnd = min(remaining.count, cursor + capacity)
+            let countInRing = sliceEnd - cursor
+            let angleOffset = (ringIndex % 2 == 0) ? (.pi / Double(max(1, countInRing))) : 0
+
+            for idx in 0..<countInRing {
+                let angle = (Double(idx) / Double(countInRing)) * 2.0 * .pi - .pi / 2.0 + angleOffset
+                let node = remaining[cursor + idx]
                 map[node.id] = CGPoint(
-                    x: center.x + CGFloat(cos(angle)) * innerR,
-                    y: center.y + CGFloat(sin(angle)) * innerR
-                )
-            } else {
-                let outerIdx = i - innerCount
-                let outerTotal = max(1, rest.count - innerCount)
-                let angle = (Double(outerIdx) / Double(outerTotal)) * 2 * .pi - .pi / 4
-                map[node.id] = CGPoint(
-                    x: center.x + CGFloat(cos(angle)) * outerR,
-                    y: center.y + CGFloat(sin(angle)) * outerR
+                    x: CGFloat(cos(angle)) * radius,
+                    y: CGFloat(sin(angle)) * radius
                 )
             }
+            maxRadius = radius
+            cursor = sliceEnd
+            ringIndex += 1
         }
-        return map
-    }
-
-    private func characterFloatingCard(for entry: BookCharacterEntry) -> some View {
-        let neighbors = relatedEntries(for: entry)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(entry.name)
-                    .font(.bookSerif(size: 18, weight: .bold))
-                    .foregroundStyle(palette.inkPrimary)
-
-                if !entry.aliasList.isEmpty {
-                    Text(entry.aliasList.joined(separator: " · "))
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Text("第 \(entry.firstSeenChapterIndex + 1) → \(entry.lastSeenChapterIndex + 1) 章")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(palette.accent)
-            }
-
-            if !entry.summary.isEmpty {
-                Text(entry.summary)
-                    .font(.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineSpacing(3)
-                    .lineLimit(4)
-            }
-
-            if !neighbors.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Text("关联人物")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.inkMuted)
-                        ForEach(neighbors) { peer in
-                            Button {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                    selectedID = peer.id
-                                }
-                            } label: {
-                                Text(peer.name)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(palette.accent)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(palette.accent.opacity(0.12), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    arcTimelineTarget = entry
-                } label: {
-                    Label("只看此人脉络", systemImage: "timeline.selection")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.primaryButtonFg)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(palette.accent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    TTSMultiCharacterCastStore.shared.isEnabled = true
-                    let current = TTSMultiCharacterCastStore.shared.castEntries(for: book.id)
-                    if !current.contains(where: { $0.character == entry.name }) {
-                        TTSMultiCharacterCastStore.shared.setVoice("zh-CN-YunxiNeural", forCharacter: entry.name, bookID: book.id)
-                    }
-                    showToast("已将「\(entry.name)」加入本书多角色配音表")
-                } label: {
-                    Label("加入多角色配音", systemImage: "waveform.badge.plus")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(palette.accent.opacity(0.12), in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Button {
-                    UIPasteboard.general.string = "\(entry.name)：\(entry.summary)"
-                    showToast("已复制人物档案")
-                } label: {
-                    Label("复制档案", systemImage: "doc.on.doc")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(16)
-        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        return (map, maxRadius)
     }
 
     private func showToast(_ text: String) {
@@ -503,5 +398,325 @@ struct CharacterRelationGraphSheet: View {
             return (aMentionsB && bMentionsA) ? "双向关联" : "提及关联"
         }
         return "同章出场"
+    }
+}
+
+/// GPU-transformed graph canvas: edges are drawn in a single `Canvas` pass and nodes share one
+/// `.scaleEffect` + `.offset` transform so dragging & pinching stays locked at 60/120fps.
+private struct CharacterGraphCanvasView: View {
+    let cache: CharacterRelationGraphSheet.GraphCache
+    let activeID: UUID?
+    let palette: AppSkinPalette
+    let isDark: Bool
+    @Binding var zoomScale: CGFloat
+    @Binding var lastZoomScale: CGFloat
+    @Binding var panOffset: CGSize
+    @Binding var lastPanOffset: CGSize
+    let onSelectNode: (UUID) -> Void
+
+    var body: some View {
+        let activeNeighbors = activeID.flatMap { cache.neighborIDs[$0] } ?? []
+
+        GeometryReader { geo in
+            let center = CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(palette.cardSurface.opacity(isDark ? 0.65 : 0.82))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(palette.cardBorder, lineWidth: 0.9)
+                    )
+
+                // Single transform layer for BOTH edges and nodes — zero per-frame layout invalidation!
+                ZStack {
+                    Canvas { context, _ in
+                        for edge in cache.edges {
+                            guard let r1 = cache.relativePositions[edge.fromID],
+                                  let r2 = cache.relativePositions[edge.toID] else { continue }
+                            let p1 = CGPoint(x: center.x + r1.x, y: center.y + r1.y)
+                            let p2 = CGPoint(x: center.x + r2.x, y: center.y + r2.y)
+                            let isHighlighted = (edge.fromID == activeID || edge.toID == activeID)
+                            var path = Path()
+                            path.move(to: p1)
+                            let mid = CGPoint(x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 - 10)
+                            path.addQuadCurve(to: p2, control: mid)
+                            context.stroke(
+                                path,
+                                with: .color(isHighlighted ? palette.accent.opacity(0.78) : palette.inkMuted.opacity(0.24)),
+                                style: StrokeStyle(lineWidth: isHighlighted ? 2.0 : 1.0, dash: edge.label == "同章出场" ? [4, 4] : [])
+                            )
+                        }
+                    }
+                    .allowsHitTesting(false)
+
+                    ForEach(cache.nodes) { entry in
+                        if let rel = cache.relativePositions[entry.id] {
+                            let isSelected = (entry.id == activeID)
+                            let isNeighbor = activeNeighbors.contains(entry.id)
+                            let dimmed = activeID != nil && !isSelected && !isNeighbor
+
+                            Button {
+                                onSelectNode(entry.id)
+                            } label: {
+                                VStack(spacing: 3) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(isSelected ? palette.accent : palette.cardElevated)
+                                            .frame(width: isSelected ? 44 : 34, height: isSelected ? 44 : 34)
+                                            .overlay(
+                                                Circle().strokeBorder(
+                                                    isSelected ? palette.primaryButtonFg.opacity(0.6) : (isNeighbor ? palette.accent : palette.cardBorder),
+                                                    lineWidth: isSelected ? 2 : 1.1
+                                                )
+                                            )
+                                        Text(String(entry.name.prefix(1)))
+                                            .font(.bookSerif(size: isSelected ? 16 : 13, weight: .bold))
+                                            .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    }
+
+                                    Text(entry.name)
+                                        .font(.system(size: isSelected ? 11 : 10, weight: isSelected ? .bold : .medium))
+                                        .foregroundStyle(isSelected ? palette.accent : palette.inkPrimary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(palette.cardSurface.opacity(0.92), in: Capsule())
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(dimmed ? 0.45 : 1.0)
+                            .position(x: center.x + rel.x, y: center.y + rel.y)
+                        }
+                    }
+                }
+                .scaleEffect(zoomScale)
+                .offset(panOffset)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .gesture(
+                DragGesture()
+                    .onChanged { value in
+                        panOffset = CGSize(
+                            width: lastPanOffset.width + value.translation.width,
+                            height: lastPanOffset.height + value.translation.height
+                        )
+                    }
+                    .onEnded { _ in
+                        lastPanOffset = panOffset
+                    }
+            )
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { value in
+                        zoomScale = min(max(0.35, lastZoomScale * value), 2.4)
+                    }
+                    .onEnded { _ in
+                        lastZoomScale = zoomScale
+                    }
+            )
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 6) {
+                    if zoomScale != 1.0 || panOffset != .zero {
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                let fit: CGFloat = cache.nodes.count > 22 ? 0.62 : (cache.nodes.count > 12 ? 0.78 : 1.0)
+                                zoomScale = fit
+                                lastZoomScale = fit
+                                panOffset = .zero
+                                lastPanOffset = .zero
+                            }
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 34, height: 34)
+                                .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("重置视图缩放")
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .frame(minHeight: 260, maxHeight: .infinity)
+    }
+}
+
+private struct CharacterRosterListView: View {
+    let nodes: [BookCharacterEntry]
+    let neighborIDs: [UUID: Set<UUID>]
+    let selectedID: UUID?
+    let palette: AppSkinPalette
+    let onSelect: (BookCharacterEntry) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 9) {
+                ForEach(nodes) { entry in
+                    let isSelected = (entry.id == selectedID)
+                    let linkCount = neighborIDs[entry.id]?.count ?? 0
+                    Button {
+                        onSelect(entry)
+                    } label: {
+                        HStack(alignment: .top, spacing: 11) {
+                            ZStack {
+                                Circle()
+                                    .fill(isSelected ? palette.accent : palette.accent.opacity(0.12))
+                                    .frame(width: 38, height: 38)
+                                Text(String(entry.name.prefix(1)))
+                                    .font(.bookSerif(size: 15, weight: .bold))
+                                    .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.accent)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(entry.name)
+                                        .font(.bookSerif(size: 15, weight: .semibold))
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if !entry.aliasList.isEmpty {
+                                        Text(entry.aliasList.joined(separator: " · "))
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text("第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(palette.accent)
+                                }
+                                if !entry.summary.isEmpty {
+                                    Text(entry.summary)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                if linkCount > 0 {
+                                    Text("关联 \(linkCount) 位人物 · 点击在图谱居中")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studyCard(palette, cornerRadius: 14)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+    }
+}
+
+private struct CharacterRelationFloatingCard: View {
+    let entry: BookCharacterEntry
+    let neighbors: [BookCharacterEntry]
+    let bookID: UUID
+    let palette: AppSkinPalette
+    let onSelectNeighbor: (BookCharacterEntry) -> Void
+    let onOpenArcTimeline: () -> Void
+    let onShowToast: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(entry.name)
+                    .font(.bookSerif(size: 18, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+
+                if !entry.aliasList.isEmpty {
+                    Text(entry.aliasList.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Text("第 \(entry.firstSeenChapterIndex + 1) → \(entry.lastSeenChapterIndex + 1) 章")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.accent)
+            }
+
+            if !entry.summary.isEmpty {
+                Text(entry.summary)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineSpacing(3)
+                    .lineLimit(4)
+            }
+
+            if !neighbors.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text("关联人物")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                        ForEach(neighbors) { peer in
+                            Button {
+                                onSelectNeighbor(peer)
+                            } label: {
+                                Text(peer.name)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(palette.accent.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button(action: onOpenArcTimeline) {
+                    Label("只看此人脉络", systemImage: "timeline.selection")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    TTSMultiCharacterCastStore.shared.isEnabled = true
+                    let current = TTSMultiCharacterCastStore.shared.castEntries(for: bookID)
+                    if !current.contains(where: { $0.character == entry.name }) {
+                        TTSMultiCharacterCastStore.shared.setVoice("zh-CN-YunxiNeural", forCharacter: entry.name, bookID: bookID)
+                    }
+                    onShowToast("已将「\(entry.name)」加入本书多角色配音表")
+                } label: {
+                    Label("多角色配音", systemImage: "waveform.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    UIPasteboard.general.string = "\(entry.name)：\(entry.summary)"
+                    onShowToast("已复制人物档案")
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(16)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }

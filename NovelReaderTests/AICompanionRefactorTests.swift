@@ -429,5 +429,33 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertLessThan(MemoryLayout<AICompanionCustomStudioView.Body>.size, 8_192)
         XCTAssertLessThan(MemoryLayout<AICompanionUsageLedgerView.Body>.size, 8_192)
         XCTAssertLessThan(MemoryLayout<ReaderInlineAIQuickCard.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<CharacterRelationGraphSheet.Body>.size, 8_192)
+    }
+
+    // MARK: - 11. Character Graph Multi-Ring Layout (No 24-Node Truncation)
+
+    func testCharacterGraphMultiRingPositionsIncludeAllFiftyCharactersWithoutOverlap() {
+        let bookID = UUID()
+        let nodes = (0..<50).map { i in
+            BookCharacterEntry(
+                bookID: bookID,
+                bookTitle: "绍宋",
+                firstSeenChapterIndex: i,
+                lastSeenChapterIndex: i,
+                name: "人物\(i)"
+            )
+        }
+        let (positions, maxRadius) = CharacterRelationGraphSheet.computeMultiRingPositions(nodes: nodes)
+        XCTAssertEqual(positions.count, 50, "Must position all 50 characters without truncating at 24")
+        XCTAssertGreaterThan(maxRadius, 150)
+
+        // Ensure minimum pairwise distance between any two nodes is >= 50pt (no piling on top of each other)
+        let pts = nodes.compactMap { positions[$0.id] }
+        for i in 0..<pts.count {
+            for j in (i + 1)..<pts.count {
+                let d = hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y)
+                XCTAssertGreaterThan(d, 50.0, "Nodes \(i) and \(j) overlap (distance \(d))")
+            }
+        }
     }
 }

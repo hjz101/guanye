@@ -289,7 +289,7 @@ struct ReaderInlineAIQuickCard: View {
                             .padding(.vertical, 6)
                         }
                     } else {
-                        AICompanionMarkdownView(text: turn.displayText, palette: palette, fontSize: 13.5)
+                        AICompanionMarkdownView(text: turn.displayText, palette: palette, fontSize: 13.5, isStreaming: turn.isStreaming)
                     }
                 } else {
                     HStack(spacing: 6) {

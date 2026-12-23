@@ -4,17 +4,20 @@ import UIKit
 /// Lightweight native SwiftUI Markdown renderer for AI reading companion answers.
 /// Handles headings, bullet/numbered lists, blockquotes, dividers, and inline bold/italic/code
 /// while degrading gracefully on incomplete streaming Markdown fragments.
+/// Uses an in-memory LRU cache for settled turns and renders lightweight plain text while streaming
+/// so rapid SSE deltas and scrolling stay at 120fps.
 struct AICompanionMarkdownView: View {
     let text: String
     let palette: AppSkinPalette
     var fontSize: CGFloat = 14.5
+    var isStreaming: Bool = false
 
-    private enum Block: Identifiable {
-        case heading(id: Int, level: Int, text: String)
-        case bullet(id: Int, marker: String, text: String)
-        case quote(id: Int, text: String)
+    fileprivate enum Block: Identifiable {
+        case heading(id: Int, level: Int, text: AttributedString)
+        case bullet(id: Int, marker: String, text: AttributedString)
+        case quote(id: Int, text: AttributedString)
         case divider(id: Int)
-        case paragraph(id: Int, text: String)
+        case paragraph(id: Int, text: AttributedString)
 
         var id: Int {
             switch self {
@@ -29,19 +32,28 @@ struct AICompanionMarkdownView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(parsedBlocks) { block in
-                blockView(block)
+        if isStreaming {
+            Text(text)
+                .font(.bookSerif(size: fontSize, weight: .regular))
+                .lineSpacing(5.5)
+                .foregroundStyle(palette.inkPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            let blocks = AICompanionMarkdownCache.blocks(for: text)
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(blocks) { block in
+                    blockView(block)
+                }
             }
+            .textSelection(.enabled)
         }
-        .textSelection(.enabled)
     }
 
     @ViewBuilder
     private func blockView(_ block: Block) -> some View {
         switch block {
         case .heading(_, let level, let content):
-            inlineText(content)
+            Text(content)
                 .font(.bookSerif(size: level <= 2 ? fontSize + 2 : fontSize + 0.5, weight: .bold))
                 .foregroundStyle(palette.inkPrimary)
                 .padding(.top, level <= 2 ? 4 : 2)
@@ -51,7 +63,7 @@ struct AICompanionMarkdownView: View {
                     .font(.system(size: fontSize - 1, weight: .semibold, design: .rounded))
                     .foregroundStyle(palette.accent)
                     .frame(minWidth: 14, alignment: .leading)
-                inlineText(content)
+                Text(content)
                     .font(.bookSerif(size: fontSize, weight: .regular))
                     .lineSpacing(5)
                     .foregroundStyle(palette.inkPrimary)
@@ -62,7 +74,7 @@ struct AICompanionMarkdownView: View {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(palette.accent.opacity(0.65))
                     .frame(width: 2.5)
-                inlineText(content)
+                Text(content)
                     .font(.bookSerif(size: fontSize - 0.5, weight: .regular))
                     .lineSpacing(4.5)
                     .foregroundStyle(palette.inkSecondary)
@@ -74,26 +86,50 @@ struct AICompanionMarkdownView: View {
         case .divider:
             Divider().opacity(0.35).padding(.vertical, 2)
         case .paragraph(_, let content):
-            inlineText(content)
+            Text(content)
                 .font(.bookSerif(size: fontSize, weight: .regular))
                 .lineSpacing(5.5)
                 .foregroundStyle(palette.inkPrimary)
         }
     }
+}
 
-    private func inlineText(_ raw: String) -> Text {
+@MainActor
+private enum AICompanionMarkdownCache {
+    private final class Box: NSObject {
+        let blocks: [AICompanionMarkdownView.Block]
+        init(_ blocks: [AICompanionMarkdownView.Block]) { self.blocks = blocks }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static func blocks(for text: String) -> [AICompanionMarkdownView.Block] {
+        let key = text as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.blocks
+        }
+        let parsed = parseBlocks(text)
+        cache.setObject(Box(parsed), forKey: key)
+        return parsed
+    }
+
+    private static func parseInline(_ raw: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
         if let attr = try? AttributedString(markdown: raw, options: options) {
-            return Text(attr)
+            return attr
         }
-        return Text(raw)
+        return AttributedString(raw)
     }
 
-    private var parsedBlocks: [Block] {
+    private static func parseBlocks(_ text: String) -> [AICompanionMarkdownView.Block] {
         let rawLines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        var blocks: [Block] = []
+        var blocks: [AICompanionMarkdownView.Block] = []
         var paragraphBuffer: [String] = []
         var nextID = 0
 
@@ -102,7 +138,7 @@ struct AICompanionMarkdownView: View {
             let joined = paragraphBuffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             paragraphBuffer.removeAll(keepingCapacity: true)
             if !joined.isEmpty {
-                blocks.append(.paragraph(id: nextID, text: joined))
+                blocks.append(.paragraph(id: nextID, text: parseInline(joined)))
                 nextID += 1
             }
         }
@@ -121,7 +157,7 @@ struct AICompanionMarkdownView: View {
             }
             if let heading = parseHeading(trimmed) {
                 flushParagraph()
-                blocks.append(.heading(id: nextID, level: heading.level, text: heading.text))
+                blocks.append(.heading(id: nextID, level: heading.level, text: parseInline(heading.text)))
                 nextID += 1
                 continue
             }
@@ -129,14 +165,14 @@ struct AICompanionMarkdownView: View {
                 flushParagraph()
                 let body = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
                 if !body.isEmpty {
-                    blocks.append(.quote(id: nextID, text: body))
+                    blocks.append(.quote(id: nextID, text: parseInline(body)))
                     nextID += 1
                 }
                 continue
             }
             if let bullet = parseBullet(trimmed) {
                 flushParagraph()
-                blocks.append(.bullet(id: nextID, marker: bullet.marker, text: bullet.text))
+                blocks.append(.bullet(id: nextID, marker: bullet.marker, text: parseInline(bullet.text)))
                 nextID += 1
                 continue
             }
@@ -146,7 +182,7 @@ struct AICompanionMarkdownView: View {
         return blocks
     }
 
-    private func parseHeading(_ line: String) -> (level: Int, text: String)? {
+    private static func parseHeading(_ line: String) -> (level: Int, text: String)? {
         var hashes = 0
         for ch in line {
             if ch == "#" { hashes += 1 } else { break }
@@ -158,12 +194,11 @@ struct AICompanionMarkdownView: View {
         return title.isEmpty ? nil : (hashes, title)
     }
 
-    private func parseBullet(_ line: String) -> (marker: String, text: String)? {
+    private static func parseBullet(_ line: String) -> (marker: String, text: String)? {
         for prefix in ["- ", "* ", "• ", "· "] where line.hasPrefix(prefix) {
             let body = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
             return body.isEmpty ? nil : ("•", body)
         }
-        // Numbered list (`1. `, `2、`)
         var digits = ""
         var idx = line.startIndex
         while idx < line.endIndex, line[idx].isNumber, digits.count < 3 {
@@ -266,6 +301,7 @@ struct AICompanionTurnCardView: View {
     var onMakeQuoteCard: (() -> Void)? = nil
 
     @State private var didCopy = false
+    @State private var cachedCitedChapters: [Int] = []
 
     var body: some View {
         switch turn.role {
@@ -281,19 +317,25 @@ struct AICompanionTurnCardView: View {
             }
         case .assistant:
             assistantCard
+                .onAppear { refreshCitedChapters() }
+                .onChange(of: turn.isStreaming) { _, _ in refreshCitedChapters() }
         }
     }
 
-    private var assistantCard: some View {
-        let citedChapters = (!turn.isStreaming && onJumpToChapter != nil)
-            ? AIReadingContext.extractCitedChapterIndices(
-                from: turn.displayText,
-                maxChapterIndex: maxSpoilerChapterIndex,
-                chapterTitles: chapterTitles
-            )
-            : []
+    private func refreshCitedChapters() {
+        guard !turn.isStreaming, onJumpToChapter != nil, !turn.displayText.isEmpty else {
+            cachedCitedChapters = []
+            return
+        }
+        cachedCitedChapters = AIReadingContext.extractCitedChapterIndices(
+            from: turn.displayText,
+            maxChapterIndex: maxSpoilerChapterIndex,
+            chapterTitles: chapterTitles
+        )
+    }
 
-        return VStack(alignment: .leading, spacing: 10) {
+    private var assistantCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
                     .font(.caption2.weight(.semibold))
@@ -327,13 +369,13 @@ struct AICompanionTurnCardView: View {
                     .padding(.vertical, 4)
                 }
             } else {
-                AICompanionMarkdownView(text: turn.displayText, palette: palette)
+                AICompanionMarkdownView(text: turn.displayText, palette: palette, isStreaming: turn.isStreaming)
             }
 
-            if !citedChapters.isEmpty, let onJumpToChapter {
+            if !cachedCitedChapters.isEmpty, let onJumpToChapter {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(citedChapters.prefix(6), id: \.self) { idx in
+                        ForEach(cachedCitedChapters.prefix(6), id: \.self) { idx in
                             Button {
                                 onJumpToChapter(idx)
                             } label: {

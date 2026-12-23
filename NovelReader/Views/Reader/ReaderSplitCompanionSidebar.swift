@@ -59,39 +59,50 @@ struct ReaderSplitCompanionSidebar: View {
             tabBar
             Divider().opacity(0.20)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch activeTab {
-                    case .toc:
-                        tocPanel
-                    case .notes:
-                        notesPanel
-                    case .ai:
-                        aiPanel
-                    case .studyMarkdown:
-                        SplitStudyNoteEditorPane(
-                            bookID: book.id,
-                            bookTitle: book.title,
-                            chapterIndex: vm.currentChapterIndex,
-                            chapterTitle: vm.currentChapterTitle,
-                            currentExcerpt: String(vm.currentChapterText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(90)),
-                            palette: palette
-                        )
-                    case .secondBook:
-                        SplitSecondBookReaderView(
-                            primaryBookID: book.id,
-                            primaryChapterIndex: vm.currentChapterIndex,
-                            palette: palette
-                        )
-                    case .clues:
-                        cluesPanel
-                    case .characters:
-                        charactersPanel
-                    case .vocab:
-                        vocabPanel
+            if activeTab == .ai {
+                AICompanionChatWorkspaceView(
+                    book: book,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterTitle: vm.currentChapterTitle,
+                    currentChapterText: vm.aiReadContextText,
+                    isEmbeddedInSidebar: true,
+                    onJumpToChapter: onJumpToChapter
+                )
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switch activeTab {
+                        case .toc:
+                            tocPanel
+                        case .notes:
+                            notesPanel
+                        case .ai:
+                            EmptyView()
+                        case .studyMarkdown:
+                            SplitStudyNoteEditorPane(
+                                bookID: book.id,
+                                bookTitle: book.title,
+                                chapterIndex: vm.currentChapterIndex,
+                                chapterTitle: vm.currentChapterTitle,
+                                currentExcerpt: String(vm.currentChapterText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(90)),
+                                palette: palette
+                            )
+                        case .secondBook:
+                            SplitSecondBookReaderView(
+                                primaryBookID: book.id,
+                                primaryChapterIndex: vm.currentChapterIndex,
+                                palette: palette
+                            )
+                        case .clues:
+                            cluesPanel
+                        case .characters:
+                            charactersPanel
+                        case .vocab:
+                            vocabPanel
+                        }
                     }
+                    .padding(14)
                 }
-                .padding(14)
             }
         }
         .background(palette.cardSurface.opacity(0.96))
@@ -246,60 +257,6 @@ struct ReaderSplitCompanionSidebar: View {
                     .ipadHoverHighlight()
                 }
             }
-        }
-    }
-
-    // MARK: - Inline AI Companion Shortcuts
-
-    @ViewBuilder
-    private var aiPanel: some View {
-        let prompts: [(String, String, String)] = [
-            ("总结本章脉络", "text.alignleft", "请简明梳理本章核心情节、关键转折与伏笔。"),
-            ("梳理出场人物", "person.2", "列出本章出场人物关系与立场变化，避免剧透后续章节。"),
-            ("赏析文风与细节", "sparkles", "点评本章最有张力的描写细节或伏笔呼应。"),
-            ("无剧透前情回顾", "clock.arrow.circlepath", "基于当前进度回顾前面关键线索，禁止剧透后续。")
-        ]
-        VStack(alignment: .leading, spacing: 10) {
-            Text("基于当前进度实时对话，不遮挡右侧正文")
-                .font(.caption2)
-                .foregroundStyle(palette.inkMuted)
-
-            ForEach(prompts, id: \.0) { title, icon, query in
-                Button {
-                    onOpenAICompanion?(query)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: icon)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 24)
-                        Text(title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .frame(minHeight: 44)
-                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .ipadHoverHighlight()
-            }
-
-            Button {
-                onOpenAICompanion?("")
-            } label: {
-                Label("打开完整 AI 伴读助手", systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
         }
     }
 

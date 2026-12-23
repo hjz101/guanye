@@ -1,13 +1,58 @@
 import SwiftData
 import SwiftUI
 
-/// In-reader AI Reading Companion sheet: streaming recaps, follow-up questions, and a spoiler-safe
-/// character archive (人物志) built from what the reader has actually read.
+/// In-reader AI Reading Companion sheet: shallow L1 chat canvas with pinned Liquid Glass composer,
+/// spoiler-safe 3-tier memory + local RAG recall, per-book session persistence, and L2 drawers.
 struct AIReadingCompanionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(TTSPlayer.self) private var ttsPlayer
+
+    let book: Book
+    let currentChapterIndex: Int
+    let currentChapterTitle: String
+    let currentChapterText: String
+    var initialQuery: String = ""
+    var onJumpToChapter: ((Int) -> Void)? = nil
+
+    private var palette: AppSkinPalette {
+        themeManager.resolvedPalette(colorScheme: colorScheme)
+    }
+
+    var body: some View {
+        NavigationStack {
+            AICompanionChatWorkspaceView(
+                book: book,
+                currentChapterIndex: currentChapterIndex,
+                currentChapterTitle: currentChapterTitle,
+                currentChapterText: currentChapterText,
+                initialQuery: initialQuery,
+                isEmbeddedInSidebar: false,
+                onJumpToChapter: onJumpToChapter.map { jump in
+                    { index in
+                        dismiss()
+                        jump(index)
+                    }
+                },
+                onDismissHost: { dismiss() }
+            )
+            .studyCanvas(palette)
+            .navigationTitle("AI 伴读")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(palette.accent)
+                }
+            }
+        }
+    }
+}
+
+/// Reusable AI Companion chat workspace shared between the iPhone half/full sheet and the iPad docked sidebar.
+struct AICompanionChatWorkspaceView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
     @Environment(\.modelContext) private var modelContext
 
     let book: Book
@@ -15,20 +60,32 @@ struct AIReadingCompanionSheet: View {
     let currentChapterTitle: String
     let currentChapterText: String
     var initialQuery: String = ""
+    var isEmbeddedInSidebar: Bool = false
+    var onJumpToChapter: ((Int) -> Void)? = nil
+    var onDismissHost: (() -> Void)? = nil
 
     @State private var store = AIReadingCompanionStore.shared
-    @State private var selectedMode: AICompanionMode = .recap
-    @State private var queryText: String = ""
-    @State private var followUpText: String = ""
+    @State private var memoryStore = AICompanionMemoryStore.shared
     @State private var requestState = AICompanionRequestState()
+    @State private var activeSessionID = UUID()
+    @State private var activeSessionChapterIndex: Int?
+    @State private var selectedMode: AICompanionMode = .recap
+    @State private var composerText = ""
     @State private var configurationError: String?
-    @State private var showConfig = false
     @State private var characters: [BookCharacterEntry] = []
     @State private var isExtractingCharacters = false
     @State private var characterError: String?
-    @State private var showCharacterGraph = false
+    @State private var isCompressingDigest = false
+    @State private var digestError: String?
+    @State private var lastContextSummaryChips: [String] = []
+    @State private var cachedChapters: (chapterIndex: Int, items: [AIReadingContext.ChapterExcerpt])?
     @State private var savedNoteTurnIDs: Set<UUID> = []
-    @FocusState private var followUpFocused: Bool
+    @State private var savedDigestTurnIDs: Set<UUID> = []
+    @State private var showSessionsSheet = false
+    @State private var showMemorySheet = false
+    @State private var showSettingsSheet = false
+    @State private var showCharacterGraph = false
+    @FocusState private var composerFocused: Bool
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -36,621 +93,863 @@ struct AIReadingCompanionSheet: View {
 
     private var conversation: AICompanionConversation { requestState.conversation }
 
+    private var savedSessionsCount: Int {
+        _ = memoryStore.revision
+        return memoryStore.sessions(for: book.id).count
+    }
+
+    private var chapterTitles: [String] {
+        book.sortedChapters.map(\.title)
+    }
+
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            statusHeaderBar
+            Divider().opacity(0.22)
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        modeSelector
-                        profileStrip
-                        configSection
-                        characterArchive
-
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !store.isConfigured {
+                            unconfiguredBanner
+                        }
+                        if let sessionCh = activeSessionChapterIndex,
+                           !conversation.isEmpty,
+                           sessionCh < currentChapterIndex {
+                            progressDriftBanner(fromChapter: sessionCh)
+                        }
                         if conversation.isEmpty {
-                            triggerButton
+                            emptyStateCanvas
                         } else {
-                            transcript
+                            transcriptCanvas
                         }
-
                         if let errorMessage = configurationError ?? requestState.errorMessage {
-                            errorCard(errorMessage)
+                            errorBanner(errorMessage)
                         }
-
-                        composer
+                        Color.clear.frame(height: 6).id("bottom-anchor")
                     }
-                    .padding(16)
+                    .padding(.horizontal, isEmbeddedInSidebar ? 12 : 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .onChange(of: conversation.turns.last?.displayText) { _, _ in
-                    guard let lastID = conversation.turns.last?.id else { return }
-                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(lastID, anchor: .bottom) }
-                }
-            }
-            .studyCanvas(palette)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("AI 伴读助手")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if !conversation.isEmpty {
-                        Button("清空") { requestState.resetConversation() }
-                            .font(.caption)
-                            .foregroundStyle(palette.inkSecondary)
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") {
-                        requestState.cancel()
-                        dismiss()
+                .onChange(of: conversation.turns.count) { _, _ in
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
                     }
-                    .foregroundStyle(palette.accent)
                 }
             }
-            .onAppear {
-                if !initialQuery.isEmpty {
-                    selectedMode = .characterLookup
-                    queryText = initialQuery
-                } else {
-                    selectedMode = store.defaultMode
-                }
-                if !store.isConfigured { showConfig = true }
-                reloadCharacters()
-            }
-            .onSubmit { store.flushCredentials() }
-            .onDisappear {
-                requestState.cancel()
-                store.flushCredentials()
-            }
-            .sheet(isPresented: $showCharacterGraph) {
-                CharacterRelationGraphSheet(
-                    book: book,
-                    currentChapterIndex: currentChapterIndex
-                )
-            }
+
+            pinnedComposerDock
         }
-    }
-
-    // MARK: - Sections
-
-    private var modeSelector: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(AICompanionMode.allCases) { mode in
-                    let selected = (selectedMode == mode)
-                    Button {
-                        guard !requestState.isLoading else { return }
-                        // Switching mode is a new task, not a follow-up: stale answers would contradict it.
-                        if selectedMode != mode { requestState.resetConversation() }
-                        selectedMode = mode
-                    } label: {
-                        Label(mode.rawValue, systemImage: mode.systemIcon)
-                            .font(.caption.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(
-                                selected ? palette.primaryButtonBg : palette.cardSurface,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(palette.cardBorder, lineWidth: selected ? 0 : 0.7)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(requestState.isLoading)
-                }
-            }
-
-            Text(selectedMode.subtitle)
-                .font(.caption2)
-                .foregroundStyle(palette.inkMuted)
-                .padding(.horizontal, 4)
-
-            if selectedMode == .characterLookup {
-                TextField("输入想查询的人物名/门派/法宝（留空则汇总近期核心人物）", text: $queryText)
-                    .font(.subheadline)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .studyCard(palette, cornerRadius: 12)
-            }
-
-            if !initialQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        quickSelectionPromptPill("查典故与历史背景", icon: "building.columns") {
-                            selectedMode = .characterLookup
-                            queryText = "请不剧透解释这段引文中的历史背景、地名典故或专有名词：\(initialQuery)"
-                            runCompanion()
-                        }
-                        quickSelectionPromptPill("不剧透解伏笔", icon: "eye") {
-                            selectedMode = .recap
-                            queryText = "请结合已读章节不剧透分析这段话与前文的呼应或伏笔：\(initialQuery)"
-                            runCompanion()
-                        }
-                        quickSelectionPromptPill("白话 / 精译解读", icon: "text.quote") {
-                            selectedMode = .chapterSummary
-                            queryText = "请把这段文字转成通俗易懂的现代解读并提炼潜台词：\(initialQuery)"
-                            runCompanion()
-                        }
-                    }
-                }
-            }
+        .onAppear {
+            bootstrapWorkspace()
         }
-    }
-
-    @ViewBuilder
-    private var profileStrip: some View {
-        if store.profiles.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.profiles) { profile in
-                        let selected = (profile.id == store.activeProfile.id)
-                        Button {
-                            store.selectProfile(profile.id)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(profile.name)
-                                    .font(.caption.weight(selected ? .semibold : .regular))
-                                Text(profile.apiProtocol.shortBadge)
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .opacity(0.8)
-                            }
-                            .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(selected ? palette.primaryButtonBg : palette.cardSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: selected ? 0 : 0.7))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+        .onChange(of: currentChapterIndex) { _, _ in
+            cachedChapters = nil
+            reloadCharacters()
         }
-    }
-
-    private var configSection: some View {
-        DisclosureGroup(isExpanded: $showConfig) {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("接口协议", selection: $store.apiProtocol) {
-                    ForEach(AICompanionProtocol.allCases) { proto in
-                        Text(proto.displayName).tag(proto)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(palette.accent)
-
-                configField("API Base URL（如 https://api.deepseek.com/v1）", text: $store.baseURL)
-
-                SecureField("API Key（安全保存在 Keychain）", text: $store.apiKey)
-                    .font(.caption)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(10)
-                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                CredentialStatusView(state: store.credentialState, palette: palette, retry: store.retryCredential)
-
-                configField("模型名（如 gpt-4o-mini / deepseek-chat）", text: $store.modelName)
-
-                if !ttsPlayer.engineConfig.openAIAPIKey.isEmpty {
-                    Button("复用听书配置里的 OpenAI Key") {
-                        store.apiKey = ttsPlayer.engineConfig.openAIAPIKey
-                        if !ttsPlayer.engineConfig.openAIBaseURL.isEmpty {
-                            store.baseURL = ttsPlayer.engineConfig.openAIBaseURL
-                        }
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.accent)
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 8)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: store.isConfigured ? "checkmark.seal.fill" : "key.fill")
-                    .foregroundStyle(palette.accent)
-                Text(
-                    store.isConfigured
-                        ? "\(store.activeProfile.name)（\(store.apiProtocol.shortBadge) · \(store.modelName)）"
-                        : "配置 AI 接口（支持 Chat / Responses / Claude / Gemini）"
-                )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
-                .lineLimit(1)
-            }
+        .onDisappear {
+            requestState.cancel()
+            store.flushCredentials()
         }
-        .tint(palette.accent)
-        .padding(14)
-        .studyCard(palette)
-    }
-
-    private func configField(_ placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text)
-            .font(.caption)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .padding(10)
-            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var characterArchive: some View {
-        if characters.isEmpty {
-            // The archive is empty on first use, so the extraction entry point cannot live inside it.
-            HStack(spacing: 8) {
-                Image(systemName: "person.text.rectangle")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                Text("从已读内容整理本书人物志")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.inkPrimary)
-                Spacer()
-                if isExtractingCharacters {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Button("整理") { extractCharacters() }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .buttonStyle(.plain)
-                        .disabled(requestState.isLoading)
+        .sheet(isPresented: $showSessionsSheet) {
+            AICompanionSessionsDrawerView(
+                bookID: book.id,
+                bookTitle: book.title,
+                activeSessionID: activeSessionID,
+                palette: palette,
+                onSelectSession: { record in
+                    restoreSession(record)
+                },
+                onStartNewSession: {
+                    startFreshSession()
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .studyCard(palette, cornerRadius: 12)
-
-            if let characterError {
-                Text(characterError)
-                    .font(.caption2)
-                    .foregroundStyle(palette.inkMuted)
-                    .padding(.horizontal, 4)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Text("随读人物志")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                    Text("截至第 \(currentChapterIndex + 1) 章")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.inkMuted)
-                    Spacer()
-                    Button {
-                        showCharacterGraph = true
-                    } label: {
-                        Label("关系图谱", systemImage: "point.3.connected.trianglepath.dotted")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                    }
-                    .buttonStyle(.plain)
-                    Button {
-                        extractCharacters()
-                    } label: {
-                        if isExtractingCharacters {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Label("更新", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.caption2)
-                                .foregroundStyle(palette.inkSecondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isExtractingCharacters || requestState.isLoading)
-                }
-
-                ForEach(characters.prefix(12)) { entry in
-                    let milestones = BookCharacterStore.timeline(for: entry, throughChapterIndex: currentChapterIndex)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(entry.name)
-                                .font(.bookSerif(size: 14, weight: .semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                            if !entry.aliasList.isEmpty {
-                                Text(entry.aliasList.joined(separator: " · "))
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(palette.inkMuted)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Text(entry.firstSeenChapterIndex == entry.lastSeenChapterIndex
-                                 ? "第\(entry.firstSeenChapterIndex + 1)章"
-                                 : "第\(entry.firstSeenChapterIndex + 1)→\(entry.lastSeenChapterIndex + 1)章")
-                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showMemorySheet) {
+            AICompanionMemoryDrawerView(
+                book: book,
+                currentChapterIndex: currentChapterIndex,
+                characters: characters,
+                isExtractingCharacters: isExtractingCharacters,
+                characterError: characterError,
+                isCompressingDigest: isCompressingDigest,
+                digestError: digestError,
+                palette: palette,
+                onExtractCharacters: { extractCharacters() },
+                onCompressPlotDigest: { compressRecentPlotDigest() },
+                onAskCharacter: { name in
+                    sendPrompt(
+                        mode: .characterLookup,
+                        displayText: "速查「\(name)」",
+                        userQuery: name
+                    )
+                },
+                onOpenGraph: { showCharacterGraph = true }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            NavigationStack {
+                AICompanionSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("完成") { showSettingsSheet = false }
                                 .foregroundStyle(palette.accent)
                         }
-                        if !entry.summary.isEmpty {
-                            Text(entry.summary)
-                                .font(.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                                .lineSpacing(2)
-                        }
-                        if milestones.count > 1 {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(milestones) { point in
-                                        Text("第\(point.chapterIndex + 1)章")
-                                            .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(palette.inkSecondary)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(palette.cardElevated, in: Capsule())
-                                    }
+                    }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCharacterGraph) {
+            CharacterRelationGraphSheet(
+                book: book,
+                currentChapterIndex: currentChapterIndex
+            )
+        }
+    }
+
+    // MARK: - Top Status & L2 Menu Bar
+
+    private var statusHeaderBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                Text("防剧透 · 第\(currentChapterIndex + 1)章")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(palette.accent.opacity(0.11), in: Capsule())
+
+            personaMenuPill
+
+            Spacer(minLength: 4)
+
+            Button {
+                showMemorySheet = true
+            } label: {
+                Image(systemName: "brain")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("本书记忆库")
+
+            Button {
+                showSessionsSheet = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "clock.arrow.trianglehead.counterclockwise.rotate.90")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(palette.inkSecondary)
+                        .frame(width: 34, height: 34)
+                    if savedSessionsCount > 0 {
+                        Text("\(min(savedSessionsCount, 9))")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(palette.accent, in: Capsule())
+                            .offset(x: -1, y: 2)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("历史对话")
+
+            Menu {
+                Button {
+                    startFreshSession()
+                } label: {
+                    Label("新建对话", systemImage: "square.and.pencil")
+                }
+
+                if store.profiles.count > 1 {
+                    Menu {
+                        ForEach(store.profiles) { profile in
+                            Button {
+                                store.selectProfile(profile.id)
+                            } label: {
+                                if profile.id == store.activeProfile.id {
+                                    Label("\(profile.name)（\(profile.modelName)）", systemImage: "checkmark")
+                                } else {
+                                    Text("\(profile.name)（\(profile.modelName)）")
                                 }
                             }
                         }
+                    } label: {
+                        Label("切换模型：\(store.activeProfile.name)", systemImage: "cpu")
                     }
-                    .padding(.vertical, 4)
                 }
 
-                if let characterError {
-                    Text(characterError)
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
+                Button {
+                    showMemorySheet = true
+                } label: {
+                    Label("人物志与阶段记忆", systemImage: "brain")
                 }
+
+                Button {
+                    showCharacterGraph = true
+                } label: {
+                    Label("人物关系图谱", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+
+                Divider()
+
+                Button {
+                    showSettingsSheet = true
+                } label: {
+                    Label("AI 接口与偏好设置", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
             }
-            .padding(14)
-            .studyCard(palette)
+            .accessibilityLabel("更多伴读选项")
         }
+        .padding(.horizontal, isEmbeddedInSidebar ? 10 : 14)
+        .padding(.vertical, 7)
     }
 
-    private var triggerButton: some View {
-        Button {
-            runCompanion()
+    private var personaMenuPill: some View {
+        Menu {
+            ForEach(AICompanionPersona.allCases) { persona in
+                Button {
+                    store.persona = persona
+                } label: {
+                    if store.persona == persona {
+                        Label("\(persona.displayName) · \(persona.shortDescription)", systemImage: "checkmark")
+                    } else {
+                        Label(persona.displayName, systemImage: persona.systemIcon)
+                    }
+                }
+            }
         } label: {
-            HStack(spacing: 8) {
-                if requestState.isLoading {
-                    ProgressView().tint(palette.primaryButtonFg)
-                } else {
-                    Image(systemName: "sparkles")
+            HStack(spacing: 4) {
+                Image(systemName: store.persona.systemIcon)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(store.persona.displayName)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.inkSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(palette.cardElevated, in: Capsule())
+        }
+    }
+
+    // MARK: - Banners
+
+    private var unconfiguredBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "key.fill")
+                .font(.subheadline)
+                .foregroundStyle(palette.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("尚未配置 AI 接口")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text("支持 OpenAI / Claude / Gemini / DeepSeek 等")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+            Spacer(minLength: 6)
+            Button("去配置") {
+                showSettingsSheet = true
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.primaryButtonFg)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(palette.primaryButtonBg, in: Capsule())
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .studyCard(palette, cornerRadius: 14)
+    }
+
+    private func progressDriftBanner(fromChapter: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.forward.circle.fill")
+                .font(.caption2)
+                .foregroundStyle(palette.accent)
+            Text("阅读已从第 \(fromChapter + 1) 章推进至第 \(currentChapterIndex + 1) 章，新提问将自动更新上下文")
+                .font(.caption2)
+                .foregroundStyle(palette.inkSecondary)
+            Spacer()
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(palette.accent)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.inkPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .studyCard(palette, cornerRadius: 12, elevated: true)
+    }
+
+    // MARK: - Empty State & Transcript
+
+    private var emptyStateCanvas: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            let trimmedInitial = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedInitial.isEmpty {
+                selectedExcerptCard(trimmedInitial)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("随时聊聊《\(book.title)》")
+                        .font(.bookSerif(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("自动结合近 \(store.contextChapterCount) 章正文、人物志、阶段记忆与跨章本地回忆，严格不剧透。")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineSpacing(3)
                 }
-                Text(requestState.isLoading ? "正在梳理已读内容…" : "开始「\(selectedMode.rawValue)」")
+                .padding(.horizontal, 2)
+                .padding(.top, 2)
             }
-            .frame(maxWidth: .infinity)
-        }
-        .disabled(requestState.isLoading)
-        .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-    }
 
-    private var transcript: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(conversation.turns) { turn in
-                turnBubble(turn).id(turn.id)
+            let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+            LazyVGrid(columns: columns, spacing: 10) {
+                starterActionCard(
+                    title: "前情提要",
+                    subtitle: "梳理主线脉络",
+                    icon: "clock.arrow.circlepath"
+                ) {
+                    sendPrompt(mode: .recap, displayText: "总结前情提要", userQuery: "")
+                }
+                starterActionCard(
+                    title: "本章精要",
+                    subtitle: "仅看已读进度",
+                    icon: "sparkles"
+                ) {
+                    sendPrompt(mode: .chapterSummary, displayText: "提炼本章精要", userQuery: "")
+                }
+                starterActionCard(
+                    title: "人物速查",
+                    subtitle: characters.isEmpty ? "整理近期人物" : "已收录 \(characters.count) 位",
+                    icon: "person.2.fill"
+                ) {
+                    sendPrompt(mode: .characterLookup, displayText: "整理近期核心人物与关系", userQuery: "")
+                }
+                starterActionCard(
+                    title: "伏笔与细节",
+                    subtitle: "结合前文找呼应",
+                    icon: "sparkle.magnifyingglass"
+                ) {
+                    sendPrompt(
+                        mode: .recap,
+                        displayText: "梳理近期埋下的伏笔与细节呼应",
+                        userQuery: "请严格在不剧透范围内，梳理当前及近期章节埋下的关键伏笔、未解悬念以及与前文的细节呼应。"
+                    )
+                }
             }
-        }
-    }
 
-    @ViewBuilder
-    private func turnBubble(_ turn: AICompanionTurn) -> some View {
-        switch turn.role {
-        case .user:
-            HStack {
-                Spacer(minLength: 40)
-                Text(turn.displayText)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        case .assistant:
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("伴读 · 截至当前阅读位置")
-                        .font(.caption.weight(.semibold))
+            if !characters.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("快问人物")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Button("全部 \(characters.count) 位 ›") {
+                            showMemorySheet = true
+                        }
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(palette.accent)
-                    Spacer()
-                    if !turn.isStreaming, !turn.displayText.isEmpty {
-                        HStack(spacing: 12) {
-                            let isSaved = savedNoteTurnIDs.contains(turn.id)
-                            Button {
-                                saveTurnAsBookNote(turn)
-                            } label: {
-                                Label(isSaved ? "已存批注" : "存为批注", systemImage: isSaved ? "checkmark.circle.fill" : "bookmark.fill")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(isSaved ? palette.accent : palette.inkSecondary)
+                        .buttonStyle(.plain)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(characters.prefix(8)) { entry in
+                                Button {
+                                    sendPrompt(
+                                        mode: .characterLookup,
+                                        displayText: "速查「\(entry.name)」",
+                                        userQuery: entry.name
+                                    )
+                                } label: {
+                                    Text(entry.name)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(palette.cardSurface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(requestState.isLoading)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(isSaved)
-
-                            Button {
-                                UIPasteboard.general.string = turn.displayText
-                            } label: {
-                                Label("复制", systemImage: "doc.on.doc")
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.inkSecondary)
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
-
-                if turn.displayText.isEmpty {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text("正在生成…").font(.caption2).foregroundStyle(palette.inkMuted)
-                    }
-                } else {
-                    Text(turn.displayText)
-                        .font(.bookSerif(size: 15, weight: .regular))
-                        .lineSpacing(6)
-                        .foregroundStyle(palette.inkPrimary)
-                        .textSelection(.enabled)
-                }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .studyCard(palette)
         }
     }
 
-    private func errorCard(_ message: String) -> some View {
-        Text(message)
-            .font(.caption)
-            .foregroundStyle(palette.accent)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .studyCard(palette, cornerRadius: 12, elevated: true)
+    private func selectedExcerptCard(_ excerpt: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("「\(String(excerpt.prefix(160)))」")
+                .font(.bookSerif(size: 13.5, weight: .regular))
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(4)
+                .lineSpacing(4)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    quickSelectionPill("白话 / 精译解读", icon: "text.quote") {
+                        sendPrompt(
+                            mode: .chapterSummary,
+                            displayText: "白话解读选中片段",
+                            userQuery: "请把这段文字转成通俗易懂的现代解读并提炼潜台词：\(excerpt)"
+                        )
+                    }
+                    quickSelectionPill("不剧透解伏笔", icon: "eye") {
+                        sendPrompt(
+                            mode: .recap,
+                            displayText: "分析选中片段的伏笔与呼应",
+                            userQuery: "请结合已读章节不剧透分析这段话与前文的呼应或伏笔：\(excerpt)"
+                        )
+                    }
+                    quickSelectionPill("查典故与背景", icon: "building.columns") {
+                        sendPrompt(
+                            mode: .characterLookup,
+                            displayText: "查选中片段的典故与背景",
+                            userQuery: "请不剧透解释这段引文中的历史背景、地名典故或专有名词：\(excerpt)"
+                        )
+                    }
+                }
+            }
+        }
+        .padding(13)
+        .studyCard(palette, cornerRadius: 15)
     }
 
-    @ViewBuilder
-    private var composer: some View {
-        if !conversation.isEmpty {
-            HStack(spacing: 8) {
-                TextField("继续追问（同样不会剧透）", text: $followUpText, axis: .vertical)
+    private func starterActionCard(
+        title: String,
+        subtitle: String,
+        icon: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+            .studyCard(palette, cornerRadius: 14)
+        }
+        .buttonStyle(.plain)
+        .disabled(requestState.isLoading)
+    }
+
+    private func quickSelectionPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 34)
+                .background(palette.accent.opacity(0.11), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(requestState.isLoading)
+    }
+
+    private var transcriptCanvas: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            if !lastContextSummaryChips.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.magnifyingglass")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.inkMuted)
+                        ForEach(lastContextSummaryChips, id: \.self) { chip in
+                            Text(chip)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.inkSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(palette.cardElevated, in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            let lastAssistantID = conversation.turns.last(where: { $0.role == .assistant })?.id
+            ForEach(conversation.turns) { turn in
+                AICompanionTurnCardView(
+                    turn: turn,
+                    isLastAssistant: turn.id == lastAssistantID,
+                    isRequestRunning: requestState.isLoading,
+                    maxSpoilerChapterIndex: currentChapterIndex,
+                    chapterTitles: chapterTitles,
+                    isSavedAsNote: savedNoteTurnIDs.contains(turn.id),
+                    isSavedAsDigest: savedDigestTurnIDs.contains(turn.id),
+                    palette: palette,
+                    onJumpToChapter: onJumpToChapter,
+                    onSelectFollowUp: { question in
+                        sendPrompt(mode: selectedMode, displayText: question, userQuery: question)
+                    },
+                    onRegenerate: {
+                        regenerateLastTurn()
+                    },
+                    onSaveNote: {
+                        saveTurnAsBookNote(turn)
+                    },
+                    onSaveDigest: {
+                        saveTurnAsPlotDigest(turn)
+                    }
+                )
+                .id(turn.id)
+            }
+        }
+    }
+
+    // MARK: - Pinned Liquid Glass Composer
+
+    private var pinnedComposerDock: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    composerShortcutChip("前情提要", icon: "clock.arrow.circlepath") {
+                        sendPrompt(mode: .recap, displayText: "总结前情提要", userQuery: "")
+                    }
+                    composerShortcutChip("本章精要", icon: "sparkles") {
+                        sendPrompt(mode: .chapterSummary, displayText: "提炼本章精要", userQuery: "")
+                    }
+                    composerShortcutChip("人物速查", icon: "person.2") {
+                        sendPrompt(mode: .characterLookup, displayText: "整理近期核心人物", userQuery: "")
+                    }
+                    composerShortcutChip("伏笔回收", icon: "sparkle.magnifyingglass") {
+                        sendPrompt(
+                            mode: .recap,
+                            displayText: "梳理近期伏笔与未解线索",
+                            userQuery: "请不剧透梳理截至当前章节的关键伏笔和前文呼应。"
+                        )
+                    }
+                }
+                .padding(.horizontal, isEmbeddedInSidebar ? 12 : 16)
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("直接提问（支持跨章回忆，严防剧透）", text: $composerText, axis: .vertical)
                     .font(.subheadline)
                     .lineLimit(1...4)
-                    .focused($followUpFocused)
+                    .focused($composerFocused)
                     .disabled(requestState.isLoading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .onSubmit {
+                        if !requestState.isLoading { submitComposerText() }
+                    }
 
                 Button {
-                    if requestState.isLoading { requestState.stopStreaming() } else { sendFollowUp() }
+                    if requestState.isLoading {
+                        requestState.stopStreaming()
+                        persistCurrentSession()
+                    } else {
+                        submitComposerText()
+                    }
                 } label: {
                     Image(systemName: requestState.isLoading ? "stop.fill" : "arrow.up")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(palette.primaryButtonFg)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 40, height: 40)
                         .background(palette.primaryButtonBg, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!requestState.isLoading && followUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel(requestState.isLoading ? "停止生成" : "发送追问")
+                .disabled(!requestState.isLoading && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel(requestState.isLoading ? "停止生成" : "发送提问")
             }
+            .padding(.horizontal, isEmbeddedInSidebar ? 10 : 14)
+            .padding(.vertical, 9)
+            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, isEmbeddedInSidebar ? 10 : 12)
+            .padding(.bottom, 8)
+        }
+        .padding(.top, 6)
+    }
+
+    private func composerShortcutChip(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(palette.inkPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.cardSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.7))
+        }
+        .buttonStyle(.plain)
+        .disabled(requestState.isLoading)
+    }
+
+    // MARK: - Actions & Async 3-Tier Context Builder
+
+    private func bootstrapWorkspace() {
+        selectedMode = store.defaultMode
+        reloadCharacters()
+        let trimmedInitial = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedInitial.isEmpty {
+            // Fresh session focused on the incoming selection / query so prior threads aren't polluted.
+            activeSessionID = UUID()
+            activeSessionChapterIndex = currentChapterIndex
+            if trimmedInitial.count <= 40 && !trimmedInitial.contains("请") {
+                composerText = trimmedInitial
+            }
+        } else if conversation.isEmpty,
+                  let latest = memoryStore.sessions(for: book.id).first {
+            restoreSession(latest)
         }
     }
 
-    // MARK: - Actions
-
-    private func loadChapterTextSyncIfAvailable(_ chapter: Chapter) -> String {
-        if let cached = chapter.cachedContent, !cached.isEmpty {
-            return cached
-        }
-        switch book.sourceType {
-        case .localTXT:
-            let fileURL = LocalFileStorage.normalizedTXTURL(for: book.id)
-            guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return "" }
-            defer { try? handle.close() }
-            guard (try? handle.seek(toOffset: UInt64(max(0, chapter.byteOffset)))) != nil,
-                  let data = try? handle.read(upToCount: max(0, chapter.byteLength)),
-                  let raw = String(data: data, encoding: .utf8) else { return "" }
-            return LocalTXTProvider.cleanChapterBody(raw, title: chapter.title)
-        case .localEPUB:
-            let extractDir = LocalFileStorage.epubExtractDirectory(for: book.id).standardizedFileURL
-            let candidate = URL(fileURLWithPath: chapter.url, relativeTo: extractDir).standardizedFileURL
-            guard candidate.path.hasPrefix(extractDir.path + "/"),
-                  let data = try? Data(contentsOf: candidate),
-                  let html = try? LocalTXTProvider.decodeText(from: data),
-                  let plain = try? LocalEPUBProvider.extractPlainText(fromXHTML: html) else { return "" }
-            return plain
-        default:
-            return ""
-        }
+    private func restoreSession(_ record: AICompanionSessionRecord) {
+        activeSessionID = record.id
+        activeSessionChapterIndex = record.lastChapterIndex
+        selectedMode = record.mode
+        requestState.loadConversation(AICompanionConversation(turns: record.turns))
+        configurationError = nil
     }
 
-    private func buildContextExcerpt() -> String {
-        let sorted = book.sortedChapters
-        let upper = min(max(0, currentChapterIndex), sorted.count)
-        let firstChapter = max(0, upper - max(0, min(8, store.contextChapterCount) - 1))
-        let previousSlice = (selectedMode == .chapterSummary || firstChapter >= upper)
-            ? ArraySlice<Chapter>()
-            : sorted[firstChapter..<upper]
-        let chapterSnapshots: [AIReadingContext.ChapterExcerpt] = previousSlice.enumerated().map { offset, ch in
-            AIReadingContext.ChapterExcerpt(
-                index: firstChapter + offset,
-                title: ch.title,
-                text: loadChapterTextSyncIfAvailable(ch)
+    private func startFreshSession() {
+        activeSessionID = UUID()
+        activeSessionChapterIndex = currentChapterIndex
+        requestState.resetConversation()
+        lastContextSummaryChips = []
+        configurationError = nil
+    }
+
+    private func submitComposerText() {
+        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        composerText = ""
+        composerFocused = false
+        let inferredMode: AICompanionMode = {
+            if trimmed.contains("本章") { return .chapterSummary }
+            if trimmed.contains("谁") || trimmed.contains("人物") || trimmed.contains("关系") { return .characterLookup }
+            return .recap
+        }()
+        sendPrompt(mode: inferredMode, displayText: trimmed, userQuery: trimmed)
+    }
+
+    private func sendPrompt(mode: AICompanionMode, displayText: String, userQuery: String) {
+        configurationError = nil
+        selectedMode = mode
+        let configuration: AICompanionRequestConfiguration
+        do {
+            configuration = try store.captureRequestConfiguration()
+        } catch {
+            configurationError = error.localizedDescription
+            return
+        }
+
+        let isFollowUp = !conversation.isEmpty
+        let historySnapshot = conversation
+        let bookID = book.id
+        let bookTitle = book.title
+        let bookAuthor = book.author
+        let sourceType = book.sourceType
+        let chapterIndex = currentChapterIndex
+        let chapterTitle = currentChapterTitle
+        let currentRead = currentChapterText
+        let lookback = store.contextChapterCount
+        let descriptors = makeChapterDescriptors(through: chapterIndex)
+        let characterSnapshots = characters.map {
+            AIReadingContext.CharacterMemorySnapshot(
+                name: $0.name,
+                aliases: $0.aliasList.joined(separator: "、"),
+                summary: $0.summary,
+                firstSeenChapterIndex: $0.firstSeenChapterIndex,
+                lastSeenChapterIndex: $0.lastSeenChapterIndex
             )
         }
-        return AIReadingContext.excerpt(
-            mode: selectedMode,
-            chapters: chapterSnapshots,
-            currentChapterIndex: currentChapterIndex, currentChapterTitle: currentChapterTitle,
-            currentReadText: currentChapterText, chapterCount: store.contextChapterCount
-        )
-    }
+        let digests = memoryStore.digests(for: bookID, throughChapterIndex: chapterIndex)
+        let noteSnapshots = loadReaderNoteSnapshots(through: chapterIndex)
+        let cached = cachedChapters?.chapterIndex == chapterIndex ? cachedChapters?.items : nil
 
-    private func runCompanion() {
-        requestState.cancel()
-        configurationError = nil
-        do {
-            let configuration = try store.captureRequestConfiguration()
-            let mode = selectedMode
-            let query = queryText
-            let excerpt = buildContextExcerpt()
-            guard !excerpt.isEmpty else {
-                configurationError = "当前没有可引用的已读正文，请先阅读正文后再使用伴读。"
-                return
+        let wireQuery: String = {
+            let trimmed = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+            switch mode {
+            case .recap: return "请总结前情提要。"
+            case .characterLookup: return "请整理近期核心人物。"
+            case .chapterSummary: return "请提炼本章精要。"
             }
-            let title = book.title
-            let author = book.author
-            let chapterTitle = currentChapterTitle
-            // Build the session prompt once so the wire history matches what actually gets sent.
+        }()
+
+        requestState.startStreamingEvents(
+            beginTurnWith: displayText,
+            wireText: wireQuery,
+            chapterIndex: chapterIndex,
+            onComplete: { [weak memoryStore] completed in
+                activeSessionChapterIndex = chapterIndex
+                _ = memoryStore?.saveSession(
+                    bookID: bookID,
+                    sessionID: activeSessionID,
+                    mode: mode,
+                    lastChapterIndex: chapterIndex,
+                    conversation: completed
+                )
+            }
+        ) { emitContent, emitThinking in
+            let loadedChapters: [AIReadingContext.ChapterExcerpt]
+            if let cached {
+                loadedChapters = cached
+            } else {
+                loadedChapters = await Task.detached(priority: .userInitiated) {
+                    AIReadingContext.loadReadableChaptersOffMain(
+                        bookID: bookID,
+                        sourceType: sourceType,
+                        descriptors: descriptors,
+                        throughChapterIndex: chapterIndex
+                    )
+                }.value
+                cachedChapters = (chapterIndex, loadedChapters)
+            }
+
+            let richContext = await Task.detached(priority: .userInitiated) {
+                AIReadingContext.buildRichContext(
+                    mode: mode,
+                    chapters: loadedChapters,
+                    currentChapterIndex: chapterIndex,
+                    currentChapterTitle: chapterTitle,
+                    currentReadText: currentRead,
+                    lookbackChapterCount: lookback,
+                    userQuery: userQuery,
+                    characters: characterSnapshots,
+                    digests: digests,
+                    notes: noteSnapshots
+                )
+            }.value
+
+            guard !richContext.composedText.isEmpty else {
+                throw NSError(
+                    domain: "AICompanion",
+                    code: 10,
+                    userInfo: [NSLocalizedDescriptionKey: "当前没有可引用的已读正文，请先阅读正文后再使用伴读。"]
+                )
+            }
+            lastContextSummaryChips = richContext.summaryChips
+
             let sessionPrompt = AIReadingCompanionStore.buildSessionPrompt(
                 mode: mode,
-                bookTitle: title,
-                author: author,
+                bookTitle: bookTitle,
+                author: bookAuthor,
                 currentChapterTitle: chapterTitle,
-                contextExcerpt: excerpt,
-                userQuery: query,
-                customInstruction: configuration.customInstruction
+                contextExcerpt: richContext.composedText,
+                userQuery: userQuery,
+                customInstruction: configuration.customInstruction,
+                persona: configuration.persona
             )
-            requestState.startStreaming(
-                beginTurnWith: firstQuestionDisplay(mode: mode, query: query),
-                wireText: sessionPrompt.firstUser
-            ) { emit in
-                try await store.streamMessages(
+
+            if isFollowUp {
+                return try await store.continueSession(
+                    systemPrompt: sessionPrompt.system,
+                    conversation: historySnapshot,
+                    question: wireQuery,
+                    configuration: configuration,
+                    onDelta: emitContent,
+                    onThinking: emitThinking
+                )
+            } else {
+                return try await store.streamMessages(
                     systemPrompt: sessionPrompt.system,
                     messages: [(role: "user", content: sessionPrompt.firstUser)],
                     configuration: configuration,
-                    onDelta: emit
+                    onDelta: emitContent,
+                    onThinking: emitThinking
                 )
             }
-        } catch {
-            showConfig = true
-            configurationError = error.localizedDescription
         }
     }
 
-    private func sendFollowUp() {
-        let question = followUpText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty else { return }
-        let excerpt = buildContextExcerpt()
-        let systemPrompt = AIReadingCompanionStore.buildSessionPrompt(
+    private func regenerateLastTurn() {
+        guard let lastUser = requestState.prepareRegenerateLastTurn() else { return }
+        sendPrompt(mode: selectedMode, displayText: lastUser.displayText, userQuery: lastUser.wireText)
+    }
+
+    private func persistCurrentSession() {
+        activeSessionChapterIndex = currentChapterIndex
+        _ = memoryStore.saveSession(
+            bookID: book.id,
+            sessionID: activeSessionID,
             mode: selectedMode,
-            bookTitle: book.title,
-            author: book.author,
-            currentChapterTitle: currentChapterTitle,
-            contextExcerpt: excerpt,
-            userQuery: queryText,
-            customInstruction: store.customInstruction
-        ).system
-        do {
-            let configuration = try store.captureRequestConfiguration()
-            // Snapshot before the new turn is appended, so the question is sent exactly once.
-            let history = conversation
-            followUpText = ""
-            followUpFocused = false
-            requestState.startStreaming(beginTurnWith: question, wireText: question) { emit in
-                try await store.continueSession(
-                    systemPrompt: systemPrompt,
-                    conversation: history,
-                    question: question,
-                    configuration: configuration,
-                    onDelta: emit
-                )
-            }
-        } catch {
-            configurationError = error.localizedDescription
+            lastChapterIndex: currentChapterIndex,
+            conversation: conversation
+        )
+    }
+
+    private func makeChapterDescriptors(through maxIndex: Int) -> [AIReadingContext.ChapterDiskDescriptor] {
+        let sorted = book.sortedChapters
+        let upper = min(max(0, maxIndex + 1), sorted.count)
+        guard upper > 0 else { return [] }
+        return sorted[0..<upper].enumerated().map { idx, ch in
+            AIReadingContext.ChapterDiskDescriptor(
+                index: idx,
+                title: ch.title,
+                cachedContent: ch.cachedContent,
+                byteOffset: ch.byteOffset,
+                byteLength: ch.byteLength,
+                url: ch.url
+            )
         }
     }
 
-    private func firstQuestionDisplay(mode: AICompanionMode, query: String) -> String {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch mode {
-        case .recap: return "总结前情提要"
-        case .chapterSummary: return "提炼本章精要"
-        case .characterLookup: return trimmed.isEmpty ? "整理近期核心人物" : "速查「\(trimmed)」"
+    private func loadReaderNoteSnapshots(through maxIndex: Int) -> [AIReadingContext.ReaderNoteSnapshot] {
+        let targetBookID = book.id
+        let descriptor = FetchDescriptor<LocalReaderNote>(
+            predicate: #Predicate { $0.bookID == targetBookID && $0.chapterIndex <= maxIndex },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        let fetched = (try? modelContext.fetch(descriptor)) ?? []
+        return fetched.prefix(10).map {
+            AIReadingContext.ReaderNoteSnapshot(
+                chapterIndex: $0.chapterIndex,
+                excerpt: $0.paragraphExcerpt,
+                content: $0.content
+            )
         }
     }
 
@@ -664,26 +963,47 @@ struct AIReadingCompanionSheet: View {
 
     private func extractCharacters() {
         guard !isExtractingCharacters else { return }
-        let excerpt = buildContextExcerpt()
-        guard !excerpt.isEmpty else {
-            characterError = "还没有可提取的已读正文。"
-            return
-        }
         do {
             let configuration = try store.captureRequestConfiguration()
-            let prompt = BookCharacterStore.extractionPrompt(
-                bookTitle: book.title,
-                throughChapterIndex: currentChapterIndex,
-                contextExcerpt: excerpt,
-                existing: characters
-            )
             isExtractingCharacters = true
             characterError = nil
-            let chapterIndex = currentChapterIndex
             let bookID = book.id
             let bookTitle = book.title
+            let sourceType = book.sourceType
+            let chapterIndex = currentChapterIndex
+            let chapterTitle = currentChapterTitle
+            let currentRead = currentChapterText
+            let lookback = store.contextChapterCount
+            let descriptors = makeChapterDescriptors(through: chapterIndex)
+            let existingChars = characters
             Task { @MainActor in
                 defer { isExtractingCharacters = false }
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    AIReadingContext.loadReadableChaptersOffMain(
+                        bookID: bookID,
+                        sourceType: sourceType,
+                        descriptors: descriptors,
+                        throughChapterIndex: chapterIndex
+                    )
+                }.value
+                let excerpt = AIReadingContext.excerpt(
+                    mode: .characterLookup,
+                    chapters: loaded,
+                    currentChapterIndex: chapterIndex,
+                    currentChapterTitle: chapterTitle,
+                    currentReadText: currentRead,
+                    chapterCount: lookback
+                )
+                guard !excerpt.isEmpty else {
+                    characterError = "还没有可提取的已读正文。"
+                    return
+                }
+                let prompt = BookCharacterStore.extractionPrompt(
+                    bookTitle: bookTitle,
+                    throughChapterIndex: chapterIndex,
+                    contextExcerpt: excerpt,
+                    existing: existingChars
+                )
                 do {
                     let reply = try await store.askWithPrompt(
                         systemPrompt: prompt.system,
@@ -715,22 +1035,71 @@ struct AIReadingCompanionSheet: View {
         }
     }
 
-    private func quickSelectionPromptPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(palette.accent)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 34)
-                .background(palette.accent.opacity(0.11), in: Capsule())
+    private func compressRecentPlotDigest() {
+        guard !isCompressingDigest else { return }
+        do {
+            let configuration = try store.captureRequestConfiguration()
+            isCompressingDigest = true
+            digestError = nil
+            let bookID = book.id
+            let bookTitle = book.title
+            let sourceType = book.sourceType
+            let endIdx = currentChapterIndex
+            let span = max(1, min(8, store.contextChapterCount))
+            let startIdx = max(0, endIdx - (span - 1))
+            let chapterTitle = currentChapterTitle
+            let currentRead = currentChapterText
+            let descriptors = makeChapterDescriptors(through: endIdx)
+            Task { @MainActor in
+                defer { isCompressingDigest = false }
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    AIReadingContext.loadReadableChaptersOffMain(
+                        bookID: bookID,
+                        sourceType: sourceType,
+                        descriptors: descriptors,
+                        throughChapterIndex: endIdx
+                    )
+                }.value
+                let excerpt = AIReadingContext.excerpt(
+                    mode: .recap,
+                    chapters: loaded,
+                    currentChapterIndex: endIdx,
+                    currentChapterTitle: chapterTitle,
+                    currentReadText: currentRead,
+                    chapterCount: span
+                )
+                guard !excerpt.isEmpty else {
+                    digestError = "当前没有可压缩的已读正文。"
+                    return
+                }
+                let system = "你是严谨的小说剧情压缩助手。请严格仅基于给定已读正文，用 180-320 字压缩出这一阶段的主线推进、关键人物变故和未解伏笔，绝不剧透。"
+                let user = "书名：《\(bookTitle)》\n范围：第 \(startIdx + 1)–\(endIdx + 1) 章\n\n\(String(excerpt.prefix(10000)))"
+                do {
+                    let summary = try await store.askWithPrompt(
+                        systemPrompt: system,
+                        userPrompt: user,
+                        maxTokens: 600,
+                        configuration: configuration
+                    )
+                    _ = memoryStore.upsertPlotDigest(
+                        bookID: bookID,
+                        startChapterIndex: startIdx,
+                        endChapterIndex: endIdx,
+                        summary: summary
+                    )
+                } catch {
+                    if !(error is CancellationError) {
+                        digestError = error.localizedDescription
+                    }
+                }
+            }
+        } catch {
+            digestError = error.localizedDescription
         }
-        .buttonStyle(.plain)
-        .disabled(requestState.isLoading)
     }
 
     private func saveTurnAsBookNote(_ turn: AICompanionTurn) {
-        let excerpt = (queryText.isEmpty ? initialQuery : queryText)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let excerpt = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = LocalReaderNote(
             bookID: book.id,
             chapterIndex: currentChapterIndex,
@@ -743,5 +1112,18 @@ struct AIReadingCompanionSheet: View {
         modelContext.insert(note)
         try? modelContext.save()
         savedNoteTurnIDs.insert(turn.id)
+    }
+
+    private func saveTurnAsPlotDigest(_ turn: AICompanionTurn) {
+        let endIdx = turn.chapterIndex ?? currentChapterIndex
+        let startIdx = max(0, endIdx - max(0, store.contextChapterCount - 1))
+        if memoryStore.upsertPlotDigest(
+            bookID: book.id,
+            startChapterIndex: startIdx,
+            endChapterIndex: endIdx,
+            summary: turn.displayText
+        ) != nil {
+            savedDigestTurnIDs.insert(turn.id)
+        }
     }
 }

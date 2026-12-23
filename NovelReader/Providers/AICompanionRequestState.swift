@@ -47,27 +47,67 @@ final class AICompanionRequestState {
     func startStreaming(
         beginTurnWith displayText: String,
         wireText: String? = nil,
+        chapterIndex: Int? = nil,
+        onComplete: (@MainActor (AICompanionConversation) -> Void)? = nil,
         _ operation: @escaping @MainActor (@escaping @MainActor (String) -> Void) async throws -> String
+    ) -> Task<Void, Never> {
+        startStreamingEvents(
+            beginTurnWith: displayText,
+            wireText: wireText,
+            chapterIndex: chapterIndex,
+            onComplete: onComplete
+        ) { onDelta, _ in
+            try await operation(onDelta)
+        }
+    }
+
+    /// Streams both visible text and optional reasoning/thinking deltas into `conversation`.
+    @discardableResult
+    func startStreamingEvents(
+        beginTurnWith displayText: String,
+        wireText: String? = nil,
+        chapterIndex: Int? = nil,
+        onComplete: (@MainActor (AICompanionConversation) -> Void)? = nil,
+        _ operation: @escaping @MainActor (
+            _ onContent: @escaping @MainActor (String) -> Void,
+            _ onThinking: @escaping @MainActor (String) -> Void
+        ) async throws -> String
     ) -> Task<Void, Never> {
         cancel()
         let id = UUID()
         requestID = id
         isLoading = true
         errorMessage = nil
-        conversation.beginTurn(displayText: displayText, wireText: wireText ?? displayText)
+        conversation.beginTurn(displayText: displayText, wireText: wireText ?? displayText, chapterIndex: chapterIndex)
         let newTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let emit: @MainActor (String) -> Void = { [weak self] delta in
+            var thinkingStartUptime: TimeInterval?
+            var thinkingDuration: Double?
+            let emitContent: @MainActor (String) -> Void = { [weak self] delta in
                 guard let self, self.requestID == id, !Task.isCancelled else { return }
+                if let start = thinkingStartUptime, thinkingDuration == nil {
+                    thinkingDuration = max(0.1, ProcessInfo.processInfo.systemUptime - start)
+                }
                 self.conversation.appendToCurrentReply(delta)
+            }
+            let emitThinking: @MainActor (String) -> Void = { [weak self] delta in
+                guard let self, self.requestID == id, !Task.isCancelled else { return }
+                if thinkingStartUptime == nil {
+                    thinkingStartUptime = ProcessInfo.processInfo.systemUptime
+                }
+                self.conversation.appendToCurrentThinking(delta)
             }
             var settled = false
             do {
-                let answer = try await operation(emit)
+                let answer = try await operation(emitContent, emitThinking)
                 guard let self, self.requestID == id, !Task.isCancelled else { return }
-                self.conversation.finishCurrentReply()
-                self.resultText = answer
+                if let start = thinkingStartUptime, thinkingDuration == nil {
+                    thinkingDuration = max(0.1, ProcessInfo.processInfo.systemUptime - start)
+                }
+                self.conversation.finishCurrentReply(thinkingDurationSeconds: thinkingDuration)
+                self.resultText = self.conversation.turns.last?.displayText ?? answer
                 settled = true
+                onComplete?(self.conversation)
             } catch {
                 guard let self, self.requestID == id, !Task.isCancelled else { return }
                 self.conversation.failCurrentReply()
@@ -82,6 +122,20 @@ final class AICompanionRequestState {
         }
         task = newTask
         return newTask
+    }
+
+    func loadConversation(_ loaded: AICompanionConversation) {
+        cancel()
+        conversation = loaded
+        resultText = loaded.turns.last(where: { $0.role == .assistant })?.displayText ?? ""
+        errorMessage = nil
+    }
+
+    @discardableResult
+    func prepareRegenerateLastTurn() -> AICompanionTurn? {
+        cancel()
+        errorMessage = nil
+        return conversation.prepareRegenerateLastTurn()
     }
 
     func cancel() {

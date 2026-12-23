@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-enum AICompanionMode: String, CaseIterable, Identifiable, Sendable {
+enum AICompanionMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case recap = "前情提要"
     case characterLookup = "人物速查"
     case chapterSummary = "本章精要"
@@ -18,9 +18,65 @@ enum AICompanionMode: String, CaseIterable, Identifiable, Sendable {
 
     var subtitle: String {
         switch self {
-        case .recap: return "基于最近已读章节梳理主线脉络，严防剧透"
-        case .characterLookup: return "根据已读内容速查人物身份、阵营与近期动向"
+        case .recap: return "基于已读章节与长期记忆梳理主线脉络，严防剧透"
+        case .characterLookup: return "结合人物志与历史章节速查身份、阵营与近期动向"
         case .chapterSummary: return "仅总结本章已显示的正文，不引用后续内容"
+        }
+    }
+}
+
+/// Companion personality / tone presets that steer style without asking the user to author long prompts.
+enum AICompanionPersona: String, CaseIterable, Identifiable, Codable, Sendable {
+    case balanced = "balanced"
+    case critic = "critic"
+    case scholar = "scholar"
+    case buddy = "buddy"
+    case concise = "concise"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .balanced: return "书房伴读"
+        case .critic: return "冷静书评"
+        case .scholar: return "考据细节"
+        case .buddy: return "吐槽搭子"
+        case .concise: return "极简速查"
+        }
+    }
+
+    var systemIcon: String {
+        switch self {
+        case .balanced: return "book.pages"
+        case .critic: return "eyeglasses"
+        case .scholar: return "building.columns"
+        case .buddy: return "face.smiling"
+        case .concise: return "bolt.fill"
+        }
+    }
+
+    var shortDescription: String {
+        switch self {
+        case .balanced: return "条理清晰、克制温和的标准阅读助手"
+        case .critic: return "分析叙事节奏、人物动机与结构伏笔"
+        case .scholar: return "深挖历史典故、制度官职与细节呼应"
+        case .buddy: return "轻松幽默像书友聊天，会接梗不剧透"
+        case .concise: return "三行内直给结论，极省时间"
+        }
+    }
+
+    var promptDirective: String {
+        switch self {
+        case .balanced:
+            return "语气自然克制，使用清晰的中文要点与短段落，直击核心。"
+        case .critic:
+            return "以冷静敏锐的文学书评人视角回答，重点拆解人物动机、叙事张力与伏笔结构。"
+        case .scholar:
+            return "以严谨考据党视角回答，重点解释历史背景、官职制度、地理风物及前后文细节呼应；无法证实之处如实标明。"
+        case .buddy:
+            return "像一起追更的老书友一样轻松聊书，适当带一点风趣点评和共鸣，但绝不脱离原文瞎编或剧透。"
+        case .concise:
+            return "极度精简，优先用 2-4 条短句直接给结论，避免寒暄和铺垫。"
         }
     }
 }
@@ -134,4 +190,17 @@ struct AICompanionRequestConfiguration: Sendable {
     let profile: AICompanionProfile
     let apiKey: String
     let customInstruction: String
+    let persona: AICompanionPersona
+
+    init(
+        profile: AICompanionProfile,
+        apiKey: String,
+        customInstruction: String,
+        persona: AICompanionPersona = .balanced
+    ) {
+        self.profile = profile
+        self.apiKey = apiKey
+        self.customInstruction = customInstruction
+        self.persona = persona
+    }
 }

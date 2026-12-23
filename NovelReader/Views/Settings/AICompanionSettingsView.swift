@@ -520,6 +520,42 @@ struct AICompanionSettingsView: View {
 
             Divider().opacity(0.35)
 
+            VStack(alignment: .leading, spacing: 8) {
+                Text("伴读人格预设")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.inkSecondary)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(AICompanionPersona.allCases) { persona in
+                            let selected = (store.persona == persona)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    store.persona = persona
+                                }
+                            } label: {
+                                Label(persona.displayName, systemImage: persona.systemIcon)
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        selected ? palette.primaryButtonBg : palette.cardElevated,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Text(store.persona.shortDescription)
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
+
+            Divider().opacity(0.35)
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("自定义风格要求（可选）")
                     .font(.caption.weight(.medium))

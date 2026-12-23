@@ -15,6 +15,7 @@ final class AIReadingCompanionStore {
         static let legacyCredentialMigrationTarget = "ai.companion.legacyCredentialMigrationTarget.v1"
         static let activeProfileID = "ai.companion.activeProfileID"
         static let defaultMode = "ai.companion.defaultMode"
+        static let persona = "ai.companion.persona.v1"
         static let contextChapterCount = "ai.companion.contextChapterCount"
         static let customInstruction = "ai.companion.customInstruction"
     }
@@ -31,6 +32,9 @@ final class AIReadingCompanionStore {
 
     var defaultMode: AICompanionMode {
         didSet { defaults.set(defaultMode.rawValue, forKey: Keys.defaultMode) }
+    }
+    var persona: AICompanionPersona {
+        didSet { defaults.set(persona.rawValue, forKey: Keys.persona) }
     }
     var contextChapterCount: Int {
         didSet {
@@ -119,6 +123,12 @@ final class AIReadingCompanionStore {
             self.defaultMode = parsedMode
         } else {
             self.defaultMode = .recap
+        }
+        if let rawPersona = defaults.string(forKey: Keys.persona),
+           let parsedPersona = AICompanionPersona(rawValue: rawPersona) {
+            self.persona = parsedPersona
+        } else {
+            self.persona = .balanced
         }
         let storedCount = defaults.object(forKey: Keys.contextChapterCount) as? Int ?? 4
         self.contextChapterCount = min(max(storedCount, 1), 8)

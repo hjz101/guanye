@@ -98,10 +98,13 @@ extension AIReadingCompanionStore {
         currentChapterTitle: String,
         contextExcerpt: String,
         userQuery: String = "",
-        customInstruction: String = ""
+        customInstruction: String = "",
+        persona: AICompanionPersona = .balanced
     ) -> (system: String, user: String) {
         var system = """
-        你是「观页」书房的 AI 伴读助手。请严格仅基于用户提供的已读正文片段回答，绝不可编造或剧透尚未读到的后续剧情。回答请使用简洁清晰的中文条目，直击重点。
+        你是「观页」书房的 AI 伴读助手。请严格仅基于用户提供的已读正文、人物志、阶段摘要与历史回忆回答，绝不可编造或剧透尚未读到的后续剧情。
+        \(persona.promptDirective)
+        当引用前文情节时，尽量顺手标注对应的章节号（如「第12章」），方便读者点击回看核对。
         """
         let extra = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
         if !extra.isEmpty {
@@ -112,7 +115,11 @@ extension AIReadingCompanionStore {
         let taskLine: String
         switch mode {
         case .recap:
-            taskLine = "请根据以下已读章节内容，用 3-5 条精炼要点总结「前情提要」，帮助读者迅速接上剧情脉络。"
+            if trimmedQuery.isEmpty {
+                taskLine = "请根据以下已读章节内容，用 3-5 条精炼要点总结「前情提要」，帮助读者迅速接上剧情脉络。"
+            } else {
+                taskLine = "请严格在不剧透边界内回答读者关于前情/伏笔的问题：\(trimmedQuery)"
+            }
         case .characterLookup:
             if trimmedQuery.isEmpty {
                 taskLine = "请根据以下已读章节内容，整理近期登场的核心人物（身份、立场关系、最新动向）。"
@@ -120,7 +127,11 @@ extension AIReadingCompanionStore {
                 taskLine = "请根据以下已读章节内容，重点速查「\(trimmedQuery)」的身份背景、与主角关系及近期相关事件。如片段中未提及请如实说明。"
             }
         case .chapterSummary:
-            taskLine = "请仅根据本章《\(currentChapterTitle)》已显示的正文片段提炼事件和人物变化，不推断本章后续情节。"
+            if trimmedQuery.isEmpty {
+                taskLine = "请仅根据本章《\(currentChapterTitle)》已显示的正文片段提炼事件和人物变化，不推断本章后续情节。"
+            } else {
+                taskLine = "请仅基于本章《\(currentChapterTitle)》已显示的正文回答读者问题：\(trimmedQuery)"
+            }
         }
 
         let user = """
@@ -129,7 +140,7 @@ extension AIReadingCompanionStore {
         任务：\(taskLine)
 
         --- 已读正文参考（已截断防剧透） ---
-        \(String(contextExcerpt.prefix(10000)))
+        \(String(contextExcerpt.prefix(12000)))
         """
         return (system, user)
     }
@@ -143,7 +154,9 @@ extension AIReadingCompanionStore {
         currentChapterTitle: String,
         contextExcerpt: String,
         userQuery: String = "",
-        customInstruction: String = ""
+        customInstruction: String = "",
+        persona: AICompanionPersona = .balanced,
+        includeFollowUpHints: Bool = true
     ) -> (system: String, firstUser: String) {
         let prompt = buildPrompt(
             mode: mode,
@@ -152,30 +165,68 @@ extension AIReadingCompanionStore {
             currentChapterTitle: currentChapterTitle,
             contextExcerpt: "",
             userQuery: userQuery,
-            customInstruction: customInstruction
+            customInstruction: customInstruction,
+            persona: persona
         )
         let trimmedQuery = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         var system = prompt.system
-        system += "\n\n你正在与读者进行多轮对话，后续问题沿用同一条防剧透边界。"
-        switch mode {
-        case .recap:
-            system += "\n任务：请根据已读正文，用 3-5 条精炼要点总结「前情提要」，帮助读者迅速接上剧情脉络。"
-        case .characterLookup:
-            system += trimmedQuery.isEmpty
-                ? "\n任务：请根据已读正文，整理近期登场的核心人物（身份、立场关系、最新动向）。"
-                : "\n任务：请根据已读正文，重点速查「\(trimmedQuery)」的身份背景、与主角关系及近期相关事件。如片段中未提及请如实说明。"
-        case .chapterSummary:
-            system += "\n任务：请仅根据本章《\(currentChapterTitle)》已显示的正文片段提炼事件和人物变化，不推断本章后续情节。"
+        system += "\n\n书名：《\(bookTitle)》（作者：\(author.isEmpty ? "未知" : author)），当前阅读位置：\(currentChapterTitle)。"
+        system += "\n你正在与读者进行多轮伴读对话，所有回答必须严守当前阅读位置的防剧透边界。"
+        if includeFollowUpHints {
+            system += "\n回答末尾可附 2 条简短的不剧透追问建议，格式固定为单独一段：\n【可继续追问】\n- 问题1\n- 问题2"
         }
-        system += "\n\n--- 已读正文参考（已截断防剧透） ---\n\(String(contextExcerpt.prefix(10000)))"
+        system += "\n\n--- 已读记忆与正文参考（严格防剧透） ---\n\(String(contextExcerpt.prefix(12000)))"
 
         let firstUser: String
-        switch mode {
-        case .recap: firstUser = "请总结前情提要。"
-        case .characterLookup: firstUser = trimmedQuery.isEmpty ? "请整理近期核心人物。" : "请速查「\(trimmedQuery)」。"
-        case .chapterSummary: firstUser = "请提炼本章精要。"
+        if !trimmedQuery.isEmpty {
+            switch mode {
+            case .characterLookup:
+                firstUser = trimmedQuery.count <= 24 && !trimmedQuery.contains("请")
+                    ? "请速查「\(trimmedQuery)」的身份、关系与最新动向。"
+                    : trimmedQuery
+            case .recap, .chapterSummary:
+                firstUser = trimmedQuery
+            }
+        } else {
+            switch mode {
+            case .recap: firstUser = "请总结前情提要。"
+            case .characterLookup: firstUser = "请整理近期核心人物。"
+            case .chapterSummary: firstUser = "请提炼本章精要。"
+            }
         }
         return (system, firstUser)
+    }
+
+    /// Compact spoiler-safe prompt for the in-reader inline selection streaming bubble.
+    static func buildInlineSelectionPrompt(
+        bookTitle: String,
+        author: String,
+        currentChapterTitle: String,
+        selectedExcerpt: String,
+        surroundingContext: String,
+        actionPrompt: String,
+        persona: AICompanionPersona = .balanced,
+        customInstruction: String = ""
+    ) -> (system: String, user: String) {
+        var system = """
+        你是「观页」阅读器内的划词伴读助手。严禁剧透当前阅读位置之后的情节。
+        \(persona.promptDirective)
+        请用简洁自然的中文在 120-260 字内直接回答，不要输出【可继续追问】块。
+        """
+        let extra = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extra.isEmpty {
+            system += "\n用户补充偏好：\(extra)"
+        }
+        let user = """
+        书名：《\(bookTitle)》（作者：\(author.isEmpty ? "未知" : author)）
+        当前章节：\(currentChapterTitle)
+        选中片段：「\(String(selectedExcerpt.prefix(600)))」
+        指令：\(actionPrompt)
+
+        --- 截至当前已读上下文 ---
+        \(String(surroundingContext.prefix(6000)))
+        """
+        return (system, user)
     }
 
     static func extractResponseText(from data: Data, protocol proto: AICompanionProtocol) -> String? {

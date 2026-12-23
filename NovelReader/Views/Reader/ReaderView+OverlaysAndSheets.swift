@@ -94,13 +94,14 @@ extension ReaderView {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                if (sheetRouter.isSettingsPresented && !showHUD) || selectedParagraph != nil || selectedText != nil || characterLookupRequest != nil || inlineTranslationText != nil {
+                if (sheetRouter.isSettingsPresented && !showHUD) || selectedParagraph != nil || selectedText != nil || characterLookupRequest != nil || inlineTranslationText != nil || inlineAIQuery != nil {
                     Color.clear
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
                         .onTapGesture {
                             characterLookupRequest = nil
                             inlineTranslationText = nil
+                            inlineAIQuery = nil
                             dismissAllReaderOverlays()
                         }
                 }
@@ -143,6 +144,29 @@ extension ReaderView {
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 inlineTranslationText = nil
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let inlineTarget = inlineAIQuery {
+                    ReaderInlineAIQuickCard(
+                        book: book,
+                        currentChapterIndex: vm.currentChapterIndex,
+                        currentChapterTitle: vm.currentChapterTitle,
+                        currentReadText: vm.aiReadContextText,
+                        selectedText: inlineTarget.text,
+                        surroundingExcerpt: ReaderTextSelectionResolver.context(
+                            in: inlineTarget.pageText,
+                            around: inlineTarget.range
+                        ),
+                        palette: palette,
+                        onOpenFullCompanion: { excerpt in
+                            inlineAIQuery = nil
+                            sheetRouter.present(.aiCompanion(initialQuery: excerpt))
+                        },
+                        onDismiss: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                inlineAIQuery = nil
                             }
                         }
                     )

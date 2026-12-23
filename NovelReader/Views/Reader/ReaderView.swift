@@ -62,6 +62,7 @@ struct ReaderView: View {
     @State var dictionaryTerm: String? = nil
     @State var characterLookupRequest: CharacterLookupRequest? = nil
     @State var inlineTranslationText: String? = nil
+    @State var inlineAIQuery: SelectedText? = nil
     @State var chapterQualityIssue: ChapterQualityIssue? = nil
 
     struct CharacterLookupRequest: Equatable, Identifiable {

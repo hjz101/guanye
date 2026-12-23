@@ -312,7 +312,12 @@ extension ReaderView {
                     currentChapterIndex: vm.currentChapterIndex,
                     currentChapterTitle: vm.currentChapterTitle,
                     currentChapterText: vm.aiReadContextText,
-                    initialQuery: initialQuery
+                    initialQuery: initialQuery,
+                    onJumpToChapter: { chapterIndex in
+                        Task {
+                            await vm.loadChapter(at: chapterIndex, targetCharOffset: 0, jumpToLastPage: false)
+                        }
+                    }
                 )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)

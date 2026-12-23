@@ -46,7 +46,8 @@ extension AIReadingCompanionStore {
         conversation: AICompanionConversation,
         question: String,
         configuration: AICompanionRequestConfiguration? = nil,
-        onDelta: @escaping @MainActor (String) -> Void
+        onDelta: @escaping @MainActor (String) -> Void,
+        onThinking: (@MainActor (String) -> Void)? = nil
     ) async throws -> String {
         var messages = conversation.requestMessages
         messages.append((role: "user", content: question))
@@ -54,7 +55,8 @@ extension AIReadingCompanionStore {
             systemPrompt: systemPrompt,
             messages: messages,
             configuration: configuration,
-            onDelta: onDelta
+            onDelta: onDelta,
+            onThinking: onThinking
         )
     }
 
@@ -132,7 +134,12 @@ extension AIReadingCompanionStore {
         guard !key.isEmpty else {
             throw NSError(domain: "AICompanion", code: 2, userInfo: [NSLocalizedDescriptionKey: "请先填写 API Key"])
         }
-        return AICompanionRequestConfiguration(profile: profile, apiKey: key, customInstruction: customInstruction)
+        return AICompanionRequestConfiguration(
+            profile: profile,
+            apiKey: key,
+            customInstruction: customInstruction,
+            persona: persona
+        )
     }
 
     private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?, configuration: AICompanionRequestConfiguration? = nil) async throws -> String {
@@ -326,7 +333,8 @@ extension AIReadingCompanionStore {
         messages: [(role: String, content: String)],
         maxTokens: Int? = nil,
         configuration: AICompanionRequestConfiguration? = nil,
-        onDelta: @MainActor (String) -> Void
+        onDelta: @MainActor (String) -> Void,
+        onThinking: (@MainActor (String) -> Void)? = nil
     ) async throws -> String {
         try Task.checkCancellation()
         let configuration = try configuration ?? captureRequestConfiguration()
@@ -342,7 +350,8 @@ extension AIReadingCompanionStore {
                     systemPrompt: systemPrompt,
                     messages: messages,
                     maxTokens: maxTokens,
-                    onDelta: onDelta
+                    onDelta: onDelta,
+                    onThinking: onThinking
                 )
                 return text
             } catch AICompanionStreamError.emptyStream {
@@ -358,7 +367,8 @@ extension AIReadingCompanionStore {
                 systemPrompt: systemPrompt,
                 messages: messages,
                 maxTokens: maxTokens,
-                onDelta: onDelta
+                onDelta: onDelta,
+                onThinking: onThinking
             )
             try Task.checkCancellation()
             promoteToResponsesProtocol(profile: profile, apiKey: key)
@@ -366,7 +376,7 @@ extension AIReadingCompanionStore {
         }
 
         try Task.checkCancellation()
-        let text = try await performSingleProtocolRequest(
+        let rawText = try await performSingleProtocolRequest(
             profile: profile,
             proto: profile.apiProtocol,
             apiKey: key,
@@ -375,8 +385,19 @@ extension AIReadingCompanionStore {
             maxTokens: maxTokens
         )
         try Task.checkCancellation()
-        onDelta(text)
-        return text
+        if let onThinking {
+            var splitter = AICompanionInlineThinkSplitter()
+            let first = splitter.push(rawText)
+            let tail = splitter.finish()
+            let thinking = first.thinking + tail.thinking
+            let content = first.content + tail.content
+            if !thinking.isEmpty { onThinking(thinking) }
+            let visible = content.isEmpty ? rawText : content
+            onDelta(visible)
+            return visible
+        }
+        onDelta(rawText)
+        return rawText
     }
 
     private func performStreamingRequest(
@@ -386,7 +407,8 @@ extension AIReadingCompanionStore {
         systemPrompt: String,
         messages: [(role: String, content: String)],
         maxTokens: Int?,
-        onDelta: @MainActor (String) -> Void
+        onDelta: @MainActor (String) -> Void,
+        onThinking: (@MainActor (String) -> Void)?
     ) async throws -> String {
         // Response headers are not known until the stream opens, so allow a slow first byte.
         let request = try Self.makeRequest(
@@ -410,32 +432,62 @@ extension AIReadingCompanionStore {
         }
 
         var parser = AICompanionSSEParser()
+        var thinkSplitter = AICompanionInlineThinkSplitter()
         var reply = ""
         var pendingDelta = ""
+        var pendingThinking = ""
         let clock = ContinuousClock()
         var lastEmit: ContinuousClock.Instant? = nil
         // Coalesce only on the real transport. Injected/mock sessions keep one delta per SSE
         // frame, which is the documented streamMessages contract exercised by transport tests.
         let coalesceInterval: Duration = session === URLSession.shared ? .milliseconds(33) : .zero
 
+        func flushIfDue(force: Bool = false) {
+            let now = clock.now
+            guard force || lastEmit == nil || (now - lastEmit!) >= coalesceInterval else { return }
+            if !pendingThinking.isEmpty {
+                onThinking?(pendingThinking)
+                pendingThinking.removeAll(keepingCapacity: true)
+            }
+            if !pendingDelta.isEmpty {
+                onDelta(pendingDelta)
+                pendingDelta.removeAll(keepingCapacity: true)
+            }
+            lastEmit = now
+        }
+
         for try await line in bytes.lines {
             try Task.checkCancellation()
-            let delta = parser.consume(line: line)
-            if let delta, !delta.isEmpty {
-                reply += delta
-                pendingDelta += delta
-                let now = clock.now
-                if lastEmit == nil || (now - lastEmit!) >= coalesceInterval {
-                    onDelta(pendingDelta)
-                    pendingDelta.removeAll(keepingCapacity: true)
-                    lastEmit = now
+            if let event = parser.consumeEvent(line: line) {
+                if !event.thinking.isEmpty {
+                    pendingThinking += event.thinking
                 }
+                if !event.content.isEmpty {
+                    if onThinking != nil {
+                        let split = thinkSplitter.push(event.content)
+                        if !split.thinking.isEmpty { pendingThinking += split.thinking }
+                        if !split.content.isEmpty {
+                            reply += split.content
+                            pendingDelta += split.content
+                        }
+                    } else {
+                        reply += event.content
+                        pendingDelta += event.content
+                    }
+                }
+                flushIfDue()
             }
             if parser.isDone { break }
         }
-        if !pendingDelta.isEmpty {
-            onDelta(pendingDelta)
+        if onThinking != nil {
+            let tail = thinkSplitter.finish()
+            if !tail.thinking.isEmpty { pendingThinking += tail.thinking }
+            if !tail.content.isEmpty {
+                reply += tail.content
+                pendingDelta += tail.content
+            }
         }
+        flushIfDue(force: true)
 
         guard !reply.isEmpty else { throw AICompanionStreamError.emptyStream }
         return reply

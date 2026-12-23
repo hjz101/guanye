@@ -523,11 +523,11 @@ extension ReaderView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         paragraphActionPill(title: "AI 伴读", icon: "sparkles", accent: true) {
-                            let query = ReaderTextSelectionResolver.context(
-                                in: selection.pageText, around: selection.range
-                            )
-                            selectedText = nil
-                            sheetRouter.present(.aiCompanion(initialQuery: query))
+                            let target = selection
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                selectedText = nil
+                                inlineAIQuery = target
+                            }
                         }
                         paragraphActionPill(title: "纠错", icon: "wand.and.stars") {
                             let target = selection.text

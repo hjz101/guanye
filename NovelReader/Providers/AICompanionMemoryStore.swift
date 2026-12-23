@@ -1,0 +1,272 @@
+import Foundation
+import Observation
+
+/// One persisted AI companion conversation thread scoped to a single book.
+struct AICompanionSessionRecord: Identifiable, Equatable, Codable, Sendable {
+    let id: UUID
+    var title: String
+    var mode: AICompanionMode
+    var lastChapterIndex: Int
+    var turns: [AICompanionTurn]
+    var createdAt: Date
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        mode: AICompanionMode = .recap,
+        lastChapterIndex: Int,
+        turns: [AICompanionTurn] = [],
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.mode = mode
+        self.lastChapterIndex = lastChapterIndex
+        self.turns = turns
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    var previewText: String {
+        if let lastAssistant = turns.last(where: { $0.role == .assistant && !$0.displayText.isEmpty }) {
+            return String(lastAssistant.displayText.replacingOccurrences(of: "\n", with: " ").prefix(80))
+        }
+        return turns.first?.displayText ?? ""
+    }
+}
+
+/// Rolling plot memory digest covering a contiguous chapter range, strictly spoiler-bounded by `endChapterIndex`.
+struct AICompanionPlotDigest: Identifiable, Equatable, Codable, Sendable {
+    let id: UUID
+    var startChapterIndex: Int
+    var endChapterIndex: Int
+    var summary: String
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        startChapterIndex: Int,
+        endChapterIndex: Int,
+        summary: String,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.startChapterIndex = min(startChapterIndex, endChapterIndex)
+        self.endChapterIndex = max(startChapterIndex, endChapterIndex)
+        self.summary = summary
+        self.updatedAt = updatedAt
+    }
+
+    var rangeLabel: String {
+        startChapterIndex == endChapterIndex
+            ? "第 \(startChapterIndex + 1) 章"
+            : "第 \(startChapterIndex + 1)–\(endChapterIndex + 1) 章"
+    }
+}
+
+struct AICompanionBookMemory: Equatable, Codable, Sendable {
+    var bookID: UUID
+    var sessions: [AICompanionSessionRecord] = []
+    var digests: [AICompanionPlotDigest] = []
+
+    init(
+        bookID: UUID,
+        sessions: [AICompanionSessionRecord] = [],
+        digests: [AICompanionPlotDigest] = []
+    ) {
+        self.bookID = bookID
+        self.sessions = sessions
+        self.digests = digests
+    }
+}
+
+/// Persists per-book AI companion conversations and rolling spoiler-safe plot digests as lightweight JSON files
+/// under Application Support (no SwiftData schema migration risk).
+@Observable
+@MainActor
+final class AICompanionMemoryStore {
+    static let shared = AICompanionMemoryStore()
+
+    static let maxSessionsPerBook = 12
+    static let maxDigestsPerBook = 24
+
+    private let directoryURL: URL
+    private var cache: [UUID: AICompanionBookMemory] = [:]
+    private(set) var revision: UInt64 = 0
+
+    init(directoryURL: URL? = nil) {
+        if let directoryURL {
+            self.directoryURL = directoryURL
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.directoryURL = base.appendingPathComponent("NovelReader/AICompanionMemory", isDirectory: true)
+        }
+    }
+
+    func memory(for bookID: UUID) -> AICompanionBookMemory {
+        if let hit = cache[bookID] {
+            return hit
+        }
+        let url = fileURL(for: bookID)
+        if let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(AICompanionBookMemory.self, from: data) {
+            cache[bookID] = decoded
+            return decoded
+        }
+        let fresh = AICompanionBookMemory(bookID: bookID)
+        cache[bookID] = fresh
+        return fresh
+    }
+
+    func sessions(for bookID: UUID) -> [AICompanionSessionRecord] {
+        memory(for: bookID).sessions.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func digests(for bookID: UUID, throughChapterIndex maxChapterIndex: Int) -> [AICompanionPlotDigest] {
+        memory(for: bookID).digests
+            .filter { $0.endChapterIndex <= maxChapterIndex && !$0.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted {
+                if $0.endChapterIndex != $1.endChapterIndex { return $0.endChapterIndex < $1.endChapterIndex }
+                return $0.startChapterIndex < $1.startChapterIndex
+            }
+    }
+
+    @discardableResult
+    func saveSession(
+        bookID: UUID,
+        sessionID: UUID,
+        title: String? = nil,
+        mode: AICompanionMode,
+        lastChapterIndex: Int,
+        conversation: AICompanionConversation
+    ) -> AICompanionSessionRecord? {
+        let settledTurns = conversation.turns.filter { !$0.isStreaming && (!$0.displayText.isEmpty || !$0.thinkingText.isEmpty) }
+        guard !settledTurns.isEmpty else { return nil }
+
+        var bookMem = memory(for: bookID)
+        let now = Date()
+        let derivedTitle: String = {
+            let explicit = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !explicit.isEmpty { return String(explicit.prefix(28)) }
+            let firstUser = settledTurns.first(where: { $0.role == .user })?.displayText
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !firstUser.isEmpty { return String(firstUser.prefix(28)) }
+            return "\(mode.rawValue) · 第\(lastChapterIndex + 1)章"
+        }()
+
+        let saved: AICompanionSessionRecord
+        if let idx = bookMem.sessions.firstIndex(where: { $0.id == sessionID }) {
+            var existing = bookMem.sessions[idx]
+            if existing.title.isEmpty || existing.title == "新对话" {
+                existing.title = derivedTitle
+            }
+            existing.mode = mode
+            existing.lastChapterIndex = max(existing.lastChapterIndex, lastChapterIndex)
+            existing.turns = settledTurns
+            existing.updatedAt = now
+            bookMem.sessions[idx] = existing
+            saved = existing
+        } else {
+            let record = AICompanionSessionRecord(
+                id: sessionID,
+                title: derivedTitle,
+                mode: mode,
+                lastChapterIndex: lastChapterIndex,
+                turns: settledTurns,
+                createdAt: now,
+                updatedAt: now
+            )
+            bookMem.sessions.insert(record, at: 0)
+            saved = record
+        }
+
+        bookMem.sessions.sort { $0.updatedAt > $1.updatedAt }
+        if bookMem.sessions.count > Self.maxSessionsPerBook {
+            bookMem.sessions = Array(bookMem.sessions.prefix(Self.maxSessionsPerBook))
+        }
+        persist(bookMem)
+        return saved
+    }
+
+    func deleteSession(bookID: UUID, sessionID: UUID) {
+        var bookMem = memory(for: bookID)
+        let before = bookMem.sessions.count
+        bookMem.sessions.removeAll { $0.id == sessionID }
+        guard bookMem.sessions.count != before else { return }
+        persist(bookMem)
+    }
+
+    /// Upserts a rolling plot digest for `startChapterIndex...endChapterIndex` (merging exact-range updates).
+    @discardableResult
+    func upsertPlotDigest(
+        bookID: UUID,
+        startChapterIndex: Int,
+        endChapterIndex: Int,
+        summary: String
+    ) -> AICompanionPlotDigest? {
+        let clean = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, endChapterIndex >= 0 else { return nil }
+        let start = max(0, min(startChapterIndex, endChapterIndex))
+        let end = max(start, endChapterIndex)
+        let cappedSummary = String(clean.prefix(900))
+
+        var bookMem = memory(for: bookID)
+        let entry: AICompanionPlotDigest
+        if let idx = bookMem.digests.firstIndex(where: { $0.startChapterIndex == start && $0.endChapterIndex == end }) {
+            bookMem.digests[idx].summary = cappedSummary
+            bookMem.digests[idx].updatedAt = Date()
+            entry = bookMem.digests[idx]
+        } else {
+            let created = AICompanionPlotDigest(
+                startChapterIndex: start,
+                endChapterIndex: end,
+                summary: cappedSummary
+            )
+            bookMem.digests.append(created)
+            entry = created
+        }
+
+        bookMem.digests.sort {
+            if $0.endChapterIndex != $1.endChapterIndex { return $0.endChapterIndex < $1.endChapterIndex }
+            return $0.startChapterIndex < $1.startChapterIndex
+        }
+        if bookMem.digests.count > Self.maxDigestsPerBook {
+            bookMem.digests = Array(bookMem.digests.suffix(Self.maxDigestsPerBook))
+        }
+        persist(bookMem)
+        return entry
+    }
+
+    func deletePlotDigest(bookID: UUID, digestID: UUID) {
+        var bookMem = memory(for: bookID)
+        let before = bookMem.digests.count
+        bookMem.digests.removeAll { $0.id == digestID }
+        guard bookMem.digests.count != before else { return }
+        persist(bookMem)
+    }
+
+    func clearBookMemory(bookID: UUID) {
+        cache.removeValue(forKey: bookID)
+        try? FileManager.default.removeItem(at: fileURL(for: bookID))
+        revision &+= 1
+    }
+
+    private func fileURL(for bookID: UUID) -> URL {
+        directoryURL.appendingPathComponent("\(bookID.uuidString).json")
+    }
+
+    private func persist(_ memory: AICompanionBookMemory) {
+        cache[memory.bookID] = memory
+        revision &+= 1
+        do {
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(memory)
+            try data.write(to: fileURL(for: memory.bookID), options: [.atomic])
+        } catch {
+            AppDiagnosticLog.shared.warn(.reader, "保存 AI 伴读记忆失败：\(error.localizedDescription)")
+        }
+    }
+}

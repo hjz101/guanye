@@ -364,7 +364,7 @@ struct ThemeDirectoryHeroCard: View {
                     }
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
-                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings], id: \.rawValue) { slot in
+                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabAICompanion, .tabJournal, .tabSettings], id: \.rawValue) { slot in
                             ThemeSlotIconView(slot: slot, size: 10, explicitPack: pack)
                                 .foregroundStyle(slot == .tabBookshelf ? previewPalette.accent : previewPalette.inkMuted)
                         }

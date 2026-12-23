@@ -430,6 +430,114 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertLessThan(MemoryLayout<AICompanionUsageLedgerView.Body>.size, 8_192)
         XCTAssertLessThan(MemoryLayout<ReaderInlineAIQuickCard.Body>.size, 8_192)
         XCTAssertLessThan(MemoryLayout<CharacterRelationGraphSheet.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionHubView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<BookAIArchiveDetailView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<ReaderAIMascotOrbHostView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AIMascotPickerSheet.Body>.size, 8_192)
+    }
+
+    // MARK: - 12. Full-Span Incremental Collector, Watermark & Mascot Store
+
+    @MainActor
+    func testCollectionWatermarkTracksFullIntermediateSpanAndBatchesAllChapters() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AICollectorWatermarkTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = AICompanionMemoryStore(directoryURL: dir)
+        let bookID = UUID()
+
+        // First collection covers 0...4
+        XCTAssertEqual(store.pendingCollectionRange(for: bookID, throughChapterIndex: 4), 0...4)
+        store.recordCollectionWatermark(
+            bookID: bookID,
+            throughChapterIndex: 4,
+            addedCharacters: 3,
+            addedClues: 2,
+            addedCodex: 1,
+            addedDigests: 1
+        )
+        XCTAssertNil(store.pendingCollectionRange(for: bookID, throughChapterIndex: 4))
+
+        // Reader jumps to chapter 19 -> must collect ALL intermediate chapters 5...19
+        XCTAssertEqual(store.pendingCollectionRange(for: bookID, throughChapterIndex: 19), 5...19)
+
+        // Reload from disk verifies persistence
+        let reloaded = AICompanionMemoryStore(directoryURL: dir)
+        XCTAssertEqual(reloaded.collectionWatermark(for: bookID)?.lastCollectedChapterIndex, 4)
+        XCTAssertEqual(reloaded.pendingCollectionRange(for: bookID, throughChapterIndex: 19), 5...19)
+
+        // Build batches over 15 chapters (indices 5...19): verify 0 dropped chapters and monotonic batches
+        let excerpts = (5...19).map { idx in
+            AIReadingContext.ChapterExcerpt(index: idx, title: "第\(idx + 1)章", text: String(repeating: "正文内容", count: 300))
+        }
+        let batches = AICompanionAutoCollector.buildBatches(chapters: excerpts, maxChaptersPerBatch: 6, maxCharsPerBatch: 11_000)
+        XCTAssertGreaterThanOrEqual(batches.count, 3)
+        let collectedIndices = batches.flatMap { $0.chapters.map(\.index) }
+        XCTAssertEqual(collectedIndices, Array(5...19), "Every intermediate chapter must be included without omission")
+    }
+
+    func testUnifiedBatchExtractionParserHandlesAllFourSections() {
+        let reply = """
+        [人物]
+        赵玖｜大宋官家，亲率中军北伐｜别名：赵构、官家
+        耶律大石｜西辽君主，与宋结盟共抗女真
+
+        [伏笔]
+        伏笔线索｜金河泊会盟仓促，祭坛简陋暗藏后续裂痕｜金河泊会盟
+        人物隐情｜仁多保忠未察觉姓氏被喊错，另有隐情
+
+        [设定]
+        御营司｜势力宗门｜官家直属中军精锐编制
+        金河泊｜地名疆域｜宋辽蒙兀三方会盟之地
+
+        [摘要]
+        建炎六年六月初六，赵玖与耶律大石在金河泊仓促会盟，约定联军二十万共抗女真。
+        """
+        let parsed = AICompanionBatchExtractionResult.parse(reply)
+        XCTAssertEqual(parsed.characters.count, 2)
+        XCTAssertEqual(parsed.characters.first?.name, "赵玖")
+        XCTAssertEqual(parsed.clues.count, 2)
+        XCTAssertEqual(parsed.worldbuilding.count, 2)
+        XCTAssertTrue(parsed.summary.contains("金河泊"))
+    }
+
+    @MainActor
+    func testMascotStorePresetsAndCustomAvatarPersistence() {
+        let suiteName = "AIMascotTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AIMascotDir-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = AICompanionMascotStore(defaults: defaults, storageDirectory: dir)
+        XCTAssertEqual(AICompanionMascotPreset.allCases.count, 4)
+        XCTAssertEqual(store.selectedPreset, .inkFox)
+        XCTAssertTrue(store.showInReader)
+
+        store.selectPreset(.pageOwl)
+        XCTAssertEqual(store.selectedPreset, .pageOwl)
+        XCTAssertFalse(store.useCustomImage)
+
+        // Generate a tiny 16x16 PNG in memory and save as custom avatar
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16))
+        let sampleData = renderer.pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        XCTAssertTrue(store.saveCustomImageData(sampleData))
+        XCTAssertTrue(store.hasCustomImage)
+        XCTAssertTrue(store.useCustomImage)
+
+        let reloaded = AICompanionMascotStore(defaults: defaults, storageDirectory: dir)
+        XCTAssertTrue(reloaded.hasCustomImage)
+        XCTAssertTrue(reloaded.useCustomImage)
+
+        reloaded.removeCustomImage()
+        XCTAssertFalse(reloaded.hasCustomImage)
+        XCTAssertFalse(reloaded.useCustomImage)
     }
 
     // MARK: - 11. Character Graph Multi-Ring Layout (No 24-Node Truncation)

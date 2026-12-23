@@ -66,23 +66,40 @@ struct AICompanionPlotDigest: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+struct AICompanionCollectionWatermark: Equatable, Codable, Sendable {
+    var lastCollectedChapterIndex: Int
+    var lastCollectedAt: Date
+    var addedCharacters: Int = 0
+    var addedClues: Int = 0
+    var addedCodex: Int = 0
+    var addedDigests: Int = 0
+
+    var totalLastAdded: Int {
+        addedCharacters + addedClues + addedCodex + addedDigests
+    }
+}
+
 struct AICompanionBookMemory: Equatable, Codable, Sendable {
     var bookID: UUID
     var sessions: [AICompanionSessionRecord] = []
     var digests: [AICompanionPlotDigest] = []
     /// Optional user-selected prequel book IDs for cross-book series continuity (strictly read-only).
     var linkedPrequelBookIDs: [UUID] = []
+    /// Watermark of the highest 0-based chapter index already collected by the AI companion mascot/collector.
+    var collectionWatermark: AICompanionCollectionWatermark? = nil
 
     init(
         bookID: UUID,
         sessions: [AICompanionSessionRecord] = [],
         digests: [AICompanionPlotDigest] = [],
-        linkedPrequelBookIDs: [UUID] = []
+        linkedPrequelBookIDs: [UUID] = [],
+        collectionWatermark: AICompanionCollectionWatermark? = nil
     ) {
         self.bookID = bookID
         self.sessions = sessions
         self.digests = digests
         self.linkedPrequelBookIDs = linkedPrequelBookIDs
+        self.collectionWatermark = collectionWatermark
     }
 
     init(from decoder: Decoder) throws {
@@ -91,6 +108,7 @@ struct AICompanionBookMemory: Equatable, Codable, Sendable {
         sessions = try c.decodeIfPresent([AICompanionSessionRecord].self, forKey: .sessions) ?? []
         digests = try c.decodeIfPresent([AICompanionPlotDigest].self, forKey: .digests) ?? []
         linkedPrequelBookIDs = try c.decodeIfPresent([UUID].self, forKey: .linkedPrequelBookIDs) ?? []
+        collectionWatermark = try c.decodeIfPresent(AICompanionCollectionWatermark.self, forKey: .collectionWatermark)
     }
 }
 
@@ -301,6 +319,42 @@ final class AICompanionMemoryStore {
                 persist(bookMem)
             }
         }
+    }
+
+    func collectionWatermark(for bookID: UUID) -> AICompanionCollectionWatermark? {
+        memory(for: bookID).collectionWatermark
+    }
+
+    /// Returns the exact uncollected chapter range between the previous collection watermark and `throughChapterIndex`.
+    /// Never exceeds `throughChapterIndex` so future chapters are strictly excluded (spoiler-safe).
+    func pendingCollectionRange(for bookID: UUID, throughChapterIndex: Int) -> ClosedRange<Int>? {
+        guard throughChapterIndex >= 0 else { return nil }
+        let lastIndex = memory(for: bookID).collectionWatermark?.lastCollectedChapterIndex
+        let start = max(0, (lastIndex ?? -1) + 1)
+        guard start <= throughChapterIndex else { return nil }
+        return start...throughChapterIndex
+    }
+
+    func recordCollectionWatermark(
+        bookID: UUID,
+        throughChapterIndex: Int,
+        addedCharacters: Int,
+        addedClues: Int,
+        addedCodex: Int,
+        addedDigests: Int
+    ) {
+        guard throughChapterIndex >= 0 else { return }
+        var bookMem = memory(for: bookID)
+        let prevMax = bookMem.collectionWatermark?.lastCollectedChapterIndex ?? -1
+        bookMem.collectionWatermark = AICompanionCollectionWatermark(
+            lastCollectedChapterIndex: max(prevMax, throughChapterIndex),
+            lastCollectedAt: Date(),
+            addedCharacters: max(0, addedCharacters),
+            addedClues: max(0, addedClues),
+            addedCodex: max(0, addedCodex),
+            addedDigests: max(0, addedDigests)
+        )
+        persist(bookMem)
     }
 
     func clearBookMemory(bookID: UUID) {

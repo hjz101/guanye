@@ -13,9 +13,10 @@ enum ThemeIconGroup: String, CaseIterable, Identifiable, Sendable {
 
 /// Complete registry of customizable interactive icon slots across the entire app.
 enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
-    // Tab Bar (5)
+    // Tab Bar (6)
     case tabBookshelf
     case tabDiscover
+    case tabAICompanion
     case tabJournal
     case tabSettings
     case tabSearch
@@ -47,6 +48,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case readerNight
     case readerTypography
     case readerAI
+    case aiMascotAvatar
     case readerHighlight
     case readerMore
     case readerSplitCompanion
@@ -101,7 +103,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var group: ThemeIconGroup {
         switch self {
-        case .tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch:
+        case .tabBookshelf, .tabDiscover, .tabAICompanion, .tabJournal, .tabSettings, .tabSearch:
             return .tabBar
         case .bookshelfImport, .bookshelfRadar, .bookshelfDailyDigest, .bookshelfStats, .bookshelfMore,
              .discoverFilter, .discoverTasteFilter, .discoverSort, .discoverManage,
@@ -109,7 +111,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return .bookshelf
         case .readerBack, .readerAutoPage, .readerSearch, .readerSourceSwitch, .readerBookmark,
              .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography,
-             .readerAI, .readerHighlight, .readerMore, .readerSplitCompanion, .readerRefresh,
+             .readerAI, .aiMascotAvatar, .readerHighlight, .readerMore, .readerSplitCompanion, .readerRefresh,
              .audioVoiceEngine, .audioEnhance, .audioAmbient, .audioSleepTimer, .audioTOC:
             return .readerHUD
         case .settingsTheme, .settingsSources, .settingsAPI, .settingsOPDS,
@@ -130,6 +132,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf: return "书架"
         case .tabDiscover: return "发现"
+        case .tabAICompanion: return "伴读"
         case .tabJournal: return "手账"
         case .tabSettings: return "设置"
         case .tabSearch: return "搜索"
@@ -157,6 +160,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readerNight: return "日夜切换"
         case .readerTypography: return "排版设置"
         case .readerAI: return "AI 伴读"
+        case .aiMascotAvatar: return "伴读悬浮形象"
         case .readerHighlight: return "正文高亮"
         case .readerMore: return "阅读更多"
         case .readerSplitCompanion: return "分屏伴读"
@@ -209,6 +213,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf: return "books.vertical.fill"
         case .tabDiscover: return "safari"
+        case .tabAICompanion: return "sparkles.rectangle.stack"
         case .tabJournal: return "chart.bar.xaxis"
         case .tabSettings: return "gearshape"
         case .tabSearch: return "magnifyingglass"
@@ -236,6 +241,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .readerNight: return "moon.fill"
         case .readerTypography: return "textformat.size"
         case .readerAI: return "sparkles"
+        case .aiMascotAvatar: return "sparkles"
         case .readerHighlight: return "highlighter"
         case .readerMore: return "ellipsis"
         case .readerSplitCompanion: return "rectangle.split.2x1"
@@ -290,6 +296,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["books.vertical.fill", "books.vertical", "book.closed.fill", "book.pages", "text.book.closed.fill", "bookmark.square.fill"]
         case .tabDiscover:
             return ["safari", "safari.fill", "flame", "flame.fill", "sparkles", "globe.asia.australia.fill"]
+        case .tabAICompanion:
+            return ["sparkles.rectangle.stack", "sparkles.rectangle.stack.fill", "sparkles", "brain.head.profile", "bubble.left.and.text.bubble.right.fill", "wand.and.stars"]
         case .tabJournal:
             return ["chart.bar.xaxis", "book.pages.fill", "calendar", "flame.fill", "note.text", "clock.fill"]
         case .tabSettings:
@@ -344,6 +352,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["textformat.size", "textformat", "a.circle.fill", "character.book.closed.fill", "slider.horizontal.3"]
         case .readerAI:
             return ["sparkles", "wand.and.stars", "brain.head.profile", "bubble.left.and.exclamationmark.bubble.right"]
+        case .aiMascotAvatar:
+            return ["sparkles", "wand.and.stars", "hare.fill", "bird.fill", "leaf.fill", "moon.stars.fill"]
         case .readerHighlight:
             return ["highlighter", "pencil.tip", "paintbrush", "text.badge.star"]
         case .readerMore:
@@ -458,6 +468,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
             return [
                 ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: "book.closed.fill"),
                 ThemeIconSlot.tabDiscover.rawValue: ThemeIconOverride(symbolName: "safari.fill"),
+                ThemeIconSlot.tabAICompanion.rawValue: ThemeIconOverride(symbolName: "sparkles.rectangle.stack.fill"),
                 ThemeIconSlot.tabJournal.rawValue: ThemeIconOverride(symbolName: "chart.bar.xaxis"),
                 ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: "gearshape.fill"),
                 ThemeIconSlot.tabSearch.rawValue: ThemeIconOverride(symbolName: "text.magnifyingglass"),
@@ -473,6 +484,7 @@ enum ThemeIconPackPreset: String, CaseIterable, Identifiable, Sendable {
             return [
                 ThemeIconSlot.tabBookshelf.rawValue: ThemeIconOverride(symbolName: "bookmark.square.fill"),
                 ThemeIconSlot.tabDiscover.rawValue: ThemeIconOverride(symbolName: "sparkles"),
+                ThemeIconSlot.tabAICompanion.rawValue: ThemeIconOverride(symbolName: "bubble.left.and.text.bubble.right.fill"),
                 ThemeIconSlot.tabJournal.rawValue: ThemeIconOverride(symbolName: "book.pages.fill"),
                 ThemeIconSlot.tabSettings.rawValue: ThemeIconOverride(symbolName: "slider.horizontal.3"),
                 ThemeIconSlot.tabSearch.rawValue: ThemeIconOverride(symbolName: "magnifyingglass.circle.fill"),

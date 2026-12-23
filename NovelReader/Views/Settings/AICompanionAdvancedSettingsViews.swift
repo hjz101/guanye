@@ -121,8 +121,37 @@ struct AICompanionAdvancedLinksCard: View {
     let store: AIReadingCompanionStore
     let palette: AppSkinPalette
 
+    @State private var mascotStore = AICompanionMascotStore.shared
+    @State private var showMascotPicker = false
+
     var body: some View {
         VStack(spacing: 0) {
+            Button {
+                showMascotPicker = true
+            } label: {
+                HStack(spacing: 12) {
+                    AIMascotAvatarView(size: 28)
+                        .frame(width: 28, height: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("伴读卡通形象与正文悬浮")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("\(mascotStore.activeDisplayName) · \(mascotStore.showInReader ? "正文悬浮开启" : "正文悬浮已隐藏")")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Divider().opacity(0.35).padding(.leading, 54)
+
             NavigationLink {
                 AICompanionCustomStudioView()
             } label: {
@@ -179,6 +208,9 @@ struct AICompanionAdvancedLinksCard: View {
             .buttonStyle(.plain)
         }
         .studyCard(palette, cornerRadius: 18)
+        .sheet(isPresented: $showMascotPicker) {
+            AIMascotPickerSheet(palette: palette)
+        }
     }
 }
 

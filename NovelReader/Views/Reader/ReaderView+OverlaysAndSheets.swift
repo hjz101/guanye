@@ -24,6 +24,32 @@ extension ReaderView {
                     }
                 )
 
+                ReaderAIMascotOrbHostView(
+                    book: book,
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterReadText: vm.aiReadContextText,
+                    palette: palette,
+                    hidden: showHUD
+                        || sheetRouter.isSettingsPresented
+                        || PanicScreenStore.shared.isActive
+                        || selectedText != nil
+                        || selectedParagraph != nil
+                        || inlineAIQuery != nil
+                        || characterLookupRequest != nil
+                        || inlineTranslationText != nil
+                        || isAutoPaging
+                        || showSerialEndBanner,
+                    ttsOrbActive: ttsPlayer.isActive,
+                    onOpenCompanion: {
+                        sheetRouter.present(.aiCompanion(initialQuery: ""))
+                    },
+                    onJumpToChapter: { chapterIndex in
+                        Task {
+                            _ = await vm.loadChapter(at: chapterIndex, targetCharOffset: 0, jumpToLastPage: false)
+                        }
+                    }
+                )
+
                 SilentFailoverToastHostView(
                     bookID: book.id,
                     palette: palette,

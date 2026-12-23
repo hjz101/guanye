@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "ai_mascot_ink_fox.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

@@ -120,6 +120,7 @@ struct MainTabView: View {
     enum RootTab: String, CaseIterable, Identifiable {
         case bookshelf
         case discover
+        case aiCompanion
         case journal
         case settings
         case search
@@ -130,6 +131,7 @@ struct MainTabView: View {
             switch self {
             case .bookshelf: return "书架"
             case .discover: return "发现"
+            case .aiCompanion: return "伴读"
             case .journal: return "手账"
             case .settings: return "设置"
             case .search: return "搜索"
@@ -140,6 +142,7 @@ struct MainTabView: View {
             switch self {
             case .bookshelf: return .tabBookshelf
             case .discover: return .tabDiscover
+            case .aiCompanion: return .tabAICompanion
             case .journal: return .tabJournal
             case .settings: return .tabSettings
             case .search: return .tabSearch
@@ -147,7 +150,7 @@ struct MainTabView: View {
         }
 
         static func primaryTabs(fourPlusOne: Bool = true) -> [RootTab] {
-            [.bookshelf, .discover, .journal, .settings]
+            [.bookshelf, .discover, .aiCompanion, .journal, .settings]
         }
     }
 
@@ -632,6 +635,9 @@ struct MainTabView: View {
                 tabRootPage(for: .discover, active: selectedTab == .discover) {
                     DiscoverView()
                 }
+                tabRootPage(for: .aiCompanion, active: selectedTab == .aiCompanion) {
+                    AICompanionHubView()
+                }
                 tabRootPage(for: .journal, active: selectedTab == .journal) {
                     NavigationStack {
                         ReadingStatsView(isRootTab: true)
@@ -987,10 +993,16 @@ private struct FloatingMorphTabDock: View {
     var body: some View {
         let collapsed = dockVisibility.isDockCollapsed
         let displayedTabs = collapsed ? [activeDockTab] : primaryTabs
+        let isFivePlusOne = primaryTabs.count >= 5
         let isFourPlusOne = primaryTabs.count >= 4
+        let itemWidth: CGFloat = isFivePlusOne ? 52 : (isFourPlusOne ? 60 : 70)
+        let iconSize: CGFloat = isFivePlusOne ? 19 : (isFourPlusOne ? 20 : 21)
+        let customIconSize: CGFloat = isFivePlusOne ? 25 : (isFourPlusOne ? 27 : 28)
+        let labelFontSize: CGFloat = isFivePlusOne ? 9.5 : (isFourPlusOne ? 10 : 10.5)
+        let searchOrbSize: CGFloat = isFivePlusOne ? 52 : 56
 
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        GlassEffectContainer(spacing: isFivePlusOne ? 8 : 10) {
+            HStack(spacing: isFivePlusOne ? 8 : 10) {
                 HStack(spacing: 0) {
                     ForEach(displayedTabs) { tab in
                         let isSelected = (selectedTab == tab)
@@ -1020,17 +1032,17 @@ private struct FloatingMorphTabDock: View {
                                     VStack(spacing: 2) {
                                         ThemeSlotIconView(
                                             slot: tab.iconSlot,
-                                            size: isFourPlusOne ? 20 : 21,
+                                            size: iconSize,
                                             weight: isSelected ? .semibold : .medium,
-                                            customImageSize: isFourPlusOne ? 27 : 28,
+                                            customImageSize: customIconSize,
                                             isSelected: isSelected
                                         )
-                                        .frame(height: 26)
+                                        .frame(height: 25)
                                         Text(tab.title)
-                                            .font(.system(size: isFourPlusOne ? 10 : 10.5, weight: isSelected ? .semibold : .medium))
+                                            .font(.system(size: labelFontSize, weight: isSelected ? .semibold : .medium))
                                             .lineLimit(1)
                                     }
-                                    .frame(width: isFourPlusOne ? 60 : 70, height: 50)
+                                    .frame(width: itemWidth, height: 50)
                                     .background {
                                         if isSelected {
                                             Capsule()
@@ -1064,13 +1076,13 @@ private struct FloatingMorphTabDock: View {
                 } label: {
                     ThemeSlotIconView(
                         slot: .tabSearch,
-                        size: 22,
+                        size: isFivePlusOne ? 20 : 22,
                         weight: .semibold,
-                        customImageSize: 30,
+                        customImageSize: isFivePlusOne ? 27 : 30,
                         isSelected: selectedTab == .search
                     )
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
-                        .frame(width: 56, height: 56)
+                        .frame(width: searchOrbSize, height: searchOrbSize)
                         .background {
                             if selectedTab == .search {
                                 Circle()
@@ -1110,14 +1122,12 @@ extension MainTabView {
                 .keyboardShortcut("1", modifiers: .command)
             Button("切换到发现") { selectedTab = .discover }
                 .keyboardShortcut("2", modifiers: .command)
-            Button(primaryTabs.count >= 4 ? "切换到阅读手账" : "切换到设置") {
-                selectedTab = primaryTabs.count >= 4 ? .journal : .settings
-            }
-            .keyboardShortcut("3", modifiers: .command)
-            if primaryTabs.count >= 4 {
-                Button("切换到设置") { selectedTab = .settings }
-                    .keyboardShortcut("4", modifiers: .command)
-            }
+            Button("切换到 AI 伴读") { selectedTab = .aiCompanion }
+                .keyboardShortcut("3", modifiers: .command)
+            Button("切换到阅读手账") { selectedTab = .journal }
+                .keyboardShortcut("4", modifiers: .command)
+            Button("切换到设置") { selectedTab = .settings }
+                .keyboardShortcut("5", modifiers: .command)
             Button("全局搜索") {
                 withAnimation(AppMotion.snappy) { selectedTab = .search }
                 searchFocusToken = UUID()

@@ -618,7 +618,7 @@ extension ThemeEditorView {
                     jumpToModule(.icons)
                 } label: {
                     HStack(spacing: 0) {
-                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch], id: \.self) { slot in
+                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabAICompanion, .tabJournal, .tabSettings, .tabSearch], id: \.self) { slot in
                             VStack(spacing: 2) {
                                 ThemeSlotIconView(slot: slot, size: 13, weight: .semibold, explicitPack: session.draft)
                                     .foregroundStyle(slot == .tabBookshelf ? p.accent : p.inkMuted)
@@ -818,7 +818,7 @@ extension ThemeEditorView {
                     jumpToModule(.colorsAndGlass)
                 } label: {
                     HStack(spacing: 0) {
-                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabJournal, .tabSettings], id: \.self) { slot in
+                        ForEach([ThemeIconSlot.tabBookshelf, .tabDiscover, .tabAICompanion, .tabJournal, .tabSettings], id: \.self) { slot in
                             VStack(spacing: 2) {
                                 ThemeSlotIconView(slot: slot, size: 12, weight: .semibold, explicitPack: session.draft)
                                     .foregroundStyle(slot == .tabSettings ? p.accent : p.inkMuted)

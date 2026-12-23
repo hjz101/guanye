@@ -206,9 +206,11 @@ extension BookSourceLoginView {
         loadSavedFormValues(for: resolved)
 
         var resolvedSelects: [String: String] = [:]
-        for item in resolved where item.isSelect {
-            resolvedSelects[item.name] = await provider.resolveLoginUISelectValue(for: item)
+        for item in resolved where item.isOptionControl {
+            let val = await provider.resolveLoginUISelectValue(for: item)
             guard !Task.isCancelled else { return }
+            resolvedSelects[item.name] = val
+            formValues[item.name] = val
         }
         selectValues = resolvedSelects
         sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: source.bookSourceUrl)
@@ -234,7 +236,7 @@ extension BookSourceLoginView {
     ) -> [String: String] {
         let editableKeys = Set(
             uiItems
-                .filter { $0.type == "text" || $0.type == "password" || $0.isSelect }
+                .filter { $0.type == "text" || $0.type == "password" || $0.isOptionControl }
                 .map(\.name)
         )
         var merged = existing
@@ -288,10 +290,19 @@ extension BookSourceLoginView {
                 selectedValue: value,
                 formValues: formValues
             )
-            lastActionOutput = msg
+            let fallbackToast = uiBridge.toastMessage
+            if !msg.isEmpty {
+                lastActionOutput = msg
+            } else if let toast = fallbackToast, !toast.isEmpty {
+                lastActionOutput = toast
+            } else {
+                lastActionOutput = "「\(item.name)」已切换"
+            }
+            uiBridge.dismissToast()
         } catch {
             lastActionFailed = true
             lastActionOutput = "切换「\(item.name)」失败：\(error.localizedDescription)"
+            uiBridge.dismissToast()
         }
         refreshPersistedStateAfterAction()
     }

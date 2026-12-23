@@ -512,6 +512,7 @@ extension DiscoverView {
         let u = kind.url
         let t = kind.title
         return u.contains("setVariable")
+            || u.contains("putVariable")
             || u.contains("refreshExplore")
             || u.contains("startBrowser")
             || u.contains("longToast")

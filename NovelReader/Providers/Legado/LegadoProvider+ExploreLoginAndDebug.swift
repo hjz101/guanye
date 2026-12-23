@@ -97,16 +97,28 @@ extension LegadoProvider {
         return LegadoBookSource.decodeLoginUI(from: output)
     }
 
-    /// Reads the current persisted value of a `loginUi` `"type": "select"` item from source variables,
+    /// Reads the current persisted value of a `loginUi` `"type": "select"` / `"toggle"` item from source variables,
     /// login info, or getter action (e.g. `hqbl('评论')`), falling back to its default/first option.
     func resolveLoginUISelectValue(for item: LegadoLoginUIItem) async -> String {
+        let loginMap = store.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+
+        if item.isToggle {
+            let options = item.toggleOptions
+            if let saved = loginMap[item.name]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !saved.isEmpty,
+               options.contains(saved) {
+                return saved
+            }
+            if let def = item.defaultValue, !def.isEmpty { return def }
+            return options.first ?? ""
+        }
+
         if let dict = Self.sourceVariableDictionary(sourceURL: source.bookSourceUrl, store: store),
            let val = dict[item.name] {
             let str = String(describing: val).trimmingCharacters(in: .whitespacesAndNewlines)
             if !str.isEmpty { return str }
         }
 
-        let loginMap = store.getLoginInfoMap(sourceKey: source.bookSourceUrl)
         if let saved = loginMap[item.name]?.trimmingCharacters(in: .whitespacesAndNewlines), !saved.isEmpty {
             return saved
         }
@@ -126,23 +138,26 @@ extension LegadoProvider {
         return item.chars?.first ?? ""
     }
 
-    /// Updates a `loginUi` `"type": "select"` item inside both `source.getVariable()` JSON and `loginInfoMap`,
-    /// and invokes any mutating JS handler if configured.
+    /// Updates a `loginUi` `"type": "select"` / `"toggle"` item inside `loginInfoMap` (and `source.getVariable()`
+    /// when not exclusively driven by a toggle script), and invokes any mutating JS handler if configured.
     func applyLoginUISelectChange(
         item: LegadoLoginUIItem,
         selectedValue: String,
         formValues: [String: String]
     ) async throws -> String {
-        var varDict: [String: Any] = [:]
-        let existingVar = store.getSourceVariable(sourceKey: source.bookSourceUrl)
-        if let data = existingVar.data(using: .utf8),
-           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            varDict = parsed
-        }
-        varDict[item.name] = selectedValue
-        if let encoded = try? JSONSerialization.data(withJSONObject: varDict),
-           let str = String(data: encoded, encoding: .utf8) {
-            store.setSourceVariable(str, sourceKey: source.bookSourceUrl)
+        let trimmedAction = item.action?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !(item.isToggle && !trimmedAction.isEmpty) {
+            var varDict: [String: Any] = [:]
+            let existingVar = store.getSourceVariable(sourceKey: source.bookSourceUrl)
+            if let data = existingVar.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                varDict = parsed
+            }
+            varDict[item.name] = selectedValue
+            if let encoded = try? JSONSerialization.data(withJSONObject: varDict),
+               let str = String(data: encoded, encoding: .utf8) {
+                store.setSourceVariable(str, sourceKey: source.bookSourceUrl)
+            }
         }
 
         var mergedForm = store.getLoginInfoMap(sourceKey: source.bookSourceUrl)
@@ -155,8 +170,7 @@ extension LegadoProvider {
             store.putLoginInfo(jsonStr, sourceKey: source.bookSourceUrl)
         }
 
-        if let action = item.action?.trimmingCharacters(in: .whitespacesAndNewlines),
-           action.contains("show(") || action.contains("infoMap") {
+        if !trimmedAction.isEmpty && (item.isToggle || trimmedAction.contains("show(") || trimmedAction.contains("infoMap")) {
             let mapJSON = (try? JSONSerialization.data(withJSONObject: mergedForm))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             let config = LegadoJSContextConfig(
@@ -165,7 +179,7 @@ extension LegadoProvider {
                 store: store,
                 session: session
             )
-            let script = "var infoMap = result || {}; var info = infoMap;\n\(action)"
+            let script = "var infoMap = result || {}; var info = infoMap;\n\(trimmedAction)"
             return try await LegadoJSSandbox.evaluateAsync(
                 script: script,
                 result: mapJSON,

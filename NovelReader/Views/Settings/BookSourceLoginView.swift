@@ -32,7 +32,7 @@ struct BookSourceLoginView: View {
     }
 
     private var selectItems: [LegadoLoginUIItem] {
-        uiItems.filter(\.isSelect)
+        uiItems.filter(\.isOptionControl)
     }
 
     private var allInputItems: [LegadoLoginUIItem] {
@@ -48,7 +48,7 @@ struct BookSourceLoginView: View {
     }
 
     private var buttonItems: [LegadoLoginUIItem] {
-        uiItems.filter { $0.type == "button" }
+        uiItems.filter { $0.type == "button" && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) != "※" }
     }
 
     private var sourceHostLabel: String {
@@ -150,11 +150,11 @@ struct BookSourceLoginView: View {
             sectionHeader("功能开关与选项")
 
             VStack(spacing: 12) {
-                ForEach(Array(selectItems.enumerated()), id: \.element.id) { idx, item in
+                ForEach(Array(selectItems.enumerated()), id: \.offset) { idx, item in
                     if idx > 0 {
                         Divider().opacity(0.32)
                     }
-                    let options = item.chars ?? []
+                    let options = item.isToggle ? item.toggleOptions : (item.chars ?? [])
                     let currentVal = selectValues[item.name] ?? item.defaultValue ?? options.first ?? ""
 
                     HStack(spacing: 10) {
@@ -164,7 +164,18 @@ struct BookSourceLoginView: View {
 
                         Spacer(minLength: 8)
 
-                        if options.count <= 4 {
+                        if item.isToggle && options.count == 2 {
+                            Toggle("", isOn: Binding(
+                                get: { currentVal == options[1] },
+                                set: { newOn in
+                                    guard !isRunningAction else { return }
+                                    Task { await applySelectOption(item: item, value: newOn ? options[1] : options[0]) }
+                                }
+                            ))
+                            .labelsHidden()
+                            .tint(palette.accent)
+                            .disabled(isRunningAction)
+                        } else if options.count <= 4 {
                             HStack(spacing: 4) {
                                 ForEach(options, id: \.self) { opt in
                                     let picked = (currentVal == opt)
@@ -511,7 +522,7 @@ struct BookSourceLoginView: View {
 
     private func utilityButtonsGrid(_ items: [LegadoLoginUIItem]) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            ForEach(items) { item in
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Button {
                     triggerButtonAction(item)
                 } label: {

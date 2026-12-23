@@ -224,7 +224,7 @@ struct LegadoBookSource: Codable, Sendable, Hashable {
 struct LegadoLoginUIItem: Codable, Identifiable, Sendable, Hashable {
     var id: String { "\(type):\(name):\(action ?? "")" }
     let name: String
-    let type: String // "text", "password", "button", "select"
+    let type: String // "text", "password", "button", "select", "toggle"
     let action: String?
     let chars: [String]?
     let defaultValue: String?
@@ -232,6 +232,20 @@ struct LegadoLoginUIItem: Codable, Identifiable, Sendable, Hashable {
 
     var isSelect: Bool {
         type.lowercased() == "select" && !(chars?.isEmpty ?? true)
+    }
+
+    var isToggle: Bool {
+        type.lowercased() == "toggle"
+    }
+
+    var isOptionControl: Bool {
+        isSelect || isToggle
+    }
+
+    /// Off/on character pair for `type: "toggle"` items (defaults to `["", "✅"]` if `chars` has fewer than 2 entries).
+    var toggleOptions: [String] {
+        if let chars, chars.count >= 2 { return chars }
+        return ["", "✅"]
     }
 
     struct Style: Codable, Sendable, Hashable {

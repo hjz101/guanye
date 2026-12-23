@@ -382,11 +382,18 @@ extension LegadoJSSandbox {
                 )
             }
             let getThemeModeFn: @convention(block) () -> String = { "6" }
-            let startBrowserFn: @convention(block) (String, JSValue?) -> Void = { url, titleVal in
+            let startBrowserFn: @convention(block) (String, JSValue?, JSValue?) -> Void = { url, titleVal, htmlVal in
                 guard let execution = LegadoExecutor.current, (try? execution.check()) != nil else { return }
                 let title = LegadoJSSandbox.jsValueToString(titleVal)
                 let resolvedTitle = title.isEmpty ? "内置浏览器" : title
-                if let html = LegadoJSSandbox.decodeDataHTMLURL(url) {
+                let explicitHTML = LegadoJSSandbox.jsValueToString(htmlVal)
+                if !explicitHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let effectiveURL = (url.isEmpty || url.lowercased() == "about:blank") ? config.baseUrl : url
+                    Task { @MainActor in
+                        guard (try? execution.check()) != nil else { return }
+                        LegadoUIBridge.shared.openBrowser(url: effectiveURL, title: resolvedTitle, htmlContent: explicitHTML, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
+                    }
+                } else if let html = LegadoJSSandbox.decodeDataHTMLURL(url) {
                     Task { @MainActor in
                         guard (try? execution.check()) != nil else { return }
                         LegadoUIBridge.shared.openBrowser(url: config.baseUrl, title: resolvedTitle, htmlContent: html, sourceKey: sourceKey, enabledCookieJar: config.source?.enabledCookieJar ?? false, store: config.store)
@@ -751,6 +758,7 @@ extension LegadoJSSandbox {
             let sourceObj: [String: Any] = [
                 "getVariable": getSourceVarFn,
                 "setVariable": setSourceVarFn,
+                "putVariable": setSourceVarFn,
                 "getLoginInfo": getLoginInfoFn,
                 "getLoginInfoMap": getLoginInfoMapFn,
                 "loginInfoMap": savedLoginMap,
@@ -762,7 +770,8 @@ extension LegadoJSSandbox {
                 "getKey": getSourceKeyFn,
                 "loginUrl": config.source?.loginUrl ?? "",
                 "bookSourceUrl": sourceKey,
-                "bookSourceName": config.source?.bookSourceName ?? ""
+                "bookSourceName": config.source?.bookSourceName ?? "",
+                "bookSourceGroup": config.source?.bookSourceGroup ?? ""
             ]
             context.setObject(sourceObj, forKeyedSubscript: "source" as NSString)
 

@@ -263,6 +263,105 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         let sources = try LegadoBookSource.decodeSources(from: Data(rawJSON.utf8))
         return try XCTUnwrap(sources.first)
     }
+
+    // MARK: - syiism Aggregate Source Compatibility (`source.putVariable`, `toggle` loginUi, 3-arg `startBrowser`)
+
+    func testSourcePutVariableToggleLoginUIAndThreeArgStartBrowser() async throws {
+        let store = LegadoRuntimeStore(defaults: UserDefaults(suiteName: "syiism-compat-\(UUID().uuidString)")!)
+        let sourceKey = "syiism聚合-test-\(UUID().uuidString)"
+        let source = LegadoBookSource(
+            bookSourceUrl: sourceKey,
+            bookSourceName: "syiism聚合",
+            bookSourceGroup: "syiism聚合",
+            bookSourceType: 0,
+            enabled: true,
+            jsLib: """
+            function GET(k) {
+              var d = {};
+              try { d = JSON.parse(source.getVariable() || "{}"); } catch (e) { d = {}; }
+              return d[k] || '';
+            }
+            function SET(k, v) {
+              var d = {};
+              try { d = JSON.parse(source.getVariable() || "{}"); } catch (e) { d = {}; }
+              d[k] = v;
+              source.putVariable(JSON.stringify(d, null, '\\t'));
+            }
+            """,
+            loginUrl: """
+            function login() {
+              let loginInfo = source.getLoginInfoMap();
+              SET('showComm', loginInfo.get('社区开关') == '✅');
+              SET('host', loginInfo.get('网关地址') || 'https://loomproxy.dpdns.org');
+              SET('groupSeen', source.bookSourceGroup || '');
+              return 'ok';
+            }
+            function toggleCommunity() {
+              let t = GET('showComm');
+              SET('showComm', !t);
+            }
+            function openHelp() {
+              java.startBrowser('about:blank', 'syiism 使用说明', '<h1>帮助正文</h1>');
+            }
+            """,
+            loginUi: """
+            @js:
+            JSON.stringify([
+              {"name":"社区开关","type":"toggle","chars":["🔳","✅"],"default":"✅","action":"toggleCommunity()"},
+              {"name":"网关地址","type":"text","default":"https://loomproxy.dpdns.org"},
+              {"name":"大小","type":"select","chars":["TEXT","text"],"default":"text"}
+            ]);
+            """
+        )
+
+        let provider = LegadoProvider(source: source, store: store)
+
+        // 1. Dynamic loginUi resolves toggle + text + select items
+        let items = await provider.resolveLoginUI()
+        XCTAssertEqual(items.count, 3)
+        let toggleItem = try XCTUnwrap(items.first(where: { $0.name == "社区开关" }))
+        XCTAssertTrue(toggleItem.isToggle)
+        XCTAssertTrue(toggleItem.isOptionControl)
+
+        // 2. Resolving initial toggle value must NOT run mutating `toggleCommunity()`
+        let initialToggleVal = await provider.resolveLoginUISelectValue(for: toggleItem)
+        XCTAssertEqual(initialToggleVal, "✅")
+        XCTAssertEqual(store.getSourceVariable(sourceKey: sourceKey), "")
+
+        // 3. Running `login()` succeeds via `source.putVariable` and preserves toggle state
+        let formValues = ["社区开关": "✅", "网关地址": "https://loomproxy.dpdns.org", "大小": "text"]
+        let merged = await MainActor.run {
+            BookSourceLoginView.mergedLoginInfoForPersist(existing: [:], formValues: formValues, uiItems: items)
+        }
+        let mergedJSON = String(data: try JSONSerialization.data(withJSONObject: merged), encoding: .utf8)!
+        _ = store.putLoginInfo(mergedJSON, sourceKey: sourceKey)
+
+        let loginResult = try await provider.executeLoginAction(action: "login()", formValues: merged)
+        XCTAssertEqual(loginResult, "ok")
+
+        let savedVarDict = try XCTUnwrap(LegadoProvider.sourceVariableDictionary(sourceURL: sourceKey, store: store))
+        XCTAssertEqual(savedVarDict["showComm"] as? Bool, true)
+        XCTAssertEqual(savedVarDict["host"] as? String, "https://loomproxy.dpdns.org")
+        XCTAssertEqual(savedVarDict["groupSeen"] as? String, "syiism聚合")
+
+        // 4. Toggling updates loginInfoMap and executes `toggleCommunity()` via `source.putVariable`
+        _ = try await provider.applyLoginUISelectChange(item: toggleItem, selectedValue: "🔳", formValues: merged)
+        let toggledVarDict = try XCTUnwrap(LegadoProvider.sourceVariableDictionary(sourceURL: sourceKey, store: store))
+        XCTAssertEqual(toggledVarDict["showComm"] as? Bool, false)
+        XCTAssertEqual(store.getLoginInfoMap(sourceKey: sourceKey)["社区开关"], "🔳")
+
+        // 5. 3-argument `java.startBrowser('about:blank', title, html)` passes explicit HTML
+        _ = try await provider.executeLoginAction(action: "openHelp()", formValues: merged)
+        try await Task.sleep(for: .milliseconds(100))
+        let browserReq = await MainActor.run { LegadoUIBridge.shared.activeBrowserRequest }
+        XCTAssertEqual(browserReq?.title, "syiism 使用说明")
+        XCTAssertEqual(browserReq?.htmlContent, "<h1>帮助正文</h1>")
+        await MainActor.run {
+            if let id = browserReq?.id {
+                LegadoUIBridge.shared.cancelBrowserRequest(id)
+            }
+        }
+    }
 }
 
 private final class MowanMockURLProtocol: URLProtocol {

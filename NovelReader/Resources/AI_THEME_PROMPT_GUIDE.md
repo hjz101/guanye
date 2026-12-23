@@ -29,7 +29,7 @@
 3. **「CSS 骨架 × 透明底 PNG 贴纸插画 × SVG 辅助」三维分工**：
    - **CSS 负责骨架与动效（优先）**：用原生 CSS 编写卡片盒模型、液态玻璃渐变、圆角阴影、字体排版、定位缩放、`.dark` / `@media (prefers-color-scheme: dark)` 日夜切换与 `@keyframes` 动画。
    - **透明底 PNG 贴纸负责主体形象（核心必选）**：围绕主题生成一整套**画风完全一致（线稿粗细、笔触质感、配色、光影统一）的真透明背景 PNG（RGBA 透明通道，严禁白底、灰底或假棋盘格底，主体占画布 80%–90%）**，并全部嵌入到以下 7 大视觉位：
-     1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 5 Tab + 书架/发现/手帐顶栏 + 阅读器 HUD + 听书控制台 + 设置高频入口，完整支持 74 槽位）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
+     1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 6 Tab + 书架/发现/手帐顶栏与书架菜单 + 阅读器 HUD + 伴读形象 + 听书控制台 + 设置高频入口，完整支持 90 槽位）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
      2) **卡片角花 / 顶边装饰（`settingsCard.ornamentCSS`）**：在 `.card-ornament` 中通过 `background-image: url("data:image/png;base64,...")` 嵌入压缩后的透明底主题角标贴纸（如角色探头、云朵小杯、花枝印章、武器徽记；推荐 `96–160px`、`10–35 KB`，必须写 `background-size: contain; background-position: center; background-repeat: no-repeat;` 防止拉伸；可选为 `.dark .card-ornament` 替换深色版贴纸）。
      3) **图标底座（`settingsCard.iconBadgeCSS`）**：用 CSS 柔光渐变/描边或透明 PNG 主题徽章底座，烘托未替换为 PNG 的系统符号图标。
      4) **章节标题插画（`chapterTitleCSS`）**：CSS 控制眉题 `.chapter-kicker` 与主标题字体/间距，同时用 `background-image: url("data:image/png;base64,...")` + `background-size: 132px 114px; background-position: bottom center; background-repeat: no-repeat; padding-bottom: 122px;` 在标题下方/上方放置一张透明底主题插画贴纸（推荐 `240–320px`，`18–55 KB`）。
@@ -85,7 +85,7 @@
 | :--- | :--- | :--- | :--- |
 | **1. 卡片盒模型（底色/描边/阴影）** | 刺眼纯黑/纯白实色块 | **`settingsCard.customCSS`**（液态玻璃渐变、柔和描边、圆角、`.dark` 适配）；特殊边框可配 `nineSlice` 九宫格 | 同左（纯 CSS 零开销、120Hz） |
 | **2. 卡片角花 / 顶边装饰** | 只画 `border-top`+`border-right` 直角线或 `✦` | **`settingsCard.ornamentCSS`** 内嵌透明底主题角标/顶边贴纸 PNG（`background-image: url("data:image/png;base64,...")` + `background-size: contain`，支持 `.dark` 换图） | `ornamentCSS` 内嵌**具象主题多层彩色 SVG**（云朵/花枝/萌宠探头/古印，非折角线） |
-| **3. 图标底座 & 全站 74 图标** | 全部裸系统符号不换样式 | **全站核心槽位用透明底 PNG 贴纸**（`assets/icon_*.png`，`useOriginalColors: true`）；其余 SF Symbol 槽位用 **`settingsCard.iconBadgeCSS`**（柔和玻璃/渐变或透明 PNG 底座框） | `iconOverrides` 选贴合气质的 SF Symbol + `iconBadgeCSS` 定制主题色渐变/印章底座 |
+| **3. 图标底座 & 全站 90 图标** | 全部裸系统符号不换样式 | **全站核心槽位用透明底 PNG 贴纸**（`assets/icon_*.png`，`useOriginalColors: true`）；其余 SF Symbol 槽位用 **`settingsCard.iconBadgeCSS`**（柔和玻璃/渐变或透明 PNG 底座框） | `iconOverrides` 选贴合气质的 SF Symbol + `iconBadgeCSS` 定制主题色渐变/印章底座 |
 | **4. 章节标题** | 仅一条 `border-bottom` 横线 | **`chapterTitleCSS`**：CSS 眉题/字体排版 + `background-image: url("data:image/png;base64,...")` 放置透明底主题插画（如角色礼盒、山水卷轴、花环，底部或顶部居中） | `chapterTitleCSS`：CSS 排版 + 具象主题多层 SVG 插画（非单调菱形线） |
 | **5. 段评气泡** | 单调单色椭圆胶囊 | **`commentBubbleCSS`**：浅/深双模透明底主题异形气泡 PNG（如云朵耳/花瓣/星月/竹简牌）+ `commentStyle` 固定宽高与文字偏移微调 | `commentBubbleCSS`：具象主题异形轮廓多层 SVG 气泡 + `svg-cap-insets` |
 | **6. 神评卡片 / 章末热评栏** | 仅一根左竖条 | **`godCommentCSS` / `chapterBar.customCSS`**：CSS 液态玻璃渐变卡片 + 右下/右上角透明底主题小角标 PNG | CSS 渐变卡片 + 具象主题角花 SVG（`chapterBar.decorationSVG` 或 CSS 嵌入） |
@@ -150,7 +150,7 @@
 | `commentStyle` | `Object` | 是 | 段评气泡自由几何、神评卡片与章末「本章说」玻璃热评栏 |
 | `headerFooter` | `Object` | 是 | 阅读器页眉页脚 6 槽位、微胶囊与进度条样式 |
 | `typographyPreset` | `Object?` | 建议填 | 联动正文排版预设（字号、行段字距、四向独立边距、自定义字体） |
-| `iconOverrides` | `Map` | 建议填 | **74 个全站交互图标槽位**覆盖字典（精确 Key 见第四章） |
+| `iconOverrides` | `Map` | 建议填 | **90 个全站交互图标槽位**覆盖字典（精确 Key 见第四章） |
 | `chapterTitleCSS` | `String?` | 建议填 | 章节标题 CSS（排版骨架 + 透明 PNG 主题插画或具象主题 SVG） |
 | `commentBubbleCSS` | `String?` | 建议填 | 段评气泡 CSS（浅/深双模透明 PNG 主题气泡贴纸或具象异形 SVG） |
 | `godCommentCSS` | `String?` | 建议填 | 神评卡片 CSS（玻璃渐变卡片 + 透明 PNG 主题角标或具象 SVG） |
@@ -326,7 +326,7 @@
 
 ---
 
-## 四、`iconOverrides` 全量 74 个全站图标槽位清单
+## 四、`iconOverrides` 全量 90 个全站图标槽位清单
 
 每个槽位值结构：
 ```json
@@ -339,23 +339,38 @@
   "useOriginalColors": true
 }
 ```
-- **`.qtheme` 透明贴纸主题包（强烈推荐）**：把统一手绘/插画风格的透明底 PNG 放进 `assets/` 并填纯文件名到 `imageFilename`（彩色贴纸必须设 **`"useOriginalColors": true`**，单色剪影随主题强调色才设 `false`）；底部 5 个 Tab 槽位支持 **4 态 PNG**（浅未选 / 浅选中 / 深未选 / 深选中），推荐 `128×128px` 或 `256×256px` 且图案占画布 `80%–90%`。
-- **纯 JSON / 未画图槽位**：填真实存在的 iOS SF Symbols `symbolName`（严禁编造不存在的符号名如 `compass`/`anchor`/`scroll`，填错会自动回退默认符号），图片字段置 `null` 或省略；**未填写的槽位自动保持默认图标，100% 兼容旧 40 槽主题包**。
+- **`.qtheme` 透明贴纸主题包（强烈推荐）**：把统一手绘/插画风格的透明底 PNG 放进 `assets/` 并填纯文件名到 `imageFilename`（彩色贴纸必须设 **`"useOriginalColors": true`**，单色剪影随主题强调色才设 `false`）；底部 6 个 Tab 槽位（含新增 `tabAICompanion` 伴读）均支持 **4 态 PNG**（浅未选 / 浅选中 / 深未选 / 深选中），推荐 `128×128px` 或 `256×256px` 且图案占画布 `80%–90%`。
+- **纯 JSON / 未画图槽位**：填真实存在的 iOS SF Symbols `symbolName`（严禁编造不存在的符号名如 `compass`/`anchor`/`scroll`，填错会自动回退默认符号），图片字段置 `null` 或省略；**未填写的槽位自动保持默认图标，100% 兼容旧主题包**。
 
-### 全量 74 个精确 Key（按 5 大分组）
+### 全量 90 个精确 Key（按 5 大分组）
 
 | 分组 | 精确 Key | 界面位置 | 默认 SF Symbol |
 | :--- | :--- | :--- | :--- |
-| **1. 底部导航栏（5）** | `tabBookshelf` | 书架（兼听书迷你窗阅读态） | `books.vertical.fill` |
+| **1. 底部导航栏（6）** | `tabBookshelf` | 书架（兼听书迷你窗阅读态） | `books.vertical.fill` |
 | | `tabDiscover` | 发现 | `safari` |
+| | `tabAICompanion` | 伴读（AI 伴读独立 Tab） | `sparkles.rectangle.stack` |
 | | `tabJournal` | 手账 | `chart.bar.xaxis` |
 | | `tabSettings` | 设置 | `gearshape` |
 | | `tabSearch` | 搜索 | `magnifyingglass` |
-| **2. 书架·发现·手帐（13）** | `bookshelfImport` | 书架导入书籍 | `plus` |
-| | `bookshelfRadar` | 追更雷达 | `dot.radiowaves.left.and.right` |
+| **2. 书架·发现·手帐（27）** | `bookshelfImport` | 书架顶部导入菜单按钮 | `plus` |
+| | `bookshelfImportFile` | 书架 `+` 菜单 · 从文件导入书籍/主题/书源 | `folder.badge.plus` |
+| | `bookshelfWebArticle` | 书架 `+` 菜单 · 收录网页长文 | `globe.badge.chevron.backward` |
+| | `bookshelfRadar` | 书架菜单 · 追更雷达 | `dot.radiowaves.left.and.right` |
 | | `bookshelfDailyDigest` | 今日追更合刊连读 | `newspaper.fill` |
 | | `bookshelfStats` | 书架跳转阅读手账 | `chart.bar.xaxis` |
-| | `bookshelfMore` | 书架右上角更多菜单 | `ellipsis` |
+| | `bookshelfMore` | 书架右上角更多菜单按钮 | `ellipsis` |
+| | `bookshelfSearch` | 书架更多菜单 · 搜索书架 | `magnifyingglass` |
+| | `bookshelfFullTextSearch` | 书架更多菜单 · 全书库正文与笔记全文检索 | `text.magnifyingglass` |
+| | `bookshelfLayoutMode` | 书架更多菜单 · 书架视图 | `books.vertical` |
+| | `bookshelfProgressStyle` | 书架更多菜单 · 进度图案 | `moonphase.waxing.crescent` |
+| | `bookshelfSortOrder` | 书架更多菜单 · 排序方式 | `arrow.up.arrow.down` |
+| | `bookshelfCollections` | 书架更多菜单 · 作品合集与宇宙时间线 | `books.vertical` |
+| | `bookshelfBlindBox` | 书架更多菜单 · 书荒盲盒今日抽书 | `sparkles` |
+| | `bookshelfHealthCheck` | 书架更多菜单 · 书架一键体检 | `wand.and.stars` |
+| | `bookshelfBatchCover` | 书架更多菜单 · 批量补齐封面 | `photo.badge.plus` |
+| | `bookshelfFattenGoal` | 书架更多菜单 · 养肥开宰阈值提醒 | `hourglass.badge.plus` |
+| | `bookshelfBatchManage` | 书架更多菜单 · 批量整理书籍 | `checklist` |
+| | `bookshelfPrivateVault` | 书架更多菜单 · 藏书暗格（私密书架） | `lock.shield` |
 | | `discoverFilter` | 发现页分类筛选 | `line.3.horizontal.decrease.circle` |
 | | `discoverTasteFilter` | 发现页口味画像与防雷 | `slider.horizontal.3` |
 | | `discoverSort` | 发现页聚合书源排序 | `arrow.up.arrow.down` |
@@ -364,7 +379,7 @@
 | | `journalEditLayout` | 手帐编辑布局 | `square.grid.2x2` |
 | | `journalTools` | 手帐工具箱菜单 | `sparkles.rectangle.stack` |
 | | `journalCalendar` | 手帐阅读日历开关 | `calendar` |
-| **3. 阅读与听书（20）** | `readerBack` | 阅读页返回 | `chevron.left` |
+| **3. 阅读与听书（21）** | `readerBack` | 阅读页返回 | `chevron.left` |
 | | `readerAutoPage` | 自动翻页 | `play.circle` |
 | | `readerSearch` | 书内搜索 | `magnifyingglass` |
 | | `readerSourceSwitch` | 切换书源 | `arrow.triangle.2.circlepath` |
@@ -375,6 +390,7 @@
 | | `readerNight` | 日夜切换 | `moon.fill` |
 | | `readerTypography` | 排版设置 | `textformat.size` |
 | | `readerAI` | AI 伴读 | `sparkles` |
+| | `aiMascotAvatar` | 伴读卡通悬浮形象（正文悬浮球与伴读页） | `sparkles` |
 | | `readerHighlight` | 正文高亮 | `highlighter` |
 | | `readerMore` | 阅读器右上角更多菜单 | `ellipsis` |
 | | `readerSplitCompanion` | 双栏/分屏伴读 | `rectangle.split.2x1` |
@@ -710,7 +726,7 @@
 
 ## 八、完整参考模板（Schema v5 · 主题具象装饰全量示例）
 
-> 以下 `theme.json` 为 100% 合法可直接粘贴导入的 Schema v5 示例（示范**云朵晴空主题**如何用 CSS 骨架搭配具象云朵星芒角花、云朵异形段评气泡、晴空章节标题插画与 74 全槽位；在制作全量 `.qtheme` 压缩包时，将下例 CSS 中的 `data:image/svg+xml,...` 替换为压缩后的**透明底主题 PNG** `data:image/png;base64,...`，并将 `iconOverrides.*.imageFilename` 指向 `assets/icon_*.png` 且设 `"useOriginalColors": true` 即可）：
+> 以下 `theme.json` 为 100% 合法可直接粘贴导入的 Schema v5 示例（示范**云朵晴空主题**如何用 CSS 骨架搭配具象云朵星芒角花、云朵异形段评气泡、晴空章节标题插画与 90 全槽位；在制作全量 `.qtheme` 压缩包时，将下例 CSS 中的 `data:image/svg+xml,...` 替换为压缩后的**透明底主题 PNG** `data:image/png;base64,...`，并将 `iconOverrides.*.imageFilename` 指向 `assets/icon_*.png` 且设 `"useOriginalColors": true` 即可）：
 
 ```json
 {
@@ -877,14 +893,31 @@
   "iconOverrides": {
     "tabBookshelf": { "symbolName": "book.closed.fill", "imageFilename": null, "useOriginalColors": false },
     "tabDiscover": { "symbolName": "safari.fill", "imageFilename": null, "useOriginalColors": false },
+    "tabAICompanion": { "symbolName": "sparkles.rectangle.stack", "imageFilename": null, "useOriginalColors": false },
     "tabJournal": { "symbolName": "chart.bar.xaxis", "imageFilename": null, "useOriginalColors": false },
     "tabSettings": { "symbolName": "gearshape.fill", "imageFilename": null, "useOriginalColors": false },
     "tabSearch": { "symbolName": "magnifyingglass", "imageFilename": null, "useOriginalColors": false },
     "bookshelfImport": { "symbolName": "plus.circle.fill", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfImportFile": { "symbolName": "folder.badge.plus", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfWebArticle": { "symbolName": "globe.badge.chevron.backward", "imageFilename": null, "useOriginalColors": false },
     "bookshelfRadar": { "symbolName": "dot.radiowaves.left.and.right", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfDailyDigest": { "symbolName": "newspaper.fill", "imageFilename": null, "useOriginalColors": false },
     "bookshelfStats": { "symbolName": "chart.bar.xaxis", "imageFilename": null, "useOriginalColors": false },
     "bookshelfMore": { "symbolName": "ellipsis.circle", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfSearch": { "symbolName": "magnifyingglass", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfFullTextSearch": { "symbolName": "text.magnifyingglass", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfLayoutMode": { "symbolName": "books.vertical", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfProgressStyle": { "symbolName": "moonphase.waxing.crescent", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfSortOrder": { "symbolName": "arrow.up.arrow.down", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfCollections": { "symbolName": "books.vertical", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfBlindBox": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfHealthCheck": { "symbolName": "wand.and.stars", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfBatchCover": { "symbolName": "photo.badge.plus", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfFattenGoal": { "symbolName": "hourglass.badge.plus", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfBatchManage": { "symbolName": "checklist", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfPrivateVault": { "symbolName": "lock.shield", "imageFilename": null, "useOriginalColors": false },
     "discoverFilter": { "symbolName": "line.3.horizontal.decrease.circle", "imageFilename": null, "useOriginalColors": false },
+    "discoverTasteFilter": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
     "discoverSort": { "symbolName": "arrow.up.arrow.down", "imageFilename": null, "useOriginalColors": false },
     "discoverManage": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
     "journalAddWidget": { "symbolName": "plus.circle.fill", "imageFilename": null, "useOriginalColors": false },
@@ -902,6 +935,7 @@
     "readerNight": { "symbolName": "moon.stars.fill", "imageFilename": null, "useOriginalColors": false },
     "readerTypography": { "symbolName": "textformat.size", "imageFilename": null, "useOriginalColors": false },
     "readerAI": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
+    "aiMascotAvatar": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
     "readerHighlight": { "symbolName": "highlighter", "imageFilename": null, "useOriginalColors": false },
     "readerMore": { "symbolName": "ellipsis.circle", "imageFilename": null, "useOriginalColors": false },
     "readerSplitCompanion": { "symbolName": "rectangle.split.2x1", "imageFilename": null, "useOriginalColors": false },

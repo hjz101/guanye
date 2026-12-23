@@ -186,42 +186,7 @@ struct AICompanionHubView: View {
                 }
             }
             .studyCanvas(palette)
-            .navigationTitle("AI 伴读")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showAddBookSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                            .frame(width: 34, height: 34)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("为书架书籍新建 AI 档案")
-
-                    Button {
-                        showMascotPicker = true
-                    } label: {
-                        AIMascotAvatarView(size: 26)
-                            .frame(width: 34, height: 34)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("伴读卡通形象与人物画风设置")
-
-                    Button {
-                        showAISettings = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.inkPrimary)
-                            .frame(width: 34, height: 34)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("AI 伴读模型与用量设置")
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { bookID in
                 if let book = readableBooks.first(where: { $0.id == bookID }) {
                     BookAIArchiveDetailView(book: book, palette: palette)
@@ -272,9 +237,61 @@ struct AICompanionHubView: View {
         }
     }
 
+    private var companionHeaderBar: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text("AI 伴读")
+                .font(.appTitle(size: 32, weight: .bold, palette: palette))
+                .foregroundStyle(palette.inkPrimary)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 2) {
+                Button {
+                    showAddBookSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("为书架书籍新建 AI 档案")
+
+                Button {
+                    showMascotPicker = true
+                } label: {
+                    AIMascotAvatarView(size: 26)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("伴读卡通形象与人物画风设置")
+
+                Button {
+                    showAISettings = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("AI 伴读模型与用量设置")
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        }
+        .padding(.top, 4)
+    }
+
     private func bookListScrollView(isSplitMode: Bool) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                companionHeaderBar
+
                 AICompanionButlerCarouselCard(
                     shelfTitles: readableBooks.map(\.title),
                     collectedBooksCount: archivedSummaries.count,

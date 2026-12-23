@@ -1,6 +1,6 @@
 # 观页（NovelReader）全量自定义主题 AI 生成与创作指南（Schema v5）
 
-> 本文档严格对照 **观页 v0.2.0+** 源码编写：`ThemePack` (**Schema v5**)、`ThemeSurfaceTokens`、`ThemeNineSlice`、`ReaderCSSStyleSheet`、`ReaderCSSBoxRenderer`、`ReaderSVGRenderer`、`ThemeIconSlot`（**69 槽位 / 5 分组 + 4 态 Tab 图标**）、`AmbientSoundStore`、`JournalWidgetDefinition`（手帐小组件）、`LaunchAnimationStore`（`.guanyesplash`）、`LoadingAnimationStore`（`.guanyeloader` / `customSticker`）、`ThemeArchiveService`（`.qtheme` / `.qthemeset` / `.qipreset`）与 `ExternalThemeImportAdapter`（`.red` / `.qitheme` / `.styles`）。
+> 本文档严格对照 **观页 v0.3.0+** 源码编写：`ThemePack` (**Schema v5**)、`ThemeSurfaceTokens`、`ThemeNineSlice`、`ReaderCSSStyleSheet`、`ReaderCSSBoxRenderer`、`ReaderSVGRenderer`、`ThemeIconSlot`（**74 槽位 / 5 分组 + 4 态 Tab 图标**）、`AmbientSoundStore`、`JournalWidgetDefinition`（手帐小组件）、`LaunchAnimationStore`（`.guanyesplash`）、`LoadingAnimationStore`（`.guanyeloader` / `customSticker`）、`ThemeArchiveService`（`.qtheme` / `.qthemeset` / `.qipreset`）与 `ExternalThemeImportAdapter`（`.red` / `.qitheme` / `.styles`）。
 >
 > **核心视觉创作铁律：所有视觉部件必须深度贴合主题形象，绝不允许用单调线条、普通直角框或通用符号敷衍！**
 > 技术分工采用 **「CSS 为骨架与动效层（优先） × 透明底 PNG 贴纸为主题主体插画层 × 具象 SVG 为轻量辅助层」**：
@@ -24,18 +24,18 @@
 [在这里写你的主题风格描述，例如：玉桂狗晴空奶油风，浅色像软绵云朵与浅天蓝水彩，深色像星夜深蓝梦境，全套配件统一为软萌手绘水彩风的透明底玉桂狗贴纸（茶杯/云朵/星星/小书本挂件元素）]
 
 【视觉美术铁律：禁止单调线条敷衍，全站落地透明主题贴纸！】
-1. **严禁敷衍式几何线条**：卡片角花、顶边装饰、章节标题、段评气泡、神评卡片、手帐小组件、启幕启动动画、加载动画**一律禁止**只用普通 `border` 折角线、单调直线、空白圆环或通用符号（如 `✦`）应付！每一处视觉位都必须带有鲜明、统一的主题元素与形象。
-2. **「CSS 骨架 × 透明底 PNG 贴纸插画 × SVG 辅助」三维分工**：
+1. **严禁敷衍式几何线条**：卡片角花、顶边装饰、章节标题、段评气泡、神评卡片、启幕启动动画、加载动画**一律禁止**只用普通 `border` 折角线、单调直线、空白圆环或通用符号（如 `✦`）应付！每一处视觉位都必须带有鲜明、统一的主题元素与形象。
+2. **严禁附带阅读手帐小组件**：`.qtheme` 主题包**不要生成或打包** `widgets/*.guanyewidget.json` 手帐小组件（客户端导入主题时已忽略手帐小组件，避免污染用户的阅读手帐看板）。
+3. **「CSS 骨架 × 透明底 PNG 贴纸插画 × SVG 辅助」三维分工**：
    - **CSS 负责骨架与动效（优先）**：用原生 CSS 编写卡片盒模型、液态玻璃渐变、圆角阴影、字体排版、定位缩放、`.dark` / `@media (prefers-color-scheme: dark)` 日夜切换与 `@keyframes` 动画。
-   - **透明底 PNG 贴纸负责主体形象（核心必选）**：围绕主题生成一整套**画风完全一致（线稿粗细、笔触质感、配色、光影统一）的真透明背景 PNG（RGBA 透明通道，严禁白底、灰底或假棋盘格底，主体占画布 80%–90%）**，并全部嵌入到以下 8 大视觉位：
-     1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 5 Tab + 书架/发现/手帐顶栏 + 阅读器 HUD + 听书控制台 + 设置高频入口，完整支持 69 槽位）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
+   - **透明底 PNG 贴纸负责主体形象（核心必选）**：围绕主题生成一整套**画风完全一致（线稿粗细、笔触质感、配色、光影统一）的真透明背景 PNG（RGBA 透明通道，严禁白底、灰底或假棋盘格底，主体占画布 80%–90%）**，并全部嵌入到以下 7 大视觉位：
+     1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 6 Tab + 书架/发现/手帐顶栏与书架菜单 + 阅读器 HUD + 伴读形象 + 听书控制台 + 设置高频入口，完整支持 90 槽位）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
      2) **卡片角花 / 顶边装饰（`settingsCard.ornamentCSS`）**：在 `.card-ornament` 中通过 `background-image: url("data:image/png;base64,...")` 嵌入压缩后的透明底主题角标贴纸（如角色探头、云朵小杯、花枝印章、武器徽记；推荐 `96–160px`、`10–35 KB`，必须写 `background-size: contain; background-position: center; background-repeat: no-repeat;` 防止拉伸；可选为 `.dark .card-ornament` 替换深色版贴纸）。
      3) **图标底座（`settingsCard.iconBadgeCSS`）**：用 CSS 柔光渐变/描边或透明 PNG 主题徽章底座，烘托未替换为 PNG 的系统符号图标。
      4) **章节标题插画（`chapterTitleCSS`）**：CSS 控制眉题 `.chapter-kicker` 与主标题字体/间距，同时用 `background-image: url("data:image/png;base64,...")` + `background-size: 132px 114px; background-position: bottom center; background-repeat: no-repeat; padding-bottom: 122px;` 在标题下方/上方放置一张透明底主题插画贴纸（推荐 `240–320px`，`18–55 KB`）。
      5) **段评气泡贴纸（`commentBubbleCSS` + `commentStyle`）**：为浅色和深色分别制作透明底主题异形气泡 PNG（如云朵耳气泡、花瓣泡泡、剑气印牌、星月对话泡，`128–192px`，`8–30 KB`），嵌入 `.comment-bubble` 与 `.dark .comment-bubble` 的 `background-image: url("data:image/png;base64,...")`，并配套调好 `commentStyle.bubbleWidth` / `bubbleHeight` / `bubbleTextSize` / `bubbleTextOffsetX` / `bubbleTextOffsetY`，确保评论数字稳稳居中在气泡空白区，不被图案遮挡。
      6) **神评卡片 / 章末热评栏（`godCommentCSS` / `commentStyle.chapterBar.customCSS`）**：CSS 磨砂渐变卡片 + 角落透明底主题小角标 PNG（`background-position: right bottom; background-size: 44px 44px; background-repeat: no-repeat; padding-right: 52px;`）。
-     7) **手帐小组件（`widgets/*.guanyewidget.json`）**：`engine: "html"`，CSS 打造主题色液态玻璃卡片排版，并在卡片右侧/角落用 `<img class="mascot" src="data:image/png;base64,..." />` 嵌入透明底主题吉祥物/挂件插画（`128–200px`，单组件总模板 ≤ `256 KB`），严禁 `<script>` 与外链。
-     8) **启幕启动动画（`splash/*.guanyesplash`）与加载动画（`loader/*.guanyeloader`）**：
+     7) **启幕启动动画（`splash/*.guanyesplash`）与加载动画（`loader/*.guanyeloader`）**：
         - 启动动画：`kind: "htmlBundle"`（≤ `256 KB`），用 CSS `@keyframes` 做入场浮现/漂浮/光晕背景，中心用 `<img class="mascot" src="data:image/png;base64,..." />` 展示透明底主题主视觉角色（或直接用 `kind: "animatedImage"` 透明动图，≤ `12 MB`）；
         - 加载动画：**优先用 `kind: "customSticker"`**（直接塞入透明底主题贴纸 `mediaBase64` + `mediaExtension: "png"` + `stickerMotion: "bounce" | "pulse" | "spin"`，≤ `8 MB`）或 `kind: "animatedImage"`（透明多帧 GIF/APNG/WebP），让章节加载变成活泼的主题小贴纸动效！
    - **SVG 仅作轻量辅助**：仅在需随 `var(--accent)` 变色的零星点缀（如星光、飘雪、背景光斑）时使用极简 SVG（≤ 12 KB，上限 32 KB，带 `viewBox`，禁 `<script>` 和外链）。
@@ -43,7 +43,7 @@
 【全量输出清单（严格遵守 Schema v5 规范）】
 1. `theme.json`（`version: 5`，`isBuiltIn: false`）：完整填写 `surfaceTokens`、`chrome`（含 `canvasGlowIntensity`、`backgroundImageFilename`/`darkBackgroundImageFilename`、`defaultCoverLightFilenames`/`defaultCoverDarkFilenames`、`settingsCard`）、`readerPaper`（`linkPaperColors: true` + 日夜双模纸面）、`chapterTitle` + `chapterTitleCSS`、`commentStyle`（含 `chapterBar`）+ `commentBubbleCSS` + `godCommentCSS`、`headerFooter`、`typographyPreset`、`iconOverrides`。
 2. `assets/`：浅/深全局壁纸、浅/深阅读纸壁纸、浅/深默认封面池、透明底 PNG 图标集（JSON 内只写纯文件名，不写 `assets/` 前缀）。
-3. `splash/*.guanyesplash`、`loader/*.guanyeloader`、`widgets/*.guanyewidget.json`、`bundle.json`（绑定匹配氛围的内置伴读白噪音 `builtin.ambient.nightRain` / `fireplace` / `oceanWave` / `breezeLeaves` 或 `ambient/` 音频）。
+3. `splash/*.guanyesplash`、`loader/*.guanyeloader`、`bundle.json`（绑定匹配氛围的内置伴读白噪音 `builtin.ambient.nightRain` / `fireplace` / `oceanWave` / `breezeLeaves` 或 `ambient/` 音频；**不要生成 `widgets/` 手帐小组件**）。
 4. 严格校验：
    - 所有透明 PNG 用程序确认含 Alpha 透明通道且无残留纯白底块；
    - 次级墨色 CSS 变量严格写 `var(--ink-secondary)`（不是 `--secondary-ink`）；
@@ -59,38 +59,37 @@
 
 ````markdown
 你是「观页（NovelReader）」iOS 27 液态玻璃阅读器的资深主题设计师。
-当前为纯文本直出模式，请根据我描述的主题风格，输出**1 份完整合法、可直接粘贴导入的 Schema v5 `theme.json`**（以及可选 `launch.guanyesplash` / `loader.guanyeloader` / `widget.guanyewidget.json`）。
+当前为纯文本直出模式，请根据我描述的主题风格，输出**1 份完整合法、可直接粘贴导入的 Schema v5 `theme.json`**（以及可选 `launch.guanyesplash` / `loader.guanyeloader`；**不要**生成阅读手帐小组件）。
 
 【我的主题风格需求】
 [在这里写你的主题风格描述]
 
 【严格美术与技术规则（CSS 骨架 + 具象主题多层 SVG，严禁普通线条敷衍！）】
-1. **禁止冷冰冰的几何线条**：角花、章节标题、段评气泡、神评卡片、手帐小组件、启幕与加载动效**严禁**只画直线、折角边框或空白圆圈！
+1. **禁止冷冰冰的几何线条**：角花、章节标题、段评气泡、神评卡片、启幕与加载动效**严禁**只画直线、折角边框或空白圆圈！
 2. **CSS 为骨架与动效层（优先）**：卡片盒模型、圆角、液态玻璃渐变、阴影、字体、间距、`.dark` 日夜联动与 `@keyframes` 全部用原生 CSS 编写。
 3. **具象主题多层彩色 SVG 承担视觉主角**：因为纯文本模式无法附带 PNG 文件，请为以下部位**手写精致、具象、呼应主题的多层彩色内联 SVG**（用 6–25 个 `<path>`/`<circle>`/`<ellipse>`/`<g>` 搭配温暖描边、高光与主体配色画出真实可辨认的主题物件——如云朵小狗耳、樱花花瓣枝、古风印章折扇、猫爪咖啡杯、帆船罗盘、星月魔法瓶，单个 SVG 控制在 1.5–12 KB，上限 32 KB，带清晰 `viewBox`，严禁 `<script>` / `<foreignObject>` / 外链）：
    - **卡片角花 `settingsCard.ornamentCSS`**：通过 `background-image: url("data:image/svg+xml,...")` + `width: 44px; height: 44px; background-size: contain; background-repeat: no-repeat;` 渲染具象主题角标（支持 `.dark .card-ornament` 换色）；
    - **章节标题 `chapterTitleCSS`**：CSS 排版 + 底部/顶部具象主题插画 SVG；
    - **段评气泡 `commentBubbleCSS`**：用具象主题异形轮廓 SVG（如云朵、猫耳、花瓣、印牌）作为气泡底图 + 配套 `svg-cap-insets` 或固定尺寸与 `commentStyle.bubbleTextOffsetX/Y` 保证数字清晰居中；
-   - **手帐小组件 / 启幕与加载动效**：CSS 卡片与 `@keyframes` 动效 + 具象主题 SVG 吉祥物/徽章插画。
-4. **纯 JSON 强约束**：所有 `*Filename` 图片字段必须填 `null`；用 `canvasGlowIntensity`（`0.35–0.65`）+ `readerPaper.texture` 营造纸面氛围；`iconOverrides` 仅填真实存在的 iOS SF Symbols 名称；次级文字变量名为 `var(--ink-secondary)`；浅色对比度 ≥ 7:1、深色 ≥ 6:1；`readerPaper.linkPaperColors: true`；JSON 内无注释无尾逗号。
+   - **启幕与加载动效**：CSS 舞台与 `@keyframes` 动效 + 具象主题 SVG 吉祥物/徽章插画。
+4. **纯 JSON 强约束**：所有 `*Filename` 图片字段必须填 `null`；用 `canvasGlowIntensity`（`0.35–0.65`）营造柔和光晕氛围；`iconOverrides` 仅填真实存在的 iOS SF Symbols 名称；次级文字变量名为 `var(--ink-secondary)`；浅色对比度 ≥ 7:1、深色 ≥ 6:1；`readerPaper.linkPaperColors: true`；JSON 内无注释无尾逗号；**不要附带阅读手帐小组件**。
 ````
 
 ---
 
 ## 二、视觉架构分工矩阵、透明贴纸工艺与渲染优先级
 
-### 2.1 全站 8 大视觉位「禁止线条 vs 透明贴纸 × CSS」标准分工表
+### 2.1 全站 7 大视觉位「禁止线条 vs 透明贴纸 × CSS」标准分工表
 
 | 视觉部位 | ❌ 禁止的敷衍做法 | ✅ 全量 `.qtheme` 首选（CSS 骨架 × 透明底 PNG 贴纸） | ✅ 纯文本 JSON 兜底（CSS × 具象多层 SVG） |
 | :--- | :--- | :--- | :--- |
 | **1. 卡片盒模型（底色/描边/阴影）** | 刺眼纯黑/纯白实色块 | **`settingsCard.customCSS`**（液态玻璃渐变、柔和描边、圆角、`.dark` 适配）；特殊边框可配 `nineSlice` 九宫格 | 同左（纯 CSS 零开销、120Hz） |
 | **2. 卡片角花 / 顶边装饰** | 只画 `border-top`+`border-right` 直角线或 `✦` | **`settingsCard.ornamentCSS`** 内嵌透明底主题角标/顶边贴纸 PNG（`background-image: url("data:image/png;base64,...")` + `background-size: contain`，支持 `.dark` 换图） | `ornamentCSS` 内嵌**具象主题多层彩色 SVG**（云朵/花枝/萌宠探头/古印，非折角线） |
-| **3. 图标底座 & 全站 69 图标** | 全部裸系统符号不换样式 | **全站核心槽位用透明底 PNG 贴纸**（`assets/icon_*.png`，`useOriginalColors: true`）；其余 SF Symbol 槽位用 **`settingsCard.iconBadgeCSS`**（柔和玻璃/渐变或透明 PNG 底座框） | `iconOverrides` 选贴合气质的 SF Symbol + `iconBadgeCSS` 定制主题色渐变/印章底座 |
+| **3. 图标底座 & 全站 90 图标** | 全部裸系统符号不换样式 | **全站核心槽位用透明底 PNG 贴纸**（`assets/icon_*.png`，`useOriginalColors: true`）；其余 SF Symbol 槽位用 **`settingsCard.iconBadgeCSS`**（柔和玻璃/渐变或透明 PNG 底座框） | `iconOverrides` 选贴合气质的 SF Symbol + `iconBadgeCSS` 定制主题色渐变/印章底座 |
 | **4. 章节标题** | 仅一条 `border-bottom` 横线 | **`chapterTitleCSS`**：CSS 眉题/字体排版 + `background-image: url("data:image/png;base64,...")` 放置透明底主题插画（如角色礼盒、山水卷轴、花环，底部或顶部居中） | `chapterTitleCSS`：CSS 排版 + 具象主题多层 SVG 插画（非单调菱形线） |
 | **5. 段评气泡** | 单调单色椭圆胶囊 | **`commentBubbleCSS`**：浅/深双模透明底主题异形气泡 PNG（如云朵耳/花瓣/星月/竹简牌）+ `commentStyle` 固定宽高与文字偏移微调 | `commentBubbleCSS`：具象主题异形轮廓多层 SVG 气泡 + `svg-cap-insets` |
 | **6. 神评卡片 / 章末热评栏** | 仅一根左竖条 | **`godCommentCSS` / `chapterBar.customCSS`**：CSS 液态玻璃渐变卡片 + 右下/右上角透明底主题小角标 PNG | CSS 渐变卡片 + 具象主题角花 SVG（`chapterBar.decorationSVG` 或 CSS 嵌入） |
-| **7. 手帐小组件** | 只有纯文字和枯燥横条 | **`widgets/*.guanyewidget.json`**（`engine: "html"`）：CSS 液态玻璃布局 + `<img class="mascot" src="data:image/png;base64,..." />` 透明底主题吉祥物/挂件插画 | CSS 液态玻璃布局 + 具象主题多层彩色 SVG 插画与进度环 |
-| **8. 启幕启动动画 & 加载动画** | 纯文字淡入 / 单调几何转圈 | **启幕**：`htmlBundle` 内嵌 `<img class="mascot" src="data:image/png;base64,...">` + CSS `@keyframes` 跃出/漂浮动效（或透明 GIF/APNG）；<br>**加载**：**首选 `kind: "customSticker"`**（透明 PNG 贴纸 + `bounce`/`pulse`/`spin`）或 `animatedImage`（透明多帧动图） | **启幕 & 加载**：`htmlBundle` 纯 CSS `@keyframes` 舞台 + 具象主题多层彩色 SVG 角色/徽章动效 |
+| **7. 启幕启动动画 & 加载动画** | 纯文字淡入 / 单调几何转圈 | **启幕**：`htmlBundle` 内嵌 `<img class="mascot" src="data:image/png;base64,...">` + CSS `@keyframes` 跃出/漂浮动效（或透明 GIF/APNG）；<br>**加载**：**首选 `kind: "customSticker"`**（透明 PNG 贴纸 + `bounce`/`pulse`/`spin`）或 `animatedImage`（透明多帧动图） | **启幕 & 加载**：`htmlBundle` 纯 CSS `@keyframes` 舞台 + 具象主题多层彩色 SVG 角色/徽章动效 |
 
 ### 2.2 透明底 PNG 主题贴纸制作与压缩红线（防糊、防白边、防超限）
 
@@ -110,13 +109,12 @@
 | 章节标题插画（`chapterTitleCSS`） | CSS `data:image/png;base64,...` | `240×200` – `360×280` | `18–55 KB` | 同上 |
 | 段评气泡（`commentBubbleCSS` 浅/深） | CSS `data:image/png;base64,...` | `128×96` – `192×140` | `8–28 KB` | 同上（注意气泡中心留白放数字） |
 | 神评角标（`godCommentCSS`） | CSS `data:image/png;base64,...` | `96×96` – `128×128` | `8–25 KB` | 同上 |
-| 手帐小组件吉祥物（`widgets/*.guanyewidget.json`） | HTML `<img src="data:image/png;base64,...">` | `140×140` – `220×220` | `12–45 KB` | 单组件 HTML+CSS ≤ `256 KB` |
 | 启幕主视觉（`splash/*.guanyesplash`） | `htmlBundle` 嵌 Base64 或 `animatedImage` | `280×280` – `400×360` | `25–120 KB` | `htmlBundle` ≤ `256 KB`；`animatedImage` ≤ `12 MB` |
 | 加载贴纸（`loader/*.guanyeloader`） | **`customSticker`** `mediaBase64` 或 `animatedImage` | `160×160` – `256×256` | `15–120 KB` | 媒体 ≤ `8 MB`；`htmlBundle` ≤ `128 KB` |
 
 > **关键防踩坑提示**：
 > - `ReaderCSSStyleSheet` 中 `background-size` 默认值是 **`100% 100%`（拉伸铺满）**！因此在 `ornamentCSS`、`chapterTitleCSS`、`godCommentCSS` 嵌入透明贴纸时，**必须显式写 `background-size: contain;`**（或精确 `132px 114px`）与 `background-repeat: no-repeat;`，避免把圆形/角色贴纸压扁！
-> - 内嵌在 CSS / HTML / `.guanyewidget.json` / `.guanyesplash` 中的图片**必须写成 Base64 Data URI**（`data:image/png;base64,...` 或 `data:image/webp;base64,...`），不支持写相对路径 `url("assets/xxx.png")`；而 `iconOverrides`、壁纸、默认封面、卡片九宫格底图放在 `assets/` 目录内并在 JSON 中写**纯文件名**。
+> - 内嵌在 CSS / HTML / `.guanyesplash` 中的图片**必须写成 Base64 Data URI**（`data:image/png;base64,...` 或 `data:image/webp;base64,...`），不支持写相对路径 `url("assets/xxx.png")`；而 `iconOverrides`、壁纸、默认封面、卡片九宫格底图放在 `assets/` 目录内并在 JSON 中写**纯文件名**。
 
 ### 2.3 源码级渲染优先级（冲突时谁生效）
 
@@ -152,7 +150,7 @@
 | `commentStyle` | `Object` | 是 | 段评气泡自由几何、神评卡片与章末「本章说」玻璃热评栏 |
 | `headerFooter` | `Object` | 是 | 阅读器页眉页脚 6 槽位、微胶囊与进度条样式 |
 | `typographyPreset` | `Object?` | 建议填 | 联动正文排版预设（字号、行段字距、四向独立边距、自定义字体） |
-| `iconOverrides` | `Map` | 建议填 | **69 个全站交互图标槽位**覆盖字典（精确 Key 见第四章） |
+| `iconOverrides` | `Map` | 建议填 | **90 个全站交互图标槽位**覆盖字典（精确 Key 见第四章） |
 | `chapterTitleCSS` | `String?` | 建议填 | 章节标题 CSS（排版骨架 + 透明 PNG 主题插画或具象主题 SVG） |
 | `commentBubbleCSS` | `String?` | 建议填 | 段评气泡 CSS（浅/深双模透明 PNG 主题气泡贴纸或具象异形 SVG） |
 | `godCommentCSS` | `String?` | 建议填 | 神评卡片 CSS（玻璃渐变卡片 + 透明 PNG 主题角标或具象 SVG） |
@@ -285,6 +283,8 @@
 | `bubbleBaselineOffset` | `Double` | `-16` – `16` | `0` | 气泡相对正文基线垂直偏移 pt（正值上移） |
 | `minHotCommentCount` | `Int` | `≥ 1` | `1` | 显示热评气泡的最小评论数阈值 |
 | `godCommentStyle` | `Enum` | `"accentBar"` \| `"tintedCard"` \| `"classicBox"` | `"accentBar"` | 兜底神评卡片样式 |
+| `godCommentMaxLines` | `Int` | `0`（不限）或 `1`–`6` | `0` | 神评卡片最多显示行数（`0` 表示不限行数全文展示，`1`–`6` 截断并加省略号） |
+| `godCommentMaxCount` | `Int` | `1` – `5` | `1` | 每段神评最多显示条数（`> 1` 时自动从同段热评补齐并去重） |
 | `chapterBar` | `Object` | 见下表 | 默认对象 | 章末「本章说」液态玻璃热评预览栏 |
 
 #### `commentStyle.chapterBar` 字段表
@@ -307,15 +307,26 @@
 
 ### 3.6 `headerFooter` 与 `typographyPreset`
 
-- **`headerFooter`**：
-  - `headerLeft` / `headerCenter` / `headerRight`、`footerLeft` / `footerCenter` / `footerRight`：`"none"` \| `"bookTitle"` \| `"chapterTitle"` \| `"progressPercent"` \| `"pageNumber"` \| `"time"` \| `"battery"` \| `"timeAndBattery"`
-  - `fontSize`（`6`–`24`，推荐 `10.5`–`12`）、`opacity`（`0.0`–`1.0`，推荐 `0.42`–`0.58`）、`showHeaderDivider`（`Bool`）、`chromeStyle`（`"minimal"` \| `"glassCapsule"`）、`progressBarStyle`（`"hairline"` \| `"chapterTicks"` \| `"hidden"`）
+- **`headerFooter`**（支持全屏自由拖拽画布 + 底部阅读进度条自由自定义）：
+  - `layoutMode`：`"classicGrid"` \| `"freeCanvas"`（推荐 `"freeCanvas"` 自由拖拽排版）
+  - `headerHeight` / `footerHeight`（`14`–`72`，默认 `28` / `26`，控制顶/底页眉页脚区域高度 pt）
+  - `useSeparateFirstPageLayout`（`Bool`，是否开启章节首页独立页眉页脚布局）
+  - `freeWidgets` / `firstPageWidgets`（`[ReaderFreeMarginWidget]`，每项含 `kind`、`xRatio` `0`–`1`、`yRatio` `0`–`1`、`anchor` `"leading"|"center"|"trailing"`、可选 `fontSize` `8`–`22`、`opacity` `0.15`–`1.0`、`rotationDegrees` `-180`–`180`、`widthRatio` `0.15`–`1.0`、`customText`、`customDateFormat`）
+  - `headerLeft` / `headerCenter` / `headerRight`、`footerLeft` / `footerCenter` / `footerRight`（经典兼容字段）：`"none"` \| `"bookTitle"` \| `"chapterTitle"` \| `"progressPercent"` \| `"pageNumber"` \| `"time"` \| `"battery"` \| `"timeAndBattery"`
+  - `fontSize`（`6`–`24`，推荐 `10.5`–`12`）、`opacity`（`0.0`–`1.0`，推荐 `0.42`–`0.58`）、`showHeaderDivider`（`Bool`）、`chromeStyle`（`"minimal"` \| `"glassCapsule"`）
+  - **底部阅读进度条自定义字段**：
+    - `progressBarStyle`：`"hairline"`（发丝细线） \| `"chapterTicks"`（章节刻度） \| `"glowCapsule"`（柔光胶囊） \| `"hidden"`（隐藏）
+    - `progressBarHeight`（`Double`，`1.0`–`8.0` pt，默认 `2.0`）
+    - `progressBarCornerRadius`（`Double`，`0.0`–`4.0` pt，默认 `1.0`）
+    - `progressBarWidthRatio`（`Double`，`0.2`–`1.0`，默认 `1.0`，控制进度条居中宽度占比）
+    - `progressBarFillColorHex`（`String?`，`#RRGGBB`，自定义已读进度填充色，省略则自动跟随主题强调色/墨色）
+    - `progressBarTrackColorHex`（`String?`，`#RRGGBB`，自定义进度条背景轨道色，省略则自动淡隐适配）
 - **`typographyPreset`（可选）**：
   - `fontFamily`（`"system"` \| `"pingfang"` \| `"songti"` \| `"kaiti"`）、`customFontPostScriptName`（`String?`，搭配 `.qtheme` 内 `fonts/*.ttf` 自动注册绑定）、`fontSize`（`12`–`40`，推荐 `18`–`21`）、`lineSpacing`（`0`–`40`，推荐 `9`–`13`）、`paragraphSpacing`（`0`–`60`，推荐 `12`–`18`）、`horizontalMargin` / `leftMargin` / `rightMargin`（`8`–`100`，推荐 `20`–`26`）、`verticalMarginTop` / `verticalMarginBottom`（`0`–`64`，推荐 `12`–`20`）、`letterSpacing`（`-1`–`8`，推荐 `0.2`–`0.6`）、`firstLineIndentEnabled`（`Bool`）、`textAlignment`（`"justified"` \| `"leading"`）
 
 ---
 
-## 四、`iconOverrides` 全量 69 个全站图标槽位清单
+## 四、`iconOverrides` 全量 90 个全站图标槽位清单
 
 每个槽位值结构：
 ```json
@@ -328,30 +339,47 @@
   "useOriginalColors": true
 }
 ```
-- **`.qtheme` 透明贴纸主题包（强烈推荐）**：把统一手绘/插画风格的透明底 PNG 放进 `assets/` 并填纯文件名到 `imageFilename`（彩色贴纸必须设 **`"useOriginalColors": true`**，单色剪影随主题强调色才设 `false`）；底部 5 个 Tab 槽位支持 **4 态 PNG**（浅未选 / 浅选中 / 深未选 / 深选中），推荐 `128×128px` 或 `256×256px` 且图案占画布 `80%–90%`。
-- **纯 JSON / 未画图槽位**：填真实存在的 iOS SF Symbols `symbolName`（严禁编造不存在的符号名如 `compass`/`anchor`/`scroll`，填错会自动回退默认符号），图片字段置 `null` 或省略；**未填写的槽位自动保持默认图标，100% 兼容旧 40 槽主题包**。
+- **`.qtheme` 透明贴纸主题包（强烈推荐）**：把统一手绘/插画风格的透明底 PNG 放进 `assets/` 并填纯文件名到 `imageFilename`（彩色贴纸必须设 **`"useOriginalColors": true`**，单色剪影随主题强调色才设 `false`）；底部 6 个 Tab 槽位（含新增 `tabAICompanion` 伴读）均支持 **4 态 PNG**（浅未选 / 浅选中 / 深未选 / 深选中），推荐 `128×128px` 或 `256×256px` 且图案占画布 `80%–90%`。
+- **纯 JSON / 未画图槽位**：填真实存在的 iOS SF Symbols `symbolName`（严禁编造不存在的符号名如 `compass`/`anchor`/`scroll`，填错会自动回退默认符号），图片字段置 `null` 或省略；**未填写的槽位自动保持默认图标，100% 兼容旧主题包**。
 
-### 全量 69 个精确 Key（按 5 大分组）
+### 全量 90 个精确 Key（按 5 大分组）
 
 | 分组 | 精确 Key | 界面位置 | 默认 SF Symbol |
 | :--- | :--- | :--- | :--- |
-| **1. 底部导航栏（5）** | `tabBookshelf` | 书架（兼听书迷你窗阅读态） | `books.vertical.fill` |
+| **1. 底部导航栏（6）** | `tabBookshelf` | 书架（兼听书迷你窗阅读态） | `books.vertical.fill` |
 | | `tabDiscover` | 发现 | `safari` |
+| | `tabAICompanion` | 伴读（AI 伴读独立 Tab） | `sparkles.rectangle.stack` |
 | | `tabJournal` | 手账 | `chart.bar.xaxis` |
 | | `tabSettings` | 设置 | `gearshape` |
 | | `tabSearch` | 搜索 | `magnifyingglass` |
-| **2. 书架·发现·手帐（11）** | `bookshelfImport` | 书架导入书籍 | `plus` |
-| | `bookshelfRadar` | 追更雷达 | `dot.radiowaves.left.and.right` |
+| **2. 书架·发现·手帐（27）** | `bookshelfImport` | 书架顶部导入菜单按钮 | `plus` |
+| | `bookshelfImportFile` | 书架 `+` 菜单 · 从文件导入书籍/主题/书源 | `folder.badge.plus` |
+| | `bookshelfWebArticle` | 书架 `+` 菜单 · 收录网页长文 | `globe.badge.chevron.backward` |
+| | `bookshelfRadar` | 书架菜单 · 追更雷达 | `dot.radiowaves.left.and.right` |
+| | `bookshelfDailyDigest` | 今日追更合刊连读 | `newspaper.fill` |
 | | `bookshelfStats` | 书架跳转阅读手账 | `chart.bar.xaxis` |
-| | `bookshelfMore` | 书架右上角更多菜单 | `ellipsis` |
+| | `bookshelfMore` | 书架右上角更多菜单按钮 | `ellipsis` |
+| | `bookshelfSearch` | 书架更多菜单 · 搜索书架 | `magnifyingglass` |
+| | `bookshelfFullTextSearch` | 书架更多菜单 · 全书库正文与笔记全文检索 | `text.magnifyingglass` |
+| | `bookshelfLayoutMode` | 书架更多菜单 · 书架视图 | `books.vertical` |
+| | `bookshelfProgressStyle` | 书架更多菜单 · 进度图案 | `moonphase.waxing.crescent` |
+| | `bookshelfSortOrder` | 书架更多菜单 · 排序方式 | `arrow.up.arrow.down` |
+| | `bookshelfCollections` | 书架更多菜单 · 作品合集与宇宙时间线 | `books.vertical` |
+| | `bookshelfBlindBox` | 书架更多菜单 · 书荒盲盒今日抽书 | `sparkles` |
+| | `bookshelfHealthCheck` | 书架更多菜单 · 书架一键体检 | `wand.and.stars` |
+| | `bookshelfBatchCover` | 书架更多菜单 · 批量补齐封面 | `photo.badge.plus` |
+| | `bookshelfFattenGoal` | 书架更多菜单 · 养肥开宰阈值提醒 | `hourglass.badge.plus` |
+| | `bookshelfBatchManage` | 书架更多菜单 · 批量整理书籍 | `checklist` |
+| | `bookshelfPrivateVault` | 书架更多菜单 · 藏书暗格（私密书架） | `lock.shield` |
 | | `discoverFilter` | 发现页分类筛选 | `line.3.horizontal.decrease.circle` |
+| | `discoverTasteFilter` | 发现页口味画像与防雷 | `slider.horizontal.3` |
 | | `discoverSort` | 发现页聚合书源排序 | `arrow.up.arrow.down` |
 | | `discoverManage` | 发现页管理书源 | `slider.horizontal.3` |
 | | `journalAddWidget` | 手帐添加小组件 | `plus` |
 | | `journalEditLayout` | 手帐编辑布局 | `square.grid.2x2` |
 | | `journalTools` | 手帐工具箱菜单 | `sparkles.rectangle.stack` |
 | | `journalCalendar` | 手帐阅读日历开关 | `calendar` |
-| **3. 阅读与听书（20）** | `readerBack` | 阅读页返回 | `chevron.left` |
+| **3. 阅读与听书（21）** | `readerBack` | 阅读页返回 | `chevron.left` |
 | | `readerAutoPage` | 自动翻页 | `play.circle` |
 | | `readerSearch` | 书内搜索 | `magnifyingglass` |
 | | `readerSourceSwitch` | 切换书源 | `arrow.triangle.2.circlepath` |
@@ -362,6 +390,7 @@
 | | `readerNight` | 日夜切换 | `moon.fill` |
 | | `readerTypography` | 排版设置 | `textformat.size` |
 | | `readerAI` | AI 伴读 | `sparkles` |
+| | `aiMascotAvatar` | 伴读卡通悬浮形象（正文悬浮球与伴读页） | `sparkles` |
 | | `readerHighlight` | 正文高亮 | `highlighter` |
 | | `readerMore` | 阅读器右上角更多菜单 | `ellipsis` |
 | | `readerSplitCompanion` | 双栏/分屏伴读 | `rectangle.split.2x1` |
@@ -371,7 +400,7 @@
 | | `audioAmbient` | 听书控制台 · 伴读白噪音 | `waveform` |
 | | `audioSleepTimer` | 听书控制台 · 睡眠定时 | `moon.zzz` |
 | | `audioTOC` | 听书控制台 · 剧集/目录 | `list.bullet` |
-| **4. 设置功能入口（23）** | `settingsTheme` | 外观与主题 | `paintpalette` |
+| **4. 设置功能入口（24）** | `settingsTheme` | 外观与主题 | `paintpalette` |
 | | `settingsSources` | 开源书源 3.0 | `doc.text.magnifyingglass` |
 | | `settingsAPI` | 自有后端 API | `server.rack` |
 | | `settingsOPDS` | 私有书库 OPDS | `books.vertical.circle` |
@@ -388,21 +417,24 @@
 | | `settingsSmartFormat` | 网文智能排版净化 | `text.alignleft` |
 | | `settingsICloud` | iCloud 跨设备同步 | `icloud.fill` |
 | | `settingsWebDAV` | WebDAV 云备份 | `externaldrive.badge.icloud` |
+| | `settingsTimeMachine` | 本地时光机快照 | `clock.arrow.circlepath` |
 | | `settingsWiFi` | 局域网 Wi-Fi 传书 | `wifi` |
 | | `settingsDownloads` | 离线下载中心 | `arrow.down.circle` |
 | | `settingsChapterCache` | 章节缓存 | `square.stack.3d.down.right` |
 | | `settingsStorage` | 缓存与存储空间 | `internaldrive` |
 | | `settingsPrivacy` | 书房隐私锁 | `faceid` |
 | | `settingsLogs` | 诊断与运行日志 | `stethoscope` |
-| **5. 外观与主题目录（10）** | `themeSwitcher` | 主题切换 | `square.grid.2x2.fill` |
+| **5. 外观与主题目录（12）** | `themeSwitcher` | 主题切换 | `square.grid.2x2.fill` |
 | | `themeReaderStyle` | 阅读界面 | `book.pages` |
 | | `themeTabIcons` | Tab 栏与全站图标 | `app.badge.checkmark` |
 | | `themeBookshelfCover` | 书架与默认封面 | `books.vertical` |
 | | `themePageWallpaper` | 页面壁纸与混色光晕 | `photo.on.rectangle.angled` |
 | | `themeCardAppearance` | 卡片背景与九宫格 | `rectangle.3.group` |
+| | `themeGlobalFont` | 全局字体 | `textformat` |
 | | `themeAssetLibrary` | 主题素材库 | `photo.stack` |
 | | `themePhotoWizard` | 照片一键生成主题 | `wand.and.stars` |
 | | `themeImportPack` | 导入主题包 | `square.and.arrow.down` |
+| | `themeLiveBridge` | AI 实时主题联调 | `antenna.radiowaves.left.and.right` |
 | | `themeAIGuide` | AI 主题创作指南 | `doc.richtext` |
 
 ---
@@ -615,34 +647,9 @@
   可用 ID：`"builtin.ambient.nightRain"`（听雨书斋）｜`"builtin.ambient.fireplace"`（松木炉火）｜`"builtin.ambient.oceanWave"`（远洋海浪）｜`"builtin.ambient.breezeLeaves"`（竹林清风）。
 - 或在 `.qtheme` 的 `ambient/` 放入 1 条循环音频（`mp3`/`m4a`/`wav`/`aac`/`caf`/`aiff`，≤ `20 MB`）。
 
-### 6.4 配套手帐小组件 `widgets/*.guanyewidget.json`（透明主题吉祥物 × 液态玻璃卡片）
+### 6.4 严禁在主题包中包含手帐小组件
 
-支持 `"html"`（推荐，CSP 允许 `img-src data:`，总模板上限 `256 KB`，严格禁用 `<script>` 与外链，通过 `@media (prefers-color-scheme: dark)` 适配深色）与 `"declarative"` 原生积木。**必须在卡片中放入贴合主题的透明底 PNG 吉祥物/装饰插画（或纯文本模式下放具象多层 SVG）**，绝不只是几行枯燥文字：
-
-```json
-{
-  "schemaVersion": 1,
-  "id": "widget.theme.daily-mascot",
-  "name": "萌宠今日手账",
-  "author": "AI 主题工坊",
-  "version": "1.0",
-  "summary": "透明主题贴纸陪伴的日夜双模阅读时长与打卡卡片",
-  "engine": "html",
-  "supportedSizes": ["small", "medium", "large"],
-  "defaultSize": "medium",
-  "accentHex": "#2B8AE8",
-  "backgroundHex": null,
-  "useLiquidGlass": true,
-  "blocks": [],
-  "htmlTemplate": "<div class=\"card\"><div class=\"main\"><div class=\"head\"><span>{{monthLabel}}</span><span>{{todayDate}}</span></div><div class=\"num\">{{todayMinutes}}<small>分钟</small></div><div class=\"bar\"><i style=\"width:{{goalProgress}}%\"></i></div><div class=\"foot\"><span>连续 {{streakDays}} 天</span><span>藏书 {{booksCount}} 本</span></div></div><img class=\"mascot\" src=\"data:image/png;base64,<透明主题吉祥物PNG>\" alt=\"\"/></div>",
-  "cssTemplate": ".card{height:100%;box-sizing:border-box;padding:14px 14px 14px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink);font-family:-apple-system,\"PingFang SC\",sans-serif}.main{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:space-between}.head,.foot{display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-secondary)}.num{font-size:32px;font-weight:700;color:var(--accent);line-height:1.1}.num small{font-size:12px;margin-left:4px;color:var(--ink-secondary)}.bar{height:6px;border-radius:999px;background:var(--ring-track);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:999px}.mascot{width:76px;height:76px;object-fit:contain;flex-shrink:0;filter:drop-shadow(0 6px 10px rgba(0,0,0,.10))}"
-}
-```
-
-**手帐 HTML 模板全部可用变量**（自动 HTML 转义）：
-- 数值与文案：`{{todayMinutes}}`、`{{goalMinutes}}`、`{{goalProgress}}`（百分比数字）、`{{streakDays}}`、`{{longestStreakDays}}`、`{{totalMinutes}}`、`{{totalHours}}`、`{{weekTotalMinutes}}`、`{{booksCount}}`、`{{notesCount}}`、`{{recentBookTitle}}`、`{{latestQuote}}`、`{{topMediaLabel}}`、`{{topMediaPercent}}`、`{{todayDate}}`、`{{monthLabel}}`
-- 内置安全片段：`{{progressRingSVG}}`、`{{weekSparklineSVG}}`、`{{miniHeatmapHTML}}`
-- 注入 CSS 变量：`--accent`、`--ink`、`--ink-secondary`、`--border`、`--ring-track`、`--bar-muted`
+> **重要红线**：`.qtheme` 主题包**禁止包含** `widgets/*.guanyewidget.json` 目录或文件。客户端导入主题包时已主动忽略 `widgets/` 目录，不会再自动向「阅读手帐」添加小组件，避免用户每次导入新主题都弄乱手帐排版。如需制作独立手帐小组件，请在用户明确要求时单独输出 `.guanyewidget.json` 文件，不要打包进 `.qtheme`。
 
 ### 6.5 独立书籍详情页模板（`.guanyedetail.json` / AI 一键粘贴批量入库）
 
@@ -681,13 +688,16 @@
 ├── splash/                    # 推荐：.guanyesplash（含透明主视觉） / .mp4 / .gif / .html
 ├── loader/                    # 推荐：.guanyeloader（customSticker 透明贴纸 / animatedImage 动图）
 ├── ambient/                   # 可选：伴读白噪音音频（≤ 20 MB）
-├── widgets/                   # 推荐：*.guanyewidget.json（含透明吉祥物，≤ 24 个）
 ├── fonts/                     # 可选：.ttf / .otf / .ttc（≤ 8 个，单文件 ≤ 25 MB）
 └── bundle.json                # 可选：内置动效/内置白噪音绑定元数据
 ```
+> 注意：**不要**在 `.qtheme` 中包含 `widgets/` 目录（手帐小组件不再随主题打包/自动安装）。
 
 - **素材库自动归类**：导入后所有壁纸、底纹、透明图标、SVG 与 CSS（含 `ornamentCSS` / `iconBadgeCSS`）均自动按主题名归档到「外观与主题 → 主题素材库」独立折叠组。
-- **4 种导入入口**：① **系统「文件」App / 微信 / QQ 直接共享至「观页」**（自动按内容与魔数识别 `.qtheme` / `.qthemeset` / `.red` / `.qitheme` / `.qipreset` / `.styles` / `.css` / `.svg` / `.guanyesplash` / `.guanyeloader` / `.guanyewidget` / `.json` / `.zip` / 电子书 / 书源，并在页面顶部弹出液态玻璃识别结果横幅）；②「外观与主题 → 导入主题包」选文件导入；③「外观与主题 → 右上角菜单 → 粘贴主题口令 / AI JSON」（自动剥离 Markdown 代码围栏）；④ 局域网 Wi-Fi 传书。
+- **自带字体与导入预览行为（v0.3.1+）**：
+  - 切换主题**不会覆盖**用户已选定的阅读正文字体；「外观与主题 → 全局字体」与阅读器正文字体完全独立。
+  - `.qtheme` 中打包进 `fonts/*.ttf/.otf/.ttc` 的字体会在导入预览弹窗中自动展示「主题自带字体」卡片，用户可直接勾选设为**阅读字体**和/或**全局字体**，也可选择「**仅导入**」（只入库不切换当前主题）或「**导入并应用**」。
+- **4 种导入入口**（另支持「外观与主题 → AI 实时主题联调」通过局域网 MCP 热更新）：① **系统「文件」App / 微信 / QQ 直接共享至「观页」**（自动按内容与魔数识别 `.qtheme` / `.qthemeset` / `.red` / `.qitheme` / `.qipreset` / `.styles` / `.css` / `.svg` / `.guanyesplash` / `.guanyeloader` / `.guanyewidget` / `.json` / `.zip` / 电子书 / 书源，并在页面顶部弹出液态玻璃识别结果横幅）；②「外观与主题 → 导入主题包」选文件导入；③「外观与主题 → 右上角菜单 → 粘贴主题口令 / AI JSON」（自动剥离 Markdown 代码围栏）；④ 局域网 Wi-Fi 传书。
 
 ### 7.2 AI 打包透明 PNG 贴纸的推荐脚本步骤
 
@@ -695,8 +705,8 @@
 1. **抠图与透明验证**：确认所有贴纸为 `RGBA` 模式、四角像素 Alpha = `0`、裁去多余透明边并统一留 `8%` 内边距居中到目标画布。
 2. **分级压缩**：
    - 存入 `assets/` 的图标压至 `192×192` 或 `256×256`（PNG 量化 / `optimize=True`）；
-   - 嵌入 CSS / HTML / 手帐小组件的贴纸压至 `96–220px`（`10–45 KB`），再转为单行 Base64 拼进 `data:image/png;base64,...`。
-3. **JSON 与体积验收**：用 `json.loads` 验证 `theme.json`、`bundle.json`、`.guanyesplash`、`.guanyeloader`、`*.guanyewidget.json` 全部合法，确认 `htmlBundle` ≤ `256 KB`（加载动画 ≤ `128 KB`）、小组件 ≤ `256 KB`、ZIP 无绝对路径或 `../`。
+   - 嵌入 CSS / HTML 的贴纸压至 `96–220px`（`10–45 KB`），再转为单行 Base64 拼进 `data:image/png;base64,...`。
+3. **JSON 与体积验收**：用 `json.loads` 验证 `theme.json`、`bundle.json`、`.guanyesplash`、`.guanyeloader` 全部合法，确认 `htmlBundle` ≤ `256 KB`（加载动画 ≤ `128 KB`）、不含 `widgets/` 目录、ZIP 无绝对路径或 `../`。
 
 ### 7.3 输出前自检与常见排错表
 
@@ -716,7 +726,7 @@
 
 ## 八、完整参考模板（Schema v5 · 主题具象装饰全量示例）
 
-> 以下 `theme.json` 为 100% 合法可直接粘贴导入的 Schema v5 示例（示范**云朵晴空主题**如何用 CSS 骨架搭配具象云朵星芒角花、云朵异形段评气泡、晴空章节标题插画与 69 全槽位；在制作全量 `.qtheme` 压缩包时，将下例 CSS 中的 `data:image/svg+xml,...` 替换为压缩后的**透明底主题 PNG** `data:image/png;base64,...`，并将 `iconOverrides.*.imageFilename` 指向 `assets/icon_*.png` 且设 `"useOriginalColors": true` 即可）：
+> 以下 `theme.json` 为 100% 合法可直接粘贴导入的 Schema v5 示例（示范**云朵晴空主题**如何用 CSS 骨架搭配具象云朵星芒角花、云朵异形段评气泡、晴空章节标题插画与 90 全槽位；在制作全量 `.qtheme` 压缩包时，将下例 CSS 中的 `data:image/svg+xml,...` 替换为压缩后的**透明底主题 PNG** `data:image/png;base64,...`，并将 `iconOverrides.*.imageFilename` 指向 `assets/icon_*.png` 且设 `"useOriginalColors": true` 即可）：
 
 ```json
 {
@@ -822,6 +832,8 @@
     "bubbleBaselineOffset": 0,
     "minHotCommentCount": 1,
     "godCommentStyle": "tintedCard",
+    "godCommentMaxLines": 3,
+    "godCommentMaxCount": 1,
     "chapterBar": {
       "isEnabled": true,
       "style": "liquidGlass",
@@ -850,7 +862,15 @@
     "opacity": 0.48,
     "showHeaderDivider": false,
     "chromeStyle": "glassCapsule",
-    "progressBarStyle": "hairline"
+    "layoutMode": "freeCanvas",
+    "headerHeight": 28,
+    "footerHeight": 26,
+    "progressBarStyle": "glowCapsule",
+    "progressBarHeight": 3.5,
+    "progressBarCornerRadius": 2.0,
+    "progressBarWidthRatio": 0.85,
+    "progressBarFillColorHex": "#2B8AE8",
+    "progressBarTrackColorHex": "#CFE4FA"
   },
   "typographyPreset": {
     "fontFamily": "pingfang",
@@ -873,14 +893,31 @@
   "iconOverrides": {
     "tabBookshelf": { "symbolName": "book.closed.fill", "imageFilename": null, "useOriginalColors": false },
     "tabDiscover": { "symbolName": "safari.fill", "imageFilename": null, "useOriginalColors": false },
+    "tabAICompanion": { "symbolName": "sparkles.rectangle.stack", "imageFilename": null, "useOriginalColors": false },
     "tabJournal": { "symbolName": "chart.bar.xaxis", "imageFilename": null, "useOriginalColors": false },
     "tabSettings": { "symbolName": "gearshape.fill", "imageFilename": null, "useOriginalColors": false },
     "tabSearch": { "symbolName": "magnifyingglass", "imageFilename": null, "useOriginalColors": false },
     "bookshelfImport": { "symbolName": "plus.circle.fill", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfImportFile": { "symbolName": "folder.badge.plus", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfWebArticle": { "symbolName": "globe.badge.chevron.backward", "imageFilename": null, "useOriginalColors": false },
     "bookshelfRadar": { "symbolName": "dot.radiowaves.left.and.right", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfDailyDigest": { "symbolName": "newspaper.fill", "imageFilename": null, "useOriginalColors": false },
     "bookshelfStats": { "symbolName": "chart.bar.xaxis", "imageFilename": null, "useOriginalColors": false },
     "bookshelfMore": { "symbolName": "ellipsis.circle", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfSearch": { "symbolName": "magnifyingglass", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfFullTextSearch": { "symbolName": "text.magnifyingglass", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfLayoutMode": { "symbolName": "books.vertical", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfProgressStyle": { "symbolName": "moonphase.waxing.crescent", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfSortOrder": { "symbolName": "arrow.up.arrow.down", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfCollections": { "symbolName": "books.vertical", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfBlindBox": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfHealthCheck": { "symbolName": "wand.and.stars", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfBatchCover": { "symbolName": "photo.badge.plus", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfFattenGoal": { "symbolName": "hourglass.badge.plus", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfBatchManage": { "symbolName": "checklist", "imageFilename": null, "useOriginalColors": false },
+    "bookshelfPrivateVault": { "symbolName": "lock.shield", "imageFilename": null, "useOriginalColors": false },
     "discoverFilter": { "symbolName": "line.3.horizontal.decrease.circle", "imageFilename": null, "useOriginalColors": false },
+    "discoverTasteFilter": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
     "discoverSort": { "symbolName": "arrow.up.arrow.down", "imageFilename": null, "useOriginalColors": false },
     "discoverManage": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
     "journalAddWidget": { "symbolName": "plus.circle.fill", "imageFilename": null, "useOriginalColors": false },
@@ -898,6 +935,7 @@
     "readerNight": { "symbolName": "moon.stars.fill", "imageFilename": null, "useOriginalColors": false },
     "readerTypography": { "symbolName": "textformat.size", "imageFilename": null, "useOriginalColors": false },
     "readerAI": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
+    "aiMascotAvatar": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
     "readerHighlight": { "symbolName": "highlighter", "imageFilename": null, "useOriginalColors": false },
     "readerMore": { "symbolName": "ellipsis.circle", "imageFilename": null, "useOriginalColors": false },
     "readerSplitCompanion": { "symbolName": "rectangle.split.2x1", "imageFilename": null, "useOriginalColors": false },
@@ -924,6 +962,7 @@
     "settingsSmartFormat": { "symbolName": "text.alignleft", "imageFilename": null, "useOriginalColors": false },
     "settingsICloud": { "symbolName": "icloud.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsWebDAV": { "symbolName": "externaldrive.badge.icloud", "imageFilename": null, "useOriginalColors": false },
+    "settingsTimeMachine": { "symbolName": "clock.arrow.circlepath", "imageFilename": null, "useOriginalColors": false },
     "settingsWiFi": { "symbolName": "wifi", "imageFilename": null, "useOriginalColors": false },
     "settingsDownloads": { "symbolName": "arrow.down.circle.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsChapterCache": { "symbolName": "square.stack.3d.down.right", "imageFilename": null, "useOriginalColors": false },
@@ -936,9 +975,11 @@
     "themeBookshelfCover": { "symbolName": "books.vertical", "imageFilename": null, "useOriginalColors": false },
     "themePageWallpaper": { "symbolName": "photo.on.rectangle.angled", "imageFilename": null, "useOriginalColors": false },
     "themeCardAppearance": { "symbolName": "rectangle.3.group", "imageFilename": null, "useOriginalColors": false },
+    "themeGlobalFont": { "symbolName": "textformat", "imageFilename": null, "useOriginalColors": false },
     "themeAssetLibrary": { "symbolName": "photo.stack", "imageFilename": null, "useOriginalColors": false },
     "themePhotoWizard": { "symbolName": "wand.and.stars", "imageFilename": null, "useOriginalColors": false },
     "themeImportPack": { "symbolName": "square.and.arrow.down", "imageFilename": null, "useOriginalColors": false },
+    "themeLiveBridge": { "symbolName": "antenna.radiowaves.left.and.right", "imageFilename": null, "useOriginalColors": false },
     "themeAIGuide": { "symbolName": "doc.richtext", "imageFilename": null, "useOriginalColors": false }
   }
 }

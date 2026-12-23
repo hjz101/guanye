@@ -252,12 +252,12 @@ extension BookshelfView {
                     Button {
                         presentBookFilePicker()
                     } label: {
-                        Label("从文件导入书籍 / 主题 / 书源", systemImage: "folder.badge.plus")
+                        ThemeMenuLabel(title: "从文件导入书籍 / 主题 / 书源", slot: .bookshelfImportFile)
                     }
                     Button {
                         sheetRouter.present(.webArticleImport)
                     } label: {
-                        Label("收录网页长文（稍后阅读）", systemImage: "globe.badge.chevron.backward")
+                        ThemeMenuLabel(title: "收录网页长文（稍后阅读）", slot: .bookshelfWebArticle)
                     }
                 } label: {
                     ThemeSlotIconView(slot: .bookshelfImport, size: 16, weight: .semibold)
@@ -275,13 +275,19 @@ extension BookshelfView {
                             if !showSearchBar { searchText = "" }
                         }
                     } label: {
-                        Label(showSearchBar ? "收起书架搜索" : "搜索书架", systemImage: "magnifyingglass")
+                        ThemeMenuLabel(
+                            title: showSearchBar ? "收起书架搜索" : "搜索书架",
+                            slot: .bookshelfSearch
+                        )
                     }
 
                     Button {
                         sheetRouter.present(.globalFullTextSearch)
                     } label: {
-                        Label("全书库正文与笔记全文检索", systemImage: "text.magnifyingglass")
+                        ThemeMenuLabel(
+                            title: "全书库正文与笔记全文检索",
+                            slot: .bookshelfFullTextSearch
+                        )
                     }
 
                     Menu {
@@ -323,7 +329,11 @@ extension BookshelfView {
                             }
                         }
                     } label: {
-                        Label("书架视图（\(settings.shelfLayoutMode.displayName)）", systemImage: settings.shelfLayoutMode.systemImage)
+                        ThemeMenuLabel(
+                            title: "书架视图（\(settings.shelfLayoutMode.displayName)）",
+                            slot: .bookshelfLayoutMode,
+                            fallbackSymbol: settings.shelfLayoutMode.systemImage
+                        )
                     }
 
                     Menu {
@@ -341,7 +351,11 @@ extension BookshelfView {
                             }
                         }
                     } label: {
-                        Label("进度图案（\(settings.shelfProgressStyle.displayName)）", systemImage: settings.shelfProgressStyle.systemImage)
+                        ThemeMenuLabel(
+                            title: "进度图案（\(settings.shelfProgressStyle.displayName)）",
+                            slot: .bookshelfProgressStyle,
+                            fallbackSymbol: settings.shelfProgressStyle.systemImage
+                        )
                     }
 
                     Menu {
@@ -357,25 +371,25 @@ extension BookshelfView {
                             }
                         }
                     } label: {
-                        Label("排序方式", systemImage: "arrow.up.arrow.down")
+                        ThemeMenuLabel(title: "排序方式", slot: .bookshelfSortOrder)
                     }
 
                     Button {
                         sheetRouter.present(.bookCollections)
                     } label: {
-                        Label("作品合集 · 宇宙时间线", systemImage: "books.vertical")
+                        ThemeMenuLabel(title: "作品合集 · 宇宙时间线", slot: .bookshelfCollections)
                     }
 
                     Button {
                         sheetRouter.present(.blindBox)
                     } label: {
-                        Label("书荒盲盒 · 今日抽书", systemImage: "sparkles")
+                        ThemeMenuLabel(title: "书荒盲盒 · 今日抽书", slot: .bookshelfBlindBox)
                     }
 
                     Button {
                         sheetRouter.present(.shelfHealthCheck)
                     } label: {
-                        Label("书架一键体检（去重与分组）", systemImage: "wand.and.stars")
+                        ThemeMenuLabel(title: "书架一键体检（去重与分组）", slot: .bookshelfHealthCheck)
                     }
 
                     Button {
@@ -385,16 +399,16 @@ extension BookshelfView {
                         let missingCount = snapshot.shelfBooks.filter {
                             ($0.coverLocalPath?.isEmpty ?? true) && ($0.coverRemoteURL?.isEmpty ?? true)
                         }.count
-                        Label(
-                            missingCount > 0 ? "一键补齐无封面书籍（\(missingCount)）" : "批量补齐封面",
-                            systemImage: "photo.badge.plus"
+                        ThemeMenuLabel(
+                            title: missingCount > 0 ? "一键补齐无封面书籍（\(missingCount)）" : "批量补齐封面",
+                            slot: .bookshelfBatchCover
                         )
                     }
 
                     Button {
                         sheetRouter.present(.fattenGoalManager)
                     } label: {
-                        Label("养肥开宰阈值提醒", systemImage: "hourglass.badge.plus")
+                        ThemeMenuLabel(title: "养肥开宰阈值提醒", slot: .bookshelfFattenGoal)
                     }
 
                     Button {
@@ -403,7 +417,10 @@ extension BookshelfView {
                             if !isBatchEditing { selectedBookIDs.removeAll() }
                         }
                     } label: {
-                        Label(isBatchEditing ? "完成批量管理" : "批量整理书籍", systemImage: "checklist")
+                        ThemeMenuLabel(
+                            title: isBatchEditing ? "完成批量管理" : "批量整理书籍",
+                            slot: .bookshelfBatchManage
+                        )
                     }
 
                     Button {
@@ -415,9 +432,9 @@ extension BookshelfView {
                         }
                     } label: {
                         let hiddenCount = privateBooks.count
-                        Label(
-                            hiddenCount > 0 ? "藏书暗格（\(hiddenCount)）" : "藏书暗格（私密书架）",
-                            systemImage: "lock.shield"
+                        ThemeMenuLabel(
+                            title: hiddenCount > 0 ? "藏书暗格（\(hiddenCount)）" : "藏书暗格（私密书架）",
+                            slot: .bookshelfPrivateVault
                         )
                     }
 

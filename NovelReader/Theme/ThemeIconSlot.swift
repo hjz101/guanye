@@ -21,12 +21,26 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case tabSettings
     case tabSearch
 
-    // Bookshelf, Discover & Journal Top Bars (11)
+    // Bookshelf, Discover & Journal Top Bars & Menus (27)
     case bookshelfImport
+    case bookshelfImportFile
+    case bookshelfWebArticle
     case bookshelfRadar
     case bookshelfDailyDigest
     case bookshelfStats
     case bookshelfMore
+    case bookshelfSearch
+    case bookshelfFullTextSearch
+    case bookshelfLayoutMode
+    case bookshelfProgressStyle
+    case bookshelfSortOrder
+    case bookshelfCollections
+    case bookshelfBlindBox
+    case bookshelfHealthCheck
+    case bookshelfBatchCover
+    case bookshelfFattenGoal
+    case bookshelfBatchManage
+    case bookshelfPrivateVault
     case discoverFilter
     case discoverTasteFilter
     case discoverSort
@@ -105,7 +119,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tabBookshelf, .tabDiscover, .tabAICompanion, .tabJournal, .tabSettings, .tabSearch:
             return .tabBar
-        case .bookshelfImport, .bookshelfRadar, .bookshelfDailyDigest, .bookshelfStats, .bookshelfMore,
+        case .bookshelfImport, .bookshelfImportFile, .bookshelfWebArticle,
+             .bookshelfRadar, .bookshelfDailyDigest, .bookshelfStats, .bookshelfMore,
+             .bookshelfSearch, .bookshelfFullTextSearch, .bookshelfLayoutMode,
+             .bookshelfProgressStyle, .bookshelfSortOrder, .bookshelfCollections,
+             .bookshelfBlindBox, .bookshelfHealthCheck, .bookshelfBatchCover,
+             .bookshelfFattenGoal, .bookshelfBatchManage, .bookshelfPrivateVault,
              .discoverFilter, .discoverTasteFilter, .discoverSort, .discoverManage,
              .journalAddWidget, .journalEditLayout, .journalTools, .journalCalendar:
             return .bookshelf
@@ -137,10 +156,24 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabSettings: return "设置"
         case .tabSearch: return "搜索"
         case .bookshelfImport: return "导入书籍"
+        case .bookshelfImportFile: return "从文件导入"
+        case .bookshelfWebArticle: return "收录网页长文"
         case .bookshelfRadar: return "追更雷达"
         case .bookshelfDailyDigest: return "今日合刊"
         case .bookshelfStats: return "阅读手账"
         case .bookshelfMore: return "书架更多"
+        case .bookshelfSearch: return "搜索书架"
+        case .bookshelfFullTextSearch: return "全书库全文检索"
+        case .bookshelfLayoutMode: return "书架视图"
+        case .bookshelfProgressStyle: return "进度图案"
+        case .bookshelfSortOrder: return "排序方式"
+        case .bookshelfCollections: return "作品合集"
+        case .bookshelfBlindBox: return "书荒盲盒"
+        case .bookshelfHealthCheck: return "书架一键体检"
+        case .bookshelfBatchCover: return "批量补齐封面"
+        case .bookshelfFattenGoal: return "养肥开宰提醒"
+        case .bookshelfBatchManage: return "批量整理书籍"
+        case .bookshelfPrivateVault: return "藏书暗格"
         case .discoverFilter: return "发现分类"
         case .discoverTasteFilter: return "口味防雷"
         case .discoverSort: return "书源排序"
@@ -218,10 +251,24 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .tabSettings: return "gearshape"
         case .tabSearch: return "magnifyingglass"
         case .bookshelfImport: return "plus"
+        case .bookshelfImportFile: return "folder.badge.plus"
+        case .bookshelfWebArticle: return "globe.badge.chevron.backward"
         case .bookshelfRadar: return "dot.radiowaves.left.and.right"
         case .bookshelfDailyDigest: return "newspaper.fill"
         case .bookshelfStats: return "chart.bar.xaxis"
         case .bookshelfMore: return "ellipsis"
+        case .bookshelfSearch: return "magnifyingglass"
+        case .bookshelfFullTextSearch: return "text.magnifyingglass"
+        case .bookshelfLayoutMode: return "books.vertical"
+        case .bookshelfProgressStyle: return "moonphase.waxing.crescent"
+        case .bookshelfSortOrder: return "arrow.up.arrow.down"
+        case .bookshelfCollections: return "books.vertical"
+        case .bookshelfBlindBox: return "sparkles"
+        case .bookshelfHealthCheck: return "wand.and.stars"
+        case .bookshelfBatchCover: return "photo.badge.plus"
+        case .bookshelfFattenGoal: return "hourglass.badge.plus"
+        case .bookshelfBatchManage: return "checklist"
+        case .bookshelfPrivateVault: return "lock.shield"
         case .discoverFilter: return "line.3.horizontal.decrease.circle"
         case .discoverTasteFilter: return "slider.horizontal.3"
         case .discoverSort: return "arrow.up.arrow.down"
@@ -306,6 +353,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["magnifyingglass", "magnifyingglass.circle.fill", "text.magnifyingglass", "doc.text.magnifyingglass", "sparkle.magnifyingglass"]
         case .bookshelfImport:
             return ["plus", "plus.circle.fill", "square.and.arrow.down", "tray.and.arrow.down.fill", "doc.badge.plus"]
+        case .bookshelfImportFile:
+            return ["folder.badge.plus", "doc.badge.plus", "tray.and.arrow.down", "square.and.arrow.down"]
+        case .bookshelfWebArticle:
+            return ["globe.badge.chevron.backward", "globe", "safari", "link.badge.plus"]
         case .bookshelfRadar:
             return ["dot.radiowaves.left.and.right", "antenna.radiowaves.left.and.right", "arrow.clockwise.circle", "bell.badge"]
         case .bookshelfDailyDigest:
@@ -314,6 +365,30 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["chart.bar.xaxis", "calendar", "book.pages", "flame.fill", "clock"]
         case .bookshelfMore:
             return ["ellipsis", "ellipsis.circle", "line.3.horizontal", "square.grid.2x2"]
+        case .bookshelfSearch:
+            return ["magnifyingglass", "magnifyingglass.circle", "sparkle.magnifyingglass"]
+        case .bookshelfFullTextSearch:
+            return ["text.magnifyingglass", "doc.text.magnifyingglass", "magnifyingglass.circle.fill"]
+        case .bookshelfLayoutMode:
+            return ["books.vertical", "square.grid.2x2", "rectangle.stack", "list.bullet"]
+        case .bookshelfProgressStyle:
+            return ["moonphase.waxing.crescent", "circle.lefthalf.filled", "gauge.with.dots.needle.33percent", "percent"]
+        case .bookshelfSortOrder:
+            return ["arrow.up.arrow.down", "arrow.up.arrow.down.circle", "line.3.horizontal.decrease"]
+        case .bookshelfCollections:
+            return ["books.vertical", "books.vertical.fill", "tray.full", "folder"]
+        case .bookshelfBlindBox:
+            return ["sparkles", "gift", "dice", "wand.and.stars"]
+        case .bookshelfHealthCheck:
+            return ["wand.and.stars", "stethoscope", "checkmark.shield", "sparkles"]
+        case .bookshelfBatchCover:
+            return ["photo.badge.plus", "photo.stack", "photo.artframe", "sparkles.rectangle.stack"]
+        case .bookshelfFattenGoal:
+            return ["hourglass.badge.plus", "hourglass", "bell.badge", "flame"]
+        case .bookshelfBatchManage:
+            return ["checklist", "checkmark.circle", "square.and.pencil", "slider.horizontal.3"]
+        case .bookshelfPrivateVault:
+            return ["lock.shield", "lock.fill", "key.fill", "eye.slash"]
         case .discoverFilter:
             return ["line.3.horizontal.decrease.circle", "slider.horizontal.3", "square.grid.2x2", "tag"]
         case .discoverTasteFilter:

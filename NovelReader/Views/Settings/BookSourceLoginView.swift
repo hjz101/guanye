@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Dynamically renders Legado 3.0 `loginUi` JSON forms (account inputs, optional custom fields,
@@ -5,10 +6,16 @@ import SwiftUI
 /// the source's `jsLib` + `loginUrl` sandbox.
 struct BookSourceLoginView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) var modelContext
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) var ttsPlayer
     let source: LegadoBookSource
+    @State var reloadedSource: LegadoBookSource?
+
+    var activeSource: LegadoBookSource {
+        reloadedSource ?? source
+    }
 
     @State var uiItems: [LegadoLoginUIItem] = []
     @State var isLoadingUI = false
@@ -99,7 +106,7 @@ struct BookSourceLoginView: View {
 
                 if !buttonItems.isEmpty {
                     actionPanelSection
-                } else if let loginUrl = source.loginUrl, loginUrl.lowercased().hasPrefix("http") {
+                } else if let loginUrl = activeSource.loginUrl, loginUrl.lowercased().hasPrefix("http") {
                     webLoginCard(url: loginUrl)
                 }
 
@@ -246,7 +253,7 @@ struct BookSourceLoginView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(source.bookSourceName)
+                Text(activeSource.bookSourceName)
                     .font(.bookSerif(size: 18, weight: .bold))
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
@@ -575,8 +582,8 @@ struct BookSourceLoginView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeader("网页登录")
             Button {
-                let sourceKey = source.bookSourceUrl
-                uiBridge.openBrowser(url: url, title: source.bookSourceName, sourceKey: sourceKey, enabledCookieJar: source.enabledCookieJar) { _ in
+                let sourceKey = activeSource.bookSourceUrl
+                uiBridge.openBrowser(url: url, title: activeSource.bookSourceName, sourceKey: sourceKey, enabledCookieJar: activeSource.enabledCookieJar) { _ in
                     Task { @MainActor in
                         LegadoUIBridge.shared.refreshExplore(sourceKey: sourceKey)
                     }

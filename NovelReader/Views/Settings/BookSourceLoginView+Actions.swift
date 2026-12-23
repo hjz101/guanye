@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 extension BookSourceLoginView {
@@ -187,10 +188,19 @@ extension BookSourceLoginView {
     }
 
     func initializeLoginUI() async {
-        sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: source.bookSourceUrl)
+        let targetKey = source.bookSourceUrl
+        let descriptor = FetchDescriptor<BookSourceRecord>(
+            predicate: #Predicate { $0.sourceURL == targetKey }
+        )
+        if let latest = try? modelContext.fetch(descriptor).first?.parsedSource {
+            reloadedSource = latest
+        }
+
+        let currentSource = activeSource
+        sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: currentSource.bookSourceUrl)
 
         // Seed immediately with static JSON if available to avoid flicker
-        let staticItems = source.parsedLoginUI
+        let staticItems = currentSource.parsedLoginUI
         if !staticItems.isEmpty {
             uiItems = staticItems
             loadSavedFormValues(for: staticItems)
@@ -198,7 +208,7 @@ extension BookSourceLoginView {
             isLoadingUI = true
         }
 
-        let provider = LegadoProvider(source: source)
+        let provider = LegadoProvider(source: currentSource)
         let resolved = await provider.resolveLoginUI()
         guard !Task.isCancelled else { return }
         uiItems = resolved
@@ -283,7 +293,7 @@ extension BookSourceLoginView {
             DiscoverExploreCache.shared.invalidate(sourceURL: source.bookSourceUrl)
         }
 
-        let provider = LegadoProvider(source: source)
+        let provider = LegadoProvider(source: activeSource)
         do {
             let msg = try await provider.applyLoginUISelectChange(
                 item: item,
@@ -326,8 +336,9 @@ extension BookSourceLoginView {
 
         guard persistFormValues() else { return }
 
-        if let loginUrl = source.loginUrl, loginUrl.contains("function login(") {
-            let provider = LegadoProvider(source: source)
+        let currentSource = activeSource
+        if let loginUrl = currentSource.loginUrl, loginUrl.contains("function login(") {
+            let provider = LegadoProvider(source: currentSource)
             do {
                 let output = try await provider.executeLoginAction(action: "login()", formValues: formValues)
                 let fallbackToast = uiBridge.toastMessage
@@ -364,7 +375,7 @@ extension BookSourceLoginView {
 
         guard persistFormValues() else { return }
 
-        let provider = LegadoProvider(source: source)
+        let provider = LegadoProvider(source: activeSource)
         do {
             let output = try await provider.executeLoginAction(action: action, formValues: formValues)
             let fallbackToast = uiBridge.toastMessage

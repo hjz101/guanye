@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 import WebKit
 @testable import NovelReader
@@ -361,6 +362,86 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
                 LegadoUIBridge.shared.cancelBrowserRequest(id)
             }
         }
+    }
+
+    // MARK: - WebView `legado://import/bookSource` Interception & Upsert
+
+    func testParseLegadoImportURLAndUpsertBookSourcesPreservingEnabledState() async throws {
+        // 1. Standard Legado update panel link (percent-encoded remote URL)
+        let validURL = try XCTUnwrap(URL(string: "legado://import/bookSource?src=https%3A%2F%2Floomproxy.dpdns.org%2Fdata%2Fshuyuan%2FbookSource.json"))
+        XCTAssertEqual(
+            LegadoBrowserRequest.parseLegadoImportURL(validURL),
+            .remoteURL(try XCTUnwrap(URL(string: "https://loomproxy.dpdns.org/data/shuyuan/bookSource.json")))
+        )
+
+        // 2. Legacy aliases (`yuedu://`, `importonline`) & inline JSON
+        let aliasURL = try XCTUnwrap(URL(string: "yuedu://import/importonline?src=https%3A%2F%2Fexample.com%2Fs.json"))
+        XCTAssertEqual(
+            LegadoBrowserRequest.parseLegadoImportURL(aliasURL),
+            .remoteURL(try XCTUnwrap(URL(string: "https://example.com/s.json")))
+        )
+
+        // 3. Reject unsafe schemes (`file://`, `javascript:`) and non-import routes
+        let fileURL = try XCTUnwrap(URL(string: "legado://import/bookSource?src=file%3A%2F%2F%2Fetc%2Fpasswd"))
+        XCTAssertNil(LegadoBrowserRequest.parseLegadoImportURL(fileURL))
+        let jsURL = try XCTUnwrap(URL(string: "legado://import/bookSource?src=javascript%3Aalert(1)"))
+        XCTAssertNil(LegadoBrowserRequest.parseLegadoImportURL(jsURL))
+        let otherRoute = try XCTUnwrap(URL(string: "legado://import/rssSource?src=https%3A%2F%2Fexample.com%2Frss.json"))
+        XCTAssertNil(LegadoBrowserRequest.parseLegadoImportURL(otherRoute))
+
+        // 4. Upsert into in-memory SwiftData ModelContext preserves existing enabled flag
+        let container = try ModelContainer(
+            for: BookSourceRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let summary = try await MainActor.run {
+            let ctx = container.mainContext
+            let existing = BookSourceRecord(
+                sourceURL: "syiism聚合",
+                name: "syiism聚合-old",
+                groupName: "old",
+                enabled: true,
+                rawJSON: #"{"bookSourceUrl":"syiism聚合","bookSourceName":"syiism聚合-old"}"#
+            )
+            ctx.insert(existing)
+            try ctx.save()
+
+            let payload = #"""
+            [
+              {
+                "bookSourceUrl": "syiism聚合",
+                "bookSourceName": "syiism聚合",
+                "bookSourceGroup": "syiism聚合",
+                "enabled": false,
+                "loginUrl": "const version = '3.5.0';"
+              },
+              {
+                "bookSourceUrl": "https://new-source.example.com",
+                "bookSourceName": "新书源",
+                "bookSourceGroup": "测试",
+                "enabled": true
+              }
+            ]
+            """#
+            let result = try LegadoBrowserRequest.importLegadoBookSources(from: Data(payload.utf8), into: ctx)
+
+            let records = try ctx.fetch(FetchDescriptor<BookSourceRecord>())
+            XCTAssertEqual(records.count, 2)
+            let updatedRec = try XCTUnwrap(records.first(where: { $0.sourceURL == "syiism聚合" }))
+            XCTAssertEqual(updatedRec.name, "syiism聚合")
+            XCTAssertEqual(updatedRec.groupName, "syiism聚合")
+            XCTAssertTrue(updatedRec.enabled, "Updating an existing source must preserve its local enabled state")
+            XCTAssertTrue(updatedRec.rawJSON.contains("3.5.0"))
+
+            let newRec = try XCTUnwrap(records.first(where: { $0.sourceURL == "https://new-source.example.com" }))
+            XCTAssertEqual(newRec.name, "新书源")
+            XCTAssertTrue(newRec.enabled)
+            return result
+        }
+
+        XCTAssertEqual(summary.inserted, 1)
+        XCTAssertEqual(summary.updated, 1)
+        XCTAssertEqual(summary.sourceNames, ["syiism聚合", "新书源"])
     }
 }
 

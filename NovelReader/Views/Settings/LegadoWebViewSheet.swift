@@ -1,9 +1,11 @@
+import SwiftData
 import SwiftUI
 import WebKit
 
 /// Built-in WKWebView modal triggered by Legado 3.0 `java.startBrowser` / `java.startBrowserAwait` / `java.showBrowser`.
 /// Synchronizes cookies bidirectionally with `LegadoRuntimeStore` so authenticated sessions & verifications carry over.
 struct LegadoWebViewSheet: View {
+    @Environment(\.modelContext) private var modelContext
     let request: LegadoBrowserRequest
     let onFinish: (LegadoBrowserResult) -> Void
 
@@ -11,6 +13,10 @@ struct LegadoWebViewSheet: View {
     @State private var isLoading = true
     @State private var webViewRef: WKWebView?
     @State private var didFinish = false
+    @State private var pendingImportTarget: LegadoBrowserRequest.LegadoImportTarget?
+    @State private var isImportingBookSource = false
+    @State private var importResultTitle: String?
+    @State private var importResultMessage: String?
 
     private var isInteractiveHTMLModal: Bool {
         !(request.htmlContent?.isEmpty ?? true)
@@ -22,7 +28,11 @@ struct LegadoWebViewSheet: View {
                 request: request,
                 currentURL: $currentURL,
                 isLoading: $isLoading,
-                webViewRef: $webViewRef
+                webViewRef: $webViewRef,
+                onLegadoImport: { target in
+                    guard !isImportingBookSource else { return }
+                    pendingImportTarget = target
+                }
             )
             .navigationTitle(request.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -55,10 +65,53 @@ struct LegadoWebViewSheet: View {
                 }
             }
             .overlay(alignment: .top) {
-                if isLoading {
+                if isLoading || isImportingBookSource {
                     ProgressView()
                         .progressViewStyle(.linear)
                 }
+            }
+            .overlay {
+                if isImportingBookSource {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在下载并更新书源...")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
+            .alert(
+                "导入或更新书源",
+                isPresented: Binding(
+                    get: { pendingImportTarget != nil },
+                    set: { if !$0 { pendingImportTarget = nil } }
+                ),
+                presenting: pendingImportTarget
+            ) { target in
+                Button("取消", role: .cancel) {
+                    pendingImportTarget = nil
+                }
+                Button("导入并更新") {
+                    pendingImportTarget = nil
+                    Task { await performLegadoImport(target) }
+                }
+            } message: { target in
+                Text("将从以下来源导入并更新本地书源（已存在书源保留当前启用状态）：\n\(target.displaySummary)")
+            }
+            .alert(
+                importResultTitle ?? "书源导入",
+                isPresented: Binding(
+                    get: { importResultMessage != nil },
+                    set: { if !$0 { importResultMessage = nil } }
+                )
+            ) {
+                Button("确定", role: .cancel) {
+                    importResultMessage = nil
+                }
+            } message: {
+                Text(importResultMessage ?? "")
             }
         }
         .interactiveDismissDisabled(false)
@@ -106,6 +159,41 @@ struct LegadoWebViewSheet: View {
         webViewRef = nil
         onFinish(LegadoBrowserResult(url: finalURL, body: html))
     }
+
+    @MainActor
+    private func performLegadoImport(_ target: LegadoBrowserRequest.LegadoImportTarget) async {
+        guard !isImportingBookSource else { return }
+        isImportingBookSource = true
+        defer { isImportingBookSource = false }
+
+        do {
+            let data: Data
+            switch target {
+            case .remoteURL(let url):
+                var urlRequest = URLRequest(url: url, timeoutInterval: 25)
+                urlRequest.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+                let (downloaded, response) = try await URLSession.shared.data(for: urlRequest)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    throw BookProviderError.parseError("服务器返回状态码 \(http.statusCode)")
+                }
+                if downloaded.count > 10 * 1024 * 1024 {
+                    throw BookProviderError.parseError("书源文件超过 10 MB 限制")
+                }
+                data = downloaded
+            case .inlineJSON(let raw):
+                data = Data(raw.utf8)
+            }
+
+            let summary = try LegadoBrowserRequest.importLegadoBookSources(from: data, into: modelContext)
+            importResultTitle = "书源更新完成"
+            importResultMessage = summary.message
+            LegadoUIBridge.shared.showToast(summary.message, long: false)
+        } catch {
+            importResultTitle = "书源更新失败"
+            importResultMessage = error.localizedDescription
+            LegadoUIBridge.shared.showToast("书源更新失败：\(error.localizedDescription)", long: true)
+        }
+    }
 }
 
 private struct LegadoWebViewRepresentable: UIViewRepresentable {
@@ -113,9 +201,10 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
     @Binding var currentURL: String
     @Binding var isLoading: Bool
     @Binding var webViewRef: WKWebView?
+    let onLegadoImport: @MainActor (LegadoBrowserRequest.LegadoImportTarget) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(request: request, currentURL: $currentURL, isLoading: $isLoading)
+        Coordinator(request: request, currentURL: $currentURL, isLoading: $isLoading, onLegadoImport: onLegadoImport)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -170,12 +259,33 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
         let request: LegadoBrowserRequest
         @Binding var currentURL: String
         @Binding var isLoading: Bool
+        let onLegadoImport: @MainActor (LegadoBrowserRequest.LegadoImportTarget) -> Void
         var isSeeded = false
 
-        init(request: LegadoBrowserRequest, currentURL: Binding<String>, isLoading: Binding<Bool>) {
+        init(
+            request: LegadoBrowserRequest,
+            currentURL: Binding<String>,
+            isLoading: Binding<Bool>,
+            onLegadoImport: @escaping @MainActor (LegadoBrowserRequest.LegadoImportTarget) -> Void
+        ) {
             self.request = request
             _currentURL = currentURL
             _isLoading = isLoading
+            self.onLegadoImport = onLegadoImport
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            if let url = navigationAction.request.url,
+               let target = LegadoBrowserRequest.parseLegadoImportURL(url) {
+                onLegadoImport(target)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
         }
 
         func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
@@ -215,6 +325,11 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
+            if let url = navigationAction.request.url,
+               let target = LegadoBrowserRequest.parseLegadoImportURL(url) {
+                Task { @MainActor in onLegadoImport(target) }
+                return nil
+            }
             if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? true) {
                 webView.load(navigationAction.request)
             }
@@ -297,5 +412,107 @@ extension LegadoBrowserRequest {
     func seedCookies(in cookieStore: WKHTTPCookieStore) async {
         guard let sourceKey else { return }
         for cookie in store.allCookies(sourceKey: sourceKey) { await cookieStore.setCookie(cookie) }
+    }
+
+    enum LegadoImportTarget: Equatable, Sendable {
+        case remoteURL(URL)
+        case inlineJSON(String)
+
+        var displaySummary: String {
+            switch self {
+            case .remoteURL(let url):
+                return url.absoluteString
+            case .inlineJSON:
+                return "内联书源 JSON"
+            }
+        }
+    }
+
+    struct LegadoBookSourceImportSummary: Equatable, Sendable {
+        let inserted: Int
+        let updated: Int
+        let sourceNames: [String]
+
+        var message: String {
+            let preview = sourceNames.prefix(3).joined(separator: "、")
+            let suffix = preview.isEmpty ? "" : "（\(preview)\(sourceNames.count > 3 ? " 等" : "")）"
+            return "新增 \(inserted) 条，更新 \(updated) 条\(suffix)"
+        }
+    }
+
+    /// Parses `legado://import/bookSource?src=...` (and `yuedu://` / `importonline` aliases).
+    /// Only accepts `http`/`https` remote URLs or inline JSON payloads.
+    static func parseLegadoImportURL(_ url: URL) -> LegadoImportTarget? {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "legado" || scheme == "yuedu",
+              url.host?.lowercased() == "import" else {
+            return nil
+        }
+        let action = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        guard action == "booksource" || action == "importonline" else {
+            return nil
+        }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let rawSrc = components.queryItems?.first(where: { $0.name.lowercased() == "src" })?.value else {
+            return nil
+        }
+        let trimmed = rawSrc.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            return .inlineJSON(trimmed)
+        }
+        guard let remoteURL = URL(string: trimmed)
+                ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)),
+              let remoteScheme = remoteURL.scheme?.lowercased(),
+              remoteScheme == "http" || remoteScheme == "https",
+              let host = remoteURL.host, !host.isEmpty else {
+            return nil
+        }
+        return .remoteURL(remoteURL)
+    }
+
+    @MainActor
+    static func importLegadoBookSources(from data: Data, into modelContext: ModelContext) throws -> LegadoBookSourceImportSummary {
+        let normalized = AppFileImport.normalizedJSONData(from: data)
+        let decoded = try LegadoBookSource.decodeSources(from: normalized)
+        let existing = try modelContext.fetch(FetchDescriptor<BookSourceRecord>())
+        var recordsByURL = Dictionary(existing.map { ($0.sourceURL, $0) }, uniquingKeysWith: { first, _ in first })
+
+        var inserted = 0
+        var updated = 0
+        var names: [String] = []
+        var touchedURLs: [String] = []
+
+        for source in decoded {
+            let rawJSON = source.toPrettyJSONString()
+            if let hit = recordsByURL[source.bookSourceUrl] {
+                hit.name = source.bookSourceName
+                hit.groupName = source.bookSourceGroup ?? ""
+                hit.rawJSON = rawJSON
+                hit.updatedAt = .now
+                updated += 1
+            } else {
+                let record = BookSourceRecord(
+                    sourceURL: source.bookSourceUrl,
+                    name: source.bookSourceName,
+                    groupName: source.bookSourceGroup ?? "",
+                    enabled: source.enabled,
+                    rawJSON: rawJSON
+                )
+                modelContext.insert(record)
+                recordsByURL[source.bookSourceUrl] = record
+                inserted += 1
+            }
+            names.append(source.bookSourceName)
+            touchedURLs.append(source.bookSourceUrl)
+        }
+
+        try modelContext.save()
+        for url in touchedURLs {
+            DiscoverExploreCache.shared.invalidate(sourceURL: url)
+            LegadoUIBridge.shared.reLoginView(sourceKey: url)
+        }
+        return LegadoBookSourceImportSummary(inserted: inserted, updated: updated, sourceNames: names)
     }
 }

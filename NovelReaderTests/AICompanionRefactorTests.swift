@@ -607,6 +607,68 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertLessThan(MemoryLayout<CharacterAvatarStudioSheet.Body>.size, 8_192)
     }
 
+    // MARK: - 14. Reading Butler (Daily Recommendations, Eye-Rest/Late-Night & Local Echo)
+
+    @MainActor
+    func testReadingButlerRecommendationsRemindersAndDailyEcho() {
+        let raw = """
+        1. 《绍宋》｜榴弹怕水｜历史｜已在书架中应被排除
+        2. 覆汉｜榴弹怕水｜历史｜东汉末年世家博弈与铁血北伐，权谋扎实。
+        3. 诡秘之主｜爱潜水的乌贼｜克苏鲁奇幻｜蒸汽朋克与序列途径设定严密，伏笔回收精彩。
+        """
+        let recs = DailyBookRecommendation.parse(raw, excludingExistingTitles: ["绍宋"])
+        XCTAssertEqual(recs.count, 2)
+        XCTAssertEqual(recs[0].title, "覆汉")
+        XCTAssertEqual(recs[1].title, "诡秘之主")
+
+        let suiteName = "ButlerTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let butler = AICompanionButlerStore(defaults: defaults)
+        butler.continuousReadingMinutes = 30
+        butler.lateNightReminderEnabled = true
+        butler.lateNightHour = 23
+        butler.lateNightMinute = 30
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let daytime = cal.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 15, minute: 0))!
+        let lateNight = cal.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 23, minute: 40))!
+
+        XCTAssertNil(butler.evaluateReminder(continuousMinutes: 20, now: daytime, calendar: cal))
+        let eye = butler.evaluateReminder(continuousMinutes: 30, now: daytime, calendar: cal)
+        XCTAssertEqual(eye?.kind, .eyeRest)
+        if let eye {
+            butler.acknowledgeReminder(eye, currentContinuousMinutes: 30, now: daytime)
+        }
+        // Should not nag again until another 30 minutes pass
+        XCTAssertNil(butler.evaluateReminder(continuousMinutes: 45, now: daytime, calendar: cal))
+        XCTAssertEqual(butler.evaluateReminder(continuousMinutes: 60, now: daytime, calendar: cal)?.kind, .eyeRest)
+
+        // Late-night triggers once per evening
+        let night = butler.evaluateReminder(continuousMinutes: 10, now: lateNight, calendar: cal)
+        XCTAssertEqual(night?.kind, .lateNight)
+        if let night {
+            butler.acknowledgeReminder(night, currentContinuousMinutes: 10, now: lateNight)
+        }
+        XCTAssertNil(butler.evaluateReminder(continuousMinutes: 12, now: lateNight, calendar: cal))
+
+        let bookID = UUID()
+        let echo = AICompanionButlerStore.pickDailyEcho(
+            notes: [(bookID: bookID, bookTitle: "绍宋", excerpt: "天下大势，顺之者昌。", content: "", chapterTitle: "第八十二章")],
+            clues: [],
+            digests: [],
+            dayKey: "2026-12-23"
+        )
+        XCTAssertEqual(echo?.bookTitle, "绍宋")
+        XCTAssertEqual(echo?.badge, "书摘回响")
+
+        XCTAssertLessThan(MemoryLayout<AICompanionButlerCarouselCard.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionButlerWeeklySheet.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionAddBookArchiveSheet.Body>.size, 8_192)
+    }
+
     // MARK: - 11. Character Graph Multi-Ring Layout (No 24-Node Truncation)
 
     func testCharacterGraphMultiRingPositionsIncludeAllFiftyCharactersWithoutOverlap() {

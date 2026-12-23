@@ -3,35 +3,27 @@ import SwiftUI
 import UIKit
 
 /// Lightweight asynchronous book cover thumbnail reused across AI Companion Hub and Book Archive Detail.
+/// Mirrors `BookCardView` by supporting local covers and remote `CachedCoverImage` (with referer).
 struct AICompanionBookMiniCover: View {
     let book: Book
     let palette: AppSkinPalette
     var width: CGFloat = 48
     var height: CGFloat = 66
 
-    @State private var loadedImage: UIImage?
+    @State private var localImage: UIImage?
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.accent.opacity(palette.isDarkAppearance ? 0.20 : 0.12))
-
-            if let loadedImage {
-                Image(uiImage: loadedImage)
+            if let localImage {
+                Image(uiImage: localImage)
                     .resizable()
                     .scaledToFill()
-            } else {
-                VStack(spacing: 3) {
-                    Image(systemName: "book.closed.fill")
-                        .font(.system(size: max(14, width * 0.30)))
-                        .foregroundStyle(palette.accent.opacity(0.75))
-                    Text(String(book.title.prefix(4)))
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 3)
+            } else if let remoteStr = book.coverRemoteURL, !remoteStr.isEmpty {
+                CachedCoverImage(urlString: remoteStr, referer: book.sourceIdentifier) {
+                    fallbackPlaceholder
                 }
+            } else {
+                fallbackPlaceholder
             }
         }
         .frame(width: width, height: height)
@@ -40,15 +32,32 @@ struct AICompanionBookMiniCover: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(palette.cardBorder, lineWidth: 0.6)
         )
-        .task(id: "\(book.id.uuidString)-\(book.coverLocalPath ?? "")-\(book.coverRemoteURL ?? "")") {
+        .task(id: "\(book.id.uuidString)-\(book.coverLocalPath ?? "")") {
             let bookID = book.id
             let localPath = book.coverLocalPath
-            let remoteURL = book.coverRemoteURL
-            loadedImage = await Self.loadCover(bookID: bookID, localPath: localPath, remoteURL: remoteURL)
+            localImage = await Self.loadLocalCover(bookID: bookID, localPath: localPath)
         }
     }
 
-    private nonisolated static func loadCover(bookID: UUID, localPath: String?, remoteURL: String?) async -> UIImage? {
+    private var fallbackPlaceholder: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.accent.opacity(palette.isDarkAppearance ? 0.20 : 0.12))
+            VStack(spacing: 3) {
+                Image(systemName: "book.closed.fill")
+                    .font(.system(size: max(14, width * 0.30)))
+                    .foregroundStyle(palette.accent.opacity(0.75))
+                Text(String(book.title.prefix(4)))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 3)
+            }
+        }
+    }
+
+    private nonisolated static func loadLocalCover(bookID: UUID, localPath: String?) async -> UIImage? {
         if let dir = try? LocalFileStorage.bookDirectory(for: bookID) {
             if let localPath, !localPath.isEmpty {
                 let directURL = dir.appendingPathComponent(localPath)
@@ -60,11 +69,6 @@ struct AICompanionBookMiniCover: View {
             if let data = try? Data(contentsOf: standardURL), let img = UIImage(data: data) {
                 return img
             }
-        }
-        if let remoteURL, let url = URL(string: remoteURL),
-           let cached = URLCache.shared.cachedResponse(for: URLRequest(url: url)),
-           let img = UIImage(data: cached.data) {
-            return img
         }
         return nil
     }

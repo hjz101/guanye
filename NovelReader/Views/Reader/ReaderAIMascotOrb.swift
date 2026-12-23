@@ -80,9 +80,11 @@ struct AIMascotAvatarView: View {
     }
 }
 
-/// Isolated floating cartoon mascot host mounted over the reader canvas.
-/// Tap once to collect ALL chapters between the last collection watermark and the current chapter;
-/// drag to snap along left/right edges; auto-docks half-peeking after 3.2s idle so it never blocks text.
+/// Unified floating reader assistant host merging the cartoon AI companion mascot and the TTS floating capsule
+/// into ONE single morphing Liquid Glass surface (so the reader never shows two competing floating orbs):
+/// - Idle/reading: 52pt cartoon mascot orb (tap = collect all chapters since last watermark, auto-docks half-peeking after 3.2s).
+/// - TTS active: smoothly expands in place into a compact Liquid Glass capsule (Mascot collect + Play/Pause + Expand Player + Stop).
+/// - Butler alerts: gently pops up eye-rest or late-night reminder bubbles above the mascot without blocking reading.
 struct ReaderAIMascotOrbHostView: View {
     @Environment(\.modelContext) private var modelContext
 
@@ -91,13 +93,17 @@ struct ReaderAIMascotOrbHostView: View {
     let currentChapterReadText: String
     let palette: AppSkinPalette
     let hidden: Bool
-    let ttsOrbActive: Bool
+    let ttsPlayer: TTSPlayer
+    let onStartTTS: () -> Void
+    let onExpandFullAudioPlayer: () -> Void
+    let onCloseTTS: () -> Void
     let onOpenCompanion: () -> Void
     let onJumpToChapter: (Int) -> Void
 
     @State private var mascotStore = AICompanionMascotStore.shared
     @State private var collector = AICompanionAutoCollector.shared
     @State private var memoryStore = AICompanionMemoryStore.shared
+    @State private var butler = AICompanionButlerStore.shared
 
     @AppStorage("reader.aiMascot.isLeadingEdge") private var isLeadingEdge: Bool = false
     @AppStorage("reader.aiMascot.yRatio") private var yRatio: Double = 0.78
@@ -107,10 +113,24 @@ struct ReaderAIMascotOrbHostView: View {
     @State private var isDockedHalfHidden = true
     @State private var idleDockTask: Task<Void, Never>?
     @State private var autoDismissToastTask: Task<Void, Never>?
+    @State private var sessionStartedAt = Date()
+    @State private var activeReminder: ReaderButlerReminder? = nil
     @State private var showPickerSheet = false
     @State private var showArchiveSheet = false
 
     private let orbDiameter: CGFloat = 52
+    private let unifiedCapsuleWidth: CGFloat = 164
+    private let unifiedCapsuleHeight: CGFloat = 48
+
+    private var isMergedTTSCapsule: Bool {
+        ttsPlayer.isActive
+    }
+
+    private var itemSize: CGSize {
+        isMergedTTSCapsule
+            ? CGSize(width: unifiedCapsuleWidth, height: unifiedCapsuleHeight)
+            : CGSize(width: orbDiameter, height: orbDiameter)
+    }
 
     private var status: AICompanionBookCollectionStatus {
         collector.status(for: book.id)
@@ -124,12 +144,15 @@ struct ReaderAIMascotOrbHostView: View {
         return range.count
     }
 
+    private var shouldShowHost: Bool {
+        (mascotStore.showInReader || ttsPlayer.isActive) && !hidden
+    }
+
     var body: some View {
         Group {
-            if mascotStore.showInReader && !hidden {
+            if shouldShowHost {
                 GeometryReader { proxy in
-                    let effectiveYRatio = ttsOrbActive && abs(yRatio - 0.78) < 0.14 ? 0.62 : yRatio
-                    let restPoint = orbCenter(in: proxy.size, isLeadingEdge: isLeadingEdge, yRatio: CGFloat(effectiveYRatio))
+                    let restPoint = surfaceCenter(in: proxy.size, isLeadingEdge: isLeadingEdge, yRatio: CGFloat(yRatio))
                     let activePoint: CGPoint = {
                         if isDragging {
                             return clampedPoint(
@@ -137,9 +160,12 @@ struct ReaderAIMascotOrbHostView: View {
                                 in: proxy.size
                             )
                         }
-                        let peekOffset: CGFloat = (isDockedHalfHidden && !status.isRunning && status.phase == .idle)
-                            ? (isLeadingEdge ? -18 : 18)
-                            : 0
+                        let shouldPeek = !isMergedTTSCapsule
+                            && isDockedHalfHidden
+                            && !status.isRunning
+                            && status.phase == .idle
+                            && activeReminder == nil
+                        let peekOffset: CGFloat = shouldPeek ? (isLeadingEdge ? -18 : 18) : 0
                         return CGPoint(x: restPoint.x + peekOffset, y: restPoint.y)
                     }()
 
@@ -147,45 +173,81 @@ struct ReaderAIMascotOrbHostView: View {
                         if status.phase != .idle {
                             statusBubble(at: activePoint, canvasSize: proxy.size)
                                 .transition(.scale(scale: 0.92).combined(with: .opacity))
+                        } else if let reminder = activeReminder {
+                            reminderBubble(reminder, at: activePoint, canvasSize: proxy.size)
+                                .transition(.scale(scale: 0.92).combined(with: .opacity))
                         }
 
-                        mascotOrbButton
-                            .position(activePoint)
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 10)
-                                    .onChanged { value in
-                                        cancelIdleDock()
-                                        isDockedHalfHidden = false
-                                        isDragging = true
-                                        dragTranslation = value.translation
+                        Group {
+                            if isMergedTTSCapsule {
+                                mergedTTSMascotCapsule
+                            } else {
+                                mascotOrbButton
+                            }
+                        }
+                        .position(activePoint)
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 10)
+                                .onChanged { value in
+                                    cancelIdleDock()
+                                    isDockedHalfHidden = false
+                                    isDragging = true
+                                    dragTranslation = value.translation
+                                }
+                                .onEnded { value in
+                                    let predicted = CGPoint(
+                                        x: restPoint.x + value.predictedEndTranslation.width * 0.35 + value.translation.width * 0.65,
+                                        y: restPoint.y + value.translation.height
+                                    )
+                                    let snapped = snappedEdgeAndRatio(for: predicted, in: proxy.size)
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                                        isLeadingEdge = snapped.isLeadingEdge
+                                        yRatio = Double(snapped.yRatio)
+                                        dragTranslation = .zero
+                                        isDragging = false
                                     }
-                                    .onEnded { value in
-                                        let predicted = CGPoint(
-                                            x: restPoint.x + value.predictedEndTranslation.width * 0.35 + value.translation.width * 0.65,
-                                            y: restPoint.y + value.translation.height
-                                        )
-                                        let snapped = snappedEdgeAndRatio(for: predicted, in: proxy.size)
-                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                                            isLeadingEdge = snapped.isLeadingEdge
-                                            yRatio = Double(snapped.yRatio)
-                                            dragTranslation = .zero
-                                            isDragging = false
-                                        }
-                                        scheduleIdleDock()
-                                    }
-                            )
+                                    scheduleIdleDock()
+                                }
+                        )
                     }
                     .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isDockedHalfHidden)
+                    .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isMergedTTSCapsule)
                     .animation(.easeInOut(duration: 0.2), value: status.phase)
+                    .animation(.easeInOut(duration: 0.2), value: activeReminder?.id)
                 }
             }
         }
         .onAppear {
+            sessionStartedAt = Date()
+            butler.resetSessionEyeRestCounter()
             scheduleIdleDock()
         }
         .onDisappear {
             idleDockTask?.cancel()
             autoDismissToastTask?.cancel()
+        }
+        .task {
+            // Lightweight 60s butler poll for continuous eye-rest & late-night gentle reminders.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { break }
+                if !hidden && status.phase == .idle && activeReminder == nil {
+                    let continuousMins = Int(Date().timeIntervalSince(sessionStartedAt) / 60)
+                    if let reminder = butler.evaluateReminder(continuousMinutes: continuousMins) {
+                        cancelIdleDock()
+                        isDockedHalfHidden = false
+                        activeReminder = reminder
+                    }
+                }
+            }
+        }
+        .onChange(of: ttsPlayer.isActive) { _, active in
+            if active {
+                cancelIdleDock()
+                isDockedHalfHidden = false
+            } else {
+                scheduleIdleDock()
+            }
         }
         .onChange(of: status.phase) { _, newPhase in
             autoDismissToastTask?.cancel()
@@ -193,6 +255,7 @@ struct ReaderAIMascotOrbHostView: View {
             case .collecting:
                 cancelIdleDock()
                 isDockedHalfHidden = false
+                activeReminder = nil
             case .completed, .upToDate, .failed:
                 cancelIdleDock()
                 isDockedHalfHidden = false
@@ -231,6 +294,193 @@ struct ReaderAIMascotOrbHostView: View {
                 }
             }
         }
+    }
+
+    private var mergedTTSMascotCapsule: some View {
+        HStack(spacing: 0) {
+            // Left: Mascot avatar (tap = collect AI data, long-press = companion menu) or audio icon if mascot hidden
+            if mascotStore.showInReader {
+                Button {
+                    handlePrimaryTap()
+                } label: {
+                    ZStack {
+                        AIMascotAvatarView(size: 32)
+                            .scaleEffect(status.isRunning ? 0.92 : 1.0)
+                        if status.isRunning {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(palette.accent)
+                        } else if ttsPlayer.isPlaying {
+                            Circle()
+                                .stroke(palette.accent.opacity(0.65), lineWidth: 1.5)
+                                .frame(width: 34, height: 34)
+                        }
+                    }
+                    .frame(width: 44, height: unifiedCapsuleHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .contextMenu { mascotContextMenuItems }
+                .accessibilityLabel("伴读精灵，单击收集本章 AI 数据，长按打开更多")
+            } else {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onExpandFullAudioPlayer()
+                } label: {
+                    Image(systemName: ttsPlayer.isAudioStreamMode ? "headphones" : "book.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(ttsPlayer.isPlaying ? palette.accent : palette.inkPrimary)
+                        .frame(width: 44, height: unifiedCapsuleHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Center: Play / Pause
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                ttsPlayer.togglePlayPause()
+            } label: {
+                Group {
+                    if ttsPlayer.isLoadingChapter {
+                        ProgressView().controlSize(.mini).tint(palette.accent)
+                    } else {
+                        Image(systemName: ttsPlayer.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                }
+                .frame(width: 40, height: unifiedCapsuleHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(ttsPlayer.isPlaying ? "暂停听书" : "继续听书")
+
+            // Right-1: Expand full TTS player
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onExpandFullAudioPlayer()
+            } label: {
+                Image(systemName: "waveform")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 40, height: unifiedCapsuleHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("展开完整听书控制台")
+
+            // Right-2: Stop TTS (morphs back into mascot orb)
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onCloseTTS()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(palette.inkMuted)
+                    .frame(width: 36, height: unifiedCapsuleHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("停止听书")
+        }
+        .padding(.horizontal, 2)
+        .frame(width: unifiedCapsuleWidth, height: unifiedCapsuleHeight)
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+        .shadow(color: palette.shelfShadow.opacity(0.18), radius: 10, y: 3)
+    }
+
+    @ViewBuilder
+    private var mascotContextMenuItems: some View {
+        Button {
+            triggerCollection(forceRecollectCurrent: uncollectedCount == 0)
+        } label: {
+            Label(
+                uncollectedCount > 0 ? "收集未收的 \(uncollectedCount) 章" : "重新收集当前章",
+                systemImage: "sparkles"
+            )
+        }
+        if !ttsPlayer.isActive {
+            Button {
+                onStartTTS()
+            } label: {
+                Label("从本页开始听书", systemImage: "headphones")
+            }
+        } else {
+            Button {
+                onExpandFullAudioPlayer()
+            } label: {
+                Label("展开听书控制台", systemImage: "waveform")
+            }
+        }
+        Button {
+            showArchiveSheet = true
+        } label: {
+            Label("查看本书 AI 档案", systemImage: "books.vertical")
+        }
+        Button {
+            onOpenCompanion()
+        } label: {
+            Label("打开 AI 伴读对话", systemImage: "bubble.left.and.text.bubble.right")
+        }
+        Button {
+            showPickerSheet = true
+        } label: {
+            Label("更换卡通伴读形象", systemImage: "face.smiling")
+        }
+        Divider()
+        Button(role: .destructive) {
+            mascotStore.showInReader = false
+        } label: {
+            Label("隐藏正文伴读精灵", systemImage: "eye.slash")
+        }
+    }
+
+    @ViewBuilder
+    private func reminderBubble(_ reminder: ReaderButlerReminder, at orbPoint: CGPoint, canvasSize: CGSize) -> some View {
+        let bubbleWidth = min(252, max(196, canvasSize.width - 96))
+        let placeAbove = orbPoint.y > 160
+        let bubbleX = isLeadingEdge
+            ? min(canvasSize.width - bubbleWidth / 2 - 14, max(bubbleWidth / 2 + 14, orbPoint.x + bubbleWidth / 2 - 20))
+            : max(bubbleWidth / 2 + 14, min(canvasSize.width - bubbleWidth / 2 - 14, orbPoint.x - bubbleWidth / 2 + 20))
+        let bubbleY = placeAbove ? orbPoint.y - 68 : orbPoint.y + 68
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: reminder.kind == .eyeRest ? "eye.fill" : "moon.stars.fill")
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+                Text(reminder.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+            }
+            Text(reminder.message)
+                .font(.caption2)
+                .foregroundStyle(palette.inkSecondary)
+                .lineSpacing(2.5)
+            HStack {
+                Spacer()
+                Button("知道了") {
+                    let mins = Int(Date().timeIntervalSince(sessionStartedAt) / 60)
+                    butler.acknowledgeReminder(reminder, currentContinuousMinutes: mins)
+                    activeReminder = nil
+                    scheduleIdleDock()
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.primaryButtonFg)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 28)
+                .background(palette.accent, in: Capsule())
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(width: bubbleWidth, alignment: .leading)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+        .shadow(color: palette.shelfShadow.opacity(0.18), radius: 12, y: 4)
+        .position(x: bubbleX, y: bubbleY)
     }
 
     private var mascotOrbButton: some View {
@@ -289,35 +539,7 @@ struct ReaderAIMascotOrbHostView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button {
-                triggerCollection(forceRecollectCurrent: uncollectedCount == 0)
-            } label: {
-                Label(
-                    uncollectedCount > 0 ? "收集未收的 \(uncollectedCount) 章" : "重新收集当前章",
-                    systemImage: "sparkles"
-                )
-            }
-            Button {
-                showArchiveSheet = true
-            } label: {
-                Label("查看本书 AI 档案", systemImage: "books.vertical")
-            }
-            Button {
-                onOpenCompanion()
-            } label: {
-                Label("打开 AI 伴读对话", systemImage: "bubble.left.and.text.bubble.right")
-            }
-            Button {
-                showPickerSheet = true
-            } label: {
-                Label("更换卡通伴读形象", systemImage: "face.smiling")
-            }
-            Divider()
-            Button(role: .destructive) {
-                mascotStore.showInReader = false
-            } label: {
-                Label("隐藏正文伴读精灵", systemImage: "eye.slash")
-            }
+            mascotContextMenuItems
         }
         .accessibilityLabel("AI 伴读精灵，单击收集本章数据，长按打开更多操作")
     }
@@ -453,10 +675,10 @@ struct ReaderAIMascotOrbHostView: View {
 
     private func scheduleIdleDock() {
         idleDockTask?.cancel()
-        guard !status.isRunning, status.phase == .idle else { return }
+        guard !isMergedTTSCapsule, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
         idleDockTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3.2))
-            guard !Task.isCancelled, !isDragging, !status.isRunning, status.phase == .idle else { return }
+            guard !Task.isCancelled, !isDragging, !isMergedTTSCapsule, !status.isRunning, status.phase == .idle, activeReminder == nil else { return }
             withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
                 isDockedHalfHidden = true
             }
@@ -468,22 +690,24 @@ struct ReaderAIMascotOrbHostView: View {
         idleDockTask = nil
     }
 
-    private func orbCenter(in size: CGSize, isLeadingEdge: Bool, yRatio: CGFloat) -> CGPoint {
+    private func surfaceCenter(in size: CGSize, isLeadingEdge: Bool, yRatio: CGFloat) -> CGPoint {
         let horizontalMargin: CGFloat = 12
-        let half = orbDiameter / 2
-        let x = isLeadingEdge ? horizontalMargin + half : max(horizontalMargin + half, size.width - horizontalMargin - half)
-        let minY = max(84, half + 44)
-        let maxY = max(minY, size.height - 92 - half)
+        let halfW = itemSize.width / 2
+        let halfH = itemSize.height / 2
+        let x = isLeadingEdge ? horizontalMargin + halfW : max(horizontalMargin + halfW, size.width - horizontalMargin - halfW)
+        let minY = max(84, halfH + 44)
+        let maxY = max(minY, size.height - 92 - halfH)
         let y = minY + (maxY - minY) * min(max(yRatio, 0), 1)
         return CGPoint(x: x, y: y)
     }
 
     private func clampedPoint(_ point: CGPoint, in size: CGSize) -> CGPoint {
-        let half = orbDiameter / 2
-        let minX = half + 8
-        let maxX = max(minX, size.width - half - 8)
-        let minY = max(84, half + 44)
-        let maxY = max(minY, size.height - 92 - half)
+        let halfW = itemSize.width / 2
+        let halfH = itemSize.height / 2
+        let minX = halfW + 8
+        let maxX = max(minX, size.width - halfW - 8)
+        let minY = max(84, halfH + 44)
+        let maxY = max(minY, size.height - 92 - halfH)
         return CGPoint(
             x: min(max(point.x, minX), maxX),
             y: min(max(point.y, minY), maxY)
@@ -491,10 +715,10 @@ struct ReaderAIMascotOrbHostView: View {
     }
 
     private func snappedEdgeAndRatio(for point: CGPoint, in size: CGSize) -> (isLeadingEdge: Bool, yRatio: CGFloat) {
-        let half = orbDiameter / 2
+        let halfH = itemSize.height / 2
         let leading = point.x < size.width / 2
-        let minY = max(84, half + 44)
-        let maxY = max(minY, size.height - 92 - half)
+        let minY = max(84, halfH + 44)
+        let maxY = max(minY, size.height - 92 - halfH)
         let ratio = maxY > minY ? (min(max(point.y, minY), maxY) - minY) / (maxY - minY) : 0.78
         return (leading, ratio)
     }
@@ -667,8 +891,9 @@ struct AIMascotPickerSheet: View {
             }
 
             HStack(spacing: 10) {
+                let buttonTitle = mascotStore.hasCustomImage ? "更换图片" : "选择图片"
                 PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
-                    Label(mascotStore.hasCustomImage ? "更换图片" : "选择图片", systemImage: "photo.on.rectangle")
+                    Label(buttonTitle, systemImage: "photo.on.rectangle")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.primaryButtonFg)
                         .padding(.horizontal, 14)

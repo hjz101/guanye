@@ -1,35 +1,30 @@
 import SwiftData
 import SwiftUI
 
-/// Level-1 "AI 伴读" root tab organizing all collected AI companion knowledge by book.
-/// Supports iPhone single-column navigation and iPad landscape split view (book list + archive detail).
+/// Level-1 "AI 伴读" root tab organizing collected AI companion knowledge by book (archived books only)
+/// with a top swipeable Reading Butler carousel (Daily Recommendations, Eye-Rest/Late-Night, Daily Echo & Weekly Review).
 struct AICompanionHubView: View {
-    enum FilterMode: String, CaseIterable, Identifiable {
-        case all = "全部书籍"
-        case collected = "已有档案"
-        case pending = "待收集"
-
-        var id: String { rawValue }
-    }
-
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
 
     @Query(sort: \Book.lastReadAt, order: .reverse) private var books: [Book]
     @Query private var allCharacters: [BookCharacterEntry]
+    @Query(sort: \ReadingSession.recordedAt, order: .reverse) private var readingSessions: [ReadingSession]
+    @Query(sort: \LocalReaderNote.createdAt, order: .reverse) private var localNotes: [LocalReaderNote]
 
     @State private var memoryStore = AICompanionMemoryStore.shared
     @State private var clueStore = ForeshadowingStore.shared
     @State private var codexStore = WorldbuildingCodexStore.shared
-    @State private var mascotStore = AICompanionMascotStore.shared
     @State private var collector = AICompanionAutoCollector.shared
 
     @State private var searchText = ""
-    @State private var filterMode: FilterMode = .all
     @State private var selectedBookID: UUID? = nil
+    @State private var navigationPath = NavigationPath()
     @State private var showMascotPicker = false
     @State private var showAISettings = false
+    @State private var showAddBookSheet = false
+    @State private var showWeeklySheet = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -37,14 +32,6 @@ struct AICompanionHubView: View {
 
     private var readableBooks: [Book] {
         books.filter { !($0.isPreviewOnly ?? false) && $0.sourceType.mediaCategory == .novel }
-    }
-
-    private var characterCountsByBook: [UUID: Int] {
-        var counts: [UUID: Int] = [:]
-        for entry in allCharacters {
-            counts[entry.bookID, default: 0] += 1
-        }
-        return counts
     }
 
     private struct BookArchiveSummary: Identifiable {
@@ -66,16 +53,14 @@ struct AICompanionHubView: View {
         var hasAnyData: Bool { totalItems > 0 || watermark != nil }
     }
 
-    private var summaries: [BookArchiveSummary] {
+    private var allSummaries: [BookArchiveSummary] {
         _ = memoryStore.revision
-        let charMap = characterCountsByBook
-        let allClues = clueStore.clues
-        let allCodex = codexStore.allEntries
-
+        var charMap: [UUID: Int] = [:]
+        for entry in allCharacters { charMap[entry.bookID, default: 0] += 1 }
         var cluesByBook: [UUID: Int] = [:]
-        for c in allClues { cluesByBook[c.bookID, default: 0] += 1 }
+        for c in clueStore.clues { cluesByBook[c.bookID, default: 0] += 1 }
         var codexByBook: [UUID: Int] = [:]
-        for e in allCodex { codexByBook[e.bookID, default: 0] += 1 }
+        for e in codexStore.allEntries { codexByBook[e.bookID, default: 0] += 1 }
 
         return readableBooks.map { book in
             let mem = memoryStore.memory(for: book.id)
@@ -91,48 +76,80 @@ struct AICompanionHubView: View {
                 pendingChapterCount: pending
             )
         }
-        .sorted { lhs, rhs in
-            if lhs.hasAnyData != rhs.hasAnyData { return lhs.hasAnyData }
-            let ld = lhs.watermark?.lastCollectedAt ?? lhs.book.lastReadAt
-            let rd = rhs.watermark?.lastCollectedAt ?? rhs.book.lastReadAt
-            return ld > rd
-        }
     }
 
-    private var filteredSummaries: [BookArchiveSummary] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return summaries.filter { item in
-            switch filterMode {
-            case .all: break
-            case .collected: if !item.hasAnyData { return false }
-            case .pending: if item.pendingChapterCount == 0 { return false }
+    /// Only show books that already have AI companion archive data (or are actively collecting right now).
+    private var archivedSummaries: [BookArchiveSummary] {
+        allSummaries
+            .filter { $0.hasAnyData || collector.isCollecting(bookID: $0.book.id) }
+            .sorted { lhs, rhs in
+                let ld = lhs.watermark?.lastCollectedAt ?? lhs.book.lastReadAt
+                let rd = rhs.watermark?.lastCollectedAt ?? rhs.book.lastReadAt
+                return ld > rd
             }
-            if query.isEmpty { return true }
-            return item.book.title.lowercased().contains(query)
-                || item.book.author.lowercased().contains(query)
-        }
     }
 
-    private var collectedBooksCount: Int {
-        summaries.filter(\.hasAnyData).count
+    private var unarchivedBooks: [Book] {
+        let archivedIDs = Set(archivedSummaries.map(\.id))
+        return readableBooks.filter { !archivedIDs.contains($0.id) }
+    }
+
+    private var filteredArchivedSummaries: [BookArchiveSummary] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return archivedSummaries }
+        return archivedSummaries.filter {
+            $0.book.title.lowercased().contains(query) || $0.book.author.lowercased().contains(query)
+        }
     }
 
     private var totalArchiveItemsCount: Int {
-        summaries.reduce(0) { $0 + $1.totalItems }
+        archivedSummaries.reduce(0) { $0 + $1.totalItems }
     }
 
-    private var latestCollectedDate: Date? {
-        summaries.compactMap { $0.watermark?.lastCollectedAt }.max()
+    private var todayReadingMinutes: Int {
+        let todayKey = AICompanionButlerStore.todayKey()
+        let secs = readingSessions.filter { $0.dayKey == todayKey }.reduce(0) { $0 + $1.durationSeconds }
+        return secs / 60
+    }
+
+    private var weeklyStats: (minutes: Int, activeDays: Int, topBooks: [String]) {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+        let recent = readingSessions.filter { $0.recordedAt >= cutoff }
+        let totalSecs = recent.reduce(0) { $0 + $1.durationSeconds }
+        let days = Set(recent.map(\.dayKey)).count
+        var byTitle: [String: Int] = [:]
+        for s in recent where !s.bookTitle.isEmpty {
+            byTitle[s.bookTitle, default: 0] += s.durationSeconds
+        }
+        let top = byTitle.sorted { $0.value > $1.value }.map(\.key)
+        return (totalSecs / 60, days, top)
+    }
+
+    private var dailyEcho: DailyMemoryEcho? {
+        let noteTuples = localNotes.prefix(30).map {
+            (bookID: $0.bookID, bookTitle: $0.bookTitle, excerpt: $0.paragraphExcerpt, content: $0.content, chapterTitle: $0.chapterTitle)
+        }
+        var digestTuples: [(bookID: UUID, bookTitle: String, digest: AICompanionPlotDigest)] = []
+        for item in archivedSummaries.prefix(10) {
+            for d in memoryStore.memory(for: item.book.id).digests.suffix(2) {
+                digestTuples.append((bookID: item.book.id, bookTitle: item.book.title, digest: d))
+            }
+        }
+        return AICompanionButlerStore.pickDailyEcho(
+            notes: noteTuples,
+            clues: clueStore.clues,
+            digests: digestTuples
+        )
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             GeometryReader { proxy in
                 let isWideSplit = proxy.size.width >= 820
                 if isWideSplit {
                     HStack(spacing: 0) {
                         bookListScrollView(isSplitMode: true)
-                            .frame(width: min(380, proxy.size.width * 0.42))
+                            .frame(width: min(390, proxy.size.width * 0.42))
                         Divider().opacity(0.35)
                         splitDetailPane
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,13 +164,24 @@ struct AICompanionHubView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        showAddBookSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Circle())
+                    }
+                    .accessibilityLabel("为书架书籍新建 AI 档案")
+
+                    Button {
                         showMascotPicker = true
                     } label: {
                         AIMascotAvatarView(size: 26)
                             .frame(width: 34, height: 34)
                             .contentShape(Circle())
                     }
-                    .accessibilityLabel("伴读卡通形象设置")
+                    .accessibilityLabel("伴读卡通形象与人物画风设置")
 
                     Button {
                         showAISettings = true
@@ -175,6 +203,31 @@ struct AICompanionHubView: View {
             .sheet(isPresented: $showMascotPicker) {
                 AIMascotPickerSheet(palette: palette)
             }
+            .sheet(isPresented: $showAddBookSheet) {
+                AICompanionAddBookArchiveSheet(
+                    unarchivedBooks: unarchivedBooks,
+                    palette: palette
+                ) { book in
+                    collector.collect(
+                        book: book,
+                        throughChapterIndex: book.currentChapterIndex,
+                        forceRecollectCurrent: false,
+                        modelContext: modelContext
+                    )
+                }
+            }
+            .sheet(isPresented: $showWeeklySheet) {
+                let stats = weeklyStats
+                AICompanionButlerWeeklySheet(
+                    weeklyMinutes: stats.minutes,
+                    activeDays: stats.activeDays,
+                    topBookTitles: stats.topBooks,
+                    totalCharacters: allCharacters.count,
+                    totalClues: clueStore.clues.count,
+                    totalCodex: codexStore.allEntries.count,
+                    palette: palette
+                )
+            }
             .sheet(isPresented: $showAISettings) {
                 NavigationStack {
                     AICompanionSettingsView()
@@ -192,22 +245,50 @@ struct AICompanionHubView: View {
     private func bookListScrollView(isSplitMode: Bool) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                AICompanionHubSummaryBanner(
-                    collectedBooksCount: collectedBooksCount,
+                AICompanionButlerCarouselCard(
+                    shelfTitles: readableBooks.map(\.title),
+                    collectedBooksCount: archivedSummaries.count,
                     totalArchiveItemsCount: totalArchiveItemsCount,
-                    latestCollectedDate: latestCollectedDate,
-                    mascotName: mascotStore.activeDisplayName,
-                    showInReader: mascotStore.showInReader,
+                    todayMinutes: todayReadingMinutes,
+                    dailyEcho: dailyEcho,
                     palette: palette,
-                    onTapMascot: { showMascotPicker = true }
+                    onTapMascot: { showMascotPicker = true },
+                    onOpenWeeklyReport: { showWeeklySheet = true },
+                    onOpenEchoBook: { bookID in
+                        if isSplitMode {
+                            selectedBookID = bookID
+                        } else {
+                            navigationPath.append(bookID)
+                        }
+                    }
                 )
 
-                searchAndFilterBar
+                if archivedSummaries.count >= 4 {
+                    searchBar
+                }
 
-                if filteredSummaries.isEmpty {
+                if filteredArchivedSummaries.isEmpty {
                     emptyStateCard
                 } else {
-                    ForEach(filteredSummaries) { item in
+                    HStack {
+                        Text("已建档书籍（\(filteredArchivedSummaries.count)）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        if !unarchivedBooks.isEmpty {
+                            Button {
+                                showAddBookSheet = true
+                            } label: {
+                                Label("添加书籍", systemImage: "plus")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+
+                    ForEach(filteredArchivedSummaries) { item in
                         let status = collector.status(for: item.book.id)
                         if isSplitMode {
                             Button {
@@ -219,7 +300,6 @@ struct AICompanionHubView: View {
                                     clueCount: item.clueCount,
                                     codexCount: item.codexCount,
                                     digestCount: item.digestCount,
-                                    sessionCount: item.sessionCount,
                                     watermark: item.watermark,
                                     pendingChapterCount: item.pendingChapterCount,
                                     status: status,
@@ -237,7 +317,6 @@ struct AICompanionHubView: View {
                                     clueCount: item.clueCount,
                                     codexCount: item.codexCount,
                                     digestCount: item.digestCount,
-                                    sessionCount: item.sessionCount,
                                     watermark: item.watermark,
                                     pendingChapterCount: item.pendingChapterCount,
                                     status: status,
@@ -260,14 +339,14 @@ struct AICompanionHubView: View {
 
     @ViewBuilder
     private var splitDetailPane: some View {
-        let targetID = selectedBookID ?? filteredSummaries.first?.book.id
+        let targetID = selectedBookID ?? filteredArchivedSummaries.first?.book.id
         if let targetID, let book = readableBooks.first(where: { $0.id == targetID }) {
             BookAIArchiveDetailView(book: book, palette: palette)
                 .id(book.id)
         } else {
             VStack(spacing: 10) {
                 AIMascotAvatarView(size: 72)
-                Text("选择一本书查看 AI 伴读档案")
+                Text("选择一本已建档书籍查看 AI 档案")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(palette.inkSecondary)
             }
@@ -275,70 +354,55 @@ struct AICompanionHubView: View {
         }
     }
 
-    private var searchAndFilterBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkMuted)
-                TextField("按书名或作者筛选档案", text: $searchText)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.inkPrimary)
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                    .buttonStyle(.plain)
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(palette.inkMuted)
+            TextField("按书名或作者筛选已建档书籍", text: $searchText)
+                .font(.subheadline)
+                .foregroundStyle(palette.inkPrimary)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
                 }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            .studyCard(palette, cornerRadius: 12)
-
-            HStack(spacing: 8) {
-                ForEach(FilterMode.allCases) { mode in
-                    let active = filterMode == mode
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            filterMode = mode
-                        }
-                    } label: {
-                        Text(mode.rawValue)
-                            .font(.caption.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? palette.primaryButtonFg : palette.inkSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 30)
-                            .background(
-                                active ? palette.accent : palette.cardSurface.opacity(palette.isDarkAppearance ? 0.65 : 0.9),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().stroke(active ? Color.clear : palette.cardBorder, lineWidth: 0.6)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
+                .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .studyCard(palette, cornerRadius: 12)
     }
 
     private var emptyStateCard: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             AIMascotAvatarView(size: 68)
-            Text(readableBooks.isEmpty ? "书架还没有小说书籍" : "没有匹配的伴读档案")
+            Text(archivedSummaries.isEmpty ? "还没有已收集的书籍档案" : "没有匹配的档案书籍")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.inkPrimary)
-            Text(readableBooks.isEmpty
-                 ? "导入或加入小说后，在阅读正文轻点右下角卡通伴读精灵，即可自动收集人物、伏笔、设定与剧情摘要。"
-                 : "换个筛选条件，或打开一本书点击伴读精灵开始收集。")
+            Text(archivedSummaries.isEmpty
+                 ? "这里只展示已经收集过 AI 数据的书籍。在阅读页轻点伴读精灵，或点下方按钮为书架书籍新建档案。"
+                 : "换个关键词试试。")
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center)
+            if archivedSummaries.isEmpty && !unarchivedBooks.isEmpty {
+                Button {
+                    showAddBookSheet = true
+                } label: {
+                    Label("选择一本书开始收集", systemImage: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 38)
+                        .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity)
@@ -359,65 +423,12 @@ struct AICompanionHubView: View {
     }
 }
 
-private struct AICompanionHubSummaryBanner: View {
-    let collectedBooksCount: Int
-    let totalArchiveItemsCount: Int
-    let latestCollectedDate: Date?
-    let mascotName: String
-    let showInReader: Bool
-    let palette: AppSkinPalette
-    let onTapMascot: () -> Void
-
-    var body: some View {
-        Button(action: onTapMascot) {
-            HStack(spacing: 12) {
-                AIMascotAvatarView(size: 48)
-                    .padding(4)
-                    .background(palette.accent.opacity(0.10), in: Circle())
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("已整理 \(collectedBooksCount) 本书 · 共收录 \(totalArchiveItemsCount) 项档案")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        Text("\(mascotName) · \(showInReader ? "正文悬浮开启" : "正文悬浮已隐藏")")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkSecondary)
-                        if let latestCollectedDate {
-                            Text("·")
-                                .font(.caption2)
-                                .foregroundStyle(palette.inkMuted)
-                            Text(latestCollectedDate, style: .relative)
-                                .font(.caption2)
-                                .foregroundStyle(palette.accent)
-                        }
-                    }
-                    .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.inkMuted)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct AICompanionHubBookCard: View {
     let book: Book
     let characterCount: Int
     let clueCount: Int
     let codexCount: Int
     let digestCount: Int
-    let sessionCount: Int
     let watermark: AICompanionCollectionWatermark?
     let pendingChapterCount: Int
     let status: AICompanionBookCollectionStatus
@@ -427,7 +438,7 @@ private struct AICompanionHubBookCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 AICompanionBookMiniCover(book: book, palette: palette, width: 46, height: 64)
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -438,11 +449,11 @@ private struct AICompanionHubBookCard: View {
 
                     HStack(spacing: 5) {
                         if let watermark {
-                            Text("已收集至第 \(watermark.lastCollectedChapterIndex + 1) 章")
+                            Text("已收至第 \(watermark.lastCollectedChapterIndex + 1) 章")
                                 .font(.caption2)
                                 .foregroundStyle(palette.inkSecondary)
                         } else {
-                            Text("尚未收集 · 读至第 \(book.currentChapterIndex + 1) 章")
+                            Text("读至第 \(book.currentChapterIndex + 1) 章")
                                 .font(.caption2)
                                 .foregroundStyle(palette.inkMuted)
                         }
@@ -452,7 +463,7 @@ private struct AICompanionHubBookCard: View {
                                 Circle()
                                     .fill(palette.accent)
                                     .frame(width: 5, height: 5)
-                                Text("有 \(pendingChapterCount) 章未收")
+                                Text("待收 \(pendingChapterCount) 章")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(palette.accent)
                             }
@@ -460,21 +471,21 @@ private struct AICompanionHubBookCard: View {
                     }
                     .lineLimit(1)
 
-                    HStack(spacing: 6) {
+                    // Single-line compact pills so 3-digit counts (e.g. "人物 178") never wrap onto two lines
+                    HStack(spacing: 5) {
                         statPill("人物", count: characterCount)
                         statPill("伏笔", count: clueCount)
                         statPill("设定", count: codexCount)
                         statPill("摘要", count: digestCount)
                     }
                 }
-
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button(action: onQuickCollect) {
                     ZStack {
                         Circle()
                             .fill(palette.accent.opacity(status.isRunning ? 0.16 : 0.10))
-                            .frame(width: 40, height: 40)
+                            .frame(width: 38, height: 38)
                         if status.isRunning {
                             ProgressView()
                                 .controlSize(.mini)
@@ -523,13 +534,16 @@ private struct AICompanionHubBookCard: View {
 
     private func statPill(_ label: String, count: Int) -> some View {
         Text("\(label) \(count)")
-            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .foregroundStyle(count > 0 ? palette.inkPrimary : palette.inkMuted)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
             .background(
                 palette.inkPrimary.opacity(palette.isDarkAppearance ? 0.08 : 0.05),
                 in: Capsule()
             )
+            .fixedSize(horizontal: true, vertical: false)
     }
 }

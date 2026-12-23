@@ -39,7 +39,17 @@ extension ReaderView {
                         || inlineTranslationText != nil
                         || isAutoPaging
                         || showSerialEndBanner,
-                    ttsOrbActive: ttsPlayer.isActive,
+                    ttsPlayer: ttsPlayer,
+                    onStartTTS: {
+                        startTTSForCurrentChapter(vm: vm)
+                    },
+                    onExpandFullAudioPlayer: {
+                        showAudioPlayer = true
+                    },
+                    onCloseTTS: {
+                        ttsPlayer.stop()
+                        syncVolumeMonitor(vm: vm)
+                    },
                     onOpenCompanion: {
                         sheetRouter.present(.aiCompanion(initialQuery: ""))
                     },
@@ -209,19 +219,6 @@ extension ReaderView {
                 } else if showHUD {
                     hudOverlay(vm: vm)
                         .transition(.opacity)
-                } else if ttsPlayer.isActive {
-                    TTSFloatingReaderOrb(
-                        player: ttsPlayer,
-                        palette: palette,
-                        onExpandFullPlayer: {
-                            showAudioPlayer = true
-                        },
-                        onClose: {
-                            ttsPlayer.stop()
-                            syncVolumeMonitor(vm: vm)
-                        }
-                    )
-                    .transition(.opacity)
                 } else if isAutoPaging {
                     ReaderAutoPageControlPill(
                         palette: palette,

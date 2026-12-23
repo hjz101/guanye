@@ -126,7 +126,7 @@ extension ReaderViewModel {
         }
     }
 
-    func repaginate(preservingOffset: Bool) {
+    func repaginate(preservingOffset: Bool, refreshNeighbors: Bool = true) {
         // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
         typographyTask?.cancel()
@@ -147,7 +147,14 @@ extension ReaderViewModel {
         )
         let effectiveSize = viewportSize.width > 40 ? viewportSize : CGSize(width: 390, height: 740)
         let slices = TextPaginator.paginate(attributedText: attr, pageSize: effectiveSize, config: config)
-        commitRepaginatedResult(attr: attr, slices: slices, config: config, effectiveSize: effectiveSize, preservingOffset: preservingOffset)
+        commitRepaginatedResult(
+            attr: attr,
+            slices: slices,
+            config: config,
+            effectiveSize: effectiveSize,
+            preservingOffset: preservingOffset,
+            refreshNeighbors: refreshNeighbors
+        )
     }
 
     private func commitRepaginatedResult(
@@ -155,7 +162,8 @@ extension ReaderViewModel {
         slices: [PageSlice],
         config: ReaderTypographyConfig,
         effectiveSize: CGSize,
-        preservingOffset: Bool
+        preservingOffset: Bool,
+        refreshNeighbors: Bool = true
     ) {
         lastPaginatedViewportSize = effectiveSize
         guard !slices.isEmpty else {
@@ -199,6 +207,9 @@ extension ReaderViewModel {
         ReadingPaceEstimator.shared.resetPageAnchor(charOffset: currentCharOffset)
         renderToken = UUID()
         publishScrollAnchor(charOffset: anchorOffset)
+        if refreshNeighbors, chapters.indices.contains(currentChapterIndex) {
+            schedulePreloadAndAdjacentPages(around: currentChapterIndex)
+        }
         AppDiagnosticLog.shared.debug(
             .reader,
             "重排完成 mode=\(settings.effectivePageTurnMode.rawValue) size=\(Int(effectiveSize.width))x\(Int(effectiveSize.height)) pages=\(slices.count) page=\(currentPageIndex)"

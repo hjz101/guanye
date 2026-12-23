@@ -1192,4 +1192,40 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertEqual(recovered.width, expectedSafe.width, accuracy: 1.0)
         XCTAssertEqual(recovered.height, expectedSafe.height, accuracy: 1.0)
     }
+
+    @MainActor
+    func testBoundaryLoadingPlaceholderMountsCenteredIndicatorWithoutTopLeftText() throws {
+        let config = ReaderTypographyConfig(
+            fontFamily: .system,
+            fontSize: 19,
+            lineSpacing: 10,
+            paragraphSpacing: 14,
+            horizontalMargin: 20,
+            verticalInsetTop: 44,
+            verticalInsetBottom: 34,
+            theme: .paper
+        )
+        let vc = ReaderPageContentViewController(
+            pageIndex: 0,
+            pageCount: 1,
+            chapterTitle: "",
+            chapterProgressText: "10.0%",
+            pageAttributedText: NSAttributedString(),
+            config: config,
+            boundaryRole: .nextChapter,
+            loadingPlaceholderText: "正在加载下一章…"
+        )
+        vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        vc.view.layoutIfNeeded()
+
+        XCTAssertTrue(vc.isLoadingPlaceholder)
+        XCTAssertEqual(vc.renderedVisibleStringLength, 0)
+        XCTAssertEqual(vc.children.count, 1, "Boundary placeholder should mount centered AppLoadingIndicator child VC")
+        XCTAssertFalse(vc.isLoadingPlaceholderHidden)
+
+        vc.setLoadingPlaceholderHidden(true)
+        XCTAssertTrue(vc.isLoadingPlaceholderHidden)
+        vc.setLoadingPlaceholderHidden(false)
+        XCTAssertFalse(vc.isLoadingPlaceholderHidden)
+    }
 }

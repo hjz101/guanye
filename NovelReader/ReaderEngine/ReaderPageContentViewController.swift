@@ -1,4 +1,16 @@
+import SwiftUI
 import UIKit
+
+private struct ReaderBoundaryLoadingView: View {
+    let text: String
+    let isDark: Bool
+
+    var body: some View {
+        AppLoadingIndicator(text: text, useReaderTheme: true)
+            .environment(ThemeManager.shared)
+            .environment(\.colorScheme, isDark ? .dark : .light)
+    }
+}
 
 /// Minimal crisp vector battery gauge drawn natively for the immersive reader footer.
 private final class ReaderBatteryIconView: UIView {
@@ -205,8 +217,11 @@ final class ReaderPageContentViewController: UIViewController {
     private let config: ReaderTypographyConfig
     private let renderToken: UUID?
     private let fallbackSafeAreaInsets: UIEdgeInsets
+    private let loadingPlaceholderText: String?
 
     private var pageImageView: UIImageView?
+    private var loadingHostingController: UIHostingController<ReaderBoundaryLoadingView>?
+    private var pendingLoadingPlaceholderHidden = false
     private var renderedEntry: RenderedPageEntry?
     private var lastRenderKeySignature: String = ""
     private var didReportOverflow = false
@@ -252,7 +267,8 @@ final class ReaderPageContentViewController: UIViewController {
         fallbackSafeAreaInsets: UIEdgeInsets = .zero,
         renderToken: UUID? = nil,
         chapterIndex: Int = 0,
-        totalChapters: Int = 1
+        totalChapters: Int = 1,
+        loadingPlaceholderText: String? = nil
     ) {
         self.pageIndex = pageIndex
         self.pageCount = pageCount
@@ -266,7 +282,19 @@ final class ReaderPageContentViewController: UIViewController {
         self.boundaryRole = boundaryRole
         self.fallbackSafeAreaInsets = fallbackSafeAreaInsets
         self.renderToken = renderToken
+        self.loadingPlaceholderText = loadingPlaceholderText
         super.init(nibName: nil, bundle: nil)
+    }
+
+    var isLoadingPlaceholder: Bool { loadingPlaceholderText != nil }
+
+    var isLoadingPlaceholderHidden: Bool {
+        loadingHostingController?.view.isHidden ?? pendingLoadingPlaceholderHidden
+    }
+
+    func setLoadingPlaceholderHidden(_ hidden: Bool) {
+        pendingLoadingPlaceholderHidden = hidden
+        loadingHostingController?.view.isHidden = hidden
     }
 
     private func makeDisplayContext(snapshot: ReaderStatusTicker.Snapshot) -> ReaderMarginDisplayContext {
@@ -315,6 +343,31 @@ final class ReaderPageContentViewController: UIViewController {
         imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(imageView)
         self.pageImageView = imageView
+
+        if let loadingPlaceholderText {
+            let hosting = UIHostingController(
+                rootView: ReaderBoundaryLoadingView(
+                    text: loadingPlaceholderText,
+                    isDark: config.resolvedIsDark
+                )
+            )
+            hosting.view.backgroundColor = .clear
+            hosting.view.isOpaque = false
+            hosting.view.isUserInteractionEnabled = false
+            hosting.view.translatesAutoresizingMaskIntoConstraints = false
+            hosting.view.isHidden = pendingLoadingPlaceholderHidden
+            hosting.overrideUserInterfaceStyle = config.resolvedIsDark ? .dark : .light
+            addChild(hosting)
+            view.addSubview(hosting.view)
+            NSLayoutConstraint.activate([
+                hosting.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                hosting.view.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                hosting.view.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48)
+            ])
+            hosting.didMove(toParent: self)
+            self.loadingHostingController = hosting
+            return
+        }
 
         let chromeContainer = UIView(frame: view.bounds)
         chromeContainer.backgroundColor = .clear
@@ -678,6 +731,7 @@ final class ReaderPageContentViewController: UIViewController {
     }
 
     private func layoutMarginBars() {
+        guard marginChromeContainer != nil else { return }
         let bounds = view.bounds
         guard bounds.width > 20, bounds.height > 40 else { return }
         let safeInsets = resolvedSafeInsets()

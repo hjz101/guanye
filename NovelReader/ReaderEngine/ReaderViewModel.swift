@@ -803,7 +803,7 @@ final class ReaderViewModel {
             let viewportDrifted = viewportSize.width > 40 && viewportSize.height > 80
                 && (abs(viewportSize.width - effectiveSize.width) > 0.5 || abs(viewportSize.height - effectiveSize.height) > 0.5)
             if viewportDrifted || latestConfig != config {
-                repaginate(preservingOffset: true)
+                repaginate(preservingOffset: true, refreshNeighbors: false)
             }
             let elapsedMs = Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000)
             AppDiagnosticLog.shared.debug(

@@ -21,6 +21,7 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var hasNextChapter: Bool = false
     var previousChapterLastPage: AdjacentPagePreview? = nil
     var nextChapterFirstPage: AdjacentPagePreview? = nil
+    var isLoadingChapter: Bool = false
     var tapPagingLayout: TapPagingLayout = .standard
     var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
     var pageTurnTuning: PageTurnTuning = .default
@@ -278,6 +279,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             currentVC.setHighlightedParagraphIndex(newState.highlightedParagraphIndex)
             currentVC.setParagraphHighlights(newState.paragraphHighlights)
             currentVC.setTTSSpokenParagraphIndex(newState.ttsSpokenParagraphIndex)
+            currentVC.setLoadingPlaceholderHidden(newState.isLoadingChapter)
         }
 
         let safePage = min(max(0, newState.currentPageIndex), max(0, newState.slices.count - 1))
@@ -418,23 +420,19 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                     renderToken: state.renderToken
                 )
             }
-            let loadingAttr = NSAttributedString(
-                string: "\n\n正在加载下一章...",
-                attributes: [
-                    .font: state.config.resolvedUIFont(size: state.config.fontSize, weight: .regular),
-                    .foregroundColor: state.config.resolvedSecondaryUIColor
-                ]
-            )
-            return ReaderPageContentViewController(
+            let vc = ReaderPageContentViewController(
                 pageIndex: 0,
                 pageCount: 1,
-                chapterTitle: "即将进入下一章",
+                chapterTitle: "",
                 chapterProgressText: state.chapterProgressText,
-                pageAttributedText: loadingAttr,
+                pageAttributedText: NSAttributedString(),
                 config: state.config,
                 boundaryRole: .nextChapter,
-                fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
+                fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view),
+                loadingPlaceholderText: "正在加载下一章…"
             )
+            vc.setLoadingPlaceholderHidden(state.isLoadingChapter)
+            return vc
         case .previousChapter:
             guard state.hasPreviousChapter else { return nil }
             if let preview = state.previousChapterLastPage {
@@ -451,23 +449,19 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                     renderToken: state.renderToken
                 )
             }
-            let loadingAttr = NSAttributedString(
-                string: "\n\n正在返回上一章...",
-                attributes: [
-                    .font: state.config.resolvedUIFont(size: state.config.fontSize, weight: .regular),
-                    .foregroundColor: state.config.resolvedSecondaryUIColor
-                ]
-            )
-            return ReaderPageContentViewController(
+            let vc = ReaderPageContentViewController(
                 pageIndex: 0,
                 pageCount: 1,
-                chapterTitle: "即将返回上一章",
+                chapterTitle: "",
                 chapterProgressText: state.chapterProgressText,
-                pageAttributedText: loadingAttr,
+                pageAttributedText: NSAttributedString(),
                 config: state.config,
                 boundaryRole: .previousChapter,
-                fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
+                fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view),
+                loadingPlaceholderText: "正在加载上一章…"
             )
+            vc.setLoadingPlaceholderHidden(state.isLoadingChapter)
+            return vc
         }
     }
 

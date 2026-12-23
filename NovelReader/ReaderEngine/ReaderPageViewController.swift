@@ -21,6 +21,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var hasNextChapter: Bool = false
     var previousChapterLastPage: AdjacentPagePreview? = nil
     var nextChapterFirstPage: AdjacentPagePreview? = nil
+    var isLoadingChapter: Bool = false
     var tapPagingLayout: TapPagingLayout = .standard
     var tapZones: TapZoneConfiguration = TapZonePreset.classic.configuration
     var highlightedParagraphIndex: Int? = nil
@@ -173,6 +174,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             currentVC.setHighlightedParagraphIndex(highlightedParagraphIndex)
             currentVC.setParagraphHighlights(paragraphHighlights)
             currentVC.setTTSSpokenParagraphIndex(ttsSpokenParagraphIndex)
+            currentVC.setLoadingPlaceholderHidden(isLoadingChapter)
         }
 
         let safePage = min(max(0, currentPageIndex), max(0, slices.count - 1))
@@ -448,23 +450,18 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         renderToken: parent.renderToken
                     )
                 } else {
-                    let loadingAttr = NSAttributedString(
-                        string: "\n\n正在加载下一章...",
-                        attributes: [
-                            .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
-                            .foregroundColor: parent.config.resolvedSecondaryUIColor
-                        ]
-                    )
                     vc = ReaderPageContentViewController(
                         pageIndex: 0,
                         pageCount: 1,
-                        chapterTitle: "即将进入下一章",
+                        chapterTitle: "",
                         chapterProgressText: parent.chapterProgressText,
-                        pageAttributedText: loadingAttr,
+                        pageAttributedText: NSAttributedString(),
                         config: parent.config,
                         boundaryRole: .nextChapter,
-                        fallbackSafeAreaInsets: fallbackSafe
+                        fallbackSafeAreaInsets: fallbackSafe,
+                        loadingPlaceholderText: "正在加载下一章…"
                     )
+                    vc.setLoadingPlaceholderHidden(parent.isLoadingChapter)
                 }
 
             case .previousChapter:
@@ -483,23 +480,18 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         renderToken: parent.renderToken
                     )
                 } else {
-                    let loadingAttr = NSAttributedString(
-                        string: "\n\n正在返回上一章...",
-                        attributes: [
-                            .font: parent.config.resolvedUIFont(size: parent.config.fontSize, weight: .regular),
-                            .foregroundColor: parent.config.resolvedSecondaryUIColor
-                        ]
-                    )
                     vc = ReaderPageContentViewController(
                         pageIndex: 0,
                         pageCount: 1,
-                        chapterTitle: "即将返回上一章",
+                        chapterTitle: "",
                         chapterProgressText: parent.chapterProgressText,
-                        pageAttributedText: loadingAttr,
+                        pageAttributedText: NSAttributedString(),
                         config: parent.config,
                         boundaryRole: .previousChapter,
-                        fallbackSafeAreaInsets: fallbackSafe
+                        fallbackSafeAreaInsets: fallbackSafe,
+                        loadingPlaceholderText: "正在加载上一章…"
                     )
+                    vc.setLoadingPlaceholderHidden(parent.isLoadingChapter)
                 }
             }
             preLayoutIfPossible(vc)

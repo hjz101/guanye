@@ -337,10 +337,19 @@ struct ReaderCharacterQuickLookupCard: View {
     @State private var selectedIndex: Int = 0
     @State private var highlightStore = HighlightRuleStore.shared
     @State private var foreshadowingStore = ForeshadowingStore.shared
+    @State private var codexStore = WorldbuildingCodexStore.shared
 
     private var activeEntry: BookCharacterEntry? {
         guard !entries.isEmpty else { return nil }
         return entries[min(max(0, selectedIndex), entries.count - 1)]
+    }
+
+    private var relatedLoreEntries: [WorldbuildingEntry] {
+        let query = [activeEntry?.name, fallbackQuery]
+            .compactMap { $0 }
+            .joined(separator: " ")
+        guard !query.isEmpty else { return [] }
+        return Array(codexStore.matchingEntries(in: query, bookID: bookID).prefix(2))
     }
 
     private var relatedClues: [ForeshadowingClue] {
@@ -451,6 +460,36 @@ struct ReaderCharacterQuickLookupCard: View {
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .lineSpacing(3)
+                }
+
+                if !relatedLoreEntries.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "books.vertical")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            Text("本地世界观词条（\(relatedLoreEntries.count)）")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        ForEach(relatedLoreEntries) { lore in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(lore.category.displayName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(palette.accent.opacity(0.12), in: Capsule())
+                                Text("\(lore.name)：\(lore.summary)")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.cardElevated.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 if !relatedClues.isEmpty {

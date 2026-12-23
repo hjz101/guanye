@@ -70,15 +70,27 @@ struct AICompanionBookMemory: Equatable, Codable, Sendable {
     var bookID: UUID
     var sessions: [AICompanionSessionRecord] = []
     var digests: [AICompanionPlotDigest] = []
+    /// Optional user-selected prequel book IDs for cross-book series continuity (strictly read-only).
+    var linkedPrequelBookIDs: [UUID] = []
 
     init(
         bookID: UUID,
         sessions: [AICompanionSessionRecord] = [],
-        digests: [AICompanionPlotDigest] = []
+        digests: [AICompanionPlotDigest] = [],
+        linkedPrequelBookIDs: [UUID] = []
     ) {
         self.bookID = bookID
         self.sessions = sessions
         self.digests = digests
+        self.linkedPrequelBookIDs = linkedPrequelBookIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bookID = try c.decode(UUID.self, forKey: .bookID)
+        sessions = try c.decodeIfPresent([AICompanionSessionRecord].self, forKey: .sessions) ?? []
+        digests = try c.decodeIfPresent([AICompanionPlotDigest].self, forKey: .digests) ?? []
+        linkedPrequelBookIDs = try c.decodeIfPresent([UUID].self, forKey: .linkedPrequelBookIDs) ?? []
     }
 }
 
@@ -246,6 +258,49 @@ final class AICompanionMemoryStore {
         bookMem.digests.removeAll { $0.id == digestID }
         guard bookMem.digests.count != before else { return }
         persist(bookMem)
+    }
+
+    // MARK: - Rolling Digest Coverage & Series Linking
+
+    /// Returns the uncovered chapter range `[start...end]` strictly BEFORE or AT `currentChapterIndex`
+    /// when the reader has progressed at least `threshold` chapters past the highest saved digest.
+    func uncoveredChapterRange(
+        for bookID: UUID,
+        currentChapterIndex: Int,
+        threshold: Int
+    ) -> ClosedRange<Int>? {
+        let clampedThreshold = max(2, threshold)
+        // Compress strictly completed chapters before currentChapterIndex (or up to currentChapterIndex if > 0)
+        let targetEnd = currentChapterIndex - 1
+        guard targetEnd >= clampedThreshold - 1 else { return nil }
+        let existing = digests(for: bookID, throughChapterIndex: targetEnd)
+        let highestCovered = existing.map(\.endChapterIndex).max() ?? -1
+        let uncoveredCount = targetEnd - highestCovered
+        guard uncoveredCount >= clampedThreshold else { return nil }
+        let start = max(0, highestCovered + 1)
+        guard start <= targetEnd else { return nil }
+        return start...targetEnd
+    }
+
+    func linkedPrequelBookIDs(for bookID: UUID) -> [UUID] {
+        memory(for: bookID).linkedPrequelBookIDs.filter { $0 != bookID }
+    }
+
+    func setLinkedPrequel(bookID: UUID, prequelBookID: UUID, linked: Bool) {
+        guard bookID != prequelBookID else { return }
+        var bookMem = memory(for: bookID)
+        if linked {
+            if !bookMem.linkedPrequelBookIDs.contains(prequelBookID) {
+                bookMem.linkedPrequelBookIDs.append(prequelBookID)
+                persist(bookMem)
+            }
+        } else {
+            let before = bookMem.linkedPrequelBookIDs.count
+            bookMem.linkedPrequelBookIDs.removeAll { $0 == prequelBookID }
+            if bookMem.linkedPrequelBookIDs.count != before {
+                persist(bookMem)
+            }
+        }
     }
 
     func clearBookMemory(bookID: UUID) {

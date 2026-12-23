@@ -255,12 +255,15 @@ struct AICompanionTurnCardView: View {
     let chapterTitles: [String]
     let isSavedAsNote: Bool
     let isSavedAsDigest: Bool
+    var isSpeaking: Bool = false
     let palette: AppSkinPalette
     let onJumpToChapter: ((Int) -> Void)?
     let onSelectFollowUp: (String) -> Void
     let onRegenerate: () -> Void
     let onSaveNote: () -> Void
     let onSaveDigest: () -> Void
+    var onSpeak: (() -> Void)? = nil
+    var onMakeQuoteCard: (() -> Void)? = nil
 
     @State private var didCopy = false
 
@@ -410,6 +413,28 @@ struct AICompanionTurnCardView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isSavedAsDigest)
+
+                if let onSpeak {
+                    Button {
+                        onSpeak()
+                    } label: {
+                        Label(isSpeaking ? "停止朗读" : "朗读", systemImage: isSpeaking ? "stop.circle.fill" : "speaker.wave.2")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(isSpeaking ? palette.accent : palette.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if let onMakeQuoteCard {
+                    Button {
+                        onMakeQuoteCard()
+                    } label: {
+                        Label("金句卡", systemImage: "photo.on.rectangle.angled")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 Button {
                     UIPasteboard.general.string = turn.displayText

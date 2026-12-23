@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import NovelReader
 
@@ -203,5 +204,230 @@ final class AICompanionRefactorTests: XCTestCase {
             maxChapterIndex: 79
         )
         XCTAssertEqual(cited, [2, 78])
+    }
+
+    // MARK: - 6. Fast/Strong Model Tier Routing & Custom Personas / Commands
+
+    @MainActor
+    func testFastModelTierRoutingAndCustomPersonaOverride() throws {
+        let suiteName = "AICompanionRefactorTests.Routing.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let security = KeychainFixture()
+        let vault = CredentialVault(operations: security.operations)
+        let store = AIReadingCompanionStore(defaults: defaults, credentials: vault)
+        let strong = store.addProfile(name: "强推理", apiProtocol: .openAIChatCompletions, baseURL: "https://api.example.com/v1", modelName: "deepseek-r1", apiKey: "sk-strong-1234567890")
+        let fast = store.addProfile(name: "快模型", apiProtocol: .openAIChatCompletions, baseURL: "https://api.example.com/v1", modelName: "gpt-4o-mini", apiKey: "sk-fast-1234567890")
+        store.selectProfile(strong.id)
+        store.fastProfileID = fast.id
+
+        let strongCfg = try store.captureRequestConfiguration(tier: .strong)
+        let fastCfg = try store.captureRequestConfiguration(tier: .fast)
+        XCTAssertEqual(strongCfg.profile.modelName, "deepseek-r1")
+        XCTAssertEqual(fastCfg.profile.modelName, "gpt-4o-mini")
+
+        // Custom persona overrides built-in directive seamlessly
+        let custom = store.saveCustomPersona(AICompanionCustomPersona(name: "史官评点", directive: "以资治通鉴史官口吻点评。"))
+        store.selectCustomPersona(custom.id)
+        let cfgWithCustom = try store.captureRequestConfiguration(tier: .strong)
+        XCTAssertEqual(cfgWithCustom.effectivePersonaDirective, "以资治通鉴史官口吻点评。")
+
+        let prompt = AIReadingCompanionStore.buildSessionPrompt(
+            mode: .recap,
+            bookTitle: "绍宋",
+            author: "榴弹怕水",
+            currentChapterTitle: "第七十九章",
+            contextExcerpt: "正文",
+            personaDirectiveOverride: cfgWithCustom.customPersonaDirective
+        )
+        XCTAssertTrue(prompt.system.contains("以资治通鉴史官口吻点评"))
+
+        // Deleting fast profile resets fastProfileID cleanly back to strong profile
+        store.deleteProfile(fast.id)
+        let fallbackFastCfg = try store.captureRequestConfiguration(tier: .fast)
+        XCTAssertEqual(fallbackFastCfg.profile.modelName, "deepseek-r1")
+    }
+
+    // MARK: - 7. Rolling Digest Coverage & Series Prequel Linking
+
+    @MainActor
+    func testUncoveredChapterRangeAndSeriesPrequelPersistence() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AICompanionSeriesTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bookID = UUID()
+        let prequelID = UUID()
+        let store = AICompanionMemoryStore(directoryURL: dir)
+
+        XCTAssertNil(store.uncoveredChapterRange(for: bookID, currentChapterIndex: 4, threshold: 8))
+        XCTAssertEqual(store.uncoveredChapterRange(for: bookID, currentChapterIndex: 8, threshold: 8), 0...7)
+
+        _ = store.upsertPlotDigest(bookID: bookID, startChapterIndex: 0, endChapterIndex: 7, summary: "前八章阶段总结。")
+        XCTAssertNil(store.uncoveredChapterRange(for: bookID, currentChapterIndex: 12, threshold: 8))
+        XCTAssertEqual(store.uncoveredChapterRange(for: bookID, currentChapterIndex: 16, threshold: 8), 8...15)
+
+        store.setLinkedPrequel(bookID: bookID, prequelBookID: prequelID, linked: true)
+        store.setLinkedPrequel(bookID: bookID, prequelBookID: bookID, linked: true) // self-link ignored
+
+        let reloaded = AICompanionMemoryStore(directoryURL: dir)
+        XCTAssertEqual(reloaded.linkedPrequelBookIDs(for: bookID), [prequelID])
+    }
+
+    // MARK: - 8. Foreshadowing Extraction / Resolution & Worldbuilding Codex Parsers + Local Lookup
+
+    func testForeshadowingWorldbuildingParsersAndZeroLatencyLocalLookup() {
+        let clueReply = """
+        1. 伏笔线索｜赵玖暗中留给大石林牙的玄铁兵符尚未启用｜玄铁兵符
+        2. 人物隐情｜郑知常对女真真实态度存疑｜郑卿
+        """
+        let clueDrafts = AIForeshadowingDraft.parse(clueReply)
+        XCTAssertEqual(clueDrafts.count, 2)
+        XCTAssertEqual(clueDrafts[0].category, .foreshadowing)
+        XCTAssertEqual(clueDrafts[0].excerpt, "玄铁兵符")
+        XCTAssertEqual(clueDrafts[1].category, .characterSecret)
+
+        let resReply = "已回收｜1｜在第七十九章会盟大殿中正式取出兵符调动联军。"
+        let matches = AIForeshadowingResolutionMatch.parse(resReply)
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertEqual(matches[0].clueIndex, 0)
+        XCTAssertTrue(matches[0].resolutionNote.contains("第七十九章"))
+
+        let loreReply = """
+        1. 御营司｜宗门势力｜官家直辖的精锐中军核心机构
+        2. 金丹期｜境界阶梯｜凝结金丹后的宗门中坚战力
+        """
+        let loreDrafts = AIWorldbuildingDraft.parse(loreReply)
+        XCTAssertEqual(loreDrafts.count, 2)
+        XCTAssertEqual(loreDrafts[0].category, .faction)
+        XCTAssertEqual(loreDrafts[1].category, .realm)
+        XCTAssertEqual(loreDrafts[1].tierRank, 1)
+
+        // Zero-latency local lookup must enforce spoiler boundary strictly
+        let bookID = UUID()
+        let chars = [
+            BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 0, lastSeenChapterIndex: 50, name: "赵玖", summary: "大宋皇帝", aliases: "官家"),
+            BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 90, lastSeenChapterIndex: 90, name: "未来人物", summary: "未读剧透", aliases: "")
+        ]
+        let lore = [
+            WorldbuildingEntry(bookID: bookID, category: .faction, name: "御营司", summary: "精锐中军")
+        ]
+        let clues = [
+            ForeshadowingClue(bookID: bookID, bookTitle: "绍宋", chapterIndex: 10, chapterTitle: "第十一章", excerpt: "御营司", note: "御营司暗调兵马"),
+            ForeshadowingClue(bookID: bookID, bookTitle: "绍宋", chapterIndex: 95, chapterTitle: "第九十六章", excerpt: "御营司", note: "未来剧透伏笔")
+        ]
+
+        let lookup = AICompanionLocalLookupResult.match(
+            queryText: "赵玖与御营司与未来人物",
+            characters: chars,
+            worldbuilding: lore,
+            clues: clues,
+            maxChapterIndex: 60
+        )
+        XCTAssertEqual(lookup.characters.map(\.name), ["赵玖"])
+        XCTAssertEqual(lookup.worldbuilding.map(\.name), ["御营司"])
+        XCTAssertEqual(lookup.clues.count, 1)
+    }
+
+    // MARK: - 9. Rich Context with Lore, Pending Clues, Prequels & Obsidian Export
+
+    func testRichContextInjectsLoreCluesPrequelsAndObsidianRendersCompanionSections() {
+        let bookID = UUID()
+        let lore = [WorldbuildingEntry(bookID: bookID, category: .faction, name: "御营司", summary: "中军主力")]
+        let clues = [
+            ForeshadowingClue(bookID: bookID, bookTitle: "续作", chapterIndex: 2, chapterTitle: "第三章", excerpt: "", note: "密信落款不明", status: .pending),
+            ForeshadowingClue(bookID: bookID, bookTitle: "续作", chapterIndex: 2, chapterTitle: "第三章", excerpt: "", note: "已解决旧案", status: .resolved),
+            ForeshadowingClue(bookID: bookID, bookTitle: "续作", chapterIndex: 9, chapterTitle: "第十章", excerpt: "", note: "未来剧透线索", status: .pending)
+        ]
+        let prequel = AIReadingContext.PrequelMemoryBlock(
+            bookTitle: "前作第一部",
+            digests: [AICompanionPlotDigest(startChapterIndex: 0, endChapterIndex: 20, summary: "前作主角平定关中。")],
+            characters: [.init(name: "韩立", aliases: "", summary: "前作核心人物", firstSeenChapterIndex: 0, lastSeenChapterIndex: 20)],
+            worldbuilding: []
+        )
+
+        let rich = AIReadingContext.buildRichContext(
+            mode: .recap,
+            chapters: [.init(index: 0, title: "第一章", text: "开篇正文")],
+            currentChapterIndex: 3,
+            currentChapterTitle: "第四章",
+            currentReadText: "御营司接到密信。",
+            lookbackChapterCount: 2,
+            userQuery: "密信是谁写的？",
+            characters: [],
+            digests: [],
+            notes: [],
+            worldbuilding: lore,
+            pendingClues: clues,
+            prequelBlocks: [prequel]
+        )
+        XCTAssertTrue(rich.composedText.contains("御营司"))
+        XCTAssertTrue(rich.composedText.contains("密信落款不明"))
+        XCTAssertTrue(rich.composedText.contains("前作主角平定关中"))
+        XCTAssertFalse(rich.composedText.contains("已解决旧案"))
+        XCTAssertFalse(rich.composedText.contains("未来剧透线索"))
+
+        let payload = ObsidianBookExportPayload(
+            bookID: bookID,
+            title: "绍宋",
+            author: "榴弹怕水",
+            statusLabel: "在读",
+            progressPercent: 50,
+            shelfGroup: "历史",
+            notes: [],
+            clues: [],
+            vocabEntries: [],
+            characters: [],
+            plotDigests: [.init(rangeLabel: "第 1–10 章", summary: "建炎南渡立稳阵脚。")],
+            worldbuilding: [.init(categoryName: "宗门势力", name: "御营司", summary: "直属精锐中军")],
+            aiHighlights: [.init(title: "会盟伏笔", question: "玄铁兵符作用？", answer: "用于联军调度。")]
+        )
+        let md = ObsidianNotesExportService.renderBookMarkdown(payload: payload, options: ObsidianExportOptions())
+        XCTAssertTrue(md.contains("## AI 阶段剧情脉络"))
+        XCTAssertTrue(md.contains("## 世界观设定集"))
+        XCTAssertTrue(md.contains("## AI 伴读精选问答"))
+        XCTAssertTrue(md.contains("用于联军调度。"))
+    }
+
+    // MARK: - 10. Usage Ledger Token Estimator & Aggregation
+
+    @MainActor
+    func testUsageLedgerParsesExactAndEstimatedTokensAndAggregates() {
+        let estimated = AICompanionTokenEstimator.estimate(text: "这是一段中文伴读测试文本 hello world")
+        XCTAssertGreaterThan(estimated, 15)
+
+        let openAIUsage = AICompanionTokenEstimator.extractAPIUsage(fromJSON: [
+            "usage": ["prompt_tokens": 1200, "completion_tokens": 350]
+        ])
+        XCTAssertEqual(openAIUsage?.input, 1200)
+        XCTAssertEqual(openAIUsage?.output, 350)
+
+        let geminiUsage = AICompanionTokenEstimator.extractAPIUsage(fromJSON: [
+            "usageMetadata": ["promptTokenCount": 800, "candidatesTokenCount": 200]
+        ])
+        XCTAssertEqual(geminiUsage?.input, 800)
+        XCTAssertEqual(geminiUsage?.output, 200)
+
+        let ledgerURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AICompanionUsageTest-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: ledgerURL) }
+
+        let ledger = AICompanionUsageStore(fileURL: ledgerURL)
+        ledger.record(bookTitle: "绍宋", profileName: "主模型", modelName: "deepseek-r1", taskTag: "深聊", inputTokens: 1000, outputTokens: 500, isEstimated: false)
+        ledger.record(bookTitle: "绍宋", profileName: "快模型", modelName: "gpt-4o-mini", taskTag: "划词", inputTokens: 300, outputTokens: 120, isEstimated: true)
+
+        let reloaded = AICompanionUsageStore(fileURL: ledgerURL)
+        XCTAssertEqual(reloaded.totalRequests, 2)
+        XCTAssertEqual(reloaded.totalTokens, 1920)
+        XCTAssertEqual(reloaded.byModel.first?.modelName, "deepseek-r1")
+        XCTAssertEqual(reloaded.byBook.first?.bookTitle, "绍宋")
+
+        // Verify all new AI companion SwiftUI View Body sizes stay safely under 8 KB
+        XCTAssertLessThan(MemoryLayout<AICompanionChatWorkspaceView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionMemoryDrawerView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionSettingsView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionCustomStudioView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<AICompanionUsageLedgerView.Body>.size, 8_192)
+        XCTAssertLessThan(MemoryLayout<ReaderInlineAIQuickCard.Body>.size, 8_192)
     }
 }

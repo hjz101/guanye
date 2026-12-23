@@ -7,6 +7,7 @@ struct ObsidianExportOptions: Equatable, Sendable {
     var includeForeshadowing: Bool = true
     var includeVocabulary: Bool = true
     var includeCharacters: Bool = true
+    var includeAICompanionMemory: Bool = true
     var tagPrefix: String = "reading/guanye"
 }
 
@@ -21,6 +22,9 @@ struct ObsidianBookExportPayload: Sendable {
     let clues: [ForeshadowingClue]
     let vocabEntries: [VocabularyEntry]
     let characters: [CharacterItem]
+    var plotDigests: [PlotDigestItem] = []
+    var worldbuilding: [WorldbuildingItem] = []
+    var aiHighlights: [AIHighlightItem] = []
 
     struct NoteItem: Sendable {
         let chapterTitle: String
@@ -35,8 +39,25 @@ struct ObsidianBookExportPayload: Sendable {
         let summary: String
     }
 
+    struct PlotDigestItem: Sendable {
+        let rangeLabel: String
+        let summary: String
+    }
+
+    struct WorldbuildingItem: Sendable {
+        let categoryName: String
+        let name: String
+        let summary: String
+    }
+
+    struct AIHighlightItem: Sendable {
+        let title: String
+        let question: String
+        let answer: String
+    }
+
     var totalItemCount: Int {
-        notes.count + clues.count + vocabEntries.count + characters.count
+        notes.count + clues.count + vocabEntries.count + characters.count + plotDigests.count + worldbuilding.count + aiHighlights.count
     }
 }
 
@@ -142,6 +163,38 @@ enum ObsidianNotesExportService {
                 }
             }
             lines.append("")
+        }
+
+        if options.includeAICompanionMemory {
+            if !payload.plotDigests.isEmpty {
+                lines.append("## AI 阶段剧情脉络（\(payload.plotDigests.count)）")
+                lines.append("")
+                for digest in payload.plotDigests {
+                    lines.append("- **\(digest.rangeLabel)**：\(digest.summary)")
+                }
+                lines.append("")
+            }
+            if !payload.worldbuilding.isEmpty {
+                lines.append("## 世界观设定集（\(payload.worldbuilding.count)）")
+                lines.append("")
+                for entry in payload.worldbuilding {
+                    lines.append("- **[\(entry.categoryName)] \(entry.name)**：\(entry.summary)")
+                }
+                lines.append("")
+            }
+            if !payload.aiHighlights.isEmpty {
+                lines.append("## AI 伴读精选问答（\(payload.aiHighlights.count)）")
+                lines.append("")
+                for qa in payload.aiHighlights {
+                    lines.append("### \(qa.title)")
+                    if !qa.question.isEmpty {
+                        lines.append("> 问：\(qa.question)")
+                    }
+                    lines.append("")
+                    lines.append(qa.answer)
+                    lines.append("")
+                }
+            }
         }
 
         return lines.joined(separator: "\n")

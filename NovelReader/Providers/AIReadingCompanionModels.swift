@@ -186,21 +186,80 @@ struct AICompanionHTTPError: LocalizedError {
     }
 }
 
+enum AICompanionModelTier: String, Codable, Sendable {
+    case strong
+    case fast
+}
+
+struct AICompanionCustomCommand: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    var title: String
+    var systemIcon: String
+    var prompt: String
+    var mode: AICompanionMode
+
+    init(
+        id: String = UUID().uuidString,
+        title: String,
+        systemIcon: String = "sparkle",
+        prompt: String,
+        mode: AICompanionMode = .recap
+    ) {
+        self.id = id
+        self.title = title
+        self.systemIcon = systemIcon
+        self.prompt = prompt
+        self.mode = mode
+    }
+}
+
+struct AICompanionCustomPersona: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    var name: String
+    var directive: String
+
+    init(id: String = UUID().uuidString, name: String, directive: String) {
+        self.id = id
+        self.name = name
+        self.directive = directive
+    }
+}
+
+struct AICompanionUsageContext: Sendable {
+    let bookID: UUID?
+    let bookTitle: String
+    let taskTag: String
+
+    init(bookID: UUID? = nil, bookTitle: String = "", taskTag: String = "伴读对话") {
+        self.bookID = bookID
+        self.bookTitle = bookTitle
+        self.taskTag = taskTag
+    }
+}
+
 struct AICompanionRequestConfiguration: Sendable {
     let profile: AICompanionProfile
     let apiKey: String
     let customInstruction: String
     let persona: AICompanionPersona
+    let customPersonaDirective: String?
 
     init(
         profile: AICompanionProfile,
         apiKey: String,
         customInstruction: String,
-        persona: AICompanionPersona = .balanced
+        persona: AICompanionPersona = .balanced,
+        customPersonaDirective: String? = nil
     ) {
         self.profile = profile
         self.apiKey = apiKey
         self.customInstruction = customInstruction
         self.persona = persona
+        self.customPersonaDirective = customPersonaDirective
+    }
+
+    var effectivePersonaDirective: String {
+        let trimmed = customPersonaDirective?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? persona.promptDirective : trimmed
     }
 }

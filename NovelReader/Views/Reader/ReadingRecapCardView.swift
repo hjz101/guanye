@@ -9,6 +9,7 @@ struct ReadingRecapFloatingHostView: View {
     let initialLastReadAt: Date?
     let palette: AppSkinPalette
     let hidden: Bool
+    var onOpenAICompanion: ((String) -> Void)? = nil
 
     @State private var snapshot: ReadingRecapSnapshot?
     @State private var isExpanded = true
@@ -280,6 +281,27 @@ struct ReadingRecapFloatingHostView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(isRefiningAI)
+                }
+
+                if let onOpenAICompanion {
+                    Button {
+                        let seed: String = {
+                            if let aiLines = snapshot.aiSummaryLines, !aiLines.isEmpty {
+                                return "我隔了 \(snapshot.daysSinceLastRead) 天重读本书，结合这三条前情帮我接上主线与当前在场人物：" + aiLines.joined(separator: "；")
+                            }
+                            return "我隔了 \(snapshot.daysSinceLastRead) 天重读本书，请帮我用不剧透的方式接上剧情主线、当前悬念与在场人物。"
+                        }()
+                        isDismissed = true
+                        onOpenAICompanion(seed)
+                    } label: {
+                        Label("伴读深聊", systemImage: "bubble.left.and.sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 44)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 Spacer()

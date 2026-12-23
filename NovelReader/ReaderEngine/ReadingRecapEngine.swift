@@ -219,7 +219,7 @@ enum ReadingRecapEngine {
         )
     }
 
-    /// Generates 3 spoiler-free recap sentences via `AIReadingCompanionStore` and caches the updated snapshot.
+    /// Generates 3 spoiler-free recap sentences via `AIReadingCompanionStore` (routed to `.fast` tier) and caches the updated snapshot.
     @MainActor
     static func refineWithAI(
         bookTitle: String,
@@ -227,19 +227,26 @@ enum ReadingRecapEngine {
         aiStore: AIReadingCompanionStore = .shared,
         cacheDirectory: URL? = nil
     ) async throws -> ReadingRecapSnapshot {
+        let digests = AICompanionMemoryStore.shared
+            .digests(for: snapshot.bookID, throughChapterIndex: max(0, snapshot.currentChapterIndex - 1))
+            .suffix(2)
+            .map { "[\($0.rangeLabel)] \($0.summary)" }
         let contextParts: [String] = [
             "书名：《\(bookTitle)》",
             "最近读过的章节：" + snapshot.recentChapterTitles.joined(separator: " → "),
+            digests.isEmpty ? "" : "前期阶段记忆：\n" + digests.joined(separator: "\n"),
             snapshot.keyCharacters.isEmpty ? "" : "活跃人物：" + snapshot.keyCharacters.joined(separator: "、"),
             snapshot.pendingForeshadowings.isEmpty ? "" : "未收束伏笔：" + snapshot.pendingForeshadowings.joined(separator: "；"),
             "最近章节尾段摘录：\n" + snapshot.trailingExcerpts.joined(separator: "\n")
         ].filter { !$0.isEmpty }
 
-        let systemPrompt = "你是严谨的小说无剧透阅读助手。请仅根据用户提供的已读章节片段，用 3 句简洁中文概括前情提要（每句一行，不超过 45 字），严禁推测或剧透后续剧情。"
+        let systemPrompt = "你是严谨的小说无剧透阅读助手。请仅根据用户提供的已读章节片段与阶段记忆，用 3 句简洁中文概括前情提要（每句一行，不超过 45 字），严禁推测或剧透后续剧情。"
         let rawReply = try await aiStore.askWithPrompt(
             systemPrompt: systemPrompt,
             userPrompt: contextParts.joined(separator: "\n\n"),
-            maxTokens: 280
+            maxTokens: 280,
+            tier: .fast,
+            usageContext: AICompanionUsageContext(bookID: snapshot.bookID, bookTitle: bookTitle, taskTag: "回归前情提要")
         )
 
         let lines = rawReply

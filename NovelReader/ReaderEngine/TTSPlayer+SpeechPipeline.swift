@@ -84,6 +84,44 @@ extension TTSPlayer {
         }
     }
 
+    func stopCompanionBrief() {
+        finishPreview(result: .failure(CancellationError()), restorePlayback: true)
+    }
+
+    /// Speaks a short AI companion podcast/reply script sequentially using the user's active TTS engine.
+    func speakCompanionBrief(text: String) async throws {
+        let stripped = text
+            .replacingOccurrences(of: #"[#*`>_~]+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty else { return }
+        let chunks = Self.splitCompanionBriefChunks(stripped, maxLength: 160)
+        for chunk in chunks {
+            try Task.checkCancellation()
+            _ = try await previewActiveEngine(sampleText: chunk)
+        }
+    }
+
+    private static func splitCompanionBriefChunks(_ text: String, maxLength: Int) -> [String] {
+        guard text.count > maxLength else { return [text] }
+        let delimiters = CharacterSet(charactersIn: "。！？!?；;\n")
+        var chunks: [String] = []
+        var buffer = ""
+        for scalar in text.unicodeScalars {
+            buffer.unicodeScalars.append(scalar)
+            if delimiters.contains(scalar) && buffer.count >= maxLength / 2 {
+                chunks.append(buffer.trimmingCharacters(in: .whitespacesAndNewlines))
+                buffer = ""
+            } else if buffer.count >= maxLength {
+                chunks.append(buffer.trimmingCharacters(in: .whitespacesAndNewlines))
+                buffer = ""
+            }
+        }
+        let tail = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { chunks.append(tail) }
+        return chunks.filter { !$0.isEmpty }
+    }
+
     // MARK: - Text Chunking & Rate Mapping
 
     static func splitSpeakableChunks(title: String, text: String) -> [String] {

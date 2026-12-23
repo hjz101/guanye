@@ -99,11 +99,14 @@ extension AIReadingCompanionStore {
         contextExcerpt: String,
         userQuery: String = "",
         customInstruction: String = "",
-        persona: AICompanionPersona = .balanced
+        persona: AICompanionPersona = .balanced,
+        personaDirectiveOverride: String? = nil
     ) -> (system: String, user: String) {
+        let directive = (personaDirectiveOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? persona.promptDirective
         var system = """
         你是「观页」书房的 AI 伴读助手。请严格仅基于用户提供的已读正文、人物志、阶段摘要与历史回忆回答，绝不可编造或剧透尚未读到的后续剧情。
-        \(persona.promptDirective)
+        \(directive)
         当引用前文情节时，尽量顺手标注对应的章节号（如「第12章」），方便读者点击回看核对。
         """
         let extra = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,6 +159,7 @@ extension AIReadingCompanionStore {
         userQuery: String = "",
         customInstruction: String = "",
         persona: AICompanionPersona = .balanced,
+        personaDirectiveOverride: String? = nil,
         includeFollowUpHints: Bool = true
     ) -> (system: String, firstUser: String) {
         let prompt = buildPrompt(
@@ -166,7 +170,8 @@ extension AIReadingCompanionStore {
             contextExcerpt: "",
             userQuery: userQuery,
             customInstruction: customInstruction,
-            persona: persona
+            persona: persona,
+            personaDirectiveOverride: personaDirectiveOverride
         )
         let trimmedQuery = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         var system = prompt.system
@@ -206,11 +211,14 @@ extension AIReadingCompanionStore {
         surroundingContext: String,
         actionPrompt: String,
         persona: AICompanionPersona = .balanced,
+        personaDirectiveOverride: String? = nil,
         customInstruction: String = ""
     ) -> (system: String, user: String) {
+        let directive = (personaDirectiveOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? persona.promptDirective
         var system = """
         你是「观页」阅读器内的划词伴读助手。严禁剧透当前阅读位置之后的情节。
-        \(persona.promptDirective)
+        \(directive)
         请用简洁自然的中文在 120-260 字内直接回答，不要输出【可继续追问】块。
         """
         let extra = customInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -225,6 +233,115 @@ extension AIReadingCompanionStore {
 
         --- 截至当前已读上下文 ---
         \(String(surroundingContext.prefix(6000)))
+        """
+        return (system, user)
+    }
+
+    /// Rolling spoiler-safe plot digest compression prompt for a range of already-completed chapters.
+    static func buildRollingDigestPrompt(
+        bookTitle: String,
+        rangeLabel: String,
+        chapterExcerpts: String
+    ) -> (system: String, user: String) {
+        let system = "你是严谨的长篇小说剧情压缩助手。请仅基于提供的章节文本，用 140-220 字提炼本阶段的核心主线进展、关键转折、重要人物动向与新埋伏笔。严禁编造或剧透后续，不要输出标题或寒暄。"
+        let user = """
+        书名：《\(bookTitle)》
+        阶段范围：\(rangeLabel)
+
+        --- 阶段已读章节摘录 ---
+        \(String(chapterExcerpts.prefix(11000)))
+        """
+        return (system, user)
+    }
+
+    /// Structured foreshadowing extraction prompt strictly bounded to already-read chapters.
+    static func buildForeshadowingExtractionPrompt(
+        bookTitle: String,
+        currentChapterTitle: String,
+        contextExcerpt: String
+    ) -> (system: String, user: String) {
+        let system = """
+        你是严谨的小说伏笔梳理员。仅从已读文本中识别尚未解开的伏笔、关键设定、未解疑点或人物隐情，绝不剧透未读内容。
+        请严格按以下格式逐行输出 3-6 条（不要输出多余开场白）：
+        1. 伏笔线索｜一句话清晰描述伏笔或悬念｜对应原文短关键词
+        类别仅从以下四项中选择：伏笔线索、关键设定、未解疑点、人物隐情。
+        """
+        let user = """
+        书名：《\(bookTitle)》，截至：\(currentChapterTitle)
+
+        --- 已读参考文本 ---
+        \(String(contextExcerpt.prefix(11000)))
+        """
+        return (system, user)
+    }
+
+    /// Checks whether any previously recorded pending clues were resolved in recently read chapters.
+    static func buildForeshadowingResolutionPrompt(
+        bookTitle: String,
+        pendingClues: [(index: Int, chapterLabel: String, note: String)],
+        recentExcerpts: String
+    ) -> (system: String, user: String) {
+        let system = """
+        你是严谨的伏笔核对员。请对照「待回收伏笔清单」与「近期已读章节」，仅当你能在近期已读文本中找到明确回收证据时才判定为已回收。
+        每条确认回收的伏笔严格按以下格式单行输出：
+        已回收｜<清单序号>｜<一句话说明如何在近期章节回收>
+        若无任何伏笔被回收，仅回复：暂无已回收伏笔。
+        """
+        let list = pendingClues.map { "\($0.index + 1). [\($0.chapterLabel)] \($0.note)" }.joined(separator: "\n")
+        let user = """
+        书名：《\(bookTitle)》
+
+        --- 待回收伏笔清单 ---
+        \(list)
+
+        --- 近期已读章节 ---
+        \(String(recentExcerpts.prefix(10000)))
+        """
+        return (system, user)
+    }
+
+    /// Structured worldbuilding / lore extraction prompt (`名称｜类别｜简介`).
+    static func buildWorldbuildingExtractionPrompt(
+        bookTitle: String,
+        currentChapterTitle: String,
+        contextExcerpt: String
+    ) -> (system: String, user: String) {
+        let system = """
+        你是严谨的小说世界观词条整理员。请从已读文本中提取读者容易忘记的重要设定词条（境界阶梯/宗门势力/功法道具/地图地名/官职制度），严禁剧透未读内容。
+        严格按以下格式逐行输出 4-8 条（不要输出开场白）：
+        1. 词条名称｜类别｜40字以内精炼释义
+        类别仅从以下四项中选择：境界阶梯、宗门势力、功法道具、地图地名。
+        """
+        let user = """
+        书名：《\(bookTitle)》，截至：\(currentChapterTitle)
+
+        --- 已读参考文本 ---
+        \(String(contextExcerpt.prefix(11000)))
+        """
+        return (system, user)
+    }
+
+    /// Natural spoken 1-minute podcast-style chapter recap script for TTS playback.
+    static func buildPodcastRecapPrompt(
+        bookTitle: String,
+        currentChapterTitle: String,
+        contextExcerpt: String,
+        personaDirective: String
+    ) -> (system: String, user: String) {
+        let system = """
+        你是「观页」书房的口语化伴读播客搭档，正在为刚听完或读完这一章的读者录一段 45-60 秒的语音闲聊复盘。
+        风格参考：\(personaDirective)
+        要求：
+        1. 纯口语自然播报，不要使用 Markdown 符号、列表编号、括号注解或【可继续追问】。
+        2. 严格控制在 160-260 个汉字，节奏紧凑：先点出本章最关键的转折或爽点，再聊一句人物心理或伏笔看点，最后一句轻松收尾。
+        3. 绝对不可剧透本章之后的内容。
+        """
+        let user = """
+        书名：《\(bookTitle)》
+        刚刚读完：\(currentChapterTitle)
+
+        --- 本章与近期已读内容 ---
+        \(String(contextExcerpt.prefix(7500)))
         """
         return (system, user)
     }

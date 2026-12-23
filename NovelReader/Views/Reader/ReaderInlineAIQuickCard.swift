@@ -54,6 +54,9 @@ struct ReaderInlineAIQuickCard: View {
     @State private var localError: String?
     @State private var didSaveNote = false
     @State private var didCopy = false
+    @State private var localLookup = AICompanionLocalLookupResult(characters: [], worldbuilding: [], clues: [])
+    @State private var hasTriggeredAI = false
+    @State private var showQuoteCard = false
 
     private var activeTurn: AICompanionTurn? {
         requestState.conversation.turns.last(where: { $0.role == .assistant })
@@ -68,9 +71,13 @@ struct ReaderInlineAIQuickCard: View {
 
                 Divider().opacity(0.25)
 
+                if !localLookup.isEmpty {
+                    localLookupSection
+                }
+
                 if !store.isConfigured {
                     HStack(spacing: 8) {
-                        Text("未配置 AI 接口，打开完整伴读即可配置。")
+                        Text(localLookup.isEmpty ? "未配置 AI 接口，打开完整伴读即可配置。" : "已命中本地词条（0 消耗）；配置 AI 后可深度追问。")
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
                         Spacer()
@@ -85,8 +92,21 @@ struct ReaderInlineAIQuickCard: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.vertical, 4)
-                } else {
+                } else if hasTriggeredAI || localLookup.isEmpty {
                     replyBody
+                } else {
+                    HStack(spacing: 8) {
+                        Text("已本地秒查命中，点上方胶囊或右侧按钮可让 AI 深度补充")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkMuted)
+                        Spacer()
+                        Button("AI 深度解读") {
+                            runIntent(activeIntent)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .buttonStyle(.plain)
+                    }
                 }
 
                 if let errorText = localError ?? requestState.errorMessage {
@@ -104,13 +124,93 @@ struct ReaderInlineAIQuickCard: View {
             .padding(.bottom, 12)
         }
         .onAppear {
-            if store.isConfigured {
+            performInstantLocalLookup()
+            if store.isConfigured && localLookup.isEmpty {
                 runIntent(.explain)
             }
         }
         .onDisappear {
             requestState.cancel()
         }
+        .sheet(isPresented: $showQuoteCard) {
+            QuoteCardSheet(
+                excerpt: selectedText,
+                noteText: activeTurn?.displayText ?? "",
+                bookTitle: book.title,
+                author: book.author,
+                chapterTitle: currentChapterTitle
+            )
+        }
+    }
+
+    private var localLookupSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                Text("本地零延迟命中（\(localLookup.totalCount)）")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+            }
+
+            ForEach(localLookup.characters) { ch in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(ch.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("人物 · \(ch.chapterSpan)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    if !ch.summary.isEmpty {
+                        Text(ch.summary)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.cardElevated.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            ForEach(localLookup.worldbuilding) { lore in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(lore.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(lore.category.displayName)
+                            .font(.system(size: 10))
+                            .foregroundStyle(palette.accent)
+                    }
+                    if !lore.summary.isEmpty {
+                        Text(lore.summary)
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.cardElevated.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+    }
+
+    private func performInstantLocalLookup() {
+        let chars = BookCharacterStore.entries(bookID: book.id, throughChapterIndex: currentChapterIndex, in: modelContext)
+        let lore = WorldbuildingCodexStore.shared.entries(for: book.id)
+        let clues = ForeshadowingStore.shared.clues(for: book.id)
+        localLookup = AICompanionLocalLookupResult.match(
+            queryText: selectedText,
+            characters: chars,
+            worldbuilding: lore,
+            clues: clues,
+            maxChapterIndex: currentChapterIndex
+        )
     }
 
     private var headerRow: some View {
@@ -228,6 +328,15 @@ struct ReaderInlineAIQuickCard: View {
                         .foregroundStyle(didCopy ? palette.accent : palette.inkSecondary)
                 }
                 .buttonStyle(.plain)
+
+                Button {
+                    showQuoteCard = true
+                } label: {
+                    Label("金句卡", systemImage: "photo.on.rectangle.angled")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .buttonStyle(.plain)
             } else if requestState.isLoading {
                 Button {
                     requestState.stopStreaming()
@@ -257,13 +366,14 @@ struct ReaderInlineAIQuickCard: View {
     }
 
     private func runIntent(_ intent: Intent) {
+        hasTriggeredAI = true
         localError = nil
         didSaveNote = false
         didCopy = false
         requestState.resetConversation()
         let configuration: AICompanionRequestConfiguration
         do {
-            configuration = try store.captureRequestConfiguration()
+            configuration = try store.captureRequestConfiguration(tier: .fast)
         } catch {
             localError = error.localizedDescription
             return
@@ -277,7 +387,13 @@ struct ReaderInlineAIQuickCard: View {
             surroundingContext: currentReadText,
             actionPrompt: intent.instruction,
             persona: configuration.persona,
+            personaDirectiveOverride: configuration.customPersonaDirective,
             customInstruction: configuration.customInstruction
+        )
+        let usageContext = AICompanionUsageContext(
+            bookID: book.id,
+            bookTitle: book.title,
+            taskTag: "划词·\(intent.rawValue)"
         )
 
         requestState.startStreamingEvents(
@@ -290,6 +406,7 @@ struct ReaderInlineAIQuickCard: View {
                 messages: [(role: "user", content: prompt.user)],
                 maxTokens: 600,
                 configuration: configuration,
+                usageContext: usageContext,
                 onDelta: emitContent,
                 onThinking: emitThinking
             )

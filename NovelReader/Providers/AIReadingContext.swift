@@ -33,6 +33,13 @@ enum AIReadingContext {
         let content: String
     }
 
+    struct PrequelMemoryBlock: Sendable {
+        let bookTitle: String
+        let digests: [AICompanionPlotDigest]
+        let characters: [CharacterMemorySnapshot]
+        let worldbuilding: [WorldbuildingEntry]
+    }
+
     struct RichContextResult: Sendable {
         let composedText: String
         let recentChapterCount: Int
@@ -40,12 +47,40 @@ enum AIReadingContext {
         let digestCount: Int
         let noteCount: Int
         let recalledHits: [SemanticSearchHit]
+        let worldbuildingCount: Int
+        let clueCount: Int
+        let prequelBookCount: Int
+
+        init(
+            composedText: String,
+            recentChapterCount: Int,
+            characterCount: Int,
+            digestCount: Int,
+            noteCount: Int,
+            recalledHits: [SemanticSearchHit],
+            worldbuildingCount: Int = 0,
+            clueCount: Int = 0,
+            prequelBookCount: Int = 0
+        ) {
+            self.composedText = composedText
+            self.recentChapterCount = recentChapterCount
+            self.characterCount = characterCount
+            self.digestCount = digestCount
+            self.noteCount = noteCount
+            self.recalledHits = recalledHits
+            self.worldbuildingCount = worldbuildingCount
+            self.clueCount = clueCount
+            self.prequelBookCount = prequelBookCount
+        }
 
         var summaryChips: [String] {
             var chips: [String] = []
             if recentChapterCount > 0 { chips.append("近\(recentChapterCount)章正文") }
             if characterCount > 0 { chips.append("人物志 \(characterCount)") }
             if digestCount > 0 { chips.append("阶段记忆 \(digestCount)") }
+            if worldbuildingCount > 0 { chips.append("设定 \(worldbuildingCount)") }
+            if clueCount > 0 { chips.append("伏笔 \(clueCount)") }
+            if prequelBookCount > 0 { chips.append("前作 \(prequelBookCount)册") }
             if !recalledHits.isEmpty { chips.append("跨章回忆 \(recalledHits.count)") }
             if noteCount > 0 { chips.append("批注 \(noteCount)") }
             return chips
@@ -148,7 +183,7 @@ enum AIReadingContext {
     }
 
     /// Assembles the 3-tier spoiler-safe context:
-    /// L1 Current reading window + L2 Long-term book memory (characters, plot digests, notes) + L3 Local RAG recall.
+    /// L1 Current reading window + L2 Long-term book memory (characters, plot digests, worldbuilding, clues, prequels, notes) + L3 Local RAG recall.
     nonisolated static func buildRichContext(
         mode: AICompanionMode,
         chapters: [ChapterExcerpt],
@@ -159,7 +194,10 @@ enum AIReadingContext {
         userQuery: String,
         characters: [CharacterMemorySnapshot],
         digests: [AICompanionPlotDigest],
-        notes: [ReaderNoteSnapshot]
+        notes: [ReaderNoteSnapshot],
+        worldbuilding: [WorldbuildingEntry] = [],
+        pendingClues: [ForeshadowingClue] = [],
+        prequelBlocks: [PrequelMemoryBlock] = []
     ) -> RichContextResult {
         guard currentChapterIndex >= 0 else {
             return RichContextResult(composedText: "", recentChapterCount: 0, characterCount: 0, digestCount: 0, noteCount: 0, recalledHits: [])
@@ -170,12 +208,40 @@ enum AIReadingContext {
         let safeCharacters = characters.filter { $0.firstSeenChapterIndex <= currentChapterIndex }
         let safeDigests = digests.filter { $0.endChapterIndex <= currentChapterIndex && !$0.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let safeNotes = notes.filter { $0.chapterIndex >= 0 && $0.chapterIndex <= currentChapterIndex && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let safeClues = pendingClues.filter { $0.chapterIndex >= 0 && $0.chapterIndex <= currentChapterIndex && $0.status == .pending }
 
         var sections: [String] = []
         var usedCharacters = 0
         var usedDigests = 0
         var usedNotes = 0
+        var usedWorldbuilding = 0
+        var usedClues = 0
+        var usedPrequels = 0
         var recalledHits: [SemanticSearchHit] = []
+
+        // L2-0. Linked prequel books (strictly their already-read digests/characters/codex)
+        if mode != .chapterSummary && !prequelBlocks.isEmpty {
+            var prequelLines: [String] = []
+            for block in prequelBlocks.prefix(3) {
+                var sub: [String] = []
+                for d in block.digests.suffix(2) {
+                    sub.append("剧情[\(d.rangeLabel)]：\(String(d.summary.prefix(160)))")
+                }
+                for c in block.characters.prefix(4) {
+                    sub.append("人物 \(c.name)：\(String(c.summary.prefix(70)))")
+                }
+                for w in block.worldbuilding.prefix(3) {
+                    sub.append("设定 \(w.name)：\(String(w.summary.prefix(60)))")
+                }
+                if !sub.isEmpty {
+                    usedPrequels += 1
+                    prequelLines.append("《\(block.bookTitle)》：" + sub.joined(separator: "；"))
+                }
+            }
+            if !prequelLines.isEmpty {
+                sections.append("【同系列前作记忆（仅已读）】\n" + prequelLines.joined(separator: "\n"))
+            }
+        }
 
         // L2a. Rolling long-term plot digests (gives continuity over 50-500 chapters in minimal tokens)
         if mode != .chapterSummary && !safeDigests.isEmpty {
@@ -203,7 +269,33 @@ enum AIReadingContext {
             sections.append("【本书人物志（已读范围）】\n" + lines.joined(separator: "\n"))
         }
 
-        // L2c. Reader's own notes/annotations up to current chapter
+        // L2c. Worldbuilding codex entries (prioritize terms mentioned in query or current chapter)
+        if !worldbuilding.isEmpty {
+            let queryAndCurrent = userQuery + "\n" + currentReadText
+            let ranked = worldbuilding.sorted { lhs, rhs in
+                let lHit = queryAndCurrent.contains(lhs.name)
+                let rHit = queryAndCurrent.contains(rhs.name)
+                if lHit != rHit { return lHit && !rHit }
+                return lhs.createdAt > rhs.createdAt
+            }
+            let picked = Array(ranked.prefix(10))
+            usedWorldbuilding = picked.count
+            let lines = picked.map { "· [\($0.category.displayName)] \($0.name)：\(String($0.summary.prefix(100)))" }
+            sections.append("【世界观词条库】\n" + lines.joined(separator: "\n"))
+        }
+
+        // L2d. Pending foreshadowing clues up to current chapter
+        if mode != .chapterSummary && !safeClues.isEmpty {
+            let picked = Array(safeClues.sorted { $0.chapterIndex > $1.chapterIndex }.prefix(6))
+            usedClues = picked.count
+            let lines = picked.map { clue -> String in
+                let desc = clue.note.isEmpty ? clue.excerpt : clue.note
+                return "· [第\(clue.chapterIndex + 1)章·\(clue.category.displayName)] \(String(desc.prefix(110)))"
+            }
+            sections.append("【待回收伏笔线索】\n" + lines.joined(separator: "\n"))
+        }
+
+        // L2e. Reader's own notes/annotations up to current chapter
         if !safeNotes.isEmpty {
             let pickedNotes = Array(safeNotes.sorted { $0.chapterIndex > $1.chapterIndex }.prefix(6))
             usedNotes = pickedNotes.count
@@ -271,7 +363,10 @@ enum AIReadingContext {
             characterCount: usedCharacters,
             digestCount: usedDigests,
             noteCount: usedNotes,
-            recalledHits: recalledHits
+            recalledHits: recalledHits,
+            worldbuildingCount: usedWorldbuilding,
+            clueCount: usedClues,
+            prequelBookCount: usedPrequels
         )
     }
 

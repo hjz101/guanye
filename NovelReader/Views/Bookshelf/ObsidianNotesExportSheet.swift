@@ -57,6 +57,33 @@ struct ObsidianNotesExportSheet: View {
                     summary: $0.summary
                 )
             }
+            let ceiling = max(book.currentChapterIndex, book.totalChapters)
+            let bookDigests = AICompanionMemoryStore.shared
+                .digests(for: book.id, throughChapterIndex: ceiling)
+                .map { ObsidianBookExportPayload.PlotDigestItem(rangeLabel: $0.rangeLabel, summary: $0.summary) }
+            let bookCodex = WorldbuildingCodexStore.shared
+                .entries(for: book.id)
+                .map {
+                    ObsidianBookExportPayload.WorldbuildingItem(
+                        categoryName: $0.category.displayName,
+                        name: $0.name,
+                        summary: $0.summary
+                    )
+                }
+            let bookAIHighlights: [ObsidianBookExportPayload.AIHighlightItem] = AICompanionMemoryStore.shared
+                .sessions(for: book.id)
+                .prefix(5)
+                .compactMap { session in
+                    guard let answer = session.turns.last(where: { $0.role == .assistant && !$0.displayText.isEmpty })?.displayText else {
+                        return nil
+                    }
+                    let question = session.turns.first(where: { $0.role == .user })?.displayText ?? ""
+                    return ObsidianBookExportPayload.AIHighlightItem(
+                        title: session.title,
+                        question: question,
+                        answer: answer
+                    )
+                }
 
             let payload = ObsidianBookExportPayload(
                 bookID: book.id,
@@ -68,7 +95,10 @@ struct ObsidianNotesExportSheet: View {
                 notes: bookNotes,
                 clues: bookClues,
                 vocabEntries: bookVocab,
-                characters: bookChars
+                characters: bookChars,
+                plotDigests: bookDigests,
+                worldbuilding: bookCodex,
+                aiHighlights: bookAIHighlights
             )
             return payload.totalItemCount > 0 ? payload : nil
         }
@@ -128,6 +158,9 @@ struct ObsidianNotesExportSheet: View {
                         .tint(palette.accent)
                         .studyListRow(palette)
                     Toggle("包含生词本", isOn: $options.includeVocabulary)
+                        .tint(palette.accent)
+                        .studyListRow(palette)
+                    Toggle("包含 AI 伴读记忆与问答", isOn: $options.includeAICompanionMemory)
                         .tint(palette.accent)
                         .studyListRow(palette)
 

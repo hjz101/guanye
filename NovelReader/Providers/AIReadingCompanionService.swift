@@ -14,8 +14,14 @@ final class AIReadingCompanionStore {
         static let profilesJSON = "ai.companion.profiles.v2"
         static let legacyCredentialMigrationTarget = "ai.companion.legacyCredentialMigrationTarget.v1"
         static let activeProfileID = "ai.companion.activeProfileID"
+        static let fastProfileID = "ai.companion.fastProfileID.v1"
         static let defaultMode = "ai.companion.defaultMode"
         static let persona = "ai.companion.persona.v1"
+        static let activeCustomPersonaID = "ai.companion.activeCustomPersonaID.v1"
+        static let customPersonasJSON = "ai.companion.customPersonas.v1"
+        static let customCommandsJSON = "ai.companion.customCommands.v1"
+        static let autoDigestReminderEnabled = "ai.companion.autoDigestReminderEnabled.v1"
+        static let autoDigestChapterInterval = "ai.companion.autoDigestChapterInterval.v1"
         static let contextChapterCount = "ai.companion.contextChapterCount"
         static let customInstruction = "ai.companion.customInstruction"
     }
@@ -28,6 +34,10 @@ final class AIReadingCompanionStore {
     var activeProfileID: String {
         didSet { defaults.set(activeProfileID, forKey: Keys.activeProfileID) }
     }
+    /// Empty string means follow `activeProfileID` for lightweight tasks (inline lookup, digest, podcast).
+    var fastProfileID: String {
+        didSet { defaults.set(fastProfileID, forKey: Keys.fastProfileID) }
+    }
     private var migrationFailures: [String: CredentialFailure] = [:]
 
     var defaultMode: AICompanionMode {
@@ -35,6 +45,25 @@ final class AIReadingCompanionStore {
     }
     var persona: AICompanionPersona {
         didSet { defaults.set(persona.rawValue, forKey: Keys.persona) }
+    }
+    /// Non-empty ID selects a user-authored custom persona over built-in `persona`.
+    var activeCustomPersonaID: String {
+        didSet { defaults.set(activeCustomPersonaID, forKey: Keys.activeCustomPersonaID) }
+    }
+    var customPersonas: [AICompanionCustomPersona] = []
+    var customCommands: [AICompanionCustomCommand] = []
+    var autoDigestReminderEnabled: Bool {
+        didSet { defaults.set(autoDigestReminderEnabled, forKey: Keys.autoDigestReminderEnabled) }
+    }
+    var autoDigestChapterInterval: Int {
+        didSet {
+            let clamped = min(max(autoDigestChapterInterval, 3), 20)
+            if clamped != autoDigestChapterInterval {
+                autoDigestChapterInterval = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.autoDigestChapterInterval)
+        }
     }
     var contextChapterCount: Int {
         didSet {
@@ -57,6 +86,30 @@ final class AIReadingCompanionStore {
             return found
         }
         return profiles.first ?? AICompanionProfile(name: "默认 OpenAI", baseURL: "https://api.openai.com/v1", modelName: "gpt-4o-mini")
+    }
+
+    /// Resolved lightweight/fast profile; falls back to `activeProfile` if unset or unconfigured.
+    var resolvedFastProfile: AICompanionProfile {
+        if !fastProfileID.isEmpty,
+           let candidate = profiles.first(where: { $0.id == fastProfileID }),
+           isProfileConfigured(candidate) {
+            return candidate
+        }
+        return activeProfile
+    }
+
+    var activeCustomPersona: AICompanionCustomPersona? {
+        guard !activeCustomPersonaID.isEmpty else { return nil }
+        return customPersonas.first(where: { $0.id == activeCustomPersonaID })
+    }
+
+    var effectivePersonaDisplayName: String {
+        activeCustomPersona?.name ?? persona.displayName
+    }
+
+    var effectivePersonaDirective: String {
+        let custom = activeCustomPersona?.directive.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return custom.isEmpty ? persona.promptDirective : custom
     }
 
     var activeProfileName: String {
@@ -117,6 +170,11 @@ final class AIReadingCompanionStore {
         self.session = session
         self.credentials = credentials
         self.activeProfileID = defaults.string(forKey: Keys.activeProfileID) ?? ""
+        self.fastProfileID = defaults.string(forKey: Keys.fastProfileID) ?? ""
+        self.activeCustomPersonaID = defaults.string(forKey: Keys.activeCustomPersonaID) ?? ""
+        self.autoDigestReminderEnabled = defaults.object(forKey: Keys.autoDigestReminderEnabled) as? Bool ?? true
+        let storedInterval = defaults.object(forKey: Keys.autoDigestChapterInterval) as? Int ?? 8
+        self.autoDigestChapterInterval = min(max(storedInterval, 3), 20)
 
         if let rawMode = defaults.string(forKey: Keys.defaultMode),
            let parsedMode = AICompanionMode(rawValue: rawMode) {
@@ -133,6 +191,15 @@ final class AIReadingCompanionStore {
         let storedCount = defaults.object(forKey: Keys.contextChapterCount) as? Int ?? 4
         self.contextChapterCount = min(max(storedCount, 1), 8)
         self.customInstruction = defaults.string(forKey: Keys.customInstruction) ?? ""
+
+        if let data = defaults.data(forKey: Keys.customPersonasJSON),
+           let decoded = try? JSONDecoder().decode([AICompanionCustomPersona].self, from: data) {
+            self.customPersonas = decoded
+        }
+        if let data = defaults.data(forKey: Keys.customCommandsJSON),
+           let decoded = try? JSONDecoder().decode([AICompanionCustomCommand].self, from: data) {
+            self.customCommands = decoded
+        }
 
         loadOrMigrateProfiles()
     }
@@ -273,6 +340,80 @@ final class AIReadingCompanionStore {
         if activeProfileID == id || !profiles.contains(where: { $0.id == activeProfileID }) {
             activeProfileID = profiles[0].id
         }
+        if fastProfileID == id {
+            fastProfileID = ""
+        }
         persistProfiles()
+    }
+
+    // MARK: - Custom Personas & Quick Commands
+
+    func selectBuiltInPersona(_ preset: AICompanionPersona) {
+        persona = preset
+        activeCustomPersonaID = ""
+    }
+
+    func selectCustomPersona(_ id: String) {
+        guard customPersonas.contains(where: { $0.id == id }) else { return }
+        activeCustomPersonaID = id
+    }
+
+    @discardableResult
+    func saveCustomPersona(_ item: AICompanionCustomPersona) -> AICompanionCustomPersona {
+        let cleanName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDirective = item.directive.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, !cleanDirective.isEmpty else { return item }
+        var normalized = item
+        normalized.name = String(cleanName.prefix(16))
+        normalized.directive = String(cleanDirective.prefix(400))
+        if let idx = customPersonas.firstIndex(where: { $0.id == normalized.id }) {
+            customPersonas[idx] = normalized
+        } else {
+            customPersonas.append(normalized)
+        }
+        persistCustomPersonas()
+        return normalized
+    }
+
+    func deleteCustomPersona(_ id: String) {
+        customPersonas.removeAll { $0.id == id }
+        if activeCustomPersonaID == id {
+            activeCustomPersonaID = ""
+        }
+        persistCustomPersonas()
+    }
+
+    @discardableResult
+    func saveCustomCommand(_ item: AICompanionCustomCommand) -> AICompanionCustomCommand {
+        let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPrompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !cleanPrompt.isEmpty else { return item }
+        var normalized = item
+        normalized.title = String(cleanTitle.prefix(14))
+        normalized.prompt = String(cleanPrompt.prefix(320))
+        if let idx = customCommands.firstIndex(where: { $0.id == normalized.id }) {
+            customCommands[idx] = normalized
+        } else {
+            customCommands.append(normalized)
+        }
+        persistCustomCommands()
+        return normalized
+    }
+
+    func deleteCustomCommand(_ id: String) {
+        customCommands.removeAll { $0.id == id }
+        persistCustomCommands()
+    }
+
+    private func persistCustomPersonas() {
+        if let data = try? JSONEncoder().encode(customPersonas) {
+            defaults.set(data, forKey: Keys.customPersonasJSON)
+        }
+    }
+
+    private func persistCustomCommands() {
+        if let data = try? JSONEncoder().encode(customCommands) {
+            defaults.set(data, forKey: Keys.customCommandsJSON)
+        }
     }
 }

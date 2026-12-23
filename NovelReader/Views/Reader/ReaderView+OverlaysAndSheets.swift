@@ -18,7 +18,10 @@ extension ReaderView {
                     currentChapterIndex: vm.currentChapterIndex,
                     initialLastReadAt: initialLastReadAt,
                     palette: palette,
-                    hidden: showHUD || sheetRouter.isSettingsPresented || PanicScreenStore.shared.isActive
+                    hidden: showHUD || sheetRouter.isSettingsPresented || PanicScreenStore.shared.isActive,
+                    onOpenAICompanion: { seed in
+                        sheetRouter.present(.aiCompanion(initialQuery: seed))
+                    }
                 )
 
                 SilentFailoverToastHostView(

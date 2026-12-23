@@ -30,13 +30,17 @@ extension AIReadingCompanionStore {
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 1_200,
-        configuration: AICompanionRequestConfiguration? = nil
+        tier: AICompanionModelTier = .strong,
+        configuration: AICompanionRequestConfiguration? = nil,
+        usageContext: AICompanionUsageContext? = nil
     ) async throws -> String {
-        try await sendMessages(
+        let resolvedConfig = try configuration ?? captureRequestConfiguration(tier: tier)
+        return try await sendMessages(
             systemPrompt: systemPrompt,
             messages: [(role: "user", content: userPrompt)],
             maxTokens: maxTokens,
-            configuration: configuration
+            configuration: resolvedConfig,
+            usageContext: usageContext
         )
     }
 
@@ -46,6 +50,7 @@ extension AIReadingCompanionStore {
         conversation: AICompanionConversation,
         question: String,
         configuration: AICompanionRequestConfiguration? = nil,
+        usageContext: AICompanionUsageContext? = nil,
         onDelta: @escaping @MainActor (String) -> Void,
         onThinking: (@MainActor (String) -> Void)? = nil
     ) async throws -> String {
@@ -55,6 +60,7 @@ extension AIReadingCompanionStore {
             systemPrompt: systemPrompt,
             messages: messages,
             configuration: configuration,
+            usageContext: usageContext,
             onDelta: onDelta,
             onThinking: onThinking
         )
@@ -127,8 +133,8 @@ extension AIReadingCompanionStore {
         return sorted
     }
 
-    func captureRequestConfiguration() throws -> AICompanionRequestConfiguration {
-        let profile = activeProfile
+    func captureRequestConfiguration(tier: AICompanionModelTier = .strong) throws -> AICompanionRequestConfiguration {
+        let profile = (tier == .fast) ? resolvedFastProfile : activeProfile
         if let error = credentialState(for: profile.id).readFailure { throw error }
         let key = apiKey(for: profile.id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
@@ -138,16 +144,24 @@ extension AIReadingCompanionStore {
             profile: profile,
             apiKey: key,
             customInstruction: customInstruction,
-            persona: persona
+            persona: persona,
+            customPersonaDirective: activeCustomPersona?.directive
         )
     }
 
-    private func sendRequest(systemPrompt: String, userPrompt: String, maxTokens: Int?, configuration: AICompanionRequestConfiguration? = nil) async throws -> String {
+    private func sendRequest(
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int?,
+        configuration: AICompanionRequestConfiguration? = nil,
+        usageContext: AICompanionUsageContext? = nil
+    ) async throws -> String {
         try await sendMessages(
             systemPrompt: systemPrompt,
             messages: [(role: "user", content: userPrompt)],
             maxTokens: maxTokens,
-            configuration: configuration
+            configuration: configuration,
+            usageContext: usageContext
         )
     }
 
@@ -156,14 +170,15 @@ extension AIReadingCompanionStore {
         systemPrompt: String,
         messages: [(role: String, content: String)],
         maxTokens: Int?,
-        configuration: AICompanionRequestConfiguration? = nil
+        configuration: AICompanionRequestConfiguration? = nil,
+        usageContext: AICompanionUsageContext? = nil
     ) async throws -> String {
         try Task.checkCancellation()
         let configuration = try configuration ?? captureRequestConfiguration()
         let profile = configuration.profile
         let key = configuration.apiKey
         do {
-            let reply = try await performSingleProtocolRequest(
+            let result = try await performSingleProtocolRequestWithUsage(
                 profile: profile,
                 proto: profile.apiProtocol,
                 apiKey: key,
@@ -172,13 +187,21 @@ extension AIReadingCompanionStore {
                 maxTokens: maxTokens
             )
             try Task.checkCancellation()
-            return reply
+            recordUsageIfLive(
+                profile: profile,
+                systemPrompt: systemPrompt,
+                messages: messages,
+                outputText: result.text,
+                exactUsage: result.usage,
+                usageContext: usageContext
+            )
+            return result.text
         } catch let err as AICompanionHTTPError {
             try Task.checkCancellation()
             // Auto-fallback to OpenAI Responses API when a relay disables `/v1/chat/completions`
             if profile.apiProtocol == .openAIChatCompletions,
                err.kind == .requiresResponses {
-                let reply = try await performSingleProtocolRequest(
+                let result = try await performSingleProtocolRequestWithUsage(
                     profile: profile,
                     proto: .openAIResponses,
                     apiKey: key,
@@ -189,10 +212,52 @@ extension AIReadingCompanionStore {
                 // Automatically switch this profile's protocol to `.openAIResponses` so subsequent calls succeed directly!
                 try Task.checkCancellation()
                 promoteToResponsesProtocol(profile: profile, apiKey: key)
-                return reply
+                recordUsageIfLive(
+                    profile: profile,
+                    systemPrompt: systemPrompt,
+                    messages: messages,
+                    outputText: result.text,
+                    exactUsage: result.usage,
+                    usageContext: usageContext
+                )
+                return result.text
             }
             throw err
         }
+    }
+
+    private func recordUsageIfLive(
+        profile: AICompanionProfile,
+        systemPrompt: String,
+        messages: [(role: String, content: String)],
+        outputText: String,
+        exactUsage: (input: Int, output: Int)?,
+        usageContext: AICompanionUsageContext?
+    ) {
+        guard session === URLSession.shared else { return }
+        let inputTokens: Int
+        let outputTokens: Int
+        let isEstimated: Bool
+        if let exactUsage {
+            inputTokens = exactUsage.input
+            outputTokens = exactUsage.output
+            isEstimated = false
+        } else {
+            let inputRaw = systemPrompt + "\n" + messages.map(\.content).joined(separator: "\n")
+            inputTokens = AICompanionTokenEstimator.estimate(text: inputRaw)
+            outputTokens = AICompanionTokenEstimator.estimate(text: outputText)
+            isEstimated = true
+        }
+        AICompanionUsageStore.shared.record(
+            bookID: usageContext?.bookID,
+            bookTitle: usageContext?.bookTitle ?? "",
+            profileName: profile.name,
+            modelName: profile.modelName.isEmpty ? "gpt-4o-mini" : profile.modelName,
+            taskTag: usageContext?.taskTag ?? "伴读请求",
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            isEstimated: isEstimated
+        )
     }
 
     /// Records that a relay only serves the Responses API, but never for a request whose profile moved on.
@@ -295,14 +360,14 @@ extension AIReadingCompanionStore {
         return request
     }
 
-    private func performSingleProtocolRequest(
+    private func performSingleProtocolRequestWithUsage(
         profile: AICompanionProfile,
         proto: AICompanionProtocol,
         apiKey: String,
         systemPrompt: String,
         messages: [(role: String, content: String)],
         maxTokens: Int?
-    ) async throws -> String {
+    ) async throws -> (text: String, usage: (input: Int, output: Int)?) {
         let request = try Self.makeRequest(
             profile: profile, proto: proto, apiKey: apiKey,
             systemPrompt: systemPrompt, messages: messages, maxTokens: maxTokens,
@@ -319,7 +384,8 @@ extension AIReadingCompanionStore {
         guard let text = Self.extractResponseText(from: data, protocol: proto), !text.isEmpty else {
             throw NSError(domain: "AICompanion", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法解析 AI 返回内容（请确认接口协议与模型名匹配）"])
         }
-        return text
+        let usage = AICompanionTokenEstimator.extractAPIUsage(from: data)
+        return (text, usage)
     }
 
     // MARK: - Streaming
@@ -333,6 +399,7 @@ extension AIReadingCompanionStore {
         messages: [(role: String, content: String)],
         maxTokens: Int? = nil,
         configuration: AICompanionRequestConfiguration? = nil,
+        usageContext: AICompanionUsageContext? = nil,
         onDelta: @MainActor (String) -> Void,
         onThinking: (@MainActor (String) -> Void)? = nil
     ) async throws -> String {
@@ -353,6 +420,14 @@ extension AIReadingCompanionStore {
                     onDelta: onDelta,
                     onThinking: onThinking
                 )
+                recordUsageIfLive(
+                    profile: profile,
+                    systemPrompt: systemPrompt,
+                    messages: messages,
+                    outputText: text,
+                    exactUsage: nil,
+                    usageContext: usageContext
+                )
                 return text
             } catch AICompanionStreamError.emptyStream {
                 // A relay that rejected `stream: true` answers with an ordinary JSON body; read it buffered.
@@ -372,11 +447,19 @@ extension AIReadingCompanionStore {
             )
             try Task.checkCancellation()
             promoteToResponsesProtocol(profile: profile, apiKey: key)
+            recordUsageIfLive(
+                profile: profile,
+                systemPrompt: systemPrompt,
+                messages: messages,
+                outputText: text,
+                exactUsage: nil,
+                usageContext: usageContext
+            )
             return text
         }
 
         try Task.checkCancellation()
-        let rawText = try await performSingleProtocolRequest(
+        let buffered = try await performSingleProtocolRequestWithUsage(
             profile: profile,
             proto: profile.apiProtocol,
             apiKey: key,
@@ -384,7 +467,16 @@ extension AIReadingCompanionStore {
             messages: messages,
             maxTokens: maxTokens
         )
+        let rawText = buffered.text
         try Task.checkCancellation()
+        recordUsageIfLive(
+            profile: profile,
+            systemPrompt: systemPrompt,
+            messages: messages,
+            outputText: rawText,
+            exactUsage: buffered.usage,
+            usageContext: usageContext
+        )
         if let onThinking {
             var splitter = AICompanionInlineThinkSplitter()
             let first = splitter.push(rawText)

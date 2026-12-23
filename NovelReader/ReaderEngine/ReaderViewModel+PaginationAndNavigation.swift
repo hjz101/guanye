@@ -25,6 +25,19 @@ extension ReaderViewModel {
         }
     }
 
+    /// Safety net called when `ReaderPageContentViewController` observes CoreText dropping trailing
+    /// characters on the live canvas. Re-syncs `viewportSize` and repaginates at most once per render token.
+    func handleRenderedPageOverflow(availableSize: CGSize) {
+        guard availableSize.width.isFinite, availableSize.height.isFinite,
+              availableSize.width > 40, availableSize.height > 80,
+              renderedChapterIndex != nil,
+              lastOverflowRepaginationToken != renderToken else { return }
+        lastOverflowRepaginationToken = renderToken
+        viewportSize = availableSize
+        typographyTask?.cancel()
+        repaginate(preservingOffset: true)
+    }
+
     func applyTypographyChange() {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
         // Debounce continuous slider changes and offload heavy CoreText pagination off MainActor.
@@ -82,6 +95,14 @@ extension ReaderViewModel {
                 guard !Task.isCancelled,
                       generation == self.chapterLoadGeneration,
                       self.canContinue(privacyGeneration: privacyEpoch) else { return }
+                let latestConfig = self.settings.typographyConfig(forBookID: self.book.id, bookTitle: self.book.title)
+                let latestSize = self.viewportSize.width > 40 ? self.viewportSize : CGSize(width: 390, height: 740)
+                if latestConfig != config
+                    || abs(latestSize.width - effectiveSize.width) > 0.5
+                    || abs(latestSize.height - effectiveSize.height) > 0.5 {
+                    self.repaginate(preservingOffset: true)
+                    return
+                }
                 self.commitRepaginatedResult(
                     attr: computed.attr,
                     slices: computed.slices,
@@ -98,6 +119,7 @@ extension ReaderViewModel {
     func repaginate(preservingOffset: Bool) {
         // Initial layout can arrive before chapter loading. Keep the persisted anchor until real text is ready.
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), renderedChapterIndex != nil else { return }
+        typographyTask?.cancel()
         prepaginatedNeighbors.removeAll()
         let config = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
         let bilingualMode = ChapterBilingualStore.shared.mode

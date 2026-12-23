@@ -202,9 +202,15 @@ extension ReaderViewModel {
         let mergedComments = localNotesAndComments(chapterIndex: targetIndex, baseComments: baseComments).comments
 
         let built: (preview: AdjacentPagePreview, cacheEntry: PrepaginatedChapterCacheEntry)? = await Task.detached(priority: .utility) {
-            let cleaned = ReplaceRuleEngine.apply(rules: rules, to: strippedForLocal.text, bookTitle: bookTitle)
+            let prepared = ChapterBodyText.prepare(
+                strippedForLocal.text,
+                rules: rules,
+                bookTitle: bookTitle,
+                scriptMode: scriptMode
+            )
+            let cleaned = prepared.cleanedText
             let displayTitle = scriptMode.convert(chapterTitle)
-            let displayText = scriptMode.convert(cleaned)
+            let displayText = prepared.displayText
             let attr = TextPaginator.buildAttributedChapter(
                 title: displayTitle,
                 content: displayText,

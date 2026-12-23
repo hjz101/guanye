@@ -116,6 +116,50 @@ final class ReaderPageRenderCache {
         )
     }
 
+    /// Resolves consistent safe-area insets across host containers, prewarm tasks, and child page VCs.
+    /// When SwiftUI `.ignoresSafeArea()` or a `.fullScreenCover` zoom transition temporarily reports zero
+    /// `view.safeAreaInsets` on a mounted full-screen reader view, falls back to the window's overlapping
+    /// safe-area insets so pagination never uses full-screen height while rendering subtracts safe areas.
+    static func effectiveSafeAreaInsets(
+        for view: UIView,
+        fallback: UIEdgeInsets = .zero
+    ) -> UIEdgeInsets {
+        let sa = view.safeAreaInsets
+        guard let window = view.window else {
+            return UIEdgeInsets(
+                top: sa.top > 0 ? sa.top : fallback.top,
+                left: sa.left > 0 ? sa.left : fallback.left,
+                bottom: sa.bottom > 0 ? sa.bottom : fallback.bottom,
+                right: sa.right > 0 ? sa.right : fallback.right
+            )
+        }
+        let winSafe = window.safeAreaInsets
+        let isFullScreenCanvas = abs(view.bounds.width - window.bounds.width) <= 2
+            && abs(view.bounds.height - window.bounds.height) <= 2
+        let winTop: CGFloat
+        let winLeft: CGFloat
+        let winBottom: CGFloat
+        let winRight: CGFloat
+        if isFullScreenCanvas {
+            winTop = winSafe.top
+            winLeft = winSafe.left
+            winBottom = winSafe.bottom
+            winRight = winSafe.right
+        } else {
+            let frameInWindow = view.convert(view.bounds, to: window)
+            winTop = max(0, winSafe.top - frameInWindow.minY)
+            winLeft = max(0, winSafe.left - frameInWindow.minX)
+            winBottom = max(0, winSafe.bottom - (window.bounds.height - frameInWindow.maxY))
+            winRight = max(0, winSafe.right - (window.bounds.width - frameInWindow.maxX))
+        }
+        return UIEdgeInsets(
+            top: max(sa.top, winTop),
+            left: max(sa.left, winLeft),
+            bottom: max(sa.bottom, winBottom),
+            right: max(sa.right, winRight)
+        )
+    }
+
     nonisolated static func availableViewportSize(
         boundsSize: CGSize,
         safeAreaInsets: UIEdgeInsets,

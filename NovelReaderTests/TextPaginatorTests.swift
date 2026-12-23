@@ -575,4 +575,467 @@ final class TextPaginatorTests: XCTestCase {
         XCTAssertTrue(renderedCombined.contains(firstPara), "Opening paragraph must never be swallowed")
         XCTAssertTrue(renderedCombined.contains(lastPara), "Last paragraph and trailing character must never be swallowed")
     }
+
+    func testDialogueBubblesGodCommentsAndInlineBadgesNeverSwallowTextAcrossPages() {
+        let paragraphs: [String] = [
+            "“臣本高丽儒生，今日终于得见官家天颜，得见，不胜荣幸……且共败女真人之后，再与大石林牙焚香祭祀天地，重立两国盟约！”",
+            "耶律大石抬起头来，欣然颔首。",
+            "而另一边，赵玖握住身前之人双手不放的同时，复又扭头去看一名衣着锦缎的官员：",
+            "“郑卿，正要借你名重诸国之势，压一压女真威风……你且去见女真人，告诉兀术，承蒙他配合，朕已经殄灭西夏，并携御营前军、中军、左军、后军、骑军各部六万众与六万党项降兵至此。而于此处得见大石林牙后，朕是更已经联军近二十万众，又有西夏储备可供给至秋收……正所谓未尝闻有二十万众而惧人者，又所谓利刃在手，杀心自起……朕既自谓兵精粮足，不逊当年汉唐雄主，倒要看看他完颜兀术敢不敢来与朕一战！”",
+            "高丽名士、国际友人郑知常闻言原本心下一紧，但想了一想，却又觉得豁然开朗，便当即重重颔首，继而昂首挺胸：",
+            "“臣愿为官家效犬马之劳……只是可要与女真人定个会猎日期？”",
+            "“不必约期。”",
+            "赵玖依然抓着大石双手不放，然后坦然下令。",
+            "“因为从明日起，宋、辽、蒙兀二十万联军便将一起动身，自南向北联兵成势，然后自西向东平推过去……他完颜兀术若是想战，直接迎上也好，站着不动也行，朕自然能与他见面……届时且让大石林牙作陪。”",
+            "说到最后，赵玖却是理所当然看向了身旁的西辽皇帝，引得众人哄堂大笑。",
+            "“官家所言极是！”大石林牙抚掌大笑，“我大辽铁骑与大宋禁军并肩作战，何愁金虏不灭？”"
+        ]
+        let repeatedParagraphs = paragraphs + paragraphs + paragraphs
+        let body = repeatedParagraphs.joined(separator: "\n")
+
+        var anchors: [CommentAnchor] = []
+        for idx in repeatedParagraphs.indices {
+            if idx % 2 == 0 {
+                anchors.append(CommentAnchor(
+                    id: "p-\(idx)",
+                    paragraphIndex: idx,
+                    kind: .paragraph,
+                    count: 15 + idx,
+                    previewText: ""
+                ))
+            }
+            if idx % 3 == 0 {
+                anchors.append(CommentAnchor(
+                    id: "g-\(idx)",
+                    paragraphIndex: idx,
+                    kind: .godComment,
+                    count: 1,
+                    previewText: "来了来了，祖传握手，这是一条比较长的神评用来测试折行与上下间距边界条件是否会吞字。"
+                ))
+            }
+        }
+        anchors.append(CommentAnchor(
+            id: "ch-end",
+            paragraphIndex: repeatedParagraphs.count,
+            kind: .chapter,
+            count: 99,
+            previewText: "本章热评测试"
+        ))
+        let comments = ChapterCommentsBundle(anchors: anchors)
+
+        let godCSS = """
+        .god-comment {
+            background-color: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 12px;
+            padding: 10px 14px;
+            margin: 8px 0 12px 0;
+        }
+        .god-comment-tag {
+            background-color: #d64545;
+            color: #ffffff;
+            border-radius: 8px;
+            padding: 2px 8px;
+        }
+        """
+
+        let styles: [DialogueHighlightStyle] = [
+            .liquidGlassBubbles, .bookQuoteBar, .lightNovelBox, .stageScript,
+            .magazineInterview, .cinemaSubtitle, .xuanPaperSeal, .mangaWireframe,
+            .speakerColorRail, .textColor
+        ]
+        let fonts: [ReaderFontFamily] = [.kaiti, .songti]
+        let sizes: [CGSize] = [
+            CGSize(width: 393, height: 759),
+            CGSize(width: 440, height: 860)
+        ]
+
+        let backdrop = UIGraphicsImageRenderer(size: CGSize(width: 440, height: 956)).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(origin: .zero, size: CGSize(width: 440, height: 956)))
+        }
+
+        var failures: [String] = []
+        for (idx, style) in styles.enumerated() {
+            let font = fonts[idx % fonts.count]
+            let viewport = sizes[idx % sizes.count]
+            let fontSize: CGFloat = idx.isMultiple(of: 2) ? 19 : 21
+            let config = ReaderTypographyConfig(
+                fontFamily: font,
+                fontSize: fontSize,
+                lineSpacing: 12,
+                paragraphSpacing: 16,
+                horizontalMargin: 20,
+                verticalInsetTop: 42,
+                verticalInsetBottom: 34,
+                firstLineIndentEnabled: true,
+                textAlignment: .justified,
+                theme: .dark,
+                godCommentCSS: godCSS,
+                dialogueHighlightStyle: style,
+                dialogueBubbleStripQuotes: true
+            )
+            let fullAttr = TextPaginator.buildAttributedChapter(
+                title: "第七十九章 喧嚣",
+                content: body,
+                config: config,
+                comments: comments,
+                showComments: true
+            )
+            let slices = TextPaginator.paginate(attributedText: fullAttr, pageSize: viewport, config: config)
+            XCTAssertGreaterThan(slices.count, 1)
+            let safeTop: CGFloat = 59
+            let safeBottom: CGFloat = 34
+            let boundsSize = CGSize(width: viewport.width, height: viewport.height + safeTop + safeBottom)
+            for slice in slices {
+                let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+                let entry = ReaderPageRenderCache.renderOpaquePage(
+                    backdropImage: backdrop,
+                    attributedText: pageAttr,
+                    config: config,
+                    size: boundsSize,
+                    scale: 1,
+                    safeTop: safeTop,
+                    safeBottom: safeBottom,
+                    safeLeft: 0,
+                    safeRight: 0,
+                    highlightedParagraphIndex: nil,
+                    paragraphHighlights: [:],
+                    ttsSpokenParagraphIndex: nil
+                )
+                if entry.visibleLength != pageAttr.length {
+                    let droppedRange = NSRange(location: entry.visibleLength, length: pageAttr.length - entry.visibleLength)
+                    let droppedText = (pageAttr.string as NSString).substring(with: droppedRange)
+                    failures.append(
+                        "style=\(style.rawValue) font=\(font.rawValue) fs=\(Int(fontSize)) vp=\(Int(viewport.width))x\(Int(viewport.height)) page=\(slice.pageIndex)/\(slices.count): visible=\(entry.visibleLength) != sliceLen=\(pageAttr.length) dropped='\(droppedText.prefix(40))'"
+                    )
+                    if failures.count >= 10 { break }
+                }
+            }
+            if failures.count >= 10 { break }
+        }
+        XCTAssertTrue(failures.isEmpty, "Swallowed text detected:\n" + failures.joined(separator: "\n"))
+    }
+
+    @MainActor
+    func testReaderViewExactHierarchyWithStatusBarHiddenAndHanmeiTheme() async throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+
+        let godCSS = """
+        .god-comment { background: linear-gradient(135deg, rgba(247, 241, 229, 0.95), rgba(244, 237, 224, 0.92)); border: 0.8px solid rgba(201, 169, 110, 0.78); border-radius: 16px; padding: 12px 52px 12px 14px; }
+        .god-comment-tag { color: #FFFFFF; background-color: var(--accent); border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; }
+        .god-comment-text { color: var(--ink); font-size: 13.5px; line-height: 1.55; }
+        .dark .god-comment { background: linear-gradient(135deg, rgba(51, 43, 34, 0.95), rgba(43, 37, 32, 0.92)); border: 0.8px solid rgba(138, 111, 85, 0.82); }
+        """
+        let bubbleCSS = """
+        .comment-bubble { color: #3A332B; font-size: 9.5px; font-weight: 700; }
+        .dark .comment-bubble { color: #D9CFC0; }
+        """
+        let titleCSS = """
+        .chapter-kicker { font-size: 12px; font-weight: 600; letter-spacing: 2.2px; color: var(--accent); text-align: center; margin-bottom: 6px; }
+        .chapter-title { font-family: kaiti; font-size: 22px; font-weight: 700; text-align: center; color: var(--ink); padding: 6px 14px 92px 14px; }
+        """
+        let commentStyle = CommentStyleThemeConfig(
+            minHotCommentCount: 1,
+            godCommentStyle: .tintedCard,
+            bubbleWidth: 32,
+            bubbleHeight: 24,
+            bubbleTextSize: 9.5,
+            bubbleTextOffsetX: 0,
+            bubbleTextOffsetY: 1,
+            bubbleBaselineOffset: 0
+        )
+        let config = ReaderTypographyConfig(
+            fontFamily: .kaiti,
+            customFontPostScriptName: "STKaiti",
+            fontSize: 19,
+            lineSpacing: 11,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 52,
+            verticalInsetBottom: 42,
+            letterSpacing: 0.4,
+            firstLineIndentEnabled: true,
+            textAlignment: .justified,
+            theme: .dark,
+            commentStyle: commentStyle,
+            chapterTitleCSS: titleCSS,
+            commentBubbleCSS: bubbleCSS,
+            godCommentCSS: godCSS,
+            dialogueHighlightStyle: .liquidGlassBubbles,
+            dialogueBubbleStripQuotes: true
+        )
+
+        let paragraphs: [String] = [
+            "“臣本高丽儒生，今日终于得见官家天颜，得见，不胜荣幸……且共败女真人之后，再与大石林牙焚香祭祀天地，重立两国盟约！”",
+            "耶律大石抬起头来，欣然颔首。",
+            "而另一边，赵玖握住身前之人双手不放的同时，复又扭头去看一名衣着锦缎的官员：",
+            "“郑卿，正要借你名重诸国之势，压一压女真威风……你且去见女真人，告诉兀术，承蒙他配合，朕已经殄灭西夏，并携御营前军、中军、左军、后军、骑军各部六万众与六万党项降兵至此。而于此处得见大石林牙后，朕是更已经联军近二十万众，又有西夏储备可供给至秋收……正所谓未尝闻有二十万众而惧人者，又所谓利刃在手，杀心自起……朕既自谓兵精粮足，不逊当年汉唐雄主，倒要看看他完颜兀术敢不敢来与朕一战！”",
+            "高丽名士、国际友人郑知常闻言原本心下一紧，但想了一想，却又觉得豁然开朗，便当即重重颔首，继而昂首挺胸：",
+            "“臣愿为官家效犬马之劳……只是可要与女真人定个会猎日期？”",
+            "“不必约期。”",
+            "赵玖依然抓着大石双手不放，然后坦然下令。",
+            "“因为从明日起，宋、辽、蒙兀二十万联军便将一起动身，自南向北联兵成势，然后自西向东平推过去……他完颜兀术若是想战，直接迎上也好，站着不动也行，朕自然能与他见面……届时且让大石林牙作陪。”",
+            "说到最后，赵玖却是理所当然看向了身旁的西辽皇帝，引得众人哄堂大笑。"
+        ]
+        let repeated = paragraphs + paragraphs + paragraphs
+        let body = repeated.joined(separator: "\n")
+        var anchors: [CommentAnchor] = []
+        for idx in repeated.indices {
+            anchors.append(CommentAnchor(id: "p-\(idx)", paragraphIndex: idx, kind: .paragraph, count: 3 + idx, previewText: ""))
+            if idx % 3 == 0 {
+                anchors.append(CommentAnchor(id: "g-\(idx)", paragraphIndex: idx, kind: .godComment, count: 1, previewText: "来了来了，祖传握手"))
+            }
+        }
+        let comments = ChapterCommentsBundle(anchors: anchors)
+        let fullAttr = TextPaginator.buildAttributedChapter(
+            title: "第七十九章 喧嚣",
+            content: body,
+            config: config,
+            comments: comments,
+            showComments: true
+        )
+
+        var safeGeoSizes: [CGSize] = []
+        var geoSizes: [CGSize] = []
+        var reportedInteractiveSizes: [CGSize] = []
+        var reportedPVCSSizes: [CGSize] = []
+
+        let rootView = ZStack {
+            GeometryReader { safeGeo in
+                Color.clear.onAppear {
+                    safeGeoSizes.append(safeGeo.size)
+                }
+            }
+            GeometryReader { geo in
+                InteractiveReaderPageRepresentable(
+                    pageTurnMode: .cover,
+                    bookTitle: "绍宋",
+                    chapterTitle: "第七十九章 喧嚣",
+                    chapterProgressText: "66.7%",
+                    fullAttributedText: fullAttr,
+                    slices: [],
+                    currentPageIndex: 0,
+                    config: config,
+                    renderToken: UUID(),
+                    onPageChanged: { _ in },
+                    onRequestNextChapter: {},
+                    onRequestPreviousChapter: {},
+                    onToggleHUD: {},
+                    onAvailableViewportSizeChanged: { size in
+                        reportedInteractiveSizes.append(size)
+                    }
+                )
+                .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
+                .onAppear { geoSizes.append(geo.size) }
+            }
+            .ignoresSafeArea()
+        }
+        .statusBarHidden(true)
+
+        let host = UIHostingController(rootView: rootView)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+
+        let pvcView = ZStack {
+            GeometryReader { geo in
+                ReaderPageViewControllerRepresentable(
+                    transitionStyle: .pageCurl,
+                    bookTitle: "绍宋",
+                    chapterTitle: "第七十九章 喧嚣",
+                    chapterProgressText: "66.7%",
+                    fullAttributedText: fullAttr,
+                    slices: [],
+                    currentPageIndex: 0,
+                    config: config,
+                    renderToken: UUID(),
+                    onPageChanged: { _ in },
+                    onRequestNextChapter: {},
+                    onRequestPreviousChapter: {},
+                    onToggleHUD: {},
+                    onAvailableViewportSizeChanged: { size in
+                        reportedPVCSSizes.append(size)
+                    }
+                )
+                .frame(width: ceil(geo.size.width), height: ceil(geo.size.height))
+            }
+            .ignoresSafeArea()
+        }
+        .statusBarHidden(true)
+
+        let host2 = UIHostingController(rootView: pvcView)
+        window.rootViewController = host2
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+
+        let expectedSafe = CGSize(
+            width: window.bounds.width,
+            height: window.bounds.height - window.safeAreaInsets.top - window.safeAreaInsets.bottom
+        )
+        let lastInteractive = try XCTUnwrap(reportedInteractiveSizes.last)
+        let lastPVC = try XCTUnwrap(reportedPVCSSizes.last)
+        XCTAssertEqual(lastInteractive.height, expectedSafe.height, accuracy: 1.0, "Interactive reported \(lastInteractive) vs expected \(expectedSafe) (safeGeo=\(safeGeoSizes), geo=\(geoSizes))")
+        XCTAssertEqual(lastPVC.height, expectedSafe.height, accuracy: 1.0, "PVC reported \(lastPVC) vs expected \(expectedSafe)")
+
+        // Also check HanmeiPlum exact config pagination vs render
+        let slices = TextPaginator.paginate(attributedText: fullAttr, pageSize: expectedSafe, config: config)
+        XCTAssertGreaterThan(slices.count, 2)
+        let backdrop = UIGraphicsImageRenderer(size: window.bounds.size).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(window.bounds)
+        }
+        for slice in slices {
+            let pageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: slice.range)
+            let entry = ReaderPageRenderCache.renderOpaquePage(
+                backdropImage: backdrop,
+                attributedText: pageAttr,
+                config: config,
+                size: window.bounds.size,
+                scale: 2,
+                safeTop: window.safeAreaInsets.top,
+                safeBottom: window.safeAreaInsets.bottom,
+                safeLeft: window.safeAreaInsets.left,
+                safeRight: window.safeAreaInsets.right,
+                highlightedParagraphIndex: nil,
+                paragraphHighlights: [:],
+                ttsSpokenParagraphIndex: nil
+            )
+            XCTAssertEqual(entry.visibleLength, pageAttr.length, "HanmeiPlum page \(slice.pageIndex) swallowed \(pageAttr.length - entry.visibleLength) chars")
+        }
+    }
+
+    @MainActor
+    func testPageContentControllerDetectsOverflowFromStaleFullScreenSlicesAndRecoversExactAvailableSize() async throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        guard window.safeAreaInsets.top + window.safeAreaInsets.bottom > 10 else { return }
+
+        let longPara = "“郑卿，正要借你名重诸国之势，压一压女真威风……你且去见女真人，告诉兀术，承蒙他配合，朕已经殄灭西夏，并携御营各部至此。”"
+        let body = Array(repeating: longPara, count: 16).joined(separator: "\n")
+        let config = ReaderTypographyConfig(
+            fontFamily: .kaiti,
+            fontSize: 19,
+            lineSpacing: 11,
+            paragraphSpacing: 14,
+            horizontalMargin: 22,
+            verticalInsetTop: 50,
+            verticalInsetBottom: 42,
+            firstLineIndentEnabled: true,
+            textAlignment: .justified,
+            theme: .dark,
+            dialogueHighlightStyle: .liquidGlassBubbles,
+            dialogueBubbleStripQuotes: true
+        )
+        let fullAttr = TextPaginator.buildAttributedChapter(title: "第七十九章 喧嚣", content: body, config: config)
+
+        // Intentionally paginate with unadjusted full-screen height (reproducing stale safeAreaInsets == .zero).
+        let staleSlices = TextPaginator.paginate(attributedText: fullAttr, pageSize: window.bounds.size, config: config)
+        XCTAssertGreaterThan(staleSlices.count, 1)
+        let page1Slice = staleSlices[1]
+        let stalePageAttr = TextPaginator.pageAttributedSubstring(from: fullAttr, range: page1Slice.range)
+
+        var overflowRecoveredSize: CGSize?
+        let pageVC = ReaderPageContentViewController(
+            pageIndex: 1,
+            pageCount: staleSlices.count,
+            bookTitle: "绍宋",
+            chapterTitle: "第七十九章 喧嚣",
+            chapterProgressText: "66.7%",
+            pageAttributedText: stalePageAttr,
+            config: config,
+            boundaryRole: .current
+        )
+        pageVC.onRenderedPageOverflow = { availableSize in
+            overflowRecoveredSize = availableSize
+        }
+
+        window.rootViewController = pageVC
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        pageVC.view.frame = window.bounds
+        pageVC.view.setNeedsLayout()
+        pageVC.view.layoutIfNeeded()
+
+        for _ in 0..<20 {
+            if overflowRecoveredSize != nil { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        let recovered = try XCTUnwrap(overflowRecoveredSize, "Overflowing stale slice must immediately report exact availableSize to trigger repagination")
+        let expectedSafe = ReaderPageRenderCache.availableViewportSize(
+            boundsSize: window.bounds.size,
+            safeAreaInsets: window.safeAreaInsets,
+            config: config
+        )
+        XCTAssertEqual(recovered.width, expectedSafe.width, accuracy: 1.0)
+        XCTAssertEqual(recovered.height, expectedSafe.height, accuracy: 1.0)
+
+        // Repaginating with recovered availableSize must eliminate all swallowed characters.
+        let fixedSlices = TextPaginator.paginate(attributedText: fullAttr, pageSize: recovered, config: config)
+        XCTAssertGreaterThan(fixedSlices.count, staleSlices.count)
+        let fixedVC = ReaderPageContentViewController(
+            pageIndex: 1,
+            pageCount: fixedSlices.count,
+            bookTitle: "绍宋",
+            chapterTitle: "第七十九章 喧嚣",
+            chapterProgressText: "66.7%",
+            pageAttributedText: TextPaginator.pageAttributedSubstring(from: fullAttr, range: fixedSlices[1].range),
+            config: config,
+            boundaryRole: .current
+        )
+        window.rootViewController = fixedVC
+        fixedVC.view.frame = window.bounds
+        fixedVC.view.setNeedsLayout()
+        fixedVC.view.layoutIfNeeded()
+        XCTAssertEqual(fixedVC.renderedVisibleStringLength, fixedSlices[1].range.length)
+    }
+
+    func testPageAttributedSubstringPreservesGodCommentContinuationHeadIndentAndNewlineStyle() {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = 24
+        style.headIndent = 14
+        style.paragraphSpacingBefore = 12
+        let full = NSMutableAttributedString(
+            string: "神评 这是一条很长的神评内容用来测试跨页续行时的首行缩进和段落换行符一致性。\n下一段正文。",
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 15),
+                .paragraphStyle: style,
+                .novelCommentBubbleKind: "god"
+            ]
+        )
+        let fullNS = full.string as NSString
+        let splitOffset = 10
+        let sliceRange = NSRange(location: splitOffset, length: fullNS.length - splitOffset)
+        let slice = TextPaginator.pageAttributedSubstring(from: full, range: sliceRange)
+        let sliceNS = slice.string as NSString
+        let nlIndex = sliceNS.range(of: "\n").location
+        XCTAssertNotEqual(nlIndex, NSNotFound)
+
+        let headStyle = slice.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        let nlStyle = slice.attribute(.paragraphStyle, at: nlIndex, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(headStyle?.firstLineHeadIndent, 14)
+        XCTAssertEqual(headStyle?.paragraphSpacingBefore, 0)
+        XCTAssertEqual(nlStyle?.firstLineHeadIndent, 14)
+        XCTAssertEqual(nlStyle?.paragraphSpacingBefore, 0)
+    }
 }

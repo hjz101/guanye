@@ -40,6 +40,7 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
     var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
+    var onRenderedPageOverflow: ((CGSize) -> Void)? = nil
     /// Extra actions a custom grid cell can trigger. Nil means the controller falls back to the
     /// legacy left/right paging so an unconfigured caller keeps its behaviour.
     var onToggleBookmark: (() -> Void)? = nil
@@ -213,7 +214,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
 
     private func reportAvailableSizeIfNeeded() {
         guard view.window != nil, view.bounds.width > 40, view.bounds.height > 80 else { return }
-        let insets = view.safeAreaInsets
+        let insets = ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
         let available: CGSize
         if let config = state?.config {
             available = ReaderPageRenderCache.availableViewportSize(
@@ -374,11 +375,16 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
             pageAttributedText: sliceText,
             config: state.config,
             boundaryRole: .current,
-            fallbackSafeAreaInsets: view.safeAreaInsets,
+            fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view),
             renderToken: state.renderToken,
             chapterIndex: state.chapterIndex,
             totalChapters: state.totalChapters
         )
+        vc.onRenderedPageOverflow = { [weak self] availableSize in
+            guard let self else { return }
+            self.lastReportedAvailableSize = availableSize
+            self.state?.onRenderedPageOverflow?(availableSize)
+        }
         vc.setHighlightedParagraphIndex(state.highlightedParagraphIndex)
         vc.setParagraphHighlights(state.paragraphHighlights)
         vc.setTTSSpokenParagraphIndex(state.ttsSpokenParagraphIndex)
@@ -401,7 +407,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                     pageAttributedText: preview.pageAttributedText,
                     config: state.config,
                     boundaryRole: .nextChapter,
-                    fallbackSafeAreaInsets: view.safeAreaInsets,
+                    fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view),
                     renderToken: state.renderToken
                 )
             }
@@ -420,7 +426,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 pageAttributedText: loadingAttr,
                 config: state.config,
                 boundaryRole: .nextChapter,
-                fallbackSafeAreaInsets: view.safeAreaInsets
+                fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
             )
         case .previousChapter:
             guard state.hasPreviousChapter else { return nil }
@@ -434,7 +440,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                     pageAttributedText: preview.pageAttributedText,
                     config: state.config,
                     boundaryRole: .previousChapter,
-                    fallbackSafeAreaInsets: view.safeAreaInsets,
+                    fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view),
                     renderToken: state.renderToken
                 )
             }
@@ -453,7 +459,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
                 pageAttributedText: loadingAttr,
                 config: state.config,
                 boundaryRole: .previousChapter,
-                fallbackSafeAreaInsets: view.safeAreaInsets
+                fallbackSafeAreaInsets: ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
             )
         }
     }
@@ -502,7 +508,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
               view.bounds.height > 10 else { return }
         let targetPage = explicitPage ?? lastDisplayedPage
         let scale = WindowSceneResolver.displayScale(for: view)
-        let sa = view.safeAreaInsets
+        let sa = ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
         ReaderPageRenderCache.shared.prewarmPages(
             around: targetPage,
             renderToken: state.renderToken,

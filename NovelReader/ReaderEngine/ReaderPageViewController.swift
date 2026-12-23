@@ -36,6 +36,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var onSelectCommentAnchor: ((String) -> Void)? = nil
     var onLongPressParagraph: ((Int) -> Void)? = nil
     var onAvailableViewportSizeChanged: ((CGSize) -> Void)? = nil
+    var onRenderedPageOverflow: ((CGSize) -> Void)? = nil
     var onToggleBookmark: (() -> Void)? = nil
     var onToggleTheme: (() -> Void)? = nil
     var onShowAICompanion: (() -> Void)? = nil
@@ -340,6 +341,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             } else {
                 sliceText = parent.fullAttributedText
             }
+            let fallbackSafe = pageViewController.map { ReaderPageRenderCache.effectiveSafeAreaInsets(for: $0.view) } ?? .zero
             let vc = ReaderPageContentViewController(
                 pageIndex: safeIndex,
                 pageCount: max(1, parent.slices.count),
@@ -349,11 +351,18 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                 pageAttributedText: sliceText,
                 config: parent.config,
                 boundaryRole: .current,
-                fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero,
+                fallbackSafeAreaInsets: fallbackSafe,
                 renderToken: parent.renderToken,
                 chapterIndex: parent.chapterIndex,
                 totalChapters: parent.totalChapters
             )
+            vc.onRenderedPageOverflow = { [weak self] availableSize in
+                guard let self else { return }
+                if let host = self.pageViewController as? ReaderHostPageViewController {
+                    host.syncLastReportedSize(availableSize)
+                }
+                self.parent.onRenderedPageOverflow?(availableSize)
+            }
             vc.setHighlightedParagraphIndex(parent.highlightedParagraphIndex)
             vc.setParagraphHighlights(parent.paragraphHighlights)
             vc.setTTSSpokenParagraphIndex(parent.ttsSpokenParagraphIndex)
@@ -366,7 +375,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                   pvc.view.bounds.width > 10,
                   pvc.view.bounds.height > 10 else { return }
             let scale = WindowSceneResolver.displayScale(for: pvc.view)
-            let sa = pvc.view.safeAreaInsets
+            let sa = ReaderPageRenderCache.effectiveSafeAreaInsets(for: pvc.view)
             ReaderPageRenderCache.shared.prewarmPages(
                 around: pageIndex,
                 renderToken: parent.renderToken,
@@ -418,6 +427,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         }
 
         private func makeAdjacentBoundaryVC(role: ReaderPageBoundaryRole) -> ReaderPageContentViewController? {
+            let fallbackSafe = pageViewController.map { ReaderPageRenderCache.effectiveSafeAreaInsets(for: $0.view) } ?? .zero
             let vc: ReaderPageContentViewController
             switch role {
             case .current:
@@ -434,7 +444,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pageAttributedText: preview.pageAttributedText,
                         config: parent.config,
                         boundaryRole: .nextChapter,
-                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero,
+                        fallbackSafeAreaInsets: fallbackSafe,
                         renderToken: parent.renderToken
                     )
                 } else {
@@ -453,7 +463,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pageAttributedText: loadingAttr,
                         config: parent.config,
                         boundaryRole: .nextChapter,
-                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
+                        fallbackSafeAreaInsets: fallbackSafe
                     )
                 }
 
@@ -469,7 +479,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pageAttributedText: preview.pageAttributedText,
                         config: parent.config,
                         boundaryRole: .previousChapter,
-                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero,
+                        fallbackSafeAreaInsets: fallbackSafe,
                         renderToken: parent.renderToken
                     )
                 } else {
@@ -488,7 +498,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                         pageAttributedText: loadingAttr,
                         config: parent.config,
                         boundaryRole: .previousChapter,
-                        fallbackSafeAreaInsets: pageViewController?.view.safeAreaInsets ?? .zero
+                        fallbackSafeAreaInsets: fallbackSafe
                     )
                 }
             }
@@ -993,9 +1003,13 @@ private final class ReaderHostPageViewController: UIPageViewController {
         reportAvailableSizeIfNeeded()
     }
 
+    func syncLastReportedSize(_ size: CGSize) {
+        lastReportedSize = size
+    }
+
     private func reportAvailableSizeIfNeeded() {
         guard view.window != nil, view.bounds.width > 40, view.bounds.height > 80 else { return }
-        let insets = view.safeAreaInsets
+        let insets = ReaderPageRenderCache.effectiveSafeAreaInsets(for: view)
         let available: CGSize
         if let config = typographyConfig {
             available = ReaderPageRenderCache.availableViewportSize(

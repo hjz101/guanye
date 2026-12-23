@@ -209,6 +209,10 @@ final class ReaderPageContentViewController: UIViewController {
     private var pageImageView: UIImageView?
     private var renderedEntry: RenderedPageEntry?
     private var lastRenderKeySignature: String = ""
+    private var didReportOverflow = false
+    /// Invoked once if CoreText could not fit 100% of `pageAttributedText` into the live safe viewport,
+    /// allowing the host container to re-sync `viewportSize` and repaginate immediately.
+    var onRenderedPageOverflow: ((CGSize) -> Void)?
 
     private var pendingHighlightedParagraphIndex: Int?
     private var pendingParagraphHighlights: [Int: String] = [:]
@@ -669,16 +673,8 @@ final class ReaderPageContentViewController: UIViewController {
     }
 
     private func resolvedSafeInsets() -> UIEdgeInsets {
-        let sa = viewIfLoaded?.safeAreaInsets ?? .zero
-        if viewIfLoaded?.window != nil && (sa.top > 0 || sa.bottom > 0 || sa.left > 0 || sa.right > 0) {
-            return sa
-        }
-        return UIEdgeInsets(
-            top: sa.top > 0 ? sa.top : fallbackSafeAreaInsets.top,
-            left: sa.left > 0 ? sa.left : fallbackSafeAreaInsets.left,
-            bottom: sa.bottom > 0 ? sa.bottom : fallbackSafeAreaInsets.bottom,
-            right: sa.right > 0 ? sa.right : fallbackSafeAreaInsets.right
-        )
+        guard let view = viewIfLoaded else { return fallbackSafeAreaInsets }
+        return ReaderPageRenderCache.effectiveSafeAreaInsets(for: view, fallback: fallbackSafeAreaInsets)
     }
 
     private func layoutMarginBars() {
@@ -952,6 +948,29 @@ final class ReaderPageContentViewController: UIViewController {
         )
         renderedEntry = entry
         pageImageView.image = entry.image
+
+        if boundaryRole == .current,
+           !didReportOverflow,
+           view.window != nil,
+           pageAttributedText.length > 0,
+           entry.visibleLength > 0,
+           entry.visibleLength < pageAttributedText.length {
+            didReportOverflow = true
+            let availableSize = ReaderPageRenderCache.availableViewportSize(
+                boundsSize: size,
+                safeAreaInsets: safeInsets,
+                config: config
+            )
+            let dropped = pageAttributedText.length - entry.visibleLength
+            AppDiagnosticLog.shared.warn(
+                .reader,
+                "检测到页内排版溢出 page=\(pageIndex) dropped=\(dropped) bounds=\(Int(size.width))x\(Int(size.height)) safe=\(Int(safeTop))/\(Int(safeBottom)) available=\(Int(availableSize.width))x\(Int(availableSize.height))，已触发即时重排"
+            )
+            let callback = onRenderedPageOverflow
+            Task { @MainActor in
+                callback?(availableSize)
+            }
+        }
     }
 
     /// Returns a zero-copy mirrored `UIImage` backed directly by the pre-composited page `CGImage`.

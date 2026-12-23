@@ -150,6 +150,7 @@ final class ReaderViewModel {
     var hasPaginationError = false
     static let paginationErrorMessage = "正文排版失败，请调整字体或页边距后重试"
     var viewportSize: CGSize = .zero
+    @ObservationIgnored var lastOverflowRepaginationToken: UUID?
     var lastPaginatedViewportSize: CGSize = .zero
 
     /// Populated when a `.legadoSource` chapter returns a playable audio stream URL (e.g., aggregate
@@ -655,7 +656,8 @@ final class ReaderViewModel {
 
             // 0ms fast path: reuse pre-paginated neighbor layout already built off-thread while reading the previous chapter.
             let layout: PreparedChapterLayout
-            if !ignoreCache, searchMatch == nil,
+            let bilingualMode = ChapterBilingualStore.shared.mode
+            if !ignoreCache, searchMatch == nil, bilingualMode == .off,
                let cached = prepaginatedNeighbors[chapterID],
                cached.sourceGeneration == sourceEpoch,
                cached.directoryGeneration == directoryEpoch,
@@ -795,10 +797,12 @@ final class ReaderViewModel {
             errorMessage = nil
             lastFailedChapterIndex = nil
             hasPaginationError = false
-            // If `viewportSize` updated while chapter parsing/pagination was running on a background task,
-            // immediately repaginate for the settled viewport so the first frame fills the full screen.
-            if viewportSize.width > 40, viewportSize.height > 80,
-               abs(viewportSize.width - effectiveSize.width) > 0.5 || abs(viewportSize.height - effectiveSize.height) > 0.5 {
+            // If `viewportSize` or `typographyConfig` updated while chapter parsing/pagination was running
+            // on a background task, immediately repaginate for the settled state so the first frame matches 1:1.
+            let latestConfig = settings.typographyConfig(forBookID: book.id, bookTitle: book.title)
+            let viewportDrifted = viewportSize.width > 40 && viewportSize.height > 80
+                && (abs(viewportSize.width - effectiveSize.width) > 0.5 || abs(viewportSize.height - effectiveSize.height) > 0.5)
+            if viewportDrifted || latestConfig != config {
                 repaginate(preservingOffset: true)
             }
             let elapsedMs = Int((ProcessInfo.processInfo.systemUptime - startUptime) * 1000)

@@ -810,6 +810,9 @@ struct ReaderView: View {
                                 onAvailableViewportSizeChanged: { availableSize in
                                     vm.updateViewportSize(availableSize)
                                 },
+                                onRenderedPageOverflow: { availableSize in
+                                    vm.handleRenderedPageOverflow(availableSize: availableSize)
+                                },
                                 onToggleBookmark: {
                                     vm.toggleBookmark()
                                 },
@@ -901,6 +904,9 @@ struct ReaderView: View {
                                 },
                                 onAvailableViewportSizeChanged: { availableSize in
                                     vm.updateViewportSize(availableSize)
+                                },
+                                onRenderedPageOverflow: { availableSize in
+                                    vm.handleRenderedPageOverflow(availableSize: availableSize)
                                 },
                                 onToggleBookmark: {
                                     vm.toggleBookmark()

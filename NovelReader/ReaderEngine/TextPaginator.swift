@@ -326,18 +326,18 @@ enum TextPaginator {
             if prevChar != 0x0A && prevChar != 0x0D {
                 let sliceNS = slice.string as NSString
                 let firstBreak = sliceNS.rangeOfCharacter(from: .newlines)
-                let firstParaLen = firstBreak.location == NSNotFound ? sliceNS.length : firstBreak.location
+                let firstParaLen = firstBreak.location == NSNotFound
+                    ? sliceNS.length
+                    : min(sliceNS.length, firstBreak.location + firstBreak.length)
                 if firstParaLen > 0 {
                     let firstParaRange = NSRange(location: 0, length: firstParaLen)
                     slice.enumerateAttribute(.paragraphStyle, in: firstParaRange, options: []) { value, attrRange, _ in
                         guard let style = value as? NSParagraphStyle,
-                              style.firstLineHeadIndent != 0 || style.paragraphSpacingBefore != 0,
+                              style.firstLineHeadIndent != style.headIndent || style.paragraphSpacingBefore != 0,
                               let mutable = style.mutableCopy() as? NSMutableParagraphStyle else {
                             return
                         }
-                        let isSpecialBlock = slice.attribute(.novelDialogueBubbleSide, at: attrRange.location, effectiveRange: nil) != nil
-                            || slice.attribute(.novelImmersiveBlockKind, at: attrRange.location, effectiveRange: nil) != nil
-                        mutable.firstLineHeadIndent = isSpecialBlock ? style.headIndent : 0
+                        mutable.firstLineHeadIndent = style.headIndent
                         mutable.paragraphSpacingBefore = 0
                         slice.addAttribute(.paragraphStyle, value: mutable, range: attrRange)
                     }

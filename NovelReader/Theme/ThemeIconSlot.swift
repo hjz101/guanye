@@ -586,7 +586,12 @@ struct ThemeSlotIconView: View {
         let cachedImg: UIImage? = {
             guard let resolvedName, !resolvedName.isEmpty else { return nil }
             if loadedKey == resolvedName, let loadedIcon { return loadedIcon }
-            return themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96)
+            if let hit = themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) {
+                return hit
+            }
+            // Hold the previous state's custom icon while decoding the new state image
+            // so switching tab selection never flashes an SF Symbol for 1–2 frames.
+            return loadedIcon
         }()
 
         Group {
@@ -657,7 +662,12 @@ struct SettingsThemedIconBadge: View {
         let cachedImg: UIImage? = {
             guard let resolvedName, !resolvedName.isEmpty else { return nil }
             if loadedKey == resolvedName, let loadedIcon { return loadedIcon }
-            return themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96)
+            if let hit = themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) {
+                return hit
+            }
+            // Hold the previous state's custom icon while decoding the new state image
+            // so switching tab selection never flashes an SF Symbol for 1–2 frames.
+            return loadedIcon
         }()
 
         Group {

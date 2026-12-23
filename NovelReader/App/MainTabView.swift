@@ -156,7 +156,6 @@ struct MainTabView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
@@ -613,6 +612,7 @@ struct MainTabView: View {
         let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
         let navStyle = effectiveIPadNavigationStyle
         let dockHidden = dockVisibility.isHidden(for: selectedTab)
+        let showMiniPlayer = ttsPlayer.isActive && selectedTab != .search
 
         return HStack(spacing: 0) {
             if navStyle == .leftSidebar && !dockHidden {
@@ -621,7 +621,7 @@ struct MainTabView: View {
                     selectedTab: $selectedTab,
                     palette: palette,
                     onSelectSearch: {
-                        withAnimation(AppMotion.snappy) { selectedTab = .search }
+                        selectedTab = .search
                         searchFocusToken = UUID()
                     }
                 )
@@ -629,6 +629,10 @@ struct MainTabView: View {
             }
 
             ZStack {
+                StudyCanvasBackgroundView(palette: palette)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
                 tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
                     BookshelfView()
                 }
@@ -670,7 +674,7 @@ struct MainTabView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !dockHidden {
                     VStack(spacing: 8) {
-                        if ttsPlayer.isActive && selectedTab != .search {
+                        if showMiniPlayer {
                             TTSMiniPlayerBar(
                                 player: ttsPlayer,
                                 onExpand: { showAudioPlayer = true },
@@ -690,8 +694,7 @@ struct MainTabView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .animation(AppMotion.snappy, value: ttsPlayer.isActive)
-                    .animation(AppMotion.snappy, value: selectedTab)
+                    .animation(AppMotion.snappy, value: showMiniPlayer)
                 }
             }
             .overlay(alignment: navStyle == .topCapsule ? .top : .bottom) {
@@ -704,9 +707,7 @@ struct MainTabView: View {
                             selectedTab: $selectedTab,
                             palette: palette,
                             onSelectSearch: {
-                                withAnimation(AppMotion.snappy) {
-                                    selectedTab = .search
-                                }
+                                selectedTab = .search
                                 searchFocusToken = UUID()
                             }
                         )
@@ -961,15 +962,17 @@ struct MainTabView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         if active || visitedTabs.contains(tab) {
+            // Instant tab swap (matching native iOS TabView): animating scale/opacity on a
+            // NavigationStack clips its top/bottom safe-area bleed mid-transition and causes
+            // full-screen ghosting + Liquid Glass backdrop flicker.
             content()
                 .environment(\.dockOwnerTab, tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(active ? 1 : 0)
-                .scaleEffect(active || reduceMotion ? 1.0 : 0.988)
                 .allowsHitTesting(active)
                 .accessibilityHidden(!active)
                 .zIndex(active ? 1 : 0)
-                .animation(reduceMotion ? .easeInOut(duration: 0.14) : AppMotion.snappy, value: active)
+                .animation(nil, value: active)
         }
     }
 
@@ -1060,6 +1063,7 @@ private struct FloatingMorphTabDock: View {
                         .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
                     }
                 }
+                .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 4)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
@@ -1089,6 +1093,7 @@ private struct FloatingMorphTabDock: View {
                                     .fill(palette.accent.opacity(0.14))
                             }
                         }
+                        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab == .search)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1109,7 +1114,6 @@ private struct FloatingMorphTabDock: View {
             )
             .animation(.spring(response: 0.34, dampingFraction: 0.84), value: collapsed)
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: primaryTabs.count)
-            .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
         }
     }
 }
@@ -1129,7 +1133,7 @@ extension MainTabView {
             Button("切换到设置") { selectedTab = .settings }
                 .keyboardShortcut("5", modifiers: .command)
             Button("全局搜索") {
-                withAnimation(AppMotion.snappy) { selectedTab = .search }
+                selectedTab = .search
                 searchFocusToken = UUID()
             }
             .keyboardShortcut("f", modifiers: .command)
@@ -1197,9 +1201,7 @@ private struct IPadLeftNavigationSidebar: View {
                 ForEach(primaryTabs) { tab in
                     let isSelected = (selectedTab == tab)
                     Button {
-                        withAnimation(AppMotion.snappy) {
-                            selectedTab = tab
-                        }
+                        selectedTab = tab
                     } label: {
                         VStack(spacing: 4) {
                             ThemeSlotIconView(
@@ -1230,6 +1232,7 @@ private struct IPadLeftNavigationSidebar: View {
                     .accessibilityLabel(tab.title)
                 }
             }
+            .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
             .padding(6)
             .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
 

@@ -395,23 +395,30 @@ struct BookSourceManagerView: View {
                                     Text("批量测速与失效校验")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
                                     if !healthResults.isEmpty {
                                         Text("可用 \(healthyCount) · 失效 \(failedSourceURLs.count)")
                                             .font(.caption2.monospacedDigit())
                                             .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
                                     } else {
                                         Text("并发探测搜索可用性与响应耗时")
                                             .font(.caption2)
                                             .foregroundStyle(palette.inkMuted)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
                                     }
                                 }
-                                Spacer()
+                                Spacer(minLength: 8)
                                 HStack(spacing: 6) {
                                     Button {
                                         showHealthCenter = true
                                     } label: {
                                         Text("体检中心")
                                             .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .foregroundStyle(palette.accent)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 7)
@@ -424,13 +431,16 @@ struct BookSourceManagerView: View {
                                     } label: {
                                         Label("一键体检", systemImage: "stethoscope")
                                             .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .foregroundStyle(palette.primaryButtonFg)
-                                            .padding(.horizontal, 12)
+                                            .padding(.horizontal, 10)
                                             .padding(.vertical, 7)
                                             .background(palette.primaryButtonBg, in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
+                                .fixedSize(horizontal: true, vertical: false)
                             }
                         }
 

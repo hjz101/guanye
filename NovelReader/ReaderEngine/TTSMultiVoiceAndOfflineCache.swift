@@ -222,7 +222,29 @@ final class TTSMultiCharacterCastStore {
             copy.openAIVoice = voiceID
             return copy
 
-        case .system, .customHTTP:
+        case .customHTTP:
+            let profiles = TTSEngineConfigStore().savedCustomHTTPProfiles
+            guard profiles.count > 1 else {
+                return base.voice(for: .dialogue)
+            }
+            let femaleIDs = profiles.filter { Self.detectGenderHint(in: $0.name) == .female }.map { $0.id.uuidString }
+            let maleIDs = profiles.filter { Self.detectGenderHint(in: $0.name) == .male }.map { $0.id.uuidString }
+            let allIDs = profiles.map { $0.id.uuidString }
+            let resolvedID = assignVoiceIfNeeded(
+                forCharacter: speaker,
+                bookID: bookID,
+                narrationVoice: base.customHTTP.id.uuidString,
+                femalePool: femaleIDs.isEmpty ? allIDs : femaleIDs,
+                malePool: maleIDs.isEmpty ? allIDs : maleIDs
+            )
+            if let matchedProfile = profiles.first(where: { $0.id.uuidString == resolvedID }) {
+                var copy = base
+                copy.customHTTP = matchedProfile
+                return copy
+            }
+            return base.voice(for: .dialogue)
+
+        case .system:
             return base.voice(for: .dialogue)
         }
     }
@@ -284,6 +306,66 @@ final class TTSMultiCharacterCastStore {
             if codex.name.count <= 3 { appendIfValid(codex.name) }
         }
         return ordered
+    }
+
+    /// Syncs up to 24 characters from the AI companion character archive directly into the multi-character
+    /// theater voice cast using each character's spoiler-safe summary for accurate gender/role casting.
+    @discardableResult
+    func syncFromCharacterArchive(
+        entries: [BookCharacterEntry],
+        for bookID: UUID,
+        engine: TTSEngineKind? = nil,
+        narrationVoice: String = "",
+        customProfiles: [CustomHTTPTTSConfig]? = nil
+    ) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        let configStore = TTSEngineConfigStore()
+        let resolvedEngine = engine ?? configStore.activeEngine
+        let resolvedCustomProfiles = customProfiles ?? configStore.savedCustomHTTPProfiles
+        let femalePool: [String]
+        let malePool: [String]
+        switch resolvedEngine {
+        case .openAICompat:
+            femalePool = Self.openAIFemalePool
+            malePool = Self.openAIMalePool
+        case .customHTTP where resolvedCustomProfiles.count > 1:
+            let f = resolvedCustomProfiles.filter { Self.detectGenderHint(in: $0.name) == .female }.map { $0.id.uuidString }
+            let m = resolvedCustomProfiles.filter { Self.detectGenderHint(in: $0.name) == .male }.map { $0.id.uuidString }
+            let all = resolvedCustomProfiles.map { $0.id.uuidString }
+            femalePool = f.isEmpty ? all : f
+            malePool = m.isEmpty ? all : m
+        default:
+            femalePool = Self.edgeFemalePool
+            malePool = Self.edgeMalePool
+        }
+        guard !femalePool.isEmpty || !malePool.isEmpty else { return 0 }
+
+        let bookKey = bookID.uuidString
+        var cast = bookCastMap[bookKey] ?? [:]
+        var femaleCursor = 0
+        var maleCursor = 0
+        var assigned = 0
+
+        for entry in entries.prefix(24) {
+            let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name.count >= 2 else { continue }
+            if cast[name] != nil { continue }
+            let hint = Self.detectGenderHint(in: "\(name) \(entry.aliases) \(entry.summary)")
+            let pool = (hint == .female) ? femalePool : malePool
+            let candidates = pool.filter { $0 != narrationVoice }
+            let effective = candidates.isEmpty ? pool : candidates
+            guard !effective.isEmpty else { continue }
+            let idx = (hint == .female ? femaleCursor : maleCursor) % effective.count
+            if hint == .female { femaleCursor += 1 } else { maleCursor += 1 }
+            cast[name] = effective[idx]
+            assigned += 1
+        }
+        if assigned > 0 {
+            bookCastMap[bookKey] = cast
+            isEnabled = true
+            persist()
+        }
+        return assigned
     }
 
     /// Batch-assigns gender-aware voices from the active engine pool for discovered/imported
@@ -601,7 +683,9 @@ struct TTSTheaterAndOfflineSheet: View {
         case .openAICompat:
             let voices = OpenAITTSPreset.presets.first?.suggestedVoices ?? ["nova", "onyx", "alloy", "echo", "shimmer"]
             return voices.map { ($0, $0) }
-        case .system, .customHTTP:
+        case .customHTTP:
+            return player.engineConfig.savedCustomHTTPProfiles.map { ($0.id.uuidString, $0.name) }
+        case .system:
             return []
         }
     }
@@ -635,7 +719,7 @@ struct TTSTheaterAndOfflineSheet: View {
                     Text("AI 多角色广播剧配音")
                         .font(.headline)
                         .foregroundStyle(palette.inkPrimary)
-                    Text("自动识别对话说话人，为不同角色分配固定专属音色（支持 Edge / OpenAI 引擎）")
+                    Text("自动识别对话说话人，为不同角色分配固定专属音色（支持 Edge / OpenAI / 自定义 httpTTS 多音色）")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }

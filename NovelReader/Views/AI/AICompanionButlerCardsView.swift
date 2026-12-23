@@ -1,14 +1,24 @@
 import SwiftData
 import SwiftUI
 
-/// Compact swipeable 3-card "今日精灵动态" banner hosted at the top of the AI Companion Hub tab.
-/// Keeps Level-1 calm and uncluttered while surfacing Daily Recommendations, Eye-Rest/Late-Night Butler, and Daily Echo / Weekly Review.
+struct SerialCatchupBriefItem: Identifiable {
+    let bookID: UUID
+    let bookTitle: String
+    let badgeText: String
+    let recapLine: String
+
+    var id: UUID { bookID }
+}
+
+/// Compact swipeable 4-card "今日精灵动态" banner hosted at the top of the AI Companion Hub tab.
+/// Keeps Level-1 calm and uncluttered while surfacing Daily Recommendations, Serial Catch-Up, Eye-Rest/Late-Night Butler, and Daily Echo / Weekly Review.
 struct AICompanionButlerCarouselCard: View {
     let shelfTitles: [String]
     let collectedBooksCount: Int
     let totalArchiveItemsCount: Int
     let todayMinutes: Int
     let dailyEcho: DailyMemoryEcho?
+    let catchupBriefs: [SerialCatchupBriefItem]
     let palette: AppSkinPalette
     let onTapMascot: () -> Void
     let onOpenWeeklyReport: () -> Void
@@ -23,19 +33,22 @@ struct AICompanionButlerCarouselCard: View {
             TabView(selection: $pageIndex) {
                 dailyRecommendationPage
                     .tag(0)
-                eyeRestButlerPage
+                serialCatchupPage
                     .tag(1)
-                dailyEchoAndWeeklyPage
+                eyeRestButlerPage
                     .tag(2)
+                dailyEchoAndWeeklyPage
+                    .tag(3)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: 158)
 
             // Subtle capsule pager dots + quick labels
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 pagerTabButton(title: "每日荐书", index: 0)
-                pagerTabButton(title: "护眼提醒", index: 1)
-                pagerTabButton(title: "温故与周报", index: 2)
+                pagerTabButton(title: catchupBriefs.isEmpty ? "追更接续" : "追更(\(catchupBriefs.count))", index: 1)
+                pagerTabButton(title: "护眼", index: 2)
+                pagerTabButton(title: "温故周报", index: 3)
             }
             .padding(.bottom, 2)
         }
@@ -43,6 +56,71 @@ struct AICompanionButlerCarouselCard: View {
         .padding(.top, 12)
         .padding(.bottom, 10)
         .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+
+    // MARK: - Page 1: Serial Update & Fatten Catch-Up Brief
+
+    private var serialCatchupPage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("养肥与追更接续")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("用已收集的前情摘要与伏笔，零消耗帮你快速衔接连载")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer()
+            }
+
+            if !catchupBriefs.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(catchupBriefs.prefix(2)) { item in
+                        Button {
+                            onOpenEchoBook(item.bookID)
+                        } label: {
+                            HStack(spacing: 7) {
+                                Text("《\(item.bookTitle)》")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                Text(item.badgeText)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(palette.primaryButtonFg)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(palette.accent, in: Capsule())
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Text(item.recapLine)
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(palette.cardSurface.opacity(palette.isDarkAppearance ? 0.55 : 0.78), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                Text("当前书架暂无新更连载或养肥中书籍；追更雷达发现新章时，这里会自动为你拼好上情衔接摘要。")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineSpacing(2.5)
+                    .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 2)
     }
 
     private func pagerTabButton(title: String, index: Int) -> some View {
@@ -542,12 +620,15 @@ struct AICompanionButlerWeeklySheet: View {
 /// for any unarchived bookshelf novel without cluttering the main archive list.
 struct AICompanionAddBookArchiveSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
 
     let unarchivedBooks: [Book]
     let palette: AppSkinPalette
     let onStartCollect: (Book) -> Void
 
     @State private var query = ""
+    @State private var showArchiveImporter = false
+    @State private var importFeedback: String? = nil
 
     private var filtered: [Book] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -561,6 +642,40 @@ struct AICompanionAddBookArchiveSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
+                    Button {
+                        showArchiveImporter = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("导入伴读档案包 (.guanyearchive)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("导入书友分享的人物头像、设定与时间线，按你的进度自动防剧透")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                        .padding(13)
+                        .studyCard(palette, cornerRadius: 14)
+                    }
+                    .buttonStyle(.plain)
+
+                    if let importFeedback {
+                        Text(importFeedback)
+                            .font(.caption)
+                            .foregroundStyle(palette.accent)
+                            .padding(11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studyCard(palette, cornerRadius: 12)
+                    }
+
                     if unarchivedBooks.isEmpty {
                         VStack(spacing: 10) {
                             AIMascotAvatarView(size: 58)
@@ -613,6 +728,28 @@ struct AICompanionAddBookArchiveSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                         .foregroundStyle(palette.accent)
+                }
+            }
+            .fileImporter(
+                isPresented: $showArchiveImporter,
+                allowedContentTypes: [.item]
+            ) { result in
+                switch result {
+                case .success(let url):
+                    let granted = url.startAccessingSecurityScopedResource()
+                    defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let data = try Data(contentsOf: url)
+                        let outcome = try AICompanionArchivePackageService.importPackage(
+                            from: data,
+                            modelContext: modelContext
+                        )
+                        importFeedback = outcome.summaryMessage
+                    } catch {
+                        importFeedback = "导入失败：\(error.localizedDescription)"
+                    }
+                case .failure(let err):
+                    importFeedback = "读取文件失败：\(err.localizedDescription)"
                 }
             }
         }

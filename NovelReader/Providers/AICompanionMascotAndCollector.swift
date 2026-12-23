@@ -377,6 +377,7 @@ final class AICompanionAutoCollector {
             s.updatedAt = Date()
             statusByBook[bookID] = s
         }
+        GuanyeLiveActivityManager.shared.end(kind: .aiCollect, finalSubtitle: "已取消收集")
     }
 
     func dismissFeedback(bookID: UUID) {
@@ -570,6 +571,14 @@ final class AICompanionAutoCollector {
 
             for (idx, batch) in batches.enumerated() {
                 if Task.isCancelled { return }
+                let mascotLabel = AICompanionMascotStore.shared.activeDisplayName
+                GuanyeLiveActivityManager.shared.startOrUpdate(
+                    kind: .aiCollect,
+                    title: "\(mascotLabel) · \(bookTitle)",
+                    subtitle: "正在收集 \(batch.rangeLabel)",
+                    progress: Double(idx) / Double(max(1, batches.count)),
+                    statusBadge: "\(idx + 1)/\(batches.count)"
+                )
                 self.statusByBook[bookID] = AICompanionBookCollectionStatus(
                     phase: .collecting,
                     startChapterIndex: pendingRange.lowerBound,
@@ -656,6 +665,7 @@ final class AICompanionAutoCollector {
                         addedDigests: totalDigests,
                         message: "收集中断\(partialHint)：\(error.localizedDescription)"
                     )
+                    GuanyeLiveActivityManager.shared.end(kind: .aiCollect, finalSubtitle: "收集中断\(partialHint)")
                     return
                 }
             }
@@ -701,6 +711,15 @@ final class AICompanionAutoCollector {
                 addedDigests: totalDigests,
                 message: "已收录至第 \(pendingRange.upperBound + 1) 章",
                 isSilent: silent
+            )
+            let doneMascot = AICompanionMascotStore.shared.activeDisplayName
+            GuanyeLiveActivityManager.shared.startOrUpdate(
+                kind: .aiCollect,
+                title: "\(doneMascot) · \(bookTitle)",
+                subtitle: "已收录至第 \(pendingRange.upperBound + 1) 章（+\(totalChars)人 +\(totalClues)伏笔）",
+                progress: 1.0,
+                statusBadge: "完成",
+                isCompleted: true
             )
         }
     }

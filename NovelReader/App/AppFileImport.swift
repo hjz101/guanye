@@ -27,7 +27,7 @@ struct PreparedExternalImport: Sendable {
 enum AppFileImport {
     static let zipAuxiliaryExtensions: Set<String> = [
         "qtheme", "qthemeset", "red", "qitheme", "qipreset", "styles", "css", "svg",
-        "json", "guanyesplash", "guanyeloader", "guanyewidget", "guanyedetail", "guanyebackup", "ttf", "otf", "ttc"
+        "json", "guanyesplash", "guanyeloader", "guanyewidget", "guanyedetail", "guanyebackup", "guanyearchive", "ttf", "otf", "ttc"
     ]
     static let zipDocumentBookExtensions: Set<String> = [
         "txt", "epub", "pdf", "cbz"
@@ -285,6 +285,14 @@ enum AppFileImport {
         case "guanyebackup":
             let savedURL = try LocalBackupSnapshotService.shared.importExternalBackupFile(from: localURL)
             return (.backup, "已收录时光机快照「\(savedURL.lastPathComponent)」，请前往 设置 → 本地时光机快照 预览差异并确认恢复")
+
+        case "guanyearchive":
+            let data = try Data(contentsOf: localURL, options: .mappedIfSafe)
+            let outcome = try AICompanionArchivePackageService.importPackage(
+                from: data,
+                modelContext: modelContext
+            )
+            return (.backup, outcome.summaryMessage)
 
         case "ttf", "otf", "ttc":
             let font = try CustomFontManager.importFont(from: localURL)

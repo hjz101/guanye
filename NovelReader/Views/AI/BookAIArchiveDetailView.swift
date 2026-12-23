@@ -218,12 +218,32 @@ struct BookAIArchiveDetailView: View {
                     }
                     .disabled(isRunningCleanup)
 
+                    if !characters.isEmpty {
+                        Button {
+                            let assigned = TTSMultiCharacterCastStore.shared.syncFromCharacterArchive(
+                                entries: characters,
+                                for: book.id
+                            )
+                            exportMessage = assigned > 0
+                                ? "已为 \(assigned) 位角色分配有声剧专属音色，并开启多角色剧场朗读。"
+                                : "本书角色均已配置过有声剧音色，已保持当前配音方案。"
+                        } label: {
+                            Label("同步人物志至有声剧配音", systemImage: "person.wave.2")
+                        }
+                    }
+
                     Divider()
 
                     Button {
                         exportBookArchiveMarkdown()
                     } label: {
-                        Label("导出本书 Markdown 档案", systemImage: "square.and.arrow.up")
+                        Label("导出本书 Markdown 档案", systemImage: "doc.text")
+                    }
+
+                    Button {
+                        exportShareableArchivePackage()
+                    } label: {
+                        Label("分享防剧透档案包 (.guanyearchive)", systemImage: "square.and.arrow.up")
                     }
                 } label: {
                     if isRunningCleanup {
@@ -489,6 +509,19 @@ struct BookAIArchiveDetailView: View {
             exportMessage = nil
         } catch {
             exportMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func exportShareableArchivePackage() {
+        do {
+            exportedMarkdownURL = try AICompanionArchivePackageService.exportPackage(
+                for: book,
+                throughChapterIndex: max(0, spoilerCeilingIndex),
+                modelContext: modelContext
+            )
+            exportMessage = nil
+        } catch {
+            exportMessage = "打包失败：\(error.localizedDescription)"
         }
     }
 }

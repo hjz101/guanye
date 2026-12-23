@@ -27,6 +27,8 @@ extension ReaderView {
                 ReaderAIMascotOrbHostView(
                     book: book,
                     currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterTitle: vm.currentChapterTitle,
+                    currentChapterParagraphs: vm.cleanedParagraphs,
                     currentChapterReadText: vm.aiReadContextText,
                     palette: palette,
                     hidden: showHUD
@@ -52,6 +54,9 @@ extension ReaderView {
                     },
                     onOpenCompanion: {
                         sheetRouter.present(.aiCompanion(initialQuery: ""))
+                    },
+                    onSimulatedCommentsUpdated: {
+                        vm.refreshSimulatedCommentsAndRepaginate()
                     },
                     onJumpToChapter: { chapterIndex in
                         Task {

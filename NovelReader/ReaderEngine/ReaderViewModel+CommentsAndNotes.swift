@@ -633,7 +633,31 @@ extension ReaderViewModel {
             }
         }
 
+        // Merge on-demand AI陪看模拟神评 into native `.godComment` anchors so local TXT/EPUB & niche books share exact god-comment styling
+        let simulated = AICompanionSimulatedCommentsStore.shared.comments(for: targetBookID, chapterIndex: targetChapterIndex)
+        for item in simulated {
+            let anchorID = "ai-sim-god-\(targetChapterIndex)-\(item.paragraphIndex)-\(item.id.uuidString.prefix(6))"
+            if !mergedAnchors.contains(where: { $0.id == anchorID }) {
+                mergedAnchors.append(
+                    CommentAnchor(
+                        id: anchorID,
+                        paragraphIndex: item.paragraphIndex,
+                        kind: .godComment,
+                        count: 1,
+                        previewText: "\(item.authorName)：\(item.content)",
+                        remoteURL: nil,
+                        title: "AI 陪看神评"
+                    )
+                )
+            }
+        }
+
         return (notes, hiMap, ChapterCommentsBundle(anchors: mergedAnchors))
+    }
+
+    func refreshSimulatedCommentsAndRepaginate() {
+        reloadLocalNotesAndMergeComments()
+        repaginate(preservingOffset: true)
     }
 
     private func applyActiveReplaceRules(to raw: String) -> String {

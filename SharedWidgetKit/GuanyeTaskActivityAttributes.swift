@@ -8,12 +8,16 @@ struct GuanyeTaskActivityAttributes: ActivityAttributes {
         case focusTimer = "focus"
         case offlineDownload = "download"
         case updateRadar = "radar"
+        case aiCollect = "ai_collect"
+        case eyeRest = "eye_rest"
 
         var symbolName: String {
             switch self {
             case .focusTimer: return "timer"
             case .offlineDownload: return "arrow.down.circle.fill"
             case .updateRadar: return "dot.radiowaves.left.and.right"
+            case .aiCollect: return "sparkles"
+            case .eyeRest: return "eye.fill"
             }
         }
 
@@ -22,6 +26,8 @@ struct GuanyeTaskActivityAttributes: ActivityAttributes {
             case .focusTimer: return "专注阅读"
             case .offlineDownload: return "离线缓存"
             case .updateRadar: return "追更雷达"
+            case .aiCollect: return "AI 伴读"
+            case .eyeRest: return "护眼伴读"
             }
         }
     }

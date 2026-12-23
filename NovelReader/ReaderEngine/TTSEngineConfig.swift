@@ -9,7 +9,7 @@ struct TTSEngineConfigSnapshot: Sendable {
     let openAIModel: String
     var openAIVoice: String
     let openAIResponseFormat: String
-    let customHTTP: CustomHTTPTTSConfig
+    var customHTTP: CustomHTTPTTSConfig
     let autoFallbackToSystem: Bool
     var credentialFailure: CredentialFailure? = nil
     /// Splits each paragraph into narration and quoted dialogue, spoken with different voices.

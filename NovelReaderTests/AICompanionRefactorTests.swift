@@ -757,6 +757,100 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertEqual(stages[0].plantedClues.count, 1)
     }
 
+    // MARK: - 16. Multi-Voice Cast Sync, .guanyearchive Sharing, Simulated God Comments & Live Activity Kinds
+
+    @MainActor
+    func testMultiVoiceSyncArchivePackageSimulatedCommentsAndLiveActivityKinds() throws {
+        // 1. Multi-character TTS cast sync from character archive (including customHTTP profiles)
+        let castDefaults = UserDefaults(suiteName: "CastSyncTest-\(UUID().uuidString)")!
+        defer { castDefaults.removePersistentDomain(forName: "CastSyncTest") }
+        let castStore = TTSMultiCharacterCastStore(defaults: castDefaults)
+        let bookID = UUID()
+        let hero = BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 0, lastSeenChapterIndex: 10, name: "赵玖", summary: "大宋皇帝，沉稳果决")
+        let heroine = BookCharacterEntry(bookID: bookID, bookTitle: "绍宋", firstSeenChapterIndex: 1, lastSeenChapterIndex: 10, name: "崔姑娘", summary: "聪慧女子，善筹谋")
+        let assigned = castStore.syncFromCharacterArchive(entries: [hero, heroine], for: bookID, engine: .edgeTTS)
+        XCTAssertEqual(assigned, 2)
+        XCTAssertTrue(castStore.isEnabled)
+        XCTAssertEqual(castStore.castEntries(for: bookID).count, 2)
+
+        // 2. .guanyearchive export & spoiler-bounded import onto another local book
+        let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookCharacterEntry.self])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = container.mainContext
+        let srcBook = Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, sourceIdentifier: "src")
+        srcBook.currentChapterIndex = 20
+        ctx.insert(srcBook)
+        try BookCharacterStore.merge(
+            [AICharacterDraft(name: "赵玖", summary: "初临南渡的新君", aliases: ["官家"])],
+            bookID: srcBook.id,
+            bookTitle: "绍宋",
+            chapterIndex: 1,
+            into: ctx
+        )
+        try BookCharacterStore.merge(
+            [
+                AICharacterDraft(name: "赵玖", summary: "亲率中军北伐的大宋皇帝（后期剧透）", aliases: ["官家"]),
+                AICharacterDraft(name: "耶律大石", summary: "西辽君主", aliases: [])
+            ],
+            bookID: srcBook.id,
+            bookTitle: "绍宋",
+            chapterIndex: 15,
+            into: ctx
+        )
+        try ctx.save()
+
+        let memDir = FileManager.default.temporaryDirectory.appendingPathComponent("PkgMem-\(UUID().uuidString)", isDirectory: true)
+        let avDir = FileManager.default.temporaryDirectory.appendingPathComponent("PkgAv-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: memDir)
+            try? FileManager.default.removeItem(at: avDir)
+        }
+        let memStore = AICompanionMemoryStore(directoryURL: memDir)
+        _ = memStore.upsertPlotDigest(bookID: srcBook.id, startChapterIndex: 0, endChapterIndex: 10, summary: "南渡初定。")
+        let avStore = CharacterAvatarStore(directoryURL: avDir)
+        let pkgURL = try AICompanionArchivePackageService.exportPackage(
+            for: srcBook,
+            throughChapterIndex: 20,
+            modelContext: ctx,
+            memoryStore: memStore,
+            avatarStore: avStore
+        )
+        defer { try? FileManager.default.removeItem(at: pkgURL) }
+        let pkgData = try Data(contentsOf: pkgURL)
+
+        let recipientBook = Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, sourceIdentifier: "dst")
+        recipientBook.currentChapterIndex = 5 // Recipient is only at chapter 5!
+        ctx.insert(recipientBook)
+        try ctx.save()
+
+        let outcome = try AICompanionArchivePackageService.importPackage(
+            from: pkgData,
+            modelContext: ctx,
+            targetBookID: recipientBook.id,
+            memoryStore: memStore,
+            avatarStore: avStore
+        )
+        XCTAssertEqual(outcome.importedCharacters, 2)
+        // Spoiler ceiling check: at recipient's chapter 5, ONLY early 赵玖 is visible (with ch.1 non-spoiler summary), NOT ch.15 耶律大石
+        let recipientVisible = BookCharacterStore.entries(bookID: recipientBook.id, throughChapterIndex: 5, in: ctx)
+        XCTAssertEqual(recipientVisible.map(\.name), ["赵玖"])
+        XCTAssertEqual(recipientVisible.first?.summary, "初临南渡的新君")
+
+        // 3. Simulated AI God Comments parser & persistence
+        let simRaw = """
+        2｜临安老书虫｜这段君臣对话张力拉满，官家气场全开！
+        5｜考据党小王｜建炎六年的地理细节还原得非常考究。
+        """
+        let parsedComments = AISimulatedGodComment.parse(simRaw, maxParagraphIndex: 10)
+        XCTAssertEqual(parsedComments.count, 2)
+        XCTAssertEqual(parsedComments[0].paragraphIndex, 1)
+        XCTAssertEqual(parsedComments[0].authorName, "临安老书虫")
+
+        // 4. Live Activity new task kinds
+        XCTAssertEqual(GuanyeTaskActivityAttributes.TaskKind.aiCollect.symbolName, "sparkles")
+        XCTAssertEqual(GuanyeTaskActivityAttributes.TaskKind.eyeRest.symbolName, "eye.fill")
+    }
+
     // MARK: - 11. Character Graph Multi-Ring Layout (No 24-Node Truncation)
 
     func testCharacterGraphMultiRingPositionsIncludeAllFiftyCharactersWithoutOverlap() {

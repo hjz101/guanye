@@ -90,6 +90,8 @@ struct ReaderAIMascotOrbHostView: View {
 
     let book: Book
     let currentChapterIndex: Int
+    let currentChapterTitle: String
+    let currentChapterParagraphs: [String]
     let currentChapterReadText: String
     let palette: AppSkinPalette
     let hidden: Bool
@@ -98,6 +100,7 @@ struct ReaderAIMascotOrbHostView: View {
     let onExpandFullAudioPlayer: () -> Void
     let onCloseTTS: () -> Void
     let onOpenCompanion: () -> Void
+    let onSimulatedCommentsUpdated: () -> Void
     let onJumpToChapter: (Int) -> Void
 
     @State private var mascotStore = AICompanionMascotStore.shared
@@ -232,15 +235,28 @@ struct ReaderAIMascotOrbHostView: View {
             idleDockTask?.cancel()
             autoDismissToastTask?.cancel()
             chapterDwellTask?.cancel()
+            GuanyeLiveActivityManager.shared.end(kind: .eyeRest)
             triggerSilentAutoCollectIfEligible(onExit: true)
         }
         .task {
-            // Lightweight 60s butler poll for continuous eye-rest & late-night gentle reminders.
+            // Lightweight 60s butler poll for continuous eye-rest & late-night gentle reminders + Live Activity countdown.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled else { break }
+                let continuousMins = Int(Date().timeIntervalSince(sessionStartedAt) / 60)
+                if butler.restReminderEnabled && continuousMins >= 5 {
+                    let target = max(15, butler.continuousReadingMinutes)
+                    let remaining = max(0, target - (continuousMins % target))
+                    let progress = Double(continuousMins % target) / Double(target)
+                    GuanyeLiveActivityManager.shared.startOrUpdate(
+                        kind: .eyeRest,
+                        title: "\(mascotStore.activeDisplayName) · 护眼伴读",
+                        subtitle: "《\(book.title)》已连读 \(continuousMins) 分钟",
+                        progress: progress,
+                        statusBadge: "剩\(remaining)分"
+                    )
+                }
                 if !hidden && status.phase == .idle && activeReminder == nil {
-                    let continuousMins = Int(Date().timeIntervalSince(sessionStartedAt) / 60)
                     if let reminder = butler.evaluateReminder(continuousMinutes: continuousMins) {
                         cancelIdleDock()
                         isDockedHalfHidden = false
@@ -430,6 +446,31 @@ struct ReaderAIMascotOrbHostView: View {
             onOpenCompanion()
         } label: {
             Label("打开 AI 伴读对话", systemImage: "bubble.left.and.text.bubble.right")
+        }
+        if AICompanionSimulatedCommentsStore.shared.hasComments(for: book.id, chapterIndex: currentChapterIndex) {
+            Button {
+                AICompanionSimulatedCommentsStore.shared.clear(bookID: book.id, chapterIndex: currentChapterIndex)
+                onSimulatedCommentsUpdated()
+            } label: {
+                Label("清除本章 AI 陪看神评", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+            }
+        } else {
+            Button {
+                Task {
+                    let generated = try? await AICompanionSimulatedCommentsStore.shared.generate(
+                        bookID: book.id,
+                        bookTitle: book.title,
+                        chapterIndex: currentChapterIndex,
+                        chapterTitle: currentChapterTitle,
+                        paragraphs: currentChapterParagraphs
+                    )
+                    if let generated, !generated.isEmpty {
+                        onSimulatedCommentsUpdated()
+                    }
+                }
+            } label: {
+                Label("生成本章 AI 陪看神评", systemImage: "quote.bubble")
+            }
         }
         Button {
             showPickerSheet = true

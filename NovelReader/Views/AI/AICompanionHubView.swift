@@ -142,6 +142,33 @@ struct AICompanionHubView: View {
         )
     }
 
+    private var serialCatchupBriefs: [SerialCatchupBriefItem] {
+        _ = memoryStore.revision
+        let candidates = readableBooks.filter { $0.unreadUpdateCount > 0 || $0.readingStatus == .fattening }
+        return candidates.prefix(4).map { book in
+            let badge: String = {
+                if book.unreadUpdateCount > 0 { return "新更 \(book.unreadUpdateCount) 章" }
+                return "养肥中"
+            }()
+            let latestDigest = memoryStore.digests(for: book.id, throughChapterIndex: max(0, book.currentChapterIndex)).last
+            let latestClue = clueStore.clues(for: book.id).first(where: { $0.status == .pending && $0.chapterIndex <= book.currentChapterIndex })
+            let recap: String
+            if let digest = latestDigest {
+                recap = "上情(\(digest.rangeLabel))：\(digest.summary)"
+            } else if let clue = latestClue {
+                recap = "悬念：\(clue.note)"
+            } else {
+                recap = "读至第 \(book.currentChapterIndex + 1) 章，点击继续整理或续读"
+            }
+            return SerialCatchupBriefItem(
+                bookID: book.id,
+                bookTitle: book.title,
+                badgeText: badge,
+                recapLine: recap
+            )
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $navigationPath) {
             GeometryReader { proxy in
@@ -251,6 +278,7 @@ struct AICompanionHubView: View {
                     totalArchiveItemsCount: totalArchiveItemsCount,
                     todayMinutes: todayReadingMinutes,
                     dailyEcho: dailyEcho,
+                    catchupBriefs: serialCatchupBriefs,
                     palette: palette,
                     onTapMascot: { showMascotPicker = true },
                     onOpenWeeklyReport: { showWeeklySheet = true },

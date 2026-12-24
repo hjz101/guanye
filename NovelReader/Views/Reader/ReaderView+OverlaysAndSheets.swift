@@ -301,7 +301,7 @@ extension ReaderView {
                     if !book.isInBookshelf {
                         showPreviewShelfPrompt = true
                     } else {
-                        dismiss()
+                        closeReader()
                     }
                 }
 
@@ -401,7 +401,7 @@ extension ReaderView {
             Button("加入书架") {
                 previewAutoAdd.stop(clearAccumulatedFor: book.id)
                 BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
-                dismiss()
+                closeReader()
             }
             Button("不加入", role: .destructive) {
                 previewAutoAdd.stop(clearAccumulatedFor: book.id)

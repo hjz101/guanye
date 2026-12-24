@@ -39,6 +39,7 @@ struct ReaderView: View {
     /// Chapter index to open instead of the saved reading position (used by local library search).
     private let jumpToChapterIndex: Int?
     private let localSearchTarget: LocalLibraryReadingTarget?
+    let onRequestClose: (() -> Void)?
     let initialLastReadAt: Date?
 
     @State var viewModel: ReaderViewModel?
@@ -115,7 +116,8 @@ struct ReaderView: View {
         viewModel: ReaderViewModel? = nil,
         onReaderReady: (@MainActor () -> Void)? = nil,
         jumpToChapterIndex: Int? = nil,
-        localSearchTarget: LocalLibraryReadingTarget? = nil
+        localSearchTarget: LocalLibraryReadingTarget? = nil,
+        onRequestClose: (() -> Void)? = nil
     ) {
         precondition(viewModel == nil || viewModel?.book.id == book.id)
         self.book = book
@@ -124,8 +126,17 @@ struct ReaderView: View {
         self.onReaderReady = onReaderReady
         self.jumpToChapterIndex = jumpToChapterIndex
         self.localSearchTarget = localSearchTarget
+        self.onRequestClose = onRequestClose
         self.initialLastReadAt = book.lastReadAt
         _showHUD = State(initialValue: initialPresentation == .hud)
+    }
+
+    func closeReader() {
+        if let onRequestClose {
+            onRequestClose()
+        } else {
+            dismiss()
+        }
     }
 
     var body: some View {
@@ -548,7 +559,7 @@ struct ReaderView: View {
                                 if !book.isInBookshelf {
                                     showPreviewShelfPrompt = true
                                 } else {
-                                    dismiss()
+                                    closeReader()
                                 }
                             }
                             .font(.subheadline.weight(.medium))

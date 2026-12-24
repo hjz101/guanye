@@ -56,7 +56,7 @@ extension BookshelfView {
             )
             showAudioPlayer = true
         } else if isManga {
-            guard openingBookRequest == nil else { return }
+            guard openingBookRequest == nil, closingBookRequest == nil else { return }
             if !book.isMangaBook {
                 book.sourceType = .legadoManga
                 try? modelContext.save()
@@ -80,7 +80,7 @@ extension BookshelfView {
             activeZoomSourceID = zoomSourceID
             activeVideoBook = book
         } else {
-            guard openingBookRequest == nil else { return }
+            guard openingBookRequest == nil, closingBookRequest == nil else { return }
             if UIAccessibility.isReduceMotionEnabled {
                 activeZoomSourceID = zoomSourceID
                 activeBook = book
@@ -93,6 +93,24 @@ extension BookshelfView {
                 )
             }
         }
+    }
+
+    func closeBookWithAnimation(_ book: Book, isManga: Bool) {
+        if UIAccessibility.isReduceMotionEnabled || book.isDeleted || book.modelContext == nil {
+            if isManga {
+                activeMangaBook = nil
+            } else {
+                activeBook = nil
+            }
+            return
+        }
+        guard closingBookRequest == nil else { return }
+        closingBookRequest = BookClosingRequest(
+            book: book,
+            zoomSourceID: activeZoomSourceID,
+            isManga: isManga,
+            to3DSpine: activeZoomSourceID.hasPrefix("spine-")
+        )
     }
 
     // MARK: - Import & Delete

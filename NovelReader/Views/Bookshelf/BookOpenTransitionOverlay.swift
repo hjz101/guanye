@@ -14,6 +14,19 @@ struct BookOpeningRequest: Identifiable, Equatable {
     }
 }
 
+/// Describes an in-flight 3D physical book-closing transition from the reader back into the bookshelf.
+struct BookClosingRequest: Identifiable, Equatable {
+    let id = UUID()
+    let book: Book
+    let zoomSourceID: String
+    let isManga: Bool
+    let to3DSpine: Bool
+
+    static func == (lhs: BookClosingRequest, rhs: BookClosingRequest) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
 /// Full-screen 3D hardcover book opening animation:
 /// 1. Book lifts from the shelf, straightens, and centers.
 /// 2. Front cover swings open along the left spine hinge (`0° → -168°`), revealing the reader's
@@ -252,5 +265,197 @@ private struct AnimatableBookCoverLeaf: View, @preconcurrency Animatable {
             anchorZ: 0,
             perspective: 0.42
         )
+    }
+}
+
+/// Full-screen 3D hardcover book closing animation (exact physical mirror of `BookOpenTransitionOverlay`):
+/// 1. Starts as the full-screen open paper canvas so the live `ReaderView` hands off seamlessly without sliding down.
+/// 2. Paper shrinks to hardcover size while the 3D front cover swings shut (`-168° → 0°`) with a crisp tactile snap.
+/// 3. The closed hardcover tilts (`0° → -24°` / `-8°`) and slides smoothly back into the bookshelf slot.
+struct BookCloseTransitionOverlay: View {
+    let request: BookClosingRequest
+    let paperBackground: Color
+    let paperInk: Color
+    let palette: AppSkinPalette
+    let onDismissReader: () -> Void
+    let onComplete: () -> Void
+
+    @State private var phase: Phase = .openFullscreen
+    @State private var coverAngle: Double = -168
+    @State private var overlayOpacity: Double = 1
+
+    private enum Phase {
+        case openFullscreen
+        case closedCentered
+        case shelved
+    }
+
+    private let baseBookWidth: CGFloat = 216
+    private let baseBookHeight: CGFloat = 304
+
+    var body: some View {
+        GeometryReader { geo in
+            let fullWidth = max(1, geo.size.width)
+            let fullHeight = max(1, geo.size.height)
+            let expandScale = max(fullWidth / baseBookWidth, fullHeight / baseBookHeight) * 1.06
+
+            let bookScale: CGFloat = {
+                switch phase {
+                case .openFullscreen: return expandScale
+                case .closedCentered: return 1.0
+                case .shelved: return request.to3DSpine ? 0.60 : 0.54
+                }
+            }()
+
+            let bookOffsetY: CGFloat = {
+                switch phase {
+                case .openFullscreen, .closedCentered: return 0
+                case .shelved: return request.to3DSpine ? -36 : 26
+                }
+            }()
+
+            let stageYaw: Double = {
+                switch phase {
+                case .openFullscreen, .closedCentered: return 0
+                case .shelved: return request.to3DSpine ? -24 : -8
+                }
+            }()
+
+            let scrimOpacity: Double = {
+                switch phase {
+                case .openFullscreen: return 0.96
+                case .closedCentered: return 0.36
+                case .shelved: return 0
+                }
+            }()
+
+            ZStack {
+                (phase == .openFullscreen ? paperBackground : palette.canvasTop)
+                    .opacity(scrimOpacity)
+                    .ignoresSafeArea()
+
+                ZStack {
+                    innerPaperPage(cornerRadius: phase == .openFullscreen ? 0 : 10)
+                        .frame(width: baseBookWidth, height: baseBookHeight)
+
+                    AnimatableBookCoverLeaf(
+                        book: request.book,
+                        angle: coverAngle,
+                        palette: palette
+                    )
+                    .frame(width: baseBookWidth, height: baseBookHeight)
+                    .opacity(phase == .openFullscreen && coverAngle < -145 ? 0 : 1)
+                }
+                .rotation3DEffect(
+                    .degrees(stageYaw),
+                    axis: (x: 0, y: 1, z: 0),
+                    perspective: 0.45
+                )
+                .scaleEffect(bookScale)
+                .offset(y: bookOffsetY)
+                .shadow(
+                    color: palette.shelfShadow.opacity(phase == .openFullscreen ? 0.10 : (phase == .closedCentered ? 0.42 : 0.24)),
+                    radius: phase == .openFullscreen ? 8 : (phase == .closedCentered ? 22 : 12),
+                    x: 0,
+                    y: phase == .openFullscreen ? 4 : (phase == .closedCentered ? 16 : 8)
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(overlayOpacity)
+            .allowsHitTesting(true)
+            .task(id: request.id) {
+                await runChoreography()
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func innerPaperPage(cornerRadius: CGFloat) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: phase == .openFullscreen ? 0 : 3,
+            bottomLeadingRadius: phase == .openFullscreen ? 0 : 3,
+            bottomTrailingRadius: cornerRadius,
+            topTrailingRadius: cornerRadius
+        )
+        let gutterShadowOpacity: Double = phase == .openFullscreen ? 0.0 : 0.24
+
+        return ZStack(alignment: .topLeading) {
+            shape.fill(paperBackground)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(request.book.title)
+                    .font(.bookSerif(size: 13, weight: .semibold))
+                    .foregroundStyle(paperInk.opacity(phase == .openFullscreen ? 0.0 : 0.45))
+                    .lineLimit(2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        Capsule()
+                            .fill(paperInk.opacity(phase == .openFullscreen ? 0.0 : 0.12))
+                            .frame(width: idx == 3 ? 96 : 156, height: 3.5)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 36)
+
+            HStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.black.opacity(gutterShadowOpacity), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 28)
+                Spacer(minLength: 0)
+            }
+        }
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(palette.cardBorder.opacity(phase == .openFullscreen ? 0 : 0.45), lineWidth: 0.7)
+        )
+    }
+
+    @MainActor
+    private func runChoreography() async {
+        defer { onComplete() }
+
+        // Ensure fullscreen paper is painted underneath for 1 frame, then dismiss the live cover without slide-down.
+        try? await Task.sleep(for: .milliseconds(28))
+        guard !Task.isCancelled else {
+            onDismissReader()
+            return
+        }
+        onDismissReader()
+
+        try? await Task.sleep(for: .milliseconds(20))
+        guard !Task.isCancelled else { return }
+
+        // Beat 1: Shrink page back to hardcover book and swing front cover shut (-168° → 0°)
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
+            phase = .closedCentered
+            coverAngle = 0
+        }
+
+        try? await Task.sleep(for: .milliseconds(270))
+        guard !Task.isCancelled else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
+
+        try? await Task.sleep(for: .milliseconds(90))
+        guard !Task.isCancelled else { return }
+
+        // Beat 2: Tilt closed book and push smoothly back into the bookshelf slot
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            phase = .shelved
+        }
+
+        try? await Task.sleep(for: .milliseconds(160))
+        guard !Task.isCancelled else { return }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
+
+        withAnimation(.easeOut(duration: 0.13)) {
+            overlayOpacity = 0
+        }
+
+        try? await Task.sleep(for: .milliseconds(135))
     }
 }

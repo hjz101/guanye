@@ -25,14 +25,29 @@ struct MangaReaderView: View {
 
     let book: Book
     var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil
+    var onRequestClose: (() -> Void)? = nil
     @State var resources: ChapterMediaResources<[LegadoProvider.ResolvedMangaImage]>
 
-    init(book: Book, initialImages: [LegadoProvider.ResolvedMangaImage]? = nil, chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil) {
+    init(
+        book: Book,
+        initialImages: [LegadoProvider.ResolvedMangaImage]? = nil,
+        chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil,
+        onRequestClose: (() -> Void)? = nil
+    ) {
         self.book = book
         self.chapterResolver = chapterResolver
+        self.onRequestClose = onRequestClose
         _resources = State(initialValue: ChapterMediaResources(
             initial: initialImages.flatMap { $0.isEmpty ? nil : $0 }, chapterIndex: book.currentChapterIndex
         ))
+    }
+
+    private func closeMangaReader() {
+        if let onRequestClose {
+            onRequestClose()
+        } else {
+            dismiss()
+        }
     }
 
     @State var chapters: [Chapter] = []
@@ -481,7 +496,7 @@ struct MangaReaderView: View {
             Button("加入书架") {
                 previewAutoAdd.stop(clearAccumulatedFor: book.id)
                 BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
-                dismiss()
+                closeMangaReader()
             }
             Button("不加入", role: .destructive) {
                 previewAutoAdd.stop(clearAccumulatedFor: book.id)
@@ -703,7 +718,7 @@ struct MangaReaderView: View {
                 if !book.isInBookshelf {
                     showPreviewShelfPrompt = true
                 } else {
-                    dismiss()
+                    closeMangaReader()
                 }
             } label: {
                 Image(systemName: "chevron.left")

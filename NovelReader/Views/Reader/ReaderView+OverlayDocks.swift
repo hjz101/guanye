@@ -56,7 +56,7 @@ extension ReaderView {
                 if !book.isInBookshelf {
                     showPreviewShelfPrompt = true
                 } else {
-                    dismiss()
+                    closeReader()
                 }
             },
             onStopAutoPaging: {

@@ -149,7 +149,7 @@ extension ReaderView {
                 } else if !book.isInBookshelf {
                     showPreviewShelfPrompt = true
                 } else {
-                    dismiss()
+                    closeReader()
                 }
             }
             .keyboardShortcut(.escape, modifiers: [])

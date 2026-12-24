@@ -43,7 +43,7 @@ private struct ConditionalZoomTransitionSource: ViewModifier {
     }
 }
 
-/// Shared active-book caption bar + open button + fullscreen/grid toggle + `< 03 / 12 >` pager stepper used across all 8 showcase layouts.
+/// Shared active-book caption bar + open button + fullscreen/grid toggle + `< 03 / 12 >` pager stepper used across all 7 showcase layouts.
 struct BookshelfShowcaseCaptionBar<MenuContent: View>: View {
     let book: Book
     let activeIndex: Int
@@ -251,6 +251,12 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
                         HStack(spacing: 0) {
                             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 8, showShadow: isFront)
                                 .frame(width: 158, height: 214)
+                                .bookTransitionAnchor(
+                                    sourceID: "crate-\(book.id)",
+                                    bookID: book.id,
+                                    landingStyle: .dropIntoSlot,
+                                    isActive: isFront
+                                )
 
                             // Staggered right-side index spine strip for back books
                             if !isFront {
@@ -401,280 +407,7 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
     }
 }
 
-// MARK: - 2. 俯视书桌摊开式 (Desk Flat-Lay)
-
-struct BookshelfDeskFlatLayView<MenuContent: View>: View {
-    let books: [Book]
-    let palette: AppSkinPalette
-    let shelfNamespace: Namespace.ID
-    var isFullscreen: Bool = false
-    var onToggleFullscreen: (() -> Void)? = nil
-    let onOpenBook: (Book) -> Void
-    @ViewBuilder let contextMenuBuilder: (Book) -> MenuContent
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var activeIndex: Int = 0
-
-    private var isWide: Bool { horizontalSizeClass == .regular }
-    private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
-    private var safeIndex: Int {
-        guard !featured.isEmpty else { return 0 }
-        return min(max(0, activeIndex), featured.count - 1)
-    }
-
-    var body: some View {
-        let list = featured
-        let count = list.count
-        let cornerX: CGFloat = isWide ? 226 : 124
-        let cornerY: CGFloat = isWide ? 128 : 116
-        let stageHeight: CGFloat = isWide ? (isFullscreen ? 520 : 410) : (isFullscreen ? 454 : 332)
-
-        VStack(alignment: .leading, spacing: 14) {
-            ZStack {
-                // Warm dark wood / matte study desk surface
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                palette.cardSurface,
-                                palette.canvasTop.opacity(colorScheme == .dark ? 0.96 : 0.85)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(palette.cardBorder, lineWidth: 0.9)
-                    )
-
-                // Surrounding angled books resting on the desk corners
-                if count > 1 {
-                    let neighbor1 = list[(safeIndex + 1) % count]
-                    deskCornerBook(neighbor1, angle: -13, offset: CGSize(width: -cornerX, height: -cornerY)) {
-                        selectIndex((safeIndex + 1) % count)
-                    }
-                }
-                if count > 2 {
-                    let neighbor2 = list[(safeIndex + 2) % count]
-                    deskCornerBook(neighbor2, angle: 11, offset: CGSize(width: -cornerX + 12, height: cornerY)) {
-                        selectIndex((safeIndex + 2) % count)
-                    }
-                }
-                if count > 3 {
-                    let neighbor3 = list[(safeIndex + 3) % count]
-                    deskCornerBook(neighbor3, angle: -9, offset: CGSize(width: cornerX - 4, height: cornerY - 4)) {
-                        selectIndex((safeIndex + 3) % count)
-                    }
-                }
-                if isWide && count > 4 {
-                    let neighbor4 = list[(safeIndex + 4) % count]
-                    deskCornerBook(neighbor4, angle: 14, offset: CGSize(width: cornerX + 4, height: -cornerY + 18)) {
-                        selectIndex((safeIndex + 4) % count)
-                    }
-                }
-
-                // Minimalist desk clock ornament in top-right corner
-                deskClockOrnament
-                    .offset(x: isWide ? cornerX - 58 : 114, y: -cornerY + 2)
-
-                // Centerpiece: Open Book Spread
-                if list.indices.contains(safeIndex) {
-                    let current = list[safeIndex]
-                    openBookSpread(book: current)
-                        .id(current.id)
-                        .transition(.asymmetric(
-                            insertion: .scale(scale: 0.92).combined(with: .opacity),
-                            removal: .scale(scale: 1.04).combined(with: .opacity)
-                        ))
-                        .onTapGesture { onOpenBook(current) }
-                        .bookshelfBookLongPress(for: current) { contextMenuBuilder(current) }
-                }
-            }
-            .frame(maxWidth: isWide ? 820 : .infinity)
-            .frame(height: stageHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .frame(maxWidth: .infinity)
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 16)
-                    .onEnded { value in
-                        guard count > 1, abs(value.translation.width) > abs(value.translation.height) else { return }
-                        if value.translation.width < -35 {
-                            selectIndex((safeIndex + 1) % count)
-                        } else if value.translation.width > 35 {
-                            selectIndex((safeIndex - 1 + count) % count)
-                        }
-                    }
-            )
-
-            if list.indices.contains(safeIndex) {
-                BookshelfShowcaseCaptionBar(
-                    book: list[safeIndex],
-                    activeIndex: safeIndex,
-                    totalCount: count,
-                    canStepBackward: count > 1,
-                    canStepForward: count > 1,
-                    palette: palette,
-                    zoomSourceID: "desk-\(list[safeIndex].id)",
-                    shelfNamespace: shelfNamespace,
-                    isFullscreen: isFullscreen,
-                    onToggleFullscreen: onToggleFullscreen,
-                    onOpenBook: onOpenBook,
-                    onStep: { delta in
-                        guard count > 1 else { return }
-                        selectIndex((safeIndex + delta + count) % count)
-                    },
-                    contextMenuBuilder: contextMenuBuilder
-                )
-            }
-        }
-    }
-
-    private func deskCornerBook(_ book: Book, angle: Double, offset: CGSize, onTap: @escaping () -> Void) -> some View {
-        HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 6, showShadow: true)
-            .frame(width: 74, height: 102)
-            .rotationEffect(.degrees(angle))
-            .offset(offset)
-            .opacity(0.88)
-            .onTapGesture(perform: onTap)
-            .bookshelfBookLongPress(for: book) { contextMenuBuilder(book) }
-    }
-
-    private var deskClockOrnament: some View {
-        ZStack {
-            Circle()
-                .fill(palette.cardElevated)
-                .frame(width: 44, height: 44)
-                .overlay(Circle().strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.8))
-                .shadow(color: palette.shelfShadow.opacity(0.25), radius: 6, y: 4)
-            Rectangle()
-                .fill(palette.inkPrimary)
-                .frame(width: 1.5, height: 11)
-                .offset(y: -4.5)
-                .rotationEffect(.degrees(35))
-            Rectangle()
-                .fill(palette.accent)
-                .frame(width: 1.2, height: 14)
-                .offset(y: -6)
-                .rotationEffect(.degrees(-55))
-            Circle()
-                .fill(palette.accent)
-                .frame(width: 4, height: 4)
-        }
-        .allowsHitTesting(false)
-    }
-
-    private func openBookSpread(book: Book) -> some View {
-        let paperBg = colorScheme == .dark ? palette.cardElevated : palette.cardSurface
-        let creaseOpacity = colorScheme == .dark ? 0.24 : 0.14
-        return ZStack(alignment: .bottom) {
-            HStack(spacing: 0) {
-                // Left page: Cover + subtle inner crease shadow
-                ZStack(alignment: .trailing) {
-                    HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 4, showShadow: false)
-                        .frame(width: 122, height: 174)
-                        .padding(6)
-                        .background(paperBg)
-                    LinearGradient(
-                        colors: [.clear, palette.shelfShadow.opacity(creaseOpacity)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 16)
-                }
-
-                // Right page: Current reading progress & chapter card
-                ZStack(alignment: .leading) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(book.readingStatus.displayName)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(palette.accent.opacity(0.12), in: Capsule())
-                            Spacer()
-                            if let badge = BookshelfShowcaseMeta.unreadBadgeText(for: book) {
-                                Text("+\(badge)")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(palette.accent)
-                            }
-                        }
-
-                        Text(book.title)
-                            .font(.bookSerif(size: 14, weight: .bold))
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(2)
-
-                        Text(BookshelfShowcaseMeta.currentChapterLine(for: book))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(2)
-
-                        Spacer(minLength: 4)
-
-                        // Progress bar
-                        VStack(alignment: .leading, spacing: 4) {
-                            GeometryReader { g in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(palette.inkMuted.opacity(0.2))
-                                    Capsule()
-                                        .fill(palette.accent)
-                                        .frame(width: max(6, g.size.width * book.readingProgress))
-                                }
-                            }
-                            .frame(height: 3.5)
-
-                            HStack {
-                                Text("点击继续阅读")
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(palette.inkMuted)
-                                Spacer()
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(palette.accent)
-                            }
-                        }
-                    }
-                    .padding(12)
-                    .frame(width: 134, height: 186)
-                    .background(paperBg)
-
-                    LinearGradient(
-                        colors: [palette.shelfShadow.opacity(creaseOpacity), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 14)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(palette.inkPrimary.opacity(0.18), lineWidth: 0.9)
-            )
-            .shadow(color: palette.shelfShadow.opacity(0.42), radius: 18, y: 10)
-
-            // Silk bookmark ribbon hanging from spine
-            Rectangle()
-                .fill(palette.accent)
-                .frame(width: 6, height: 22)
-                .offset(x: -1, y: 18)
-                .shadow(color: palette.shelfShadow.opacity(0.28), radius: 2, y: 2)
-        }
-        .scaleEffect(isWide ? (isFullscreen ? 1.24 : 1.15) : (isFullscreen ? 1.12 : 1.0))
-    }
-
-    private func selectIndex(_ target: Int) {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-            activeIndex = target
-        }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-    }
-}
-
-// MARK: - 3. 弧形旋转书廊 (Cover Flow 2.0)
+// MARK: - 2. 弧形旋转书廊 (Cover Flow 2.0)
 
 struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     let books: [Book]
@@ -744,6 +477,12 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
                         HStack(spacing: 0) {
                             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 8, showShadow: isCenter)
                                 .frame(width: 144, height: 204)
+                                .bookTransitionAnchor(
+                                    sourceID: "arc-\(book.id)",
+                                    bookID: book.id,
+                                    landingStyle: .pushForward,
+                                    isActive: isCenter
+                                )
 
                             // Realistic page-block edge thickness
                             RoundedRectangle(cornerRadius: 2)
@@ -968,6 +707,12 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
                         HStack(spacing: 12) {
                             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 6, showShadow: false)
                                 .frame(width: isWide ? 84 : 72, height: isWide ? 116 : 100)
+                                .bookTransitionAnchor(
+                                    sourceID: "card-\(book.id)",
+                                    bookID: book.id,
+                                    landingStyle: .dropIntoSlot,
+                                    isActive: isFront
+                                )
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(book.title)

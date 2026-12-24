@@ -276,16 +276,31 @@ struct AppOptimizationTests {
     }
 
     @Test @MainActor func bookTransitionStoreAnchorsAndRevealsBeforeCompletingClose() {
+        #expect(BookshelfLayoutMode(rawValue: "deskFlatLay") == nil)
+        #expect(!BookshelfLayoutMode.allCases.contains { $0.displayName == "俯视书桌" })
+
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "spine-1", anchor: nil) == .spine3D)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "kaleidoscope-1", anchor: nil) == .kaleidoscope)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "crate-1", anchor: nil) == .dropIntoSlot)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "card-1", anchor: nil) == .dropIntoSlot)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "plank-spine-1", anchor: nil) == .standingSpine)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "arc-1", anchor: nil) == .pushForward)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "screen-1", anchor: nil) == .pushForward)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "tower-1", anchor: nil) == .pushForward)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "orbit-1", anchor: nil) == .pushForward)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "timeline-1", anchor: nil) == .pushForward)
+        #expect(BookTransitionOverlayStore.inferredLandingStyle(for: "list-1", anchor: nil) == .pushForward)
+
         let store = BookTransitionOverlayStore()
         let book = Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, sourceIdentifier: "test")
         let spineSource = "spine-\(book.id)"
         let rect = CGRect(x: 92, y: 240, width: 148, height: 250)
 
-        store.registerSlotAnchor(sourceID: spineSource, bookID: book.id, frame: rect, displayNumber: 1, is3DSpine: true)
+        store.registerSlotAnchor(sourceID: spineSource, bookID: book.id, frame: rect, displayNumber: 1, landingStyle: .spine3D)
         let resolved = store.resolvedAnchor(for: spineSource, bookID: book.id)
         #expect(resolved?.frame == rect)
         #expect(resolved?.displayNumber == 1)
-        #expect(resolved?.is3DSpine == true)
+        #expect(resolved?.landingStyle == .spine3D)
 
         var didDismissReader = false
         store.startClosing(book: book, zoomSourceID: spineSource, isManga: false, to3DSpine: true) {

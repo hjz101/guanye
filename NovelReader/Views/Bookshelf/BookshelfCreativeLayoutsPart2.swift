@@ -136,6 +136,11 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
         return VStack(spacing: 10) {
             HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: true)
                 .frame(width: 112, height: 158)
+                .bookTransitionAnchor(
+                    sourceID: "screen-\(book.id)",
+                    bookID: book.id,
+                    landingStyle: .pushForward
+                )
 
             VStack(spacing: 4) {
                 Text("《\(book.title)》")
@@ -373,6 +378,12 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                             .strokeBorder(palette.inkPrimary.opacity(0.18), lineWidth: 0.7)
                     )
                     .matchedTransitionSource(id: "tower-\(book.id)", in: shelfNamespace)
+                    .bookTransitionAnchor(
+                        sourceID: "tower-\(book.id)",
+                        bookID: book.id,
+                        landingStyle: .pushForward,
+                        isActive: cosVal > 0.25
+                    )
                     .scaleEffect(scale)
                     .rotation3DEffect(.degrees(-sinVal * 26), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                     .offset(x: xPos, y: yPos)
@@ -475,6 +486,11 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
                                 HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 5, showShadow: false)
                                     .frame(width: isWide ? 68 : 56, height: isWide ? 94 : 78)
                                     .matchedTransitionSource(id: "timeline-\(book.id)", in: shelfNamespace)
+                                    .bookTransitionAnchor(
+                                        sourceID: "timeline-\(book.id)",
+                                        bookID: book.id,
+                                        landingStyle: .pushForward
+                                    )
 
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 6) {
@@ -647,6 +663,11 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                                 .strokeBorder(palette.accent.opacity(0.45), lineWidth: 1.2)
                         )
                         .shadow(color: palette.accent.opacity(0.28), radius: 18, y: 4)
+                        .bookTransitionAnchor(
+                            sourceID: "orbit-\(centerBook.id)",
+                            bookID: centerBook.id,
+                            landingStyle: .pushForward
+                        )
                         .id(centerBook.id)
                         .transition(.scale(scale: 0.88).combined(with: .opacity))
                         .zIndex(8)

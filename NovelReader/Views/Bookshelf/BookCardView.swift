@@ -284,6 +284,7 @@ struct BookCardView: View {
     let book: Book
     let palette: AppSkinPalette
     var progressStyle: BookshelfProgressStyle = .glassRing
+    var transitionSourceID: String? = nil
 
     private var showsCaptionProgress: Bool {
         progressStyle == .bottomBarPie
@@ -300,6 +301,12 @@ struct BookCardView: View {
                     palette: palette
                 )
                 .aspectRatio(0.70, contentMode: .fit)
+                .bookTransitionAnchor(
+                    sourceID: transitionSourceID ?? "shelf-\(book.id)",
+                    bookID: book.id,
+                    landingStyle: .pushForward,
+                    isActive: transitionSourceID != nil
+                )
 
                 if book.isFattenGoalReached {
                     Text("已肥可宰")
@@ -376,6 +383,7 @@ struct BookListRowView: View {
     let book: Book
     let palette: AppSkinPalette
     var progressStyle: BookshelfProgressStyle = .glassRing
+    var transitionSourceID: String? = nil
 
     var body: some View {
         let progressInfo = BookshelfReadingProgressInfo(book: book)
@@ -388,6 +396,12 @@ struct BookListRowView: View {
                 palette: palette
             )
             .frame(width: 52, height: 74)
+            .bookTransitionAnchor(
+                sourceID: transitionSourceID ?? "list-\(book.id)",
+                bookID: book.id,
+                landingStyle: .pushForward,
+                isActive: transitionSourceID != nil
+            )
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {

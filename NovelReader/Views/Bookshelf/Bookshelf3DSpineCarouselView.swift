@@ -219,7 +219,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                                 bookID: book.id,
                                 frame: rect,
                                 displayNumber: item.bookIndex + 1,
-                                is3DSpine: false
+                                landingStyle: .kaleidoscope
                             )
                         }
                         .scaleEffect(item.scale)
@@ -381,7 +381,7 @@ private struct OrbitRingFloorGuide: View {
 
 // MARK: - Solid 3D Archival Book Prism (Front, Back, Spine, Page-Block)
 
-private struct Orbit3DArchivalBook: View {
+struct Orbit3DArchivalBook: View {
     let book: Book
     let displayNumber: Int
     let boxTheta: Double
@@ -390,8 +390,11 @@ private struct Orbit3DArchivalBook: View {
     let palette: AppSkinPalette
     let isDark: Bool
 
-    private let coverWidth: CGFloat = 128
-    private let bookHeight: CGFloat = 198
+    static let intrinsicCoverWidth: CGFloat = 128
+    static let intrinsicBookHeight: CGFloat = 198
+
+    private let coverWidth: CGFloat = Orbit3DArchivalBook.intrinsicCoverWidth
+    private let bookHeight: CGFloat = Orbit3DArchivalBook.intrinsicBookHeight
     private let spineThickness: CGFloat = 24
 
     private var spineFill: Color {

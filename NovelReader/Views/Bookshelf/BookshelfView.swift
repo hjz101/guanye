@@ -609,16 +609,6 @@ struct BookshelfView: View {
                 onOpenBook: { book in openBook(book, zoomSourceID: "crate-\(book.id)") },
                 contextMenuBuilder: { book in bookContextMenu(for: book) }
             )
-        case .deskFlatLay:
-            BookshelfDeskFlatLayView(
-                books: displayedBooks,
-                palette: palette,
-                shelfNamespace: shelfNamespace,
-                isFullscreen: isFullscreen,
-                onToggleFullscreen: toggleShowcaseFullscreen,
-                onOpenBook: { book in openBook(book, zoomSourceID: "desk-\(book.id)") },
-                contextMenuBuilder: { book in bookContextMenu(for: book) }
-            )
         case .coverFlowArc:
             BookshelfCoverFlowArcView(
                 books: displayedBooks,

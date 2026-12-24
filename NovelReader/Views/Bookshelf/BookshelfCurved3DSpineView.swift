@@ -190,7 +190,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                             bookID: book.id,
                             frame: rect,
                             displayNumber: item.bookIndex + 1,
-                            is3DSpine: true
+                            landingStyle: .spine3D
                         )
                     }
                     .scaleEffect(item.scale)

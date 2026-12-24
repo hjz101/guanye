@@ -285,7 +285,8 @@ extension BookshelfView {
                                 BookCardView(
                                     book: book,
                                     palette: palette,
-                                    progressStyle: settings.shelfProgressStyle
+                                    progressStyle: settings.shelfProgressStyle,
+                                    transitionSourceID: "shelf-\(book.id)"
                                 )
                                     .frame(maxWidth: .infinity)
                                     .overlay(alignment: .topTrailing) {
@@ -299,7 +300,6 @@ extension BookshelfView {
                                     }
                                     .opacity(isBatchEditing && !isSelected ? 0.72 : 1)
                                     .matchedTransitionSource(id: "shelf-\(book.id)", in: shelfNamespace)
-                                    .bookTransitionAnchor(sourceID: "shelf-\(book.id)", bookID: book.id)
                                     .ipadHoverLift()
                                     .onTapGesture {
                                         if isBatchEditing {
@@ -378,7 +378,7 @@ extension BookshelfView {
             if isBatchEditing {
                 toggleBatchSelection(for: book)
             } else {
-                openBook(book, zoomSourceID: "hero-\(book.id)")
+                openBook(book, zoomSourceID: "list-\(book.id)")
             }
         } label: {
             HStack(spacing: 10) {
@@ -390,7 +390,8 @@ extension BookshelfView {
                 BookListRowView(
                     book: book,
                     palette: palette,
-                    progressStyle: settings.shelfProgressStyle
+                    progressStyle: settings.shelfProgressStyle,
+                    transitionSourceID: "list-\(book.id)"
                 )
             }
         }

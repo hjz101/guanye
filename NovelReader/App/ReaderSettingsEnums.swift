@@ -41,7 +41,6 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
     case spine3D = "spine3d"
     case kaleidoscope = "kaleidoscope"
     case vinylCrate = "vinylCrate"
-    case deskFlatLay = "deskFlatLay"
     case coverFlowArc = "coverFlowArc"
     case indexCardBox = "indexCardBox"
     case foldingScreen = "foldingScreen"
@@ -59,7 +58,6 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
         case .spine3D: return "立体书脊"
         case .kaleidoscope: return "万花筒"
         case .vinylCrate: return "黑胶唱片箱"
-        case .deskFlatLay: return "俯视书桌"
         case .coverFlowArc: return "弧形书廊"
         case .indexCardBox: return "索引卡盒"
         case .foldingScreen: return "折页屏风"
@@ -77,7 +75,6 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
         case .spine3D: return "books.vertical"
         case .kaleidoscope: return "circle.hexagongrid"
         case .vinylCrate: return "tray.full"
-        case .deskFlatLay: return "book.pages"
         case .coverFlowArc: return "rectangle.stack"
         case .indexCardBox: return "folder.badge.gearshape"
         case .foldingScreen: return "rectangle.split.3x1"
@@ -92,7 +89,7 @@ enum BookshelfLayoutMode: String, CaseIterable, Identifiable, Codable, Sendable 
     /// True when the layout displays a top interactive showcase stage paired with the Archive Index grid below.
     var isInteractiveShowcase: Bool {
         switch self {
-        case .spine3D, .kaleidoscope, .vinylCrate, .deskFlatLay, .coverFlowArc,
+        case .spine3D, .kaleidoscope, .vinylCrate, .coverFlowArc,
              .indexCardBox, .foldingScreen, .rotatingTower, .orbitalBookshelf:
             return true
         case .woodenPlank, .readingTimeline, .grid, .list:

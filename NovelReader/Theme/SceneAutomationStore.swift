@@ -86,7 +86,7 @@ final class SceneAutomationStore {
         self.dayReaderTheme = defaults.string(forKey: Keys.dayReaderTheme).flatMap(ReaderTheme.init(rawValue:)) ?? .paper
         self.nightReaderTheme = defaults.string(forKey: Keys.nightReaderTheme).flatMap(ReaderTheme.init(rawValue:)) ?? .dark
         self.dayShelfLayout = defaults.string(forKey: Keys.dayShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .spine3D
-        self.nightShelfLayout = defaults.string(forKey: Keys.nightShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .deskFlatLay
+        self.nightShelfLayout = defaults.string(forKey: Keys.nightShelfLayout).flatMap(BookshelfLayoutMode.init(rawValue:)) ?? .spine3D
         self.dayShelfFullscreen = defaults.object(forKey: Keys.dayShelfFullscreen) as? Bool ?? false
         self.nightShelfFullscreen = defaults.object(forKey: Keys.nightShelfFullscreen) as? Bool ?? true
         self.nightEnableEyeCare = defaults.object(forKey: Keys.nightEnableEyeCare) as? Bool ?? false

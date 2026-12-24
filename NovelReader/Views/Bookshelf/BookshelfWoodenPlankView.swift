@@ -122,6 +122,11 @@ struct BookshelfWoodenPlankView<BookMenu: View>: View {
                             .offset(y: isSelected && !isRightmost ? -6 : 0)
                             .animation(AppMotion.snappy, value: activeID)
                             .matchedTransitionSource(id: "plank-spine-\(book.id)", in: shelfNamespace)
+                            .bookTransitionAnchor(
+                                sourceID: "plank-spine-\(book.id)",
+                                bookID: book.id,
+                                landingStyle: .standingSpine
+                            )
                             .ipadHoverLift()
                             .onTapGesture {
                                 if isSelected {

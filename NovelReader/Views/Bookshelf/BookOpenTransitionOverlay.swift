@@ -2,13 +2,30 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// Physical shelving trajectory matched to each bookshelf layout's geometry.
+enum BookShelfLandingStyle: Equatable, Sendable {
+    /// 立体书脊: glide poised in front of slot (+14, -14), morph into `Archive3DBookBox`, push smoothly inward.
+    case spine3D
+    /// 万花筒: glide poised in front of focused ring slot (0, -14), morph into `Orbit3DArchivalBook`, settle into ring.
+    case kaleidoscope
+    /// 黑胶唱片箱 / 索引卡盒: hover above slot (0, -28) tilted back slightly, then slide smoothly down into slot.
+    case dropIntoSlot
+    /// 实木书架立放书脊: turn upright toward narrow spine angle (-34°) and slide back into standing row.
+    case standingSpine
+    /// 弧形书廊 / 折页屏风 / 旋转书塔 / 书海星轨 / 封面网格 / 实木网格 / 时间轴 / 列表 / 顶部阅读卡:
+    /// poise gently in front of exact cover frame (1.07×, -10pt Y), then push smoothly flat onto exact cover rect.
+    case pushForward
+}
+
 /// Measured global screen placement for a book card or 3D slipcase on the bookshelf.
 struct BookSlotAnchor: Equatable {
     let sourceID: String
     let bookID: UUID
     let frame: CGRect
     let displayNumber: Int?
-    let is3DSpine: Bool
+    let landingStyle: BookShelfLandingStyle
+
+    var is3DSpine: Bool { landingStyle == .spine3D }
 }
 
 /// Describes an in-flight 3D physical book-opening transition from the bookshelf into the reader.
@@ -31,7 +48,7 @@ struct BookClosingRequest: Identifiable, Equatable {
     let book: Book
     let zoomSourceID: String
     let isManga: Bool
-    let to3DSpine: Bool
+    let landingStyle: BookShelfLandingStyle
     let anchor: BookSlotAnchor?
     let readerSnapshot: UIImage?
 
@@ -50,11 +67,12 @@ final class BookTransitionOverlayStore {
     var openingRequest: BookOpeningRequest?
     var closingRequest: BookClosingRequest?
 
-    /// Book currently hidden on the shelf while lifting open (animates with subtle lift).
+    /// Book currently hidden on the shelf while lifting open.
     var hiddenOpeningBookID: UUID?
+    var hiddenOpeningSourceID: String?
     /// Book currently hidden on the shelf while closing back into its slot (reveals instantaneously on landing).
     var hiddenClosingBookID: UUID?
-    /// Exact `sourceID` hidden on the shelf during closing (so Grid/Plank/Hero hide only the matching slot).
+    /// Exact `sourceID` hidden on the shelf during closing (so Grid/Plank/Hero/Showcase hide only the matching slot).
     var hiddenClosingSourceID: String?
 
     @ObservationIgnored private var slotAnchorsBySource: [String: BookSlotAnchor] = [:]
@@ -71,7 +89,7 @@ final class BookTransitionOverlayStore {
         bookID: UUID,
         frame: CGRect,
         displayNumber: Int? = nil,
-        is3DSpine: Bool = false
+        landingStyle: BookShelfLandingStyle = .pushForward
     ) {
         guard frame.width > 12, frame.height > 12, frame.minX.isFinite, frame.minY.isFinite else { return }
         let anchor = BookSlotAnchor(
@@ -79,7 +97,7 @@ final class BookTransitionOverlayStore {
             bookID: bookID,
             frame: frame,
             displayNumber: displayNumber,
-            is3DSpine: is3DSpine
+            landingStyle: landingStyle
         )
         slotAnchorsBySource[sourceID] = anchor
         slotAnchorsByBookID[bookID] = anchor
@@ -90,6 +108,17 @@ final class BookTransitionOverlayStore {
             return exact
         }
         return slotAnchorsByBookID[bookID]
+    }
+
+    static func inferredLandingStyle(for sourceID: String, anchor: BookSlotAnchor?) -> BookShelfLandingStyle {
+        if let anchor {
+            return anchor.landingStyle
+        }
+        if sourceID.hasPrefix("spine-") { return .spine3D }
+        if sourceID.hasPrefix("kaleidoscope-") { return .kaleidoscope }
+        if sourceID.hasPrefix("crate-") || sourceID.hasPrefix("card-") { return .dropIntoSlot }
+        if sourceID.hasPrefix("plank-spine-") { return .standingSpine }
+        return .pushForward
     }
 
     func startOpening(
@@ -103,6 +132,7 @@ final class BookTransitionOverlayStore {
         let anchor = resolvedAnchor(for: zoomSourceID, bookID: book.id)
         onPresentReaderAction = onPresentReader
         hiddenOpeningBookID = book.id
+        hiddenOpeningSourceID = anchor?.sourceID ?? zoomSourceID
         openingRequest = BookOpeningRequest(
             book: book,
             zoomSourceID: zoomSourceID,
@@ -122,19 +152,20 @@ final class BookTransitionOverlayStore {
         guard closingRequest == nil else { return }
         let snapshot = Self.captureKeyWindowSnapshot()
         let anchor = resolvedAnchor(for: zoomSourceID, bookID: book.id)
-        let resolvedTo3DSpine = to3DSpine || (anchor?.is3DSpine == true)
+        let style = to3DSpine ? .spine3D : Self.inferredLandingStyle(for: zoomSourceID, anchor: anchor)
         onDismissReaderAction = onDismissReader
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             hiddenOpeningBookID = nil
+            hiddenOpeningSourceID = nil
             hiddenClosingBookID = book.id
             hiddenClosingSourceID = anchor?.sourceID ?? zoomSourceID
             closingRequest = BookClosingRequest(
                 book: book,
                 zoomSourceID: zoomSourceID,
                 isManga: isManga,
-                to3DSpine: resolvedTo3DSpine,
+                landingStyle: style,
                 anchor: anchor,
                 readerSnapshot: snapshot
             )
@@ -152,6 +183,7 @@ final class BookTransitionOverlayStore {
         guard openingRequest?.id == requestID else { return }
         openingRequest = nil
         hiddenOpeningBookID = nil
+        hiddenOpeningSourceID = nil
         onPresentReaderAction = nil
     }
 
@@ -251,18 +283,27 @@ struct BookTransitionOverlayHostView: View {
 }
 
 /// Records a shelf book's resting global frame (zero redraws on scroll) and hides that specific slot
-/// while the closing overlay is flying back into it.
+/// while the open/close overlay is flying out of or back into it.
 private struct BookTransitionAnchorModifier: ViewModifier {
     let sourceID: String
     let bookID: UUID
     let displayNumber: Int?
-    let is3DSpine: Bool
-    let hideDuringClose: Bool
+    let landingStyle: BookShelfLandingStyle
+    let isActive: Bool
+    let hideDuringTransition: Bool
 
     @State private var store = BookTransitionOverlayStore.shared
 
+    private var isHiddenForOpen: Bool {
+        guard isActive, hideDuringTransition, store.hiddenOpeningBookID == bookID else { return false }
+        if let hiddenSource = store.hiddenOpeningSourceID, !hiddenSource.isEmpty {
+            return hiddenSource == sourceID
+        }
+        return true
+    }
+
     private var isHiddenForClose: Bool {
-        guard hideDuringClose, store.hiddenClosingBookID == bookID else { return false }
+        guard isActive, hideDuringTransition, store.hiddenClosingBookID == bookID else { return false }
         if let hiddenSource = store.hiddenClosingSourceID, !hiddenSource.isEmpty {
             return hiddenSource == sourceID
         }
@@ -270,20 +311,21 @@ private struct BookTransitionAnchorModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let isHidden = isHiddenForOpen || isHiddenForClose
         content
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { rect in
-                guard !isHiddenForClose else { return }
+                guard isActive, !isHidden else { return }
                 store.registerSlotAnchor(
                     sourceID: sourceID,
                     bookID: bookID,
                     frame: rect,
                     displayNumber: displayNumber,
-                    is3DSpine: is3DSpine
+                    landingStyle: landingStyle
                 )
             }
-            .opacity(isHiddenForClose ? 0.0 : 1.0)
+            .opacity(isHidden ? 0.0 : 1.0)
     }
 }
 
@@ -292,15 +334,17 @@ extension View {
         sourceID: String,
         bookID: UUID,
         displayNumber: Int? = nil,
-        is3DSpine: Bool = false,
-        hideDuringClose: Bool = true
+        landingStyle: BookShelfLandingStyle = .pushForward,
+        isActive: Bool = true,
+        hideDuringTransition: Bool = true
     ) -> some View {
         modifier(BookTransitionAnchorModifier(
             sourceID: sourceID,
             bookID: bookID,
             displayNumber: displayNumber,
-            is3DSpine: is3DSpine,
-            hideDuringClose: hideDuringClose
+            landingStyle: landingStyle,
+            isActive: isActive,
+            hideDuringTransition: hideDuringTransition
         ))
     }
 }
@@ -357,7 +401,7 @@ struct BookOpenTransitionOverlay: View {
 
             let initialScale: CGFloat = {
                 if let start = usableStartFrame {
-                    return max(0.32, min(0.92, start.height / baseBookHeight))
+                    return max(0.24, min(0.92, start.height / baseBookHeight))
                 }
                 return request.from3DSpine ? 0.62 : 0.56
             }()
@@ -379,7 +423,14 @@ struct BookOpenTransitionOverlay: View {
 
             let stageYaw: Double = {
                 switch phase {
-                case .initial: return request.from3DSpine ? -22 : -8
+                case .initial:
+                    switch request.anchor?.landingStyle {
+                    case .spine3D: return -22
+                    case .standingSpine: return -34
+                    case .kaleidoscope: return -12
+                    case .dropIntoSlot: return -6
+                    default: return request.from3DSpine ? -22 : -8
+                    }
                 case .centered, .opening: return 0
                 }
             }()
@@ -572,8 +623,9 @@ private struct AnimatableBookCoverLeaf: View, @preconcurrency Animatable {
 /// 1. Starts 1:1 with a live snapshot of `ReaderView` above the floating tab dock (zero cut when cover dismisses).
 /// 2. Live reading page visibly pulls back from fullscreen into an open physical book (`fullWidth×fullHeight → 216×304`),
 ///    while the hinged 3D front cover swings smoothly shut (`-154° → 0°`) into a solid hardcover book.
-/// 3. The closed book unhurriedly glides to its measured bookshelf slot (morphing into `Archive3DBookBox` for the
-///    3D spine shelf) and slowly pushes into place, revealing the real shelf book underneath before unmounting (zero gap).
+/// 3. The closed book unhurriedly glides poised in front of its measured bookshelf slot (morphing into `Archive3DBookBox`
+///    for 3D Spine or `Orbit3DArchivalBook` for Kaleidoscope, dropping down into crate/card slots, or sliding into
+///    wooden-plank spines) and slowly pushes into place, revealing the real shelf book underneath before unmounting (zero gap).
 struct BookCloseTransitionOverlay: View {
     let request: BookClosingRequest
     let paperBackground: Color
@@ -587,7 +639,7 @@ struct BookCloseTransitionOverlay: View {
 
     @State private var phase: Phase = .fullscreenReading
     @State private var coverAngle: Double = -154
-    @State private var morphTo3DSpine = false
+    @State private var morphToShelfForm = false
     @State private var fallbackFadeOut = false
 
     private enum Phase {
@@ -614,13 +666,16 @@ struct BookCloseTransitionOverlay: View {
                 return local.intersects(visibleBounds) ? local : nil
             }()
 
-            let use3DSpineLanding = request.to3DSpine && targetLocalFrame != nil
+            let style = request.landingStyle
+            let use3DSpineMorph = (style == .spine3D) && targetLocalFrame != nil
+            let useKaleidoscopeMorph = (style == .kaleidoscope) && targetLocalFrame != nil
+            let usesCustomShelfMorph = use3DSpineMorph || useKaleidoscopeMorph
 
             let resolvedTargetCenter: CGPoint = {
                 if let target = targetLocalFrame {
                     return CGPoint(x: target.midX, y: target.midY)
                 }
-                return CGPoint(x: screenCenter.x, y: screenCenter.y + (request.to3DSpine ? -36 : 24))
+                return CGPoint(x: screenCenter.x, y: screenCenter.y + (style == .spine3D ? -36 : 24))
             }()
 
             let targetSpineScale: CGFloat = {
@@ -630,12 +685,28 @@ struct BookCloseTransitionOverlay: View {
                 return 1.035
             }()
 
+            let targetKaleidoscopeScale: CGFloat = {
+                if let target = targetLocalFrame {
+                    return max(0.55, target.height / Orbit3DArchivalBook.intrinsicBookHeight)
+                }
+                return 1.0
+            }()
+
+            let poisedOffset: CGSize = {
+                switch style {
+                case .spine3D: return CGSize(width: 14, height: -14)
+                case .kaleidoscope: return CGSize(width: 0, height: -16)
+                case .dropIntoSlot: return CGSize(width: 0, height: -30)
+                case .standingSpine: return CGSize(width: 0, height: -22)
+                case .pushForward: return CGSize(width: 0, height: -12)
+                }
+            }()
+
             let poisedCenter = CGPoint(
-                x: resolvedTargetCenter.x + 14,
-                y: resolvedTargetCenter.y - 14
+                x: resolvedTargetCenter.x + poisedOffset.width,
+                y: resolvedTargetCenter.y + poisedOffset.height
             )
 
-            // Current moving book center
             let bookCenter: CGPoint = {
                 switch phase {
                 case .fullscreenReading, .pullingBack:
@@ -647,7 +718,10 @@ struct BookCloseTransitionOverlay: View {
                 }
             }()
 
-            // Flat hardcover dimensions (animates smoothly from full-screen aspect to book aspect, then to grid slot)
+            let targetFlatWidth = targetLocalFrame?.width ?? (baseBookWidth * 0.58)
+            let targetFlatHeight = targetLocalFrame?.height ?? (baseBookHeight * 0.58)
+            let poisedSizeMultiplier: CGFloat = (style == .standingSpine) ? 1.12 : 1.08
+
             let flatWidth: CGFloat = {
                 switch phase {
                 case .fullscreenReading:
@@ -655,12 +729,12 @@ struct BookCloseTransitionOverlay: View {
                 case .pullingBack:
                     return baseBookWidth
                 case .poisedForShelf:
-                    return (targetLocalFrame?.width ?? baseBookWidth * 0.65) * 1.08
-                case .shelved:
-                    if let target = targetLocalFrame, !use3DSpineLanding {
-                        return target.width
+                    if style == .standingSpine {
+                        return max(targetFlatWidth * 1.35, 58)
                     }
-                    return baseBookWidth * (request.to3DSpine ? 0.62 : 0.56)
+                    return targetFlatWidth * poisedSizeMultiplier
+                case .shelved:
+                    return targetFlatWidth
                 }
             }()
 
@@ -671,12 +745,9 @@ struct BookCloseTransitionOverlay: View {
                 case .pullingBack:
                     return baseBookHeight
                 case .poisedForShelf:
-                    return (targetLocalFrame?.height ?? baseBookHeight * 0.65) * 1.08
+                    return targetFlatHeight * poisedSizeMultiplier
                 case .shelved:
-                    if let target = targetLocalFrame, !use3DSpineLanding {
-                        return target.height
-                    }
-                    return baseBookHeight * (request.to3DSpine ? 0.62 : 0.56)
+                    return targetFlatHeight
                 }
             }()
 
@@ -685,9 +756,27 @@ struct BookCloseTransitionOverlay: View {
                 case .fullscreenReading, .pullingBack:
                     return 0
                 case .poisedForShelf:
-                    return use3DSpineLanding ? -16 : -6
+                    switch style {
+                    case .spine3D: return -16
+                    case .kaleidoscope: return -10
+                    case .standingSpine: return -24
+                    case .dropIntoSlot, .pushForward: return 0
+                    }
                 case .shelved:
-                    return use3DSpineLanding ? -20 : 0
+                    switch style {
+                    case .spine3D: return -20
+                    case .kaleidoscope: return 0
+                    case .standingSpine: return -34
+                    case .dropIntoSlot, .pushForward: return 0
+                    }
+                }
+            }()
+
+            let flatPitchX: Double = {
+                guard style == .dropIntoSlot else { return 0 }
+                switch phase {
+                case .poisedForShelf: return -8
+                default: return 0
                 }
             }()
 
@@ -702,28 +791,33 @@ struct BookCloseTransitionOverlay: View {
                 }
             }()
 
-            let scrimOpacity: Double = {
+            let kaleidoscopeScale: CGFloat = {
                 switch phase {
-                case .fullscreenReading:
-                    return 1.0
-                case .pullingBack:
-                    return 0.34
+                case .fullscreenReading, .pullingBack:
+                    return targetKaleidoscopeScale * 1.22
                 case .poisedForShelf:
-                    return 0.08
+                    return targetKaleidoscopeScale * 1.08
                 case .shelved:
-                    return 0.0
+                    return targetKaleidoscopeScale
                 }
             }()
 
-            let cornerRadius: CGFloat = phase == .fullscreenReading ? 0 : 10
+            let scrimOpacity: Double = {
+                switch phase {
+                case .fullscreenReading: return 1.0
+                case .pullingBack: return 0.34
+                case .poisedForShelf: return 0.08
+                case .shelved: return 0.0
+                }
+            }()
+
+            let cornerRadius: CGFloat = phase == .fullscreenReading ? 0 : (phase == .shelved && targetFlatWidth < 80 ? 6 : 10)
 
             ZStack {
-                // Backdrop scrim smoothly reveals the bookshelf + bottom dock as the reading page pulls back.
                 (phase == .fullscreenReading ? paperBackground : palette.canvasTop)
                     .opacity(scrimOpacity)
                     .ignoresSafeArea()
 
-                // Moving book stage: flat closing hardcover cross-fades cleanly into 3D slipcase on 3D spine shelf.
                 ZStack {
                     ZStack {
                         innerReadingPage(cornerRadius: cornerRadius)
@@ -741,15 +835,20 @@ struct BookCloseTransitionOverlay: View {
                         axis: (x: 0, y: 1, z: 0),
                         perspective: 0.45
                     )
+                    .rotation3DEffect(
+                        .degrees(flatPitchX),
+                        axis: (x: 1, y: 0, z: 0),
+                        perspective: 0.5
+                    )
                     .shadow(
-                        color: palette.shelfShadow.opacity(phase == .fullscreenReading ? 0.0 : (phase == .pullingBack ? 0.40 : 0.24)),
+                        color: palette.shelfShadow.opacity(phase == .fullscreenReading ? 0.0 : (phase == .pullingBack ? 0.40 : 0.22)),
                         radius: phase == .pullingBack ? 24 : 12,
                         x: 0,
                         y: phase == .pullingBack ? 16 : 8
                     )
-                    .opacity(use3DSpineLanding && morphTo3DSpine ? 0 : 1)
+                    .opacity(usesCustomShelfMorph && morphToShelfForm ? 0 : 1)
 
-                    if use3DSpineLanding {
+                    if use3DSpineMorph {
                         Archive3DBookBox(
                             book: request.book,
                             displayNumber: request.anchor?.displayNumber ?? 1,
@@ -758,7 +857,19 @@ struct BookCloseTransitionOverlay: View {
                             isDark: colorScheme == .dark
                         )
                         .scaleEffect(spineBoxScale)
-                        .opacity(morphTo3DSpine ? 1 : 0)
+                        .opacity(morphToShelfForm ? 1 : 0)
+                    } else if useKaleidoscopeMorph {
+                        Orbit3DArchivalBook(
+                            book: request.book,
+                            displayNumber: request.anchor?.displayNumber ?? 1,
+                            boxTheta: 0,
+                            isFocused: true,
+                            depthNormalized: 1.0,
+                            palette: palette,
+                            isDark: colorScheme == .dark
+                        )
+                        .scaleEffect(kaleidoscopeScale)
+                        .opacity(morphToShelfForm ? 1 : 0)
                     }
                 }
                 .position(bookCenter)
@@ -769,7 +880,7 @@ struct BookCloseTransitionOverlay: View {
             .task(id: request.id) {
                 await runChoreography(
                     hasMeasuredTarget: targetLocalFrame != nil,
-                    use3DSpineLanding: use3DSpineLanding
+                    usesCustomShelfMorph: usesCustomShelfMorph
                 )
             }
         }
@@ -814,7 +925,6 @@ struct BookCloseTransitionOverlay: View {
                 .padding(.top, 36)
             }
 
-            // Left spine fold shadow appears softly as the page shrinks into an open book
             HStack(spacing: 0) {
                 LinearGradient(
                     colors: [Color.black.opacity(gutterShadowOpacity), .clear],
@@ -832,7 +942,7 @@ struct BookCloseTransitionOverlay: View {
     }
 
     @MainActor
-    private func runChoreography(hasMeasuredTarget: Bool, use3DSpineLanding: Bool) async {
+    private func runChoreography(hasMeasuredTarget: Bool, usesCustomShelfMorph: Bool) async {
         defer { onComplete() }
 
         // 1. Paint full-screen snapshot for 1 frame above the tab dock, then instantaneously dismiss ReaderView.
@@ -868,32 +978,25 @@ struct BookCloseTransitionOverlay: View {
         try? await Task.sleep(for: .milliseconds(45))
         guard !Task.isCancelled else { return }
 
-        // 3. Slowly glide, align, and push the closed book into its exact bookshelf slot.
-        if use3DSpineLanding {
-            withAnimation(.timingCurve(0.30, 0.06, 0.24, 1.0, duration: 0.30)) {
-                phase = .poisedForShelf
-                morphTo3DSpine = true
+        // 3A. Glide closed book to poised position in front of / above its shelf slot (morphing if 3D archival box).
+        withAnimation(.timingCurve(0.30, 0.06, 0.24, 1.0, duration: 0.28)) {
+            phase = .poisedForShelf
+            if usesCustomShelfMorph {
+                morphToShelfForm = true
             }
-
-            try? await Task.sleep(for: .milliseconds(235))
-            guard !Task.isCancelled else { return }
-
-            withAnimation(.timingCurve(0.22, 0.08, 0.20, 1.0, duration: 0.28)) {
-                phase = .shelved
-            }
-
-            try? await Task.sleep(for: .milliseconds(265))
-            guard !Task.isCancelled else { return }
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
-        } else {
-            withAnimation(.timingCurve(0.28, 0.04, 0.20, 1.0, duration: 0.44)) {
-                phase = .shelved
-            }
-
-            try? await Task.sleep(for: .milliseconds(425))
-            guard !Task.isCancelled else { return }
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
         }
+
+        try? await Task.sleep(for: .milliseconds(225))
+        guard !Task.isCancelled else { return }
+
+        // 3B. Slowly push / drop the book into its exact shelf slot.
+        withAnimation(.timingCurve(0.22, 0.08, 0.20, 1.0, duration: 0.26)) {
+            phase = .shelved
+        }
+
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
 
         // 4. Pixel-locked zero-gap handoff: reveal real shelf book FIRST, then unmount overlay.
         onRevealShelfBook()

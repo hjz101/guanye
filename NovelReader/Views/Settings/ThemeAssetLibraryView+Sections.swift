@@ -995,7 +995,7 @@ extension ThemeAssetLibraryView {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(isActive ? palette.accent.opacity(0.14) : palette.cardElevated)
-                    AppLoadingIndicator(compact: false, explicitItem: item)
+                    AppLoadingIndicator(compact: true, explicitItem: item)
                 }
                 if isMultiSelectMode {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")

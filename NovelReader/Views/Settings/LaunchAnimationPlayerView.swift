@@ -451,7 +451,13 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         }
         let view = PlayerContainerView()
         view.backgroundColor = .black
-        view.setPoster(Self.loadOrGeneratePoster(for: url))
+        let videoURL = url
+        Task.detached(priority: .userInitiated) { [weak view] in
+            guard let poster = Self.loadOrGeneratePoster(for: videoURL) else { return }
+            await MainActor.run {
+                view?.setPoster(poster)
+            }
+        }
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.isMuted = isMuted
@@ -464,7 +470,7 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         return view
     }
 
-    private static func loadOrGeneratePoster(for videoURL: URL) -> UIImage? {
+    nonisolated private static func loadOrGeneratePoster(for videoURL: URL) -> UIImage? {
         let posterDir = videoURL.deletingLastPathComponent().appendingPathComponent("posters", isDirectory: true)
         let posterURL = posterDir.appendingPathComponent(videoURL.lastPathComponent + ".jpg")
         if let data = try? Data(contentsOf: posterURL), let cached = UIImage(data: data) {
@@ -616,11 +622,17 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
         }
 
         // Paint frame 0 immediately (<10ms) and decode remaining frames off MainActor within a safe RAM budget.
-        imageView.image = Self.decodeFirstFrame(at: url, maxPixelSize: 720)
         let targetURL = url
         let key = filename
         context.coordinator.decodeTask = Task.detached(priority: .userInitiated) { [weak imageView, store] in
-            guard let full = Self.decodeAnimatedImage(at: targetURL, maxPixelSize: 720) else { return }
+            if let first = Self.decodeFirstFrame(at: targetURL, maxPixelSize: 540), !Task.isCancelled {
+                await MainActor.run {
+                    if imageView?.image == nil {
+                        imageView?.image = first
+                    }
+                }
+            }
+            guard let full = Self.decodeAnimatedImage(at: targetURL, maxPixelSize: 540) else { return }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 store.storeCachedAnimatedImage(full, forFilename: key)
@@ -651,8 +663,7 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCacheImmediately: true
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary)
-            ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
         return UIImage(cgImage: cg)
     }
 
@@ -669,20 +680,18 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
         ]
 
         if count == 1 {
-            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary)
-                ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else { return nil }
             return UIImage(cgImage: cg)
         }
 
         // Use ceiling stride so frame count is strictly bounded (<= maxFrames) to prevent Jetsam OOM.
-        let maxFrames = 40
+        let maxFrames = 30
         let strideStep = max(1, (count + maxFrames - 1) / maxFrames)
         var frames: [UIImage] = []
         var totalDuration: Double = 0
 
         for idx in Swift.stride(from: 0, to: count, by: strideStep) {
-            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, idx, thumbOpts as CFDictionary)
-                ?? CGImageSourceCreateImageAtIndex(source, idx, nil) else { continue }
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, idx, thumbOpts as CFDictionary) else { continue }
             frames.append(UIImage(cgImage: cg))
             totalDuration += frameDelay(source: source, index: idx) * Double(strideStep)
         }

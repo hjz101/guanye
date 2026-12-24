@@ -277,8 +277,8 @@ final class LoadingAnimationStore {
             self.directoryURL = appSupport.appendingPathComponent("LoadingAnimations", isDirectory: true)
         }
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
-        imageCache.countLimit = 24
-        imageCache.totalCostLimit = 16 * 1024 * 1024
+        imageCache.countLimit = 32
+        imageCache.totalCostLimit = 24 * 1024 * 1024
 
         self.activeAnimationID = defaults.string(forKey: Keys.activeAnimationID) ?? LoadingAnimationItem.builtInFlipBookID
         self.indicatorSize = LoadingIndicatorSize(rawValue: defaults.string(forKey: Keys.indicatorSize) ?? "") ?? .regular
@@ -347,8 +347,8 @@ final class LoadingAnimationStore {
         let isAnimated = (item.kind == .animatedImage)
         Task.detached(priority: .utility) { [weak self] in
             let decoded = isAnimated
-                ? Self.decodeCompactAnimatedImage(at: url, maxPixelSize: 240)
-                : Self.decodeStaticThumbnail(at: url, maxPixelSize: 240)
+                ? Self.decodeCompactAnimatedImage(at: url, maxPixelSize: 160)
+                : Self.decodeStaticThumbnail(at: url, maxPixelSize: 180)
             await MainActor.run {
                 guard let self else { return }
                 self.prewarmingFilenames.remove(filename)
@@ -784,7 +784,7 @@ final class LoadingAnimationStore {
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
             return UIImage(cgImage: cg)
         }
-        let maxFrames = 40
+        let maxFrames = 24
         let step = max(1, (count + maxFrames - 1) / maxFrames)
         var frames: [UIImage] = []
         var totalDuration: Double = 0

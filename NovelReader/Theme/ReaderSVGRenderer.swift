@@ -129,17 +129,20 @@ final class ReaderSVGRenderer: @unchecked Sendable {
         scale: CGFloat = 3.0
     ) -> UIImage? {
         guard size.width.isFinite, size.height.isFinite else { return nil }
-        let w = min(max(1, Int(ceil(size.width))), 2048)
-        let h = min(max(1, Int(ceil(size.height))), 2048)
+        let safeScale = min(max(scale, 1.0), 3.0)
+        // Bound dimensions in physical pixels (<= 1024px) so @3x renders never spike 100+ MB per bitmap.
+        let maxPoints = max(1, Int(floor(1024.0 / safeScale)))
+        let w = min(max(1, Int(ceil(size.width))), maxPoints)
+        let h = min(max(1, Int(ceil(size.height))), maxPoints)
         let capKey = capInsets.map { "\($0.top),\($0.left),\($0.bottom),\($0.right)" } ?? "none"
-        let key = "img|\(xml.hashValue)|\(w)x\(h)@\(Int(scale))|\(capKey)|\(tokens.currentColorHex)|\(tokens.accentHex)|\(tokens.inkHex)|\(tokens.paperHex)|\(tokens.secondaryInkHex)" as NSString
+        let key = "img|\(xml.hashValue)|\(w)x\(h)@\(Int(safeScale))|\(capKey)|\(tokens.currentColorHex)|\(tokens.accentHex)|\(tokens.inkHex)|\(tokens.paperHex)|\(tokens.secondaryInkHex)" as NSString
         if let cached = imageCache.object(forKey: key) {
             return cached
         }
         guard let svg = compiledSVG(xml: xml, tokens: tokens) else { return nil }
         let targetSize = CGSize(width: CGFloat(w), height: CGFloat(h))
         let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
+        format.scale = safeScale
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let img = renderer.image { ctx in

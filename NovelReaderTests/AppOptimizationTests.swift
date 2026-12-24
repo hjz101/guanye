@@ -215,4 +215,53 @@ struct AppOptimizationTests {
         #expect(player.voiceBoostEnabled == !originalBoost)
         player.voiceBoostEnabled = originalBoost
     }
+
+    @Test func stabilityGuardsBoundCSSRecursionAndSVGPixelSize() {
+        // Deeply nested @media blocks must terminate cleanly without stack overflow.
+        let nested = String(repeating: "@media (prefers-color-scheme: dark) { ", count: 64)
+            + ".chapter-title { color: #ff0000; }"
+            + String(repeating: " }", count: 64)
+        let parsed = ReaderCSSStyleSheet.parse(nested, defaultScope: .chapterTitle)
+        #expect(parsed.rules.isEmpty)
+
+        // @3x SVG rasterization must stay capped in physical pixels (<= 1024px per side).
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="currentColor"/></svg>"#
+        let img = ReaderSVGRenderer.shared.rasterize(
+            xml: svg,
+            size: CGSize(width: 2048, height: 2048),
+            tokens: ReaderSVGRenderer.ColorTokens(currentColorHex: "#111111", accentHex: "#007AFF", inkHex: "#111111", secondaryInkHex: "#666666", paperHex: "#FFFFFF"),
+            scale: 3.0
+        )
+        #expect(img != nil)
+        if let cg = img?.cgImage {
+            #expect(cg.width <= 1024)
+            #expect(cg.height <= 1024)
+        }
+    }
+
+    @Test @MainActor func launchAnimationStoreRejectsOversizedVideoFileWithoutLoadingIntoRAM() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LaunchVideoGuard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = "LaunchVideoGuard-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LaunchAnimationStore(defaults: defaults, directoryURL: tempDir)
+        let sparseVideo = tempDir.appendingPathComponent("huge.mp4")
+        FileManager.default.createFile(atPath: sparseVideo.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: sparseVideo)
+        try handle.truncate(atOffset: UInt64(LaunchAnimationStore.maxVideoBytes + 1024))
+        try handle.close()
+
+        var didThrowTooLarge = false
+        do {
+            _ = try store.importVideoFile(at: sparseVideo, fileExtension: "mp4", name: "超大视频")
+        } catch LaunchAnimationError.fileTooLarge {
+            didThrowTooLarge = true
+        }
+        #expect(didThrowTooLarge)
+    }
 }

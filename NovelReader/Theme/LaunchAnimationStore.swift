@@ -395,6 +395,37 @@ final class LaunchAnimationStore {
     }
 
     @discardableResult
+    func importVideoFile(at sourceURL: URL, fileExtension: String = "mp4", name: String? = nil) throws -> LaunchAnimationItem {
+        let size = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 else { throw LaunchAnimationError.invalidPackage("视频数据为空") }
+        guard size <= Self.maxVideoBytes else { throw LaunchAnimationError.fileTooLarge("25 MB") }
+        let safeExt = ["mp4", "mov", "m4v"].contains(fileExtension.lowercased()) ? fileExtension.lowercased() : "mp4"
+        let id = "custom.\(UUID().uuidString)"
+        let filename = "splash_vid_\(UUID().uuidString).\(safeExt)"
+        let dest = directoryURL.appendingPathComponent(filename)
+        if fileManager.fileExists(atPath: dest.path) {
+            try? fileManager.removeItem(at: dest)
+        }
+        try fileManager.copyItem(at: sourceURL, to: dest)
+
+        let cleanName = sanitizedName(name, fallback: "自定义视频启动")
+        let item = LaunchAnimationItem(
+            id: id,
+            name: cleanName,
+            author: nil,
+            tagline: "本地视频启动动画",
+            kind: .video,
+            mediaFilename: filename,
+            htmlContent: nil,
+            suggestedDuration: 2.8,
+            isBuiltIn: false,
+            createdAt: Date()
+        )
+        insertCustomItem(item)
+        return item
+    }
+
+    @discardableResult
     func importVideoData(_ data: Data, fileExtension: String = "mp4", name: String? = nil) throws -> LaunchAnimationItem {
         guard !data.isEmpty else { throw LaunchAnimationError.invalidPackage("视频数据为空") }
         guard data.count <= Self.maxVideoBytes else { throw LaunchAnimationError.fileTooLarge("25 MB") }

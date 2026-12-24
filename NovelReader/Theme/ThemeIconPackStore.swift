@@ -92,11 +92,24 @@ final class ThemeIconPackStore {
 
         let archive = try Archive(url: zipURL, accessMode: .read)
         let allowedExts: Set<String> = ["png", "jpg", "jpeg", "webp"]
+        let maxEntries = 300
+        let maxEntryBytes = 12 * 1024 * 1024
+        let maxTotalBytes = 40 * 1024 * 1024
+        var scannedEntries = 0
+        var totalExtractedBytes = 0
         var overrides: [String: ThemeIconOverride] = [:]
         var skipped = 0
 
         for entry in archive {
+            scannedEntries += 1
+            guard scannedEntries <= maxEntries else {
+                throw NSError(domain: "ThemeIconPackStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图标压缩包内文件数量超限（上限 300 个）"])
+            }
             guard entry.type == .file else { continue }
+            guard entry.uncompressedSize <= UInt64(maxEntryBytes) else {
+                skipped += 1
+                continue
+            }
             let path = entry.path
             if path.hasPrefix("__MACOSX/") || path.contains("/._") { continue }
             let filename = (path as NSString).lastPathComponent
@@ -111,10 +124,16 @@ final class ThemeIconPackStore {
             }
 
             var data = Data()
+            var entryOverflowed = false
             _ = try archive.extract(entry) { chunk in
+                if data.count + chunk.count > maxEntryBytes || totalExtractedBytes + chunk.count > maxTotalBytes {
+                    entryOverflowed = true
+                    throw NSError(domain: "ThemeIconPackStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "图标压缩包解压体积超限（上限 40 MB）"])
+                }
                 data.append(chunk)
+                totalExtractedBytes += chunk.count
             }
-            guard !data.isEmpty else { continue }
+            guard !entryOverflowed, !data.isEmpty else { continue }
 
             let savedFilename = try assetStore.saveIconImage(from: data)
             overrides[slot.rawValue] = ThemeIconOverride(

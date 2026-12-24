@@ -243,13 +243,17 @@ struct CardNineSliceBackgroundView: View {
                 return
             }
             if config.mode == .nineSlice {
-                if let cached = CardNineSliceImageCache.resizableImage(filename: filename, insets: config.sliceInsets, assetStore: assetStore) {
+                if let cached = CardNineSliceImageCache.cachedResizableImage(filename: filename, insets: config.sliceInsets, assetStore: assetStore) {
                     loadedImage = cached
                     return
                 }
             }
             let decoded = await assetStore.loadThumbnail(named: filename, maxPixelSize: 720)
-            if !Task.isCancelled {
+            guard !Task.isCancelled else { return }
+            if config.mode == .nineSlice, let decoded {
+                let cap = config.sliceInsets.clampedCapInsets(for: decoded.size)
+                loadedImage = decoded.resizableImage(withCapInsets: cap, resizingMode: .stretch)
+            } else {
                 loadedImage = decoded
             }
         }

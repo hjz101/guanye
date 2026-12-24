@@ -671,8 +671,7 @@ struct LaunchAnimationSettingsView: View {
         do {
             if let movie = try? await item.loadTransferable(type: PickedSplashMovieFile.self) {
                 defer { try? FileManager.default.removeItem(at: movie.url) }
-                let data = try Data(contentsOf: movie.url)
-                let imported = try store.importVideoData(data, fileExtension: movie.url.pathExtension, name: "相册视频启动")
+                let imported = try store.importVideoFile(at: movie.url, fileExtension: movie.url.pathExtension, name: "相册视频启动")
                 store.activeAnimationID = imported.id
                 store.isEnabled = true
                 statusMessage = "已导入并启用视频启动动画「\(imported.name)」"

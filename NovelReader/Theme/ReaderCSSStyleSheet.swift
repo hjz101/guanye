@@ -84,7 +84,7 @@ enum ReaderCSSStyleSheet {
         }
 
         let result = ParsedReaderCSSBlock(rules: rules, diagnostics: diagnostics)
-        ParseCache.shared.setObject(ParseBox(result), forKey: key)
+        ParseCache.shared.setObject(ParseBox(result), forKey: key, cost: max(1024, rawCSS.utf8.count))
         return result
     }
 
@@ -387,9 +387,11 @@ enum ReaderCSSStyleSheet {
         baseLine: Int,
         defaultScope: String,
         inheritedDark: Bool,
+        depth: Int = 0,
         rules: inout [ParsedReaderCSSBlock.Rule],
         diagnostics: inout [ReaderCSSDiagnostic]
     ) {
+        guard depth < 16 else { return }
         let chars = Array(chunk)
         var i = 0
         var currentLine = baseLine
@@ -478,10 +480,10 @@ enum ReaderCSSStyleSheet {
                 if lowerHeader.hasPrefix("@media") {
                     let isMediaDark = lowerHeader.contains("dark")
                     if isMediaDark || !lowerHeader.contains("light") {
-                        parseChunk(body, baseLine: bodyStartLine, defaultScope: defaultScope, inheritedDark: inheritedDark || isMediaDark, rules: &rules, diagnostics: &diagnostics)
+                        parseChunk(body, baseLine: bodyStartLine, defaultScope: defaultScope, inheritedDark: inheritedDark || isMediaDark, depth: depth + 1, rules: &rules, diagnostics: &diagnostics)
                     }
                 } else if lowerHeader == "@dark" || lowerHeader.hasPrefix("@dark ") {
-                    parseChunk(body, baseLine: bodyStartLine, defaultScope: defaultScope, inheritedDark: true, rules: &rules, diagnostics: &diagnostics)
+                    parseChunk(body, baseLine: bodyStartLine, defaultScope: defaultScope, inheritedDark: true, depth: depth + 1, rules: &rules, diagnostics: &diagnostics)
                 } else {
                     for rawSel in header.split(separator: ",") {
                         var sel = rawSel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -676,8 +678,11 @@ enum ReaderCSSStyleSheet {
         }
         let meta = trimmed[..<commaIdx].lowercased()
         guard meta.contains("base64") else { return nil }
-        var payload = String(trimmed[trimmed.index(after: commaIdx)...])
+        let rawPayloadSlice = trimmed[trimmed.index(after: commaIdx)...]
+        guard rawPayloadSlice.utf8.count <= 16_000_000 else { return nil }
+        var payload = String(rawPayloadSlice)
         if payload.contains("%"), let unescaped = payload.removingPercentEncoding {
+            guard unescaped.utf8.count <= 16_000_000 else { return nil }
             payload = unescaped
         }
         // Strip whitespace/newlines and normalize URL-safe Base64 alphabet if used.

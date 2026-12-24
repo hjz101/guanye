@@ -133,16 +133,14 @@ struct ThemeBlurredBackdropView: View {
     /// How portrait wallpapers adapt to wide landscape viewports (iPad).
     var landscapeFitMode: LandscapeWallpaperFitMode? = nil
 
+    @AppStorage(ReaderSettingsStore.Keys.landscapeWallpaperFitMode)
+    private var storedLandscapeFitModeRaw: String = LandscapeWallpaperFitMode.ambientExtend.rawValue
     @State private var loadedImage: UIImage?
     @State private var loadedKey: String = ""
 
     private var resolvedLandscapeFitMode: LandscapeWallpaperFitMode {
         if let landscapeFitMode { return landscapeFitMode }
-        if let raw = UserDefaults.standard.string(forKey: ReaderSettingsStore.Keys.landscapeWallpaperFitMode),
-           let parsed = LandscapeWallpaperFitMode(rawValue: raw) {
-            return parsed
-        }
-        return .ambientExtend
+        return LandscapeWallpaperFitMode(rawValue: storedLandscapeFitModeRaw) ?? .ambientExtend
     }
 
     private var effectiveFetchRadius: Double {

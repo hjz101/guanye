@@ -34,8 +34,8 @@ final class ThemeAssetStore: @unchecked Sendable {
         cache.totalCostLimit = 48 * 1024 * 1024 // 48 MB decoded full wallpaper budget
         thumbnailCache.countLimit = 260
         thumbnailCache.totalCostLimit = 18 * 1024 * 1024 // 18 MB for ~260 crisp grid thumbnails
-        tabBarCache.countLimit = 40
-        tabBarCache.totalCostLimit = 4 * 1024 * 1024
+        tabBarCache.countLimit = 160
+        tabBarCache.totalCostLimit = 6 * 1024 * 1024
         try? fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         self.resolvedBasePath = self.directoryURL.standardizedFileURL.resolvingSymlinksInPath().path
 
@@ -91,10 +91,14 @@ final class ThemeAssetStore: @unchecked Sendable {
 
     /// Downsamples a custom icon image to at most `maxDimension` px and saves as PNG to preserve alpha transparency.
     func saveIconImage(from rawData: Data, maxDimension: CGFloat = 192) throws -> String {
-        guard let original = UIImage(data: rawData) else {
+        let resized: UIImage
+        if let thumb = Self.downsampledImage(from: rawData, maxPixelSize: Int(maxDimension)) {
+            resized = thumb
+        } else if let original = UIImage(data: rawData) {
+            resized = downsample(original, maxDimension: maxDimension, opaque: false)
+        } else {
             throw NSError(domain: "ThemeAssetStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析所选图标图片"])
         }
-        let resized = downsample(original, maxDimension: maxDimension, opaque: false)
         guard let pngData = resized.pngData() else {
             throw NSError(domain: "ThemeAssetStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图标编码失败"])
         }
@@ -419,7 +423,14 @@ final class ThemeAssetStore: @unchecked Sendable {
         if let cached = tabBarCache.object(forKey: key) {
             return cached
         }
-        guard let rawImage = image(named: filename) else { return nil }
+        guard let rawImage: UIImage = {
+            if let hit = cachedThumbnail(named: filename, maxPixelSize: 96) { return hit }
+            if let url = confinedURL(for: filename),
+               let downsampled = Self.downsampledImage(at: url, maxPixelSize: 96) {
+                return downsampled
+            }
+            return image(named: filename)
+        }() else { return nil }
         let target = CGSize(width: 24, height: 24)
         let format = UIGraphicsImageRendererFormat()
         format.opaque = false

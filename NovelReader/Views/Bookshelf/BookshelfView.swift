@@ -385,11 +385,14 @@ struct BookshelfView: View {
         ZStack {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
-            if books.isEmpty {
-                AnyView(emptyStudyView)
-            } else {
-                AnyView(bookshelfScrollStage)
+            Group {
+                if books.isEmpty {
+                    AnyView(emptyStudyView)
+                } else {
+                    AnyView(bookshelfScrollStage)
+                }
             }
+            .tabForegroundEntrance(for: .bookshelf)
         }
         .overlay {
             if let request = openingBookRequest {

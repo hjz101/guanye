@@ -185,6 +185,7 @@ struct AICompanionHubView: View {
                     bookListScrollView(isSplitMode: false)
                 }
             }
+            .tabForegroundEntrance(for: .aiCompanion)
             .studyCanvas(palette)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { bookID in

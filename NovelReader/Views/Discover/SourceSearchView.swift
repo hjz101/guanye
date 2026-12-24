@@ -389,6 +389,7 @@ struct SourceSearchView: View {
                 }
                 .trackDockScrollCollapse()
                 .scrollDismissesKeyboard(.interactively)
+                .tabForegroundEntrance(for: .search)
             }
             )
             .toolbar(.hidden, for: .navigationBar)

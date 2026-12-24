@@ -281,6 +281,7 @@ struct DiscoverView: View {
                 .adaptiveCenteredContent(maxWidth: 960)
             }
             .trackDockScrollCollapse()
+            .tabForegroundEntrance(for: .discover)
             .refreshable {
                 guard !appPrivacyLocked else { return }
                 await runManagedReload(forceRefresh: true)

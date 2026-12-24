@@ -113,6 +113,7 @@ struct SettingsView: View {
                     HStack(spacing: 0) {
                         AnyView(settingsScrollStage(journalStrip: journalStrip))
                             .frame(width: 356)
+                            .tabForegroundEntrance(for: .settings)
                             .groupedStudyCanvas(palette)
 
                         Rectangle()
@@ -131,6 +132,7 @@ struct SettingsView: View {
                         // Stack guard: keeps SettingsView.Body < 8 KB for iOS 1 MB main-thread stack.
                         AnyView(settingsScrollStage(journalStrip: journalStrip))
                             .trackDockScrollCollapse()
+                            .tabForegroundEntrance(for: .settings)
                             .groupedStudyCanvas(palette)
                             .toolbar(.hidden, for: .navigationBar)
                     }

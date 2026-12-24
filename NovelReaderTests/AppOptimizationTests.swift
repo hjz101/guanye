@@ -264,4 +264,14 @@ struct AppOptimizationTests {
         }
         #expect(didThrowTooLarge)
     }
+
+    @Test func tabTransitionDirectionMatchesPrimaryOrderAndVerticalSearch() {
+        #expect(MainTabView.transitionDirection(from: .bookshelf, to: .discover) == 1)
+        #expect(MainTabView.transitionDirection(from: .bookshelf, to: .settings) == 1)
+        #expect(MainTabView.transitionDirection(from: .settings, to: .journal) == -1)
+        #expect(MainTabView.transitionDirection(from: .aiCompanion, to: .bookshelf) == -1)
+        #expect(MainTabView.transitionDirection(from: .discover, to: .discover) == 0)
+        #expect(MainTabView.transitionDirection(from: .bookshelf, to: .search) == 0)
+        #expect(MainTabView.transitionDirection(from: .search, to: .aiCompanion) == 0)
+    }
 }

@@ -234,6 +234,7 @@ struct ReadingStatsView: View {
                 .adaptiveCenteredContent(maxWidth: 920)
             }
             .trackDockScrollCollapse()
+            .tabForegroundEntrance(for: .journal, enabled: isRootTab)
         }
         )
         .navigationTitle("阅读手帐")

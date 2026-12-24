@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
-  BUCKET: R2Bucket;
+  BUCKET?: R2Bucket;
+  STORAGE_KV?: KVNamespace;
   ASSETS: Fetcher;
 
   APP_NAME: string;

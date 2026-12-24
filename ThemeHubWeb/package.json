@@ -13,18 +13,11 @@
     "db:migrate:remote": "wrangler d1 migrations apply guanye-theme-hub-db --remote"
   },
   "dependencies": {
-    "hono": "^4.7.4",
-    "jszip": "^3.10.1",
-    "lucide-react": "^0.475.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "hono": "^4.7.4"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.1.0",
     "@cloudflare/workers-types": "^4.20250408.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "wrangler": "^4.10.0"

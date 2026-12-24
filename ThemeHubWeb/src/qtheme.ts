@@ -1,5 +1,3 @@
-import JSZip from "jszip";
-
 export interface ParsedQThemeMetadata {
   name: string;
   tagline: string;
@@ -12,19 +10,67 @@ export interface ParsedQThemeMetadata {
 }
 
 /**
- * Inspects a `.qtheme` archive directly in the browser before upload so users get instant
- * auto-filled name/tagline/palette preview and fail fast on invalid files.
+ * Extracts `theme.json` from a `.qtheme` ZIP archive using the browser's native
+ * `DecompressionStream("deflate-raw")` API (zero third-party bundle overhead).
  */
-export async function parseQThemeFile(file: File): Promise<ParsedQThemeMetadata> {
-  const zip = await JSZip.loadAsync(file);
-  const themeEntry = zip.file("theme.json") ?? zip.file(/theme\.json$/i)[0];
-  if (!themeEntry) {
-    throw new Error("压缩包内未找到 theme.json，请确认是从观页导出的 .qtheme 主题包");
+async function extractThemeJsonFromZip(bytes: Uint8Array): Promise<string> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // Locate End of Central Directory signature (0x06054b50)
+  const minOffset = Math.max(0, bytes.length - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
   }
-  const raw = await themeEntry.async("string");
+  if (eocdOffset < 0) {
+    throw new Error("无效的 ZIP / .qtheme 归档结构");
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let offset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder();
+
+  for (let i = 0; i < totalEntries && offset + 46 <= bytes.length; i++) {
+    if (view.getUint32(offset, true) !== 0x02014b50) break;
+    const method = view.getUint16(offset + 10, true);
+    const compSize = view.getUint32(offset + 20, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const localHeaderOffset = view.getUint32(offset + 42, true);
+    const entryName = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
+    offset += 46 + nameLen + extraLen + commentLen;
+
+    if (entryName === "theme.json" || entryName.toLowerCase().endsWith("/theme.json")) {
+      const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+      const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const slice = bytes.subarray(dataStart, dataStart + compSize);
+      if (method === 0) {
+        return decoder.decode(slice);
+      }
+      if (method === 8) {
+        const ds = new DecompressionStream("deflate-raw");
+        const stream = new Blob([new Uint8Array(slice)]).stream().pipeThrough(ds);
+        return await new Response(stream).text();
+      }
+      throw new Error(`不支持的压缩方式 (${method})`);
+    }
+  }
+  throw new Error("压缩包内未找到 theme.json，请确认是从观页导出的 .qtheme 主题包");
+}
+
+export async function parseQThemeFile(file: File): Promise<ParsedQThemeMetadata> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const raw = await extractThemeJsonFromZip(bytes);
   const parsed = JSON.parse(raw) as Record<string, unknown>;
 
-  const name = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : file.name.replace(/\.qtheme$/i, "");
+  const name =
+    typeof parsed.name === "string" && parsed.name.trim()
+      ? parsed.name.trim()
+      : file.name.replace(/\.qtheme$/i, "");
   const tagline = typeof parsed.tagline === "string" ? parsed.tagline.trim() : "";
   const baseSkin = typeof parsed.baseSkin === "string" ? parsed.baseSkin : "pureGlass";
   const schemaVersion = typeof parsed.version === "number" ? parsed.version : 5;
@@ -54,7 +100,6 @@ export async function parseQThemeFile(file: File): Promise<ParsedQThemeMetadata>
   };
 }
 
-/** Downscales & encodes user-selected preview screenshots to WebP (<= 1080px wide) before upload. */
 export async function compressPreviewImage(file: File): Promise<File> {
   if (!file.type.startsWith("image/")) {
     throw new Error("请选择图片文件作为预览图");
@@ -72,9 +117,7 @@ export async function compressPreviewImage(file: File): Promise<File> {
     if (!ctx) return file;
     ctx.drawImage(bitmap, 0, 0, width, height);
 
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), "image/webp", 0.84)
-    );
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/webp", 0.84));
     if (!blob || blob.size === 0) return file;
     return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".webp", { type: "image/webp" });
   } finally {

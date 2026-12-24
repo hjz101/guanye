@@ -1,10 +1,17 @@
 import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
 import { cloudflare } from "@cloudflare/vite-plugin";
 
 export default defineConfig({
-  plugins: [react(), cloudflare()],
+  plugins: [cloudflare()],
+  environments: {
+    guanye_theme_hub: {
+      build: {
+        minify: "esbuild",
+      },
+    },
+  },
   build: {
+    minify: "esbuild",
     sourcemap: false,
   },
 });

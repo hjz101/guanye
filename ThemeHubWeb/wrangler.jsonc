@@ -4,6 +4,12 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-24",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "themes.huaiju.xyz",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": "./dist/client",
     "not_found_handling": "single-page-application",
@@ -20,20 +26,20 @@
     {
       "binding": "DB",
       "database_name": "guanye-theme-hub-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "188bea7b-3240-4759-8d93-174ed28e4fb6",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
+  "kv_namespaces": [
     {
-      "binding": "BUCKET",
-      "bucket_name": "guanye-theme-hub-files"
+      "binding": "STORAGE_KV",
+      "id": "ded230e6102c4c14ab422ec38fd28741"
     }
   ],
   "vars": {
     "APP_NAME": "观页主题广场",
-    "PUBLIC_BASE_URL": "",
-    "ADMIN_EMAILS": "",
-    "RESEND_FROM_EMAIL": "Guanye Theme Hub <noreply@guanye.app>"
+    "PUBLIC_BASE_URL": "https://themes.huaiju.xyz",
+    "ADMIN_EMAILS": "huaijuzhi101@gmail.com",
+    "RESEND_FROM_EMAIL": "Guanye Theme Hub <noreply@huaiju.xyz>"
   }
 }

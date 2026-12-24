@@ -1,6 +1,8 @@
 # 观页主题广场 (`ThemeHubWeb`)
 
-单 Cloudflare Worker 全栈架构（**Workers Static Assets + Hono API + D1 SQLite + R2**），零出口流量费，支持注册上传 `.qtheme`、在线预览、作者推新版更新与观页 iOS App 内一键安装/更新。
+单 Cloudflare Worker 全栈架构（**Workers Static Assets + Hono API + D1 SQLite + KV / R2**），零出口流量费，支持注册上传 `.qtheme`、在线预览、作者推新版更新与观页 iOS App 内一键安装/更新。
+
+> 存储自动适配：默认使用 Workers KV（`STORAGE_KV`，免费层 1 GB、单文件上限 25 MiB）；若账号已在 Cloudflare Dashboard 开通 R2，只需在 `wrangler.jsonc` 添加 `r2_buckets`（binding 名 `BUCKET`），Worker 会自动优先切换至 R2。
 
 ## 本地运行
 

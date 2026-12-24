@@ -1748,6 +1748,10 @@ struct ThemePackTests {
 
         // Simulate remote catalog advertising v2 -> ThemeStoreClient detects update
         let storeClient = ThemeStoreClient(defaults: defaults)
+        #expect(storeClient.activeSource?.catalogURL == "https://themes.huaiju.xyz/catalog.json")
+        #expect(storeClient.activeSource?.isBuiltIn == true)
+        storeClient.removeSource(id: ThemeStoreClient.defaultOfficialSource.id)
+        #expect(storeClient.sources.contains(where: { $0.id == ThemeStoreClient.defaultOfficialSource.id }))
         storeClient.catalogsByURL[catalogURL] = ThemeStoreCatalogPayload(
             catalogVersion: 1,
             hubName: "测试广场",

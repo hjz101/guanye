@@ -1,3 +1,4 @@
+import { blobStorage } from "./storage";
 import type { CatalogThemeEntry, Env, ThemeCatalogPayload, ThemeRow } from "./types";
 
 export const CATALOG_R2_KEY = "catalog/v1.json";
@@ -64,11 +65,9 @@ export async function rebuildAndPublishCatalog(env: Env, requestUrl: string): Pr
     themes: rows.map((row) => rowToCatalogEntry(row, baseUrl)),
   };
 
-  await env.BUCKET.put(CATALOG_R2_KEY, JSON.stringify(payload), {
-    httpMetadata: {
-      contentType: "application/json; charset=utf-8",
-      cacheControl: "public, max-age=30, stale-while-revalidate=120",
-    },
+  await blobStorage.put(env, CATALOG_R2_KEY, JSON.stringify(payload), {
+    contentType: "application/json; charset=utf-8",
+    cacheControl: "public, max-age=30, stale-while-revalidate=120",
   });
 
   return payload;

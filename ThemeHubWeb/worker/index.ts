@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import { CATALOG_R2_KEY, rebuildAndPublishCatalog, resolvePublicBaseUrl, rowToCatalogEntry } from "./catalog";
+import { blobStorage } from "./storage";
 import {
   DAILY_UPLOAD_LIMIT,
   MAX_PREVIEW_BYTES,
@@ -102,7 +103,7 @@ app.get("/api/v1/config", (c) => {
 });
 
 app.get("/catalog.json", async (c) => {
-  const cached = await c.env.BUCKET.get(CATALOG_R2_KEY);
+  const cached = await blobStorage.get(c.env, CATALOG_R2_KEY);
   if (cached) {
     return new Response(cached.body, {
       headers: {
@@ -123,18 +124,18 @@ app.get("/files/*", async (c) => {
   if (!key || key.includes("..") || key.startsWith("/")) {
     return c.json({ error: "Invalid file path" }, 400);
   }
-  const obj = await c.env.BUCKET.get(key);
+  const obj = await blobStorage.get(c.env, key);
   if (!obj) {
     return c.json({ error: "File not found" }, 404);
   }
   const headers = new Headers();
-  obj.writeHttpMetadata(headers);
-  if (!headers.has("Content-Type")) {
-    headers.set("Content-Type", key.endsWith(".qtheme") ? "application/octet-stream" : "image/webp");
-  }
+  headers.set(
+    "Content-Type",
+    obj.contentType || (key.endsWith(".qtheme") ? "application/octet-stream" : "image/webp")
+  );
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("Access-Control-Allow-Origin", "*");
-  headers.set("ETag", obj.httpEtag);
+  if (obj.etag) headers.set("ETag", obj.etag);
   return new Response(obj.body, { headers });
 });
 
@@ -478,7 +479,7 @@ app.get("/api/v1/themes/:id/download", async (c) => {
     return c.json({ error: "主题不存在或已下架" }, 404);
   }
 
-  const obj = await c.env.BUCKET.get(row.current_r2_key);
+  const obj = await blobStorage.get(c.env, row.current_r2_key);
   if (!obj) {
     return c.json({ error: "主题包文件缺失" }, 404);
   }
@@ -512,7 +513,7 @@ async function checkDailyUploadQuota(db: D1Database, user: UserRow): Promise<boo
 }
 
 async function uploadPreviewFiles(
-  bucket: R2Bucket,
+  env: Env,
   themeId: string,
   revision: number,
   files: File[]
@@ -531,11 +532,9 @@ async function uploadPreviewFiles(
       return { ok: false, error: `第 ${i + 1} 张预览图格式不受支持（仅限 WebP / PNG / JPEG）` };
     }
     const key = `previews/${themeId}/r${revision}_${i + 1}_${randomTokenHex(4)}.${detected.ext}`;
-    await bucket.put(key, buf, {
-      httpMetadata: {
-        contentType: detected.contentType,
-        cacheControl: "public, max-age=31536000, immutable",
-      },
+    await blobStorage.put(env, key, buf, {
+      contentType: detected.contentType,
+      cacheControl: "public, max-age=31536000, immutable",
     });
     keys.push(key);
   }
@@ -589,16 +588,14 @@ app.post("/api/v1/themes", async (c) => {
   const r2Key = `archives/${themeId}/r1_${sha256.slice(0, 12)}.qtheme`;
 
   const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
-  const uploadedPreviews = await uploadPreviewFiles(c.env.BUCKET, themeId, 1, previewFields);
+  const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, 1, previewFields);
   if (!uploadedPreviews.ok) {
     return c.json({ error: uploadedPreviews.error }, 400);
   }
 
-  await c.env.BUCKET.put(r2Key, archiveBytes, {
-    httpMetadata: {
-      contentType: "application/octet-stream",
-      cacheControl: "public, max-age=31536000, immutable",
-    },
+  await blobStorage.put(c.env, r2Key, archiveBytes, {
+    contentType: "application/octet-stream",
+    cacheControl: "public, max-age=31536000, immutable",
   });
 
   const nowIso = new Date().toISOString();
@@ -702,16 +699,14 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   let previewKeysJson = existing.preview_keys_json;
   const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
   if (previewFields.length > 0) {
-    const uploadedPreviews = await uploadPreviewFiles(c.env.BUCKET, themeId, nextRevision, previewFields);
+    const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, nextRevision, previewFields);
     if (!uploadedPreviews.ok) return c.json({ error: uploadedPreviews.error }, 400);
     previewKeysJson = JSON.stringify(uploadedPreviews.keys);
   }
 
-  await c.env.BUCKET.put(r2Key, archiveBytes, {
-    httpMetadata: {
-      contentType: "application/octet-stream",
-      cacheControl: "public, max-age=31536000, immutable",
-    },
+  await blobStorage.put(c.env, r2Key, archiveBytes, {
+    contentType: "application/octet-stream",
+    cacheControl: "public, max-age=31536000, immutable",
   });
 
   const nowIso = new Date().toISOString();
@@ -779,7 +774,7 @@ app.delete("/api/v1/themes/:id", async (c) => {
 
   await c.env.DB.prepare(`DELETE FROM themes WHERE id = ?`).bind(themeId).run();
   if (r2Keys.length > 0) {
-    c.executionCtx.waitUntil(c.env.BUCKET.delete(r2Keys));
+    c.executionCtx.waitUntil(blobStorage.deleteMany(c.env, r2Keys));
   }
   await rebuildAndPublishCatalog(c.env, c.req.url);
   return c.json({ ok: true });

@@ -88,6 +88,12 @@ enum ThemeStoreError: LocalizedError {
 final class ThemeStoreClient {
     static let shared = ThemeStoreClient()
     static let maxArchiveBytes = 25 * 1024 * 1024
+    static let defaultOfficialSource = ThemeStoreSource(
+        id: "official-guanye-hub",
+        name: "观页官方主题广场",
+        catalogURL: "https://themes.huaiju.xyz/catalog.json",
+        isBuiltIn: true
+    )
 
     private enum Keys {
         static let sources = "themeStore.sources.v1"
@@ -114,14 +120,23 @@ final class ThemeStoreClient {
     init(defaults: UserDefaults = .standard, session: URLSession = .shared) {
         self.defaults = defaults
         self.session = session
+        var loaded: [ThemeStoreSource] = []
         if let data = defaults.data(forKey: Keys.sources),
-           let decoded = try? JSONDecoder().decode([ThemeStoreSource].self, from: data),
-           !decoded.isEmpty {
-            self.sources = decoded
-        } else {
-            self.sources = []
+           let decoded = try? JSONDecoder().decode([ThemeStoreSource].self, from: data) {
+            loaded = decoded
         }
-        self.activeSourceID = defaults.string(forKey: Keys.activeSourceID) ?? self.sources.first?.id ?? ""
+        let hasOfficial = loaded.contains {
+            $0.id == Self.defaultOfficialSource.id
+            || $0.catalogURL.caseInsensitiveCompare(Self.defaultOfficialSource.catalogURL) == .orderedSame
+        }
+        if !hasOfficial {
+            loaded.insert(Self.defaultOfficialSource, at: 0)
+        }
+        self.sources = loaded
+        self.activeSourceID = defaults.string(forKey: Keys.activeSourceID) ?? loaded.first?.id ?? ""
+        if !loaded.contains(where: { $0.id == self.activeSourceID }) {
+            self.activeSourceID = loaded.first?.id ?? ""
+        }
         if let cacheData = defaults.data(forKey: Keys.cachedCatalogs),
            let decoded = try? JSONDecoder().decode([String: ThemeStoreCatalogPayload].self, from: cacheData) {
             self.catalogsByURL = decoded
@@ -191,10 +206,11 @@ final class ThemeStoreClient {
 
     func removeSource(id: String) {
         if let removed = sources.first(where: { $0.id == id }) {
+            guard !removed.isBuiltIn else { return }
             catalogsByURL.removeValue(forKey: removed.catalogURL)
             persistCachedCatalogs()
         }
-        sources.removeAll { $0.id == id }
+        sources.removeAll { $0.id == id && !$0.isBuiltIn }
         if activeSourceID == id {
             activeSourceID = sources.first?.id ?? ""
         }

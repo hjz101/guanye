@@ -110,7 +110,7 @@ extension ReaderViewModel {
                 if latestConfig != config
                     || abs(latestSize.width - effectiveSize.width) > 0.5
                     || abs(latestSize.height - effectiveSize.height) > 0.5 {
-                    self.repaginate(preservingOffset: true)
+                    self.scheduleBackgroundRepagination(debounceMilliseconds: 0)
                     return
                 }
                 self.commitRepaginatedResult(

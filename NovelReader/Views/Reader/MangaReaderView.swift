@@ -22,7 +22,6 @@ struct MangaReaderView: View {
     @Environment(TTSPlayer.self) var ttsPlayer
     @Environment(ReaderSettingsStore.self) private var settings
     private let eyeCare = EyeCareSettingsStore.shared
-    @Query var sourceRecords: [BookSourceRecord]
 
     let book: Book
     var chapterResolver: ((BookDescriptor) async throws -> [ChapterMeta])? = nil

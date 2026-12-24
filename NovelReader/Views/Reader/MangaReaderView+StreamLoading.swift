@@ -33,7 +33,13 @@ extension MangaReaderView {
     }
 
     private func resolveProvider() -> LegadoProvider? {
-        guard let rec = sourceRecords.first(where: { $0.sourceURL == book.sourceIdentifier }),
+        let targetURL = book.sourceIdentifier
+        guard !targetURL.isEmpty else { return nil }
+        var descriptor = FetchDescriptor<BookSourceRecord>(
+            predicate: #Predicate { $0.sourceURL == targetURL }
+        )
+        descriptor.fetchLimit = 1
+        guard let rec = (try? modelContext.fetch(descriptor).first),
               let src = rec.parsedSource else {
             return nil
         }

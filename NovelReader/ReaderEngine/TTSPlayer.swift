@@ -55,36 +55,37 @@ final class TTSPlayer: NSObject {
 
     let environment: TTSPlaybackEnvironment
     var synthesizer: any TTSSpeechOutput { environment.speech }
-    var audioPlayer: (any TTSAudioClip)?
-    var previewAudioPlayer: (any TTSAudioClip)?
-    var previewToken: UUID?
-    var previewContinuation: CheckedContinuation<Void, any Error>?
-    var resumeTask: Task<Void, Never>?
-    var audioSessionEpoch: Int = 0
-    var streamPlayer: AVPlayer?
-    var cachedAudioFile: AudioEpisodeCache.PlaybackFile?
-    var streamTimeObserver: Any?
-    var streamEndObserver: NSObjectProtocol?
-    var streamStatusObservation: NSKeyValueObservation?
-    var streamPlaybackObservation: NSKeyValueObservation?
-    var isPreparingStream = false
-    var currentChapterBaseOffset: Double = 0
+    @ObservationIgnored var audioPlayer: (any TTSAudioClip)?
+    @ObservationIgnored var previewAudioPlayer: (any TTSAudioClip)?
+    @ObservationIgnored var previewToken: UUID?
+    @ObservationIgnored var previewContinuation: CheckedContinuation<Void, any Error>?
+    @ObservationIgnored var resumeTask: Task<Void, Never>?
+    @ObservationIgnored var audioSessionEpoch: Int = 0
+    @ObservationIgnored var streamPlayer: AVPlayer?
+    @ObservationIgnored var cachedAudioFile: AudioEpisodeCache.PlaybackFile?
+    @ObservationIgnored var streamTimeObserver: Any?
+    @ObservationIgnored var streamEndObserver: NSObjectProtocol?
+    @ObservationIgnored var streamStatusObservation: NSKeyValueObservation?
+    @ObservationIgnored var streamPlaybackObservation: NSKeyValueObservation?
+    @ObservationIgnored var isPreparingStream = false
+    @ObservationIgnored var currentChapterBaseOffset: Double = 0
     /// 分段声明的本段时长（本地音频 `byteLength`，单位秒）；整文件播放为 0。
-    var currentChapterDeclaredSeconds: Double = 0
-    var currentChapterEndOffset: Double? = nil
-    var lastPersistedAudioSecond: Int = -1
-    var pausedAt: Date? = nil
-    var interruptedPlaybackEpoch: Int?
-    var interruptionInProgress = false
-    var listeningRecorder = ReadingIntervalRecorder()
-    var previewAutoAdd = PreviewAutoAddTimer()
-    var cachedArtworkBookID: UUID? = nil
-    var cachedNowPlayingArtwork: MPMediaItemArtwork? = nil
-    var nextEpisodePrefetchTask: Task<Void, Never>? = nil
-    var batchEpisodeCacheTask: Task<Void, Never>? = nil
-    nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
-    nonisolated(unsafe) var routeChangeObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var episodeCacheObserver: NSObjectProtocol?
+    @ObservationIgnored var currentChapterDeclaredSeconds: Double = 0
+    @ObservationIgnored var currentChapterEndOffset: Double? = nil
+    @ObservationIgnored var lastPersistedAudioSecond: Int = -1
+    @ObservationIgnored var pausedAt: Date? = nil
+    @ObservationIgnored var interruptedPlaybackEpoch: Int?
+    @ObservationIgnored var interruptionInProgress = false
+    @ObservationIgnored var listeningRecorder = ReadingIntervalRecorder()
+    @ObservationIgnored var previewAutoAdd = PreviewAutoAddTimer()
+    @ObservationIgnored var cachedArtworkBookID: UUID? = nil
+    @ObservationIgnored var cachedNowPlayingArtwork: MPMediaItemArtwork? = nil
+    @ObservationIgnored var nextEpisodePrefetchTask: Task<Void, Never>? = nil
+    @ObservationIgnored var batchEpisodeCacheTask: Task<Void, Never>? = nil
+    @ObservationIgnored nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) var routeChangeObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var episodeCacheObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
     let defaults: UserDefaults
 
     // MARK: - Playback State
@@ -268,9 +269,9 @@ final class TTSPlayer: NSObject {
     var onRequestNextChapter: (() -> Void)?
     var onRequestPreviousChapter: (() -> Void)?
 
-    var sleepTimerTask: Task<Void, Never>?
-    var chapterLoadTask: Task<Void, Never>?
-    var synthesisTask: Task<Void, Never>?
+    @ObservationIgnored var sleepTimerTask: Task<Void, Never>?
+    @ObservationIgnored var chapterLoadTask: Task<Void, Never>?
+    @ObservationIgnored var synthesisTask: Task<Void, Never>?
     @ObservationIgnored var inFlightPrefetches: [String: Task<Data, any Error>] = [:]
     @ObservationIgnored var activeSynthesisKey: String? = nil
     /// Pre-decoded next `TTSAudioClip` (prepared while current clip plays) for near-0ms gapless handoff.
@@ -278,21 +279,21 @@ final class TTSPlayer: NSObject {
     @ObservationIgnored var preparedNextClip: (any TTSAudioClip)? = nil
     /// Low-priority background chapter warm-up task writing upcoming multi-character segments to disk cache.
     @ObservationIgnored var chapterWarmupTask: Task<Void, Never>? = nil
-    var playbackEpoch: Int = 0
-    var chapterLoadEpoch: Int = 0
+    @ObservationIgnored var playbackEpoch: Int = 0
+    @ObservationIgnored var chapterLoadEpoch: Int = 0
 
     /// Ordered pieces of the current paragraph. Single-voice playback is one `.narration` piece, so
     /// the pipeline has exactly one shape and progress stays anchored to `currentParagraphIndex`.
-    var currentSegments: [TTSDialogueSegment] = []
-    var currentSegmentIndex: Int = 0
+    @ObservationIgnored var currentSegments: [TTSDialogueSegment] = []
+    @ObservationIgnored var currentSegmentIndex: Int = 0
     /// Synthesis speed baked into the currently playing `audioPlayer` clip (1.0 if server didn't scale speed).
-    var activeClipSynthesizedRate: Double = 1.0
+    @ObservationIgnored var activeClipSynthesizedRate: Double = 1.0
     /// Set when the user changes `rateMultiplier` while paused on `AVSpeechSynthesizer` so resume speaks at the new rate.
-    var needsRestartForRateOnResume: Bool = false
+    @ObservationIgnored var needsRestartForRateOnResume: Bool = false
 
     // Lightweight in-memory LRU cache for recently synthesized remote audio chunks
-    var audioCache: [String: Data] = [:]
-    var audioCacheOrder: [String] = []
+    @ObservationIgnored var audioCache: [String: Data] = [:]
+    @ObservationIgnored var audioCacheOrder: [String] = []
     var maxCachedClips: Int { max(24, prefetchLookaheadCount * 3) }
     /// User-configurable rolling segment lookahead count (2 / 4 / 6 / 8 / 12 segments).
     var prefetchLookaheadCount: Int {
@@ -456,9 +457,21 @@ final class TTSPlayer: NSObject {
         episodeCacheObserver = NotificationCenter.default.addObserver(forName: AudioEpisodeCache.didChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshCachedEpisodeIndices() }
         }
+        memoryWarningObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.audioCache.removeAll()
+                self.audioCacheOrder.removeAll()
+                self.preparedNextClipKey = nil
+                self.preparedNextClip = nil
+            }
+        }
     }
 
     deinit {
+        if let obs = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
         if let obs = interruptionObserver {
             NotificationCenter.default.removeObserver(obs)
         }

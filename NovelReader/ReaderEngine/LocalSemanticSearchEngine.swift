@@ -141,6 +141,7 @@ enum LocalSemanticSearchEngine {
 
         var chunks: [SemanticSearchChunk] = []
         for chapter in chapters {
+            if Task.isCancelled { return [] }
             if let limitIdx = maxChapterIndex, chapter.index > limitIdx {
                 continue
             }
@@ -150,9 +151,15 @@ enum LocalSemanticSearchEngine {
                 content: chapter.content
             ))
         }
-        guard !chunks.isEmpty else { return [] }
+        guard !chunks.isEmpty, !Task.isCancelled else { return [] }
 
-        let tokenizedDocs = chunks.map { tokenize($0.text) }
+        var tokenizedDocs: [[String]] = []
+        tokenizedDocs.reserveCapacity(chunks.count)
+        for chunk in chunks {
+            if Task.isCancelled { return [] }
+            tokenizedDocs.append(tokenize(chunk.text))
+        }
+        guard !Task.isCancelled else { return [] }
         let rawBM25 = bm25Scores(queryTokens: queryTokens, documents: tokenizedDocs)
 
         // Stage 1: Recall top 120 BM25 candidates

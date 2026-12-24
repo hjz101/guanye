@@ -214,6 +214,7 @@ extension ReaderView {
                 }
             }
             .onDisappear {
+                teleprompter.stop()
                 vm.cancelVerticalAppend()
             }
             .onChange(of: ttsPlayer.currentParagraphIndex) { _, _ in

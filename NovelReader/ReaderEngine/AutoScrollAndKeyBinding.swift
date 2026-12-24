@@ -52,9 +52,14 @@ final class TeleprompterAutoScroller {
     }
 
     @ObservationIgnored var onTick: ((CGFloat) -> Void)?
-    @ObservationIgnored private var displayLink: CADisplayLink?
+    @ObservationIgnored nonisolated(unsafe) private var displayLink: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval = 0
-    @ObservationIgnored private var resumeTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var resumeTask: Task<Void, Never>?
+
+    deinit {
+        resumeTask?.cancel()
+        displayLink?.invalidate()
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

@@ -29,7 +29,7 @@ extension ReaderView {
                     currentChapterIndex: vm.currentChapterIndex,
                     currentChapterTitle: vm.currentChapterTitle,
                     currentChapterParagraphs: vm.cleanedParagraphs,
-                    currentChapterReadText: vm.aiReadContextText,
+                    currentChapterReadTextProvider: { vm.aiReadContextText },
                     palette: palette,
                     hidden: showHUD
                         || sheetRouter.isSettingsPresented

@@ -92,7 +92,7 @@ struct ReaderAIMascotOrbHostView: View {
     let currentChapterIndex: Int
     let currentChapterTitle: String
     let currentChapterParagraphs: [String]
-    let currentChapterReadText: String
+    let currentChapterReadTextProvider: () -> String
     let palette: AppSkinPalette
     let hidden: Bool
     let ttsPlayer: TTSPlayer
@@ -928,7 +928,7 @@ struct ReaderAIMascotOrbHostView: View {
         collector.collect(
             book: book,
             throughChapterIndex: currentChapterIndex,
-            currentChapterReadText: currentChapterReadText,
+            currentChapterReadText: currentChapterReadTextProvider(),
             forceRecollectCurrent: forceRecollectCurrent,
             modelContext: modelContext
         )
@@ -958,7 +958,7 @@ struct ReaderAIMascotOrbHostView: View {
         collector.collect(
             book: book,
             throughChapterIndex: highestVerified,
-            currentChapterReadText: currentChapterReadText,
+            currentChapterReadText: currentChapterReadTextProvider(),
             forceRecollectCurrent: false,
             silent: true,
             modelContext: modelContext

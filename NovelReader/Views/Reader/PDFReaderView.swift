@@ -176,7 +176,7 @@ struct PDFReaderView: View {
             if !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
                 pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
             }
-            load()
+            await load()
         }
         .onChange(of: settings.keepScreenAwake) { _, _ in syncPDFIdleTimer() }
         .onChange(of: appPrivacyLocked) { _, locked in
@@ -491,15 +491,28 @@ struct PDFReaderView: View {
         }.studyListRow(palette)
     }
 
-    private func load() {
-        guard let document = PDFDocument(url: pdfURL), document.pageCount > 0 else {
+    private struct LoadedPDFResult: @unchecked Sendable {
+        let document: PDFDocument
+        let outline: [(title: String, pageIndex: Int)]
+    }
+
+    private func load() async {
+        let targetURL = pdfURL
+        let loaded: LoadedPDFResult? = await Task.detached(priority: .userInitiated) {
+            guard let document = PDFDocument(url: targetURL), document.pageCount > 0 else { return nil }
+            let outline = LocalPDFProvider.flattenOutline(document)
+            return LoadedPDFResult(document: document, outline: outline)
+        }.value
+        guard !Task.isCancelled else { return }
+        guard let loaded else {
             loadError = "PDF 无法打开，文件可能已损坏或被移动"
             return
         }
+        let document = loaded.document
         pageCount = document.pageCount
         self.document = document
         searchController = PDFSearchController(document: document)
-        outline = LocalPDFProvider.flattenOutline(document)
+        outline = loaded.outline
         // Restore the saved position, unless an explicit jump was requested.
         let saved = min(max(0, book.currentChapterIndex), document.pageCount - 1)
         pageIndex = min(max(0, initialPageIndex ?? saved), document.pageCount - 1)
@@ -556,7 +569,7 @@ private struct PDFKitView: UIViewRepresentable {
         view.backgroundColor = UIColor(background)
         view.pageShadowsEnabled = true
         if autoCropMargins {
-            applyCropPreference(to: document, around: pageIndex, enabled: true, coordinator: context.coordinator)
+            applyCropPreference(to: document, in: view, around: pageIndex, enabled: true, relayoutOnComplete: true, coordinator: context.coordinator)
             context.coordinator.lastCroppedPageIndex = pageIndex
         }
         applyDisplayMode(to: view, pageIndex: pageIndex)
@@ -610,13 +623,15 @@ private struct PDFKitView: UIViewRepresentable {
         if autoCropToggled || needsWindowCrop {
             applyCropPreference(
                 to: document,
+                in: view,
                 around: clamped,
                 enabled: autoCropMargins,
+                relayoutOnComplete: autoCropToggled,
                 coordinator: context.coordinator
             )
             context.coordinator.appliedAutoCrop = autoCropMargins
             context.coordinator.lastCroppedPageIndex = autoCropMargins ? clamped : nil
-            if autoCropToggled {
+            if autoCropToggled && !autoCropMargins {
                 view.layoutDocumentView()
                 view.autoScales = true
             }
@@ -642,29 +657,62 @@ private struct PDFKitView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        coordinator.cropTask?.cancel()
+        coordinator.cropTask = nil
         NotificationCenter.default.removeObserver(coordinator, name: .PDFViewPageChanged, object: view)
         coordinator.pdfView = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(pageIndex: $pageIndex, onSingleTap: onSingleTap) }
 
+    private struct SendablePDFPageWork: @unchecked Sendable {
+        let index: Int
+        let page: PDFPage
+        let cacheKey: String
+    }
+
     private func applyCropPreference(
         to document: PDFDocument,
+        in view: PDFView,
         around centerIndex: Int,
         enabled: Bool,
+        relayoutOnComplete: Bool,
         coordinator: Coordinator
     ) {
+        coordinator.cropTask?.cancel()
+        coordinator.cropTask = nil
         if enabled {
             let lower = max(0, centerIndex - 2)
             let upper = min(document.pageCount - 1, centerIndex + 3)
             guard lower <= upper else { return }
+            var pending: [SendablePDFPageWork] = []
             for idx in lower...upper {
                 guard let page = document.page(at: idx) else { continue }
                 if coordinator.originalCropBoxes[idx] == nil {
                     coordinator.originalCropBoxes[idx] = page.bounds(for: .cropBox)
                 }
-                let box = PDFSmartReflowEngine.shared.pdfCropBox(for: page, cacheKey: "\(bookID.uuidString)-p\(idx)")
-                page.setBounds(box, for: .cropBox)
+                pending.append(SendablePDFPageWork(index: idx, page: page, cacheKey: "\(bookID.uuidString)-p\(idx)"))
+            }
+            guard !pending.isEmpty else { return }
+            coordinator.cropTask = Task.detached(priority: .userInitiated) { [weak view] in
+                var computed: [(Int, PDFPage, CGRect)] = []
+                for item in pending {
+                    if Task.isCancelled { return }
+                    let box = PDFSmartReflowEngine.shared.pdfCropBox(for: item.page, cacheKey: item.cacheKey)
+                    computed.append((item.index, item.page, box))
+                }
+                guard !Task.isCancelled else { return }
+                let results = computed
+                await MainActor.run {
+                    guard !Task.isCancelled, let view else { return }
+                    for (_, page, box) in results {
+                        page.setBounds(box, for: .cropBox)
+                    }
+                    if relayoutOnComplete {
+                        view.layoutDocumentView()
+                        view.autoScales = true
+                    }
+                }
             }
         } else {
             for (idx, originalBox) in coordinator.originalCropBoxes {
@@ -683,6 +731,7 @@ private struct PDFKitView: UIViewRepresentable {
         var appliedAutoCrop: Bool = false
         var lastCroppedPageIndex: Int?
         var originalCropBoxes: [Int: CGRect] = [:]
+        var cropTask: Task<Void, Never>?
         var appliedSelection: PDFSelection?
         let onSingleTap: () -> Void
         weak var pdfView: PDFView?

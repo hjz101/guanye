@@ -215,6 +215,7 @@ struct InBookSearchSheet: View {
             if mode == .semantic {
                 var inputs: [LocalSemanticSearchEngine.ChapterInput] = []
                 for entry in chapterPayload {
+                    if Task.isCancelled { return [] }
                     if let maxChapter, entry.position > maxChapter { continue }
                     let text: String
                     if let cached = entry.cached, !cached.isEmpty {

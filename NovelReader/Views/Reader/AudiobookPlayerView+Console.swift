@@ -20,47 +20,33 @@ extension AudiobookPlayerView {
             // Isolated 250ms playback scrubber so periodic ticks never invalidate AudiobookPlayerView or its TOC sheet.
             AudiobookProgressScrubberView(palette: palette)
 
-            // 5-Key Primary Transport
+            // 5-Key Primary Transport (unified Liquid Glass buttons flanking the primary play orb)
             HStack(spacing: 0) {
-                Button {
+                transportButton(
+                    symbol: "backward.end.fill",
+                    label: player.isAudioStreamMode ? "上集" : "上章",
+                    enabled: player.canGoPreviousChapter && !player.isLoadingChapter
+                ) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
                     player.previousChapter()
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "backward.end.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text(player.isAudioStreamMode ? "上集" : "上章")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .foregroundStyle(player.canGoPreviousChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
-                    .frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain)
-                .disabled(!player.canGoPreviousChapter || player.isLoadingChapter)
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                Button {
+                transportButton(
+                    symbol: player.isAudioStreamMode ? "gobackward.\(player.audioSkipStepSeconds)" : "gobackward",
+                    label: player.isAudioStreamMode ? "后退\(player.audioSkipStepSeconds)秒" : "上一段",
+                    enabled: !player.isLoadingChapter
+                ) {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     if player.isAudioStreamMode {
                         player.skipAudio(by: -Double(player.audioSkipStepSeconds))
                     } else {
                         player.previousParagraph()
                     }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: player.isAudioStreamMode ? "gobackward.\(player.audioSkipStepSeconds)" : "gobackward")
-                            .font(.system(size: 17, weight: .semibold))
-                        Text(player.isAudioStreamMode ? "后退\(player.audioSkipStepSeconds)秒" : "上一段")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 58, height: 48)
-                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
                 }
-                .buttonStyle(.plain)
-                .disabled(player.isLoadingChapter)
 
-                Spacer()
+                Spacer(minLength: 6)
 
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.7)
@@ -77,7 +63,7 @@ extension AudiobookPlayerView {
                                 .offset(x: player.isPlaying ? 0 : 2)
                         }
                     }
-                    .frame(width: 66, height: 66)
+                    .frame(width: 64, height: 64)
                     .background(palette.accent, in: Circle())
                     .overlay(
                         Circle().strokeBorder(
@@ -94,45 +80,31 @@ extension AudiobookPlayerView {
                 .buttonStyle(.plain)
                 .accessibilityLabel(player.isPlaying ? "暂停播放" : "开始播放")
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                Button {
+                transportButton(
+                    symbol: player.isAudioStreamMode ? "goforward.\(player.audioSkipStepSeconds)" : "goforward",
+                    label: player.isAudioStreamMode ? "快进\(player.audioSkipStepSeconds)秒" : "下一段",
+                    enabled: !player.isLoadingChapter
+                ) {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     if player.isAudioStreamMode {
                         player.skipAudio(by: Double(player.audioSkipStepSeconds))
                     } else {
                         player.nextParagraph()
                     }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: player.isAudioStreamMode ? "goforward.\(player.audioSkipStepSeconds)" : "goforward")
-                            .font(.system(size: 17, weight: .semibold))
-                        Text(player.isAudioStreamMode ? "快进\(player.audioSkipStepSeconds)秒" : "下一段")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 58, height: 48)
-                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
                 }
-                .buttonStyle(.plain)
-                .disabled(player.isLoadingChapter)
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                Button {
+                transportButton(
+                    symbol: "forward.end.fill",
+                    label: player.isAudioStreamMode ? "下集" : "下章",
+                    enabled: player.canGoNextChapter && !player.isLoadingChapter
+                ) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
                     player.nextChapter()
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "forward.end.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                        Text(player.isAudioStreamMode ? "下集" : "下章")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .foregroundStyle(player.canGoNextChapter ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
-                    .frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain)
-                .disabled(!player.canGoNextChapter || player.isLoadingChapter)
             }
 
             // Utility Action Cards
@@ -235,6 +207,35 @@ extension AudiobookPlayerView {
         .padding(.bottom, 18)
     }
 
+    private func transportButton(
+        symbol: String,
+        label: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .frame(height: 19)
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundStyle(enabled ? palette.inkPrimary : palette.inkMuted.opacity(0.45))
+            .frame(width: 56, height: 50)
+            .liquidGlassSurface(
+                palette,
+                in: RoundedRectangle(cornerRadius: 15, style: .continuous),
+                interactive: enabled
+            )
+            .opacity(enabled ? 1 : 0.65)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
     private func utilityCardButton(
         topText: String?,
         slot: ThemeIconSlot?,
@@ -257,36 +258,41 @@ extension AudiobookPlayerView {
         isHighlighted: Bool
     ) -> some View {
         VStack(spacing: 4) {
-            if let topText {
-                Text(topText)
-                    .font(.caption.monospacedDigit().weight(.bold))
-                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            } else if let slot {
-                ThemeSlotIconView(slot: slot, size: 14, weight: .semibold, fallbackSymbol: fallbackSymbol)
-                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+            Group {
+                if let topText {
+                    Text(topText)
+                        .font(.system(size: 13, weight: .bold).monospacedDigit())
+                        .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                } else if let slot {
+                    ThemeSlotIconView(slot: slot, size: 15, weight: .semibold, customImageSize: 19, fallbackSymbol: fallbackSymbol)
+                        .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                }
             }
+            .frame(height: 20)
+
             Text(label)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 10.5, weight: isHighlighted ? .semibold : .medium))
                 .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
                 .lineLimit(1)
+                .padding(.horizontal, 4)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 52)
         .liquidGlassSurface(
             palette,
             in: RoundedRectangle(cornerRadius: 15, style: .continuous),
-            interactive: true,
-            tintOverride: isHighlighted ? palette.accent.opacity(0.14) : nil
+            interactive: true
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(
-                    isHighlighted ? palette.accent.opacity(0.38) : .clear,
-                    lineWidth: 0.9
-                )
-        )
+        .overlay(alignment: .topTrailing) {
+            if isHighlighted {
+                Circle()
+                    .fill(palette.accent)
+                    .frame(width: 5, height: 5)
+                    .padding(6)
+            }
+        }
     }
 }
 

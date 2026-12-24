@@ -58,19 +58,11 @@ struct AICompanionBookMiniCover: View {
     }
 
     private nonisolated static func loadLocalCover(bookID: UUID, localPath: String?) async -> UIImage? {
-        if let dir = try? LocalFileStorage.bookDirectory(for: bookID) {
-            if let localPath, !localPath.isEmpty {
-                let directURL = dir.appendingPathComponent(localPath)
-                if let data = try? Data(contentsOf: directURL), let img = UIImage(data: data) {
-                    return img
-                }
-            }
-            let standardURL = dir.appendingPathComponent("cover.jpg")
-            if let data = try? Data(contentsOf: standardURL), let img = UIImage(data: data) {
-                return img
-            }
+        if let localPath, !localPath.isEmpty,
+           let img = await LocalCoverImageCache.loadImage(bookID: bookID, relativePath: localPath, isCBZ: false) {
+            return img
         }
-        return nil
+        return await LocalCoverImageCache.loadImage(bookID: bookID, relativePath: "cover.jpg", isCBZ: false)
     }
 }
 
@@ -295,9 +287,17 @@ struct BookAIArchiveDetailView: View {
             )
         }
         .sheet(item: $companionSheetSeed) { seed in
-            let currentChapterTitle = book.sortedChapters.first(where: { $0.index == book.currentChapterIndex })?.title
-                ?? "第 \(book.currentChapterIndex + 1) 章"
-            let currentChapterText = book.sortedChapters.first(where: { $0.index == book.currentChapterIndex })?.cachedContent ?? ""
+            let targetBookID = book.id
+            let targetIdx = book.currentChapterIndex
+            let activeChapter: Chapter? = {
+                var desc = FetchDescriptor<Chapter>(
+                    predicate: #Predicate<Chapter> { $0.book?.id == targetBookID && $0.index == targetIdx }
+                )
+                desc.fetchLimit = 1
+                return try? modelContext.fetch(desc).first
+            }()
+            let currentChapterTitle = activeChapter?.title ?? "第 \(targetIdx + 1) 章"
+            let currentChapterText = activeChapter?.cachedContent ?? ""
             AIReadingCompanionSheet(
                 book: book,
                 currentChapterIndex: book.currentChapterIndex,

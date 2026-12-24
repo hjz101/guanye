@@ -7,7 +7,13 @@ extension BookshelfView {
         let firstChapterURL: String = {
             guard book.sourceType.isLegadoBacked,
                   !book.isAudioBook, !book.isMangaBook, !book.isVideoBook else { return "" }
-            return book.chapters.min(by: { $0.index < $1.index })?.url ?? ""
+            let bookID = book.id
+            var descriptor = FetchDescriptor<Chapter>(
+                predicate: #Predicate<Chapter> { $0.book?.id == bookID },
+                sortBy: [SortDescriptor(\.index)]
+            )
+            descriptor.fetchLimit = 1
+            return (try? modelContext.fetch(descriptor).first)?.url ?? ""
         }()
         let isAudio = book.isAudioBook
             || LegadoProvider.isAudioBookURL(book.bookURL)

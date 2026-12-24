@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -53,6 +54,8 @@ struct BookCoverStudioSheet: View {
     @State private var isGeneratingAI = false
     @State private var aiTask: Task<Void, Never>?
     @State private var showAIConfigPanel = false
+    @State private var stagedImageToken = UUID()
+    @State private var cachedCompositePreview: UIImage?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -63,12 +66,11 @@ struct BookCoverStudioSheet: View {
         if stagedOverlayStyle == .artworkOnly {
             return raw
         }
-        return BookCoverStudioService.renderCompositeCover(
-            artwork: raw,
-            title: book.title,
-            author: book.author,
-            style: stagedOverlayStyle
-        )
+        return cachedCompositePreview ?? raw
+    }
+
+    private var compositePreviewKey: String {
+        "\(stagedImageToken.uuidString)|\(stagedOverlayStyle.rawValue)"
     }
 
     var body: some View {
@@ -131,11 +133,33 @@ struct BookCoverStudioSheet: View {
                     showAIConfigPanel = true
                 }
             }
+            .task(id: compositePreviewKey) {
+                guard let raw = stagedRawImage, stagedOverlayStyle != .artworkOnly else {
+                    cachedCompositePreview = nil
+                    return
+                }
+                let title = book.title
+                let author = book.author
+                let style = stagedOverlayStyle
+                let rendered = await Task.detached(priority: .userInitiated) {
+                    BookCoverStudioService.renderCompositeCover(
+                        artwork: raw,
+                        title: title,
+                        author: author,
+                        style: style
+                    )
+                }.value
+                if !Task.isCancelled {
+                    cachedCompositePreview = rendered
+                }
+            }
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem else { return }
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
-                       let img = UIImage(data: data) {
+                       let img = await Task.detached(priority: .userInitiated, operation: {
+                           Self.downsampledCoverImage(from: data, maxPixelSize: 1200)
+                       }).value {
                         stageImage(img, overlay: .artworkOnly, note: "相册图片")
                     } else {
                         errorMessage = "无法读取所选相册图片"
@@ -354,6 +378,8 @@ struct BookCoverStudioSheet: View {
     private func stageImage(_ image: UIImage, overlay: CoverTitleOverlayStyle, note: String) {
         stagedRawImage = image
         stagedOverlayStyle = overlay
+        stagedImageToken = UUID()
+        cachedCompositePreview = nil
         stagedSourceNote = note
         errorMessage = nil
         statusBanner = nil
@@ -510,6 +536,20 @@ struct BookCoverStudioSheet: View {
             }
         }
     }
+    nonisolated private static func downsampledCoverImage(from data: Data, maxPixelSize: Int) -> UIImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) {
+                return UIImage(cgImage: cg)
+            }
+        }
+        return UIImage(data: data)
+    }
 }
 
 // MARK: - Subviews (kept as separate structs so Body stack frames stay tiny)
@@ -518,25 +558,39 @@ private struct BookCardCoverPreview: View {
     let book: Book
     let palette: AppSkinPalette
 
-    private var localCoverImage: UIImage? {
-        guard let localRel = book.coverLocalPath, !localRel.isEmpty else { return nil }
-        let baseDir = LocalFileStorage.booksRootDirectory
-            .appendingPathComponent(book.id.uuidString, isDirectory: true)
-        let url = baseDir.appendingPathComponent(localRel)
-        return UIImage(contentsOfFile: url.path)
-    }
+    @State private var localCoverImage: UIImage?
 
     var body: some View {
-        if let localImg = localCoverImage {
-            Image(uiImage: localImg)
-                .resizable()
-                .scaledToFill()
-        } else if let remote = book.coverRemoteURL, !remote.isEmpty {
-            CachedCoverImage(urlString: remote, referer: book.sourceIdentifier) {
+        Group {
+            if let localImg = localCoverImage {
+                Image(uiImage: localImg)
+                    .resizable()
+                    .scaledToFill()
+            } else if let remote = book.coverRemoteURL, !remote.isEmpty {
+                CachedCoverImage(urlString: remote, referer: book.sourceIdentifier) {
+                    placeholder
+                }
+            } else {
                 placeholder
             }
-        } else {
-            placeholder
+        }
+        .task(id: "\(book.id.uuidString)|\(book.coverLocalPath ?? "")") {
+            guard let localRel = book.coverLocalPath, !localRel.isEmpty else {
+                localCoverImage = nil
+                return
+            }
+            if let cached = LocalCoverImageCache.memoryImage(bookID: book.id, relativePath: localRel) {
+                localCoverImage = cached
+                return
+            }
+            let loaded = await LocalCoverImageCache.loadImage(
+                bookID: book.id,
+                relativePath: localRel,
+                isCBZ: book.sourceType == .localCBZ
+            )
+            if !Task.isCancelled {
+                localCoverImage = loaded
+            }
         }
     }
 

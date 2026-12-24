@@ -288,14 +288,32 @@ struct AICompanionHubView: View {
     }
 
     private func bookListScrollView(isSplitMode: Bool) -> some View {
-        ScrollView {
+        let all = allSummaries
+        let archived = all
+            .filter { $0.hasAnyData || collector.isCollecting(bookID: $0.book.id) }
+            .sorted { lhs, rhs in
+                let ld = lhs.watermark?.lastCollectedAt ?? lhs.book.lastReadAt
+                let rd = rhs.watermark?.lastCollectedAt ?? rhs.book.lastReadAt
+                return ld > rd
+            }
+        let totalArchiveItems = archived.reduce(0) { $0 + $1.totalItems }
+        let archivedIDs = Set(archived.map(\.id))
+        let hasUnarchived = readableBooks.contains { !archivedIDs.contains($0.id) }
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered: [BookArchiveSummary] = q.isEmpty
+            ? archived
+            : archived.filter {
+                $0.book.title.lowercased().contains(q)
+                    || $0.book.author.lowercased().contains(q)
+            }
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 companionHeaderBar
 
                 AICompanionButlerCarouselCard(
                     shelfTitles: readableBooks.map(\.title),
-                    collectedBooksCount: archivedSummaries.count,
-                    totalArchiveItemsCount: totalArchiveItemsCount,
+                    collectedBooksCount: archived.count,
+                    totalArchiveItemsCount: totalArchiveItems,
                     todayMinutes: todayReadingMinutes,
                     dailyEcho: dailyEcho,
                     catchupBriefs: serialCatchupBriefs,
@@ -311,19 +329,19 @@ struct AICompanionHubView: View {
                     }
                 )
 
-                if archivedSummaries.count >= 4 {
+                if archived.count >= 4 {
                     searchBar
                 }
 
-                if filteredArchivedSummaries.isEmpty {
+                if filtered.isEmpty {
                     emptyStateCard
                 } else {
                     HStack {
-                        Text("已建档书籍（\(filteredArchivedSummaries.count)）")
+                        Text("已建档书籍（\(filtered.count)）")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.inkSecondary)
                         Spacer()
-                        if !unarchivedBooks.isEmpty {
+                        if hasUnarchived {
                             Button {
                                 showAddBookSheet = true
                             } label: {
@@ -336,7 +354,7 @@ struct AICompanionHubView: View {
                     }
                     .padding(.horizontal, 4)
 
-                    ForEach(filteredArchivedSummaries) { item in
+                    ForEach(filtered) { item in
                         let status = collector.status(for: item.book.id)
                         if isSplitMode {
                             Button {

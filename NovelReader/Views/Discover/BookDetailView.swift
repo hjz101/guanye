@@ -42,6 +42,10 @@ struct BookDetailView: View {
     @State private var isLoadingSeasons = false
     @State private var seasonSearchTask: Task<Void, Never>?
     @State private var containerWidth: CGFloat = 390
+    @State private var cachedSourceKey: String?
+    @State private var cachedLegadoSource: LegadoBookSource?
+    @State private var cachedBooksKey: String?
+    @State private var cachedMatchedBooks: [Book] = []
 
     private var isTwoColumnLayout: Bool {
         AdaptiveLayoutMetrics.isBookDetailTwoColumn(width: containerWidth)
@@ -82,8 +86,32 @@ struct BookDetailView: View {
         resolvedStyle.cardCornerRadius ?? 20
     }
 
+    private var activeLookupKey: String {
+        "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)"
+    }
+
+    private func refreshCachedLookup() {
+        let sourceKey = activeResult.sourceIdentifier
+        if activeResult.sourceType.isLegadoBacked, !sourceKey.isEmpty {
+            var descriptor = FetchDescriptor<BookSourceRecord>(
+                predicate: #Predicate<BookSourceRecord> { $0.sourceURL == sourceKey }
+            )
+            descriptor.fetchLimit = 1
+            cachedLegadoSource = (try? modelContext.fetch(descriptor).first)?.parsedSource
+        } else {
+            cachedLegadoSource = nil
+        }
+        cachedSourceKey = sourceKey
+
+        cachedMatchedBooks = fetchMatchingBooksFromStore()
+        cachedBooksKey = activeLookupKey
+    }
+
     private var matchingLegadoSource: LegadoBookSource? {
         guard activeResult.sourceType.isLegadoBacked else { return nil }
+        if cachedSourceKey == activeResult.sourceIdentifier {
+            return cachedLegadoSource
+        }
         let targetURL = activeResult.sourceIdentifier
         var descriptor = FetchDescriptor<BookSourceRecord>(
             predicate: #Predicate<BookSourceRecord> { $0.sourceURL == targetURL }
@@ -96,7 +124,7 @@ struct BookDetailView: View {
         matchingLegadoSource.map { LegadoProvider(source: $0) }
     }
 
-    private func fetchMatchingBooks() -> [Book] {
+    private func fetchMatchingBooksFromStore() -> [Book] {
         let targetBookURL = activeResult.bookURL
         let targetSourceID = activeResult.sourceIdentifier
         var descriptor = FetchDescriptor<Book>(
@@ -106,6 +134,13 @@ struct BookDetailView: View {
         )
         descriptor.fetchLimit = 4
         return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    private func fetchMatchingBooks() -> [Book] {
+        if cachedBooksKey == activeLookupKey {
+            return cachedMatchedBooks.filter { !$0.isDeleted && $0.modelContext != nil }
+        }
+        return fetchMatchingBooksFromStore()
     }
 
     private var existingBook: Book? {
@@ -294,6 +329,7 @@ struct BookDetailView: View {
                 }
             }
             .task(id: "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)") {
+                refreshCachedLookup()
                 aiAnalysis = BookDetailAICharacterService.shared.cached(for: aiCacheKey)
                 aiErrorMessage = nil
                 tocLoadTask?.cancel()
@@ -321,13 +357,13 @@ struct BookDetailView: View {
         )
 
         return content
-            .fullScreenCover(item: $readerBook) { book in
+            .fullScreenCover(item: $readerBook, onDismiss: { refreshCachedLookup() }) { book in
                 ReaderView(book: book).id(book.id)
             }
-            .fullScreenCover(item: $mangaBook) { book in
+            .fullScreenCover(item: $mangaBook, onDismiss: { refreshCachedLookup() }) { book in
                 MangaReaderView(book: book)
             }
-            .fullScreenCover(item: $videoBook) { book in
+            .fullScreenCover(item: $videoBook, onDismiss: { refreshCachedLookup() }) { book in
                 VideoPlayerView(book: book)
             }
             .fullScreenCover(isPresented: $showAudioPlayer) {
@@ -1753,7 +1789,9 @@ struct BookDetailView: View {
             syncMetadataIfNeeded(preview)
             return preview
         }
-        return createBookRecord(isPreviewOnly: true)
+        let created = createBookRecord(isPreviewOnly: true)
+        refreshCachedLookup()
+        return created
     }
 
     private func ensureBookInShelf() -> Book? {
@@ -1764,10 +1802,12 @@ struct BookDetailView: View {
         if let preview = existingPreviewBook {
             syncMetadataIfNeeded(preview)
             BookshelfPreviewCoordinator.promoteToBookshelf(preview, in: modelContext)
+            refreshCachedLookup()
             return preview
         }
         if let created = createBookRecord(isPreviewOnly: nil) {
             BookshelfPreviewCoordinator.notifyLegadoShelfEvent("addBookShelf", for: created, in: modelContext)
+            refreshCachedLookup()
             return created
         }
         return nil

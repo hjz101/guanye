@@ -317,8 +317,10 @@ struct BookshelfView: View {
                             LocalCoverImageCache.invalidate(bookID: targetBookID, relativePath: oldRel)
                         }
                         LocalCoverImageCache.invalidate(bookID: targetBookID, relativePath: relPath)
-                        targetBook.coverLocalPath = relPath
-                        try? modelContext.save()
+                        if !targetBook.isDeleted, targetBook.modelContext != nil {
+                            targetBook.coverLocalPath = relPath
+                            try? modelContext.save()
+                        }
                     }
                     selectedPhotoItem = nil
                     coverPickingBook = nil

@@ -107,11 +107,7 @@ struct BookLongPressActionSheet: View {
         return BookReviewMetaStore.shared.meta(for: book.id).starRating
     }
 
-    private var cachedChapterCount: Int {
-        book.chapters.reduce(0) { count, ch in
-            count + (!(ch.cachedContent?.isEmpty ?? true) ? 1 : 0)
-        }
-    }
+    @State private var cachedChapterCount: Int = 0
 
     private var activeDownloadCount: Int {
         OfflineDownloadManager.shared.tasks.filter {
@@ -162,6 +158,15 @@ struct BookLongPressActionSheet: View {
         .animation(AppMotion.snappy, value: showCacheDrawer)
         .animation(AppMotion.snappy, value: statusFeedback)
         .groupedStudyCanvas(palette)
+        .task(id: book.id) {
+            let bookID = book.id
+            let descriptor = FetchDescriptor<Chapter>(
+                predicate: #Predicate<Chapter> {
+                    $0.book?.id == bookID && $0.cachedContent != nil && $0.cachedContent != ""
+                }
+            )
+            cachedChapterCount = (try? modelContext.fetchCount(descriptor)) ?? 0
+        }
         .presentationDetents([.fraction(0.74), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(30)
@@ -806,7 +811,7 @@ struct BookLongPressActionSheet: View {
         if activeDownloadCount > 0 {
             return "下载队列中 \(activeDownloadCount) 章"
         }
-        let total = max(book.totalChapters, book.chapters.count)
+        let total = max(book.totalChapters, cachedChapterCount)
         let unit = book.resolvedMediaCategory.unitLabel
         return total > 0 ? "已缓存 \(cachedChapterCount)/\(total) \(unit)" : "选择缓存"
     }

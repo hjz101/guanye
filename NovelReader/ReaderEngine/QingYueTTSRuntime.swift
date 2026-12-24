@@ -151,10 +151,26 @@ final class QingYueTTSRuntimePool {
         formValues: [String: String],
         store: LegadoRuntimeStore = .shared
     ) async throws -> String {
-        if !formValues.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: formValues),
-           let json = String(data: data, encoding: .utf8) {
-            _ = store.putLoginInfo(json, sourceKey: sourceKey)
+        if !formValues.isEmpty {
+            var merged = store.getLoginInfoMap(sourceKey: sourceKey)
+            if merged.isEmpty, store === LegadoRuntimeStore.shared,
+               let recovered = QingYuePersistentStore.shared.readLoginInfoMap(sourceKey: sourceKey) {
+                merged = recovered
+            }
+            for (k, v) in formValues {
+                let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty || merged[k] == nil {
+                    merged[k] = v
+                }
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: merged),
+               let json = String(data: data, encoding: .utf8) {
+                _ = store.putLoginInfo(json, sourceKey: sourceKey)
+                if store === LegadoRuntimeStore.shared {
+                    QingYuePersistentStore.shared.writeLoginInfoJSON(json, sourceKey: sourceKey)
+                    QingYueTTSRuntime.syncKnownMiMoKeyIfPresent(from: merged)
+                }
+            }
         }
         let rt = try await runtime(sourceKey: sourceKey, html: html, store: store)
         return try await rt.executeAction(action)
@@ -202,6 +218,35 @@ final class QingYueTTSRuntime: NSObject {
     private static let sharedSecretPrefix = "qysg.shared.secret."
     private static let sharedDiskPrefix = "qysg.shared::"
     private static let localDiskPrefix = "qysg.local::"
+    static let mimoAPIKeyFieldNames = [
+        "小米 MiMo TTS API Key（必填）",
+        "小米 MiMo API Key",
+        "AI密钥",
+        "小米AI密钥",
+        "小米密钥",
+        "MiMo密钥"
+    ]
+    static let mimoSharedAPIKeyCacheName = "mimo_shared_api_key"
+
+    private var persistentStore: QingYuePersistentStore? {
+        store === LegadoRuntimeStore.shared ? .shared : nil
+    }
+
+    static func syncKnownMiMoKeyIfPresent(
+        from loginMap: [String: String],
+        persistentStore: QingYuePersistentStore = .shared,
+        saveToKeychain: Bool = true
+    ) {
+        for keyName in mimoAPIKeyFieldNames {
+            if let v = loginMap[keyName]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+                persistentStore.writeShared(v, key: mimoSharedAPIKeyCacheName)
+                if saveToKeychain {
+                    _ = KeychainHelper.save(v, account: sharedSecretPrefix + mimoSharedAPIKeyCacheName)
+                }
+                return
+            }
+        }
+    }
 
     init(sourceKey: String, html: String, store: LegadoRuntimeStore, session: URLSession) {
         self.sourceKey = sourceKey
@@ -500,17 +545,53 @@ final class QingYueTTSRuntime: NSObject {
     }
 
     private func resolveMiMoAPIKey() -> String {
-        let loginMap = store.getLoginInfoMap(sourceKey: sourceKey)
-        for keyName in ["小米 MiMo TTS API Key（必填）", "小米 MiMo API Key", "AI密钥", "小米AI密钥", "小米密钥", "MiMo密钥"] {
+        let loginMap = readMergedLoginInfoMap()
+        for keyName in Self.mimoAPIKeyFieldNames {
             if let v = loginMap[keyName]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
                 return v
             }
         }
-        if let shared = readSharedCache(key: "mimo_shared_api_key")?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let shared = readSharedCache(key: Self.mimoSharedAPIKeyCacheName)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !shared.isEmpty {
             return shared
         }
         return ""
+    }
+
+    private func readMergedLoginInfoMap() -> [String: String] {
+        var map = store.getLoginInfoMap(sourceKey: sourceKey)
+        if map.isEmpty, let persistent = persistentStore,
+           let recovered = persistent.readLoginInfoMap(sourceKey: sourceKey), !recovered.isEmpty {
+            map = recovered
+            if let data = try? JSONSerialization.data(withJSONObject: recovered),
+               let json = String(data: data, encoding: .utf8) {
+                _ = store.putLoginInfo(json, sourceKey: sourceKey)
+            }
+        }
+        return map
+    }
+
+    private func readLoginInfoJSONForJS() -> String {
+        var map = readMergedLoginInfoMap()
+        // If this profile expects a MiMo key in LoginInfo but Keychain/profile field is empty,
+        // hydrate from the durable shared MiMo key so users never have to re-enter it.
+        let hasOwnMiMoKey = Self.mimoAPIKeyFieldNames.contains {
+            !(map[$0]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+        if !hasOwnMiMoKey,
+           let shared = readSharedCache(key: Self.mimoSharedAPIKeyCacheName)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !shared.isEmpty,
+           html.contains("小米 MiMo TTS API Key（必填）") {
+            map["小米 MiMo TTS API Key（必填）"] = shared
+        }
+        guard !map.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: map),
+              let json = String(data: data, encoding: .utf8) else {
+            let raw = store.getLoginInfoJSON(sourceKey: sourceKey)
+            if !raw.isEmpty { return raw }
+            return persistentStore?.readLoginInfoJSON(sourceKey: sourceKey) ?? "{}"
+        }
+        return json
     }
 
     // MARK: - Flutter Bridge Handler Dispatch
@@ -551,8 +632,17 @@ final class QingYueTTSRuntime: NSObject {
         case "cache.get":
             let key = Self.argString(args, 0)
             if key == "LoginInfo" {
-                let raw = store.getLoginInfoJSON(sourceKey: sourceKey)
-                return raw.isEmpty ? "{}" : raw
+                return readLoginInfoJSONForJS()
+            }
+            if let persistent = persistentStore {
+                if let hit = persistent.readLocal(sourceKey: sourceKey, key: key) {
+                    return hit
+                }
+                if let legacy = store.getDiskCacheOptional(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)") {
+                    persistent.writeLocal(legacy, sourceKey: sourceKey, key: key)
+                    return legacy
+                }
+                return NSNull()
             }
             return store.getDiskCacheOptional(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)") ?? NSNull()
 
@@ -561,6 +651,17 @@ final class QingYueTTSRuntime: NSObject {
             let val = Self.argString(args, 1)
             if key == "LoginInfo" {
                 _ = store.putLoginInfo(val, sourceKey: sourceKey)
+                if let persistent = persistentStore {
+                    persistent.writeLoginInfoJSON(val, sourceKey: sourceKey)
+                    if let data = val.data(using: .utf8),
+                       let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        var strMap: [String: String] = [:]
+                        for (k, v) in dict { strMap[k] = "\(v)" }
+                        Self.syncKnownMiMoKeyIfPresent(from: strMap, persistentStore: persistent)
+                    }
+                }
+            } else if let persistent = persistentStore {
+                persistent.writeLocal(val, sourceKey: sourceKey, key: key)
             } else {
                 store.putDiskCache(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)", value: val, ttlSeconds: 0)
             }
@@ -570,7 +671,9 @@ final class QingYueTTSRuntime: NSObject {
             let key = Self.argString(args, 0)
             if key == "LoginInfo" {
                 store.removeLoginInfo(sourceKey: sourceKey)
+                persistentStore?.removeLoginInfo(sourceKey: sourceKey)
             } else {
+                persistentStore?.removeLocal(sourceKey: sourceKey, key: key)
                 store.deleteDiskCache(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)")
             }
             return true
@@ -713,17 +816,46 @@ final class QingYueTTSRuntime: NSObject {
         ]
     }
 
-    // MARK: - Shared Cache (Keychain for Secrets, Disk Cache for Context)
+    // MARK: - Shared Cache (Keychain + Encrypted Application Support Mirror)
 
-    private static func isSecretSharedKey(_ key: String) -> Bool {
+    static func isSecretSharedKey(_ key: String) -> Bool {
         let lower = key.lowercased()
-        return lower.contains("key") || lower.contains("secret") || lower.contains("token") || lower.contains("cookie")
+        return lower.contains("key")
+            || lower.contains("secret")
+            || lower.contains("token")
+            || lower.contains("cookie")
+            || lower.contains("密钥")
+            || lower.contains("密码")
+            || lower.contains("令牌")
+            || lower.contains("鉴权")
     }
 
     private func readSharedCache(key: String) -> String? {
         if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
             if case .value(let val) = KeychainHelper.read(account: Self.sharedSecretPrefix + key), !val.isEmpty {
+                if persistentStore?.readShared(key: key) == nil {
+                    persistentStore?.writeShared(val, key: key)
+                }
                 return val
+            }
+            if let recovered = persistentStore?.readShared(key: key), !recovered.isEmpty {
+                _ = KeychainHelper.save(recovered, account: Self.sharedSecretPrefix + key)
+                return recovered
+            }
+            if let legacy = store.getDiskCacheOptional(key: Self.sharedDiskPrefix + key), !legacy.isEmpty {
+                persistentStore?.writeShared(legacy, key: key)
+                _ = KeychainHelper.save(legacy, account: Self.sharedSecretPrefix + key)
+                return legacy
+            }
+            return nil
+        }
+        if let persistent = persistentStore {
+            if let hit = persistent.readShared(key: key) {
+                return hit
+            }
+            if let legacy = store.getDiskCacheOptional(key: Self.sharedDiskPrefix + key) {
+                persistent.writeShared(legacy, key: key)
+                return legacy
             }
             return nil
         }
@@ -732,7 +864,12 @@ final class QingYueTTSRuntime: NSObject {
 
     private func writeSharedCache(key: String, value: String) {
         if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
+            persistentStore?.writeShared(value, key: key)
             _ = KeychainHelper.save(value, account: Self.sharedSecretPrefix + key)
+            return
+        }
+        if let persistent = persistentStore {
+            persistent.writeShared(value, key: key)
             return
         }
         store.putDiskCache(key: Self.sharedDiskPrefix + key, value: value, ttlSeconds: 0)
@@ -741,8 +878,8 @@ final class QingYueTTSRuntime: NSObject {
     private func removeSharedCache(key: String) {
         if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
             _ = KeychainHelper.save("", account: Self.sharedSecretPrefix + key)
-            return
         }
+        persistentStore?.removeShared(key: key)
         store.deleteDiskCache(key: Self.sharedDiskPrefix + key)
     }
 
@@ -894,5 +1031,139 @@ extension QingYueTTSRuntime: WKNavigationDelegate {
             self.loadContinuation = nil
             cont.resume(throwing: error)
         }
+    }
+}
+
+/// Durable, AES-GCM encrypted key-value store in `Application Support/NovelReader/QingYueState/`
+/// for QingYue TTS API keys, cookies, LoginInfo mirrors, and script presets.
+/// Unlike `Library/Caches/LegadoDiskCache` (256-file LRU + iOS purgeable) or Keychain-only storage
+/// (which resets when unsigned IPAs are re-signed with another cert/Team ID), this store stays
+/// intact across cache purges, Legado reading traffic, and IPA updates.
+final class QingYuePersistentStore: @unchecked Sendable {
+    static let shared = QingYuePersistentStore()
+
+    private let lock = NSLock()
+    private let directoryURL: URL
+    private var memoryCache: [String: String] = [:]
+    private var cachedKey: SymmetricKey?
+
+    init(directoryURL: URL? = nil) {
+        if let directoryURL {
+            self.directoryURL = directoryURL
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.directoryURL = base
+                .appendingPathComponent("NovelReader", isDirectory: true)
+                .appendingPathComponent("QingYueState", isDirectory: true)
+        }
+    }
+
+    func readShared(key: String) -> String? { read(namespace: "shared", key: key) }
+    func writeShared(_ value: String, key: String) { write(value, namespace: "shared", key: key) }
+    func removeShared(key: String) { remove(namespace: "shared", key: key) }
+
+    func readLocal(sourceKey: String, key: String) -> String? { read(namespace: "local::\(sourceKey)", key: key) }
+    func writeLocal(_ value: String, sourceKey: String, key: String) { write(value, namespace: "local::\(sourceKey)", key: key) }
+    func removeLocal(sourceKey: String, key: String) { remove(namespace: "local::\(sourceKey)", key: key) }
+
+    func readLoginInfoJSON(sourceKey: String) -> String? { read(namespace: "login", key: sourceKey) }
+    func writeLoginInfoJSON(_ json: String, sourceKey: String) { write(json, namespace: "login", key: sourceKey) }
+    func removeLoginInfo(sourceKey: String) { remove(namespace: "login", key: sourceKey) }
+
+    func readLoginInfoMap(sourceKey: String) -> [String: String]? {
+        guard let raw = readLoginInfoJSON(sourceKey: sourceKey),
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        var result: [String: String] = [:]
+        for (k, v) in dict { result[k] = "\(v)" }
+        return result
+    }
+
+    private func read(namespace: String, key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let fileID = hashedFilename(namespace: namespace, key: key)
+        if let hit = memoryCache[fileID] { return hit }
+        let url = directoryURL.appendingPathComponent(fileID + ".qysg")
+        guard let sealedBytes = try? Data(contentsOf: url),
+              let symKey = loadOrCreateKeyLocked(),
+              let box = try? AES.GCM.SealedBox(combined: sealedBytes),
+              let plain = try? AES.GCM.open(box, using: symKey),
+              let str = String(data: plain, encoding: .utf8) else {
+            return nil
+        }
+        memoryCache[fileID] = str
+        return str
+    }
+
+    private func write(_ value: String, namespace: String, key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let fileID = hashedFilename(namespace: namespace, key: key)
+        ensureDirectoryLocked()
+        guard let symKey = loadOrCreateKeyLocked(),
+              let sealed = try? AES.GCM.seal(Data(value.utf8), using: symKey),
+              let combined = sealed.combined else {
+            return
+        }
+        let url = directoryURL.appendingPathComponent(fileID + ".qysg")
+        do {
+            try combined.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            excludeFromBackup(url)
+            memoryCache[fileID] = value
+        } catch {}
+    }
+
+    private func remove(namespace: String, key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let fileID = hashedFilename(namespace: namespace, key: key)
+        memoryCache.removeValue(forKey: fileID)
+        let url = directoryURL.appendingPathComponent(fileID + ".qysg")
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func hashedFilename(namespace: String, key: String) -> String {
+        let digest = SHA256.hash(data: Data("\(namespace)|\(key)".utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func ensureDirectoryLocked() {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: directoryURL.path) {
+            try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            excludeFromBackup(directoryURL)
+        }
+    }
+
+    private func loadOrCreateKeyLocked() -> SymmetricKey? {
+        if let cachedKey { return cachedKey }
+        ensureDirectoryLocked()
+        let keyURL = directoryURL.appendingPathComponent(".vault.key")
+        if let existing = try? Data(contentsOf: keyURL), existing.count == 32 {
+            let key = SymmetricKey(data: existing)
+            cachedKey = key
+            return key
+        }
+        let fresh = SymmetricKey(size: .bits256)
+        let raw = fresh.withUnsafeBytes { Data($0) }
+        do {
+            try raw.write(to: keyURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            excludeFromBackup(keyURL)
+            cachedKey = fresh
+            return fresh
+        } catch {
+            return nil
+        }
+    }
+
+    private func excludeFromBackup(_ url: URL) {
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
     }
 }

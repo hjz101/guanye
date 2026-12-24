@@ -161,6 +161,64 @@ final class QingYueTTSRuntimeTests: XCTestCase {
         XCTAssertEqual(QingYueMockURLProtocol.lastAPIKey, "sk-mimo-shared-test-key")
         XCTAssertTrue(QingYueMockURLProtocol.lastBodyText.contains("白桦"))
     }
+
+    @MainActor
+    func testQingYuePersistentStoreEncryptsAtRestAndBlankPasswordPreservesSavedAPIKey() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QingYuePersistentTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let secret = "sk-mimo-very-secret-key-987654"
+        let writer = QingYuePersistentStore(directoryURL: dir)
+        writer.writeShared(secret, key: "mimo_shared_api_key")
+        writer.writeLocal("cookie=abc123", sourceKey: "qysgTTS:demo", key: "qysg_nano_cookie_v1")
+        writer.writeLoginInfoJSON(#"{"小米 MiMo TTS API Key（必填）":"sk-mimo-very-secret-key-987654"}"#, sourceKey: "qysgTTS:demo")
+
+        // Verify disk files do not store plaintext API key.
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "qysg" }
+        XCTAssertEqual(files.count, 3)
+        for file in files {
+            let raw = try Data(contentsOf: file)
+            XCTAssertNil(String(data: raw, encoding: .utf8)?.range(of: secret))
+        }
+
+        // Fresh store instance recovers all entries cleanly (survives app relaunch / cache purge / cert re-sign).
+        let reader = QingYuePersistentStore(directoryURL: dir)
+        XCTAssertEqual(reader.readShared(key: "mimo_shared_api_key"), secret)
+        XCTAssertEqual(reader.readLocal(sourceKey: "qysgTTS:demo", key: "qysg_nano_cookie_v1"), "cookie=abc123")
+        XCTAssertEqual(reader.readLoginInfoMap(sourceKey: "qysgTTS:demo")?["小米 MiMo TTS API Key（必填）"], secret)
+
+        // Blank password field must NOT clobber an existing saved API key when tapping buttons or saving.
+        let uiItems = [
+            LegadoLoginUIItem(name: "小米 MiMo API Key", type: "password", action: nil)
+        ]
+        let preserved = BookSourceLoginView.mergedLoginInfoForPersist(
+            existing: ["小米 MiMo API Key": secret],
+            formValues: ["小米 MiMo API Key": "   "],
+            uiItems: uiItems
+        )
+        XCTAssertEqual(preserved["小米 MiMo API Key"], secret)
+
+        let replaced = BookSourceLoginView.mergedLoginInfoForPersist(
+            existing: ["小米 MiMo API Key": secret],
+            formValues: ["小米 MiMo API Key": "sk-new-key"],
+            uiItems: uiItems
+        )
+        XCTAssertEqual(replaced["小米 MiMo API Key"], "sk-new-key")
+
+        // Chinese secret keys are also classified as secret.
+        XCTAssertTrue(QingYueTTSRuntime.isSecretSharedKey("小米密钥"))
+        XCTAssertTrue(QingYueTTSRuntime.isSecretSharedKey("mimo_shared_api_key"))
+
+        // Known MiMo key in LoginInfo auto-syncs to shared MiMo cache.
+        QingYueTTSRuntime.syncKnownMiMoKeyIfPresent(
+            from: ["小米 MiMo TTS API Key（必填）": "sk-synced-key"],
+            persistentStore: reader,
+            saveToKeychain: false
+        )
+        XCTAssertEqual(reader.readShared(key: QingYueTTSRuntime.mimoSharedAPIKeyCacheName), "sk-synced-key")
+    }
 }
 
 private final class QingYueMockURLProtocol: URLProtocol {

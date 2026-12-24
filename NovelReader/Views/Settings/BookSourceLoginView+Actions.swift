@@ -237,7 +237,17 @@ extension BookSourceLoginView {
     }
 
     func loadSavedFormValues(for items: [LegadoLoginUIItem]) {
-        let saved = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        var saved = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        let isQingYueTTS = source.qingyueHTMLScript != nil || source.bookSourceUrl.hasPrefix("qysgTTS:")
+        if isQingYueTTS, saved.isEmpty,
+           let recovered = QingYuePersistentStore.shared.readLoginInfoMap(sourceKey: source.bookSourceUrl),
+           !recovered.isEmpty {
+            saved = recovered
+            if let data = try? JSONSerialization.data(withJSONObject: recovered),
+               let json = String(data: data, encoding: .utf8) {
+                _ = LegadoRuntimeStore.shared.putLoginInfo(json, sourceKey: source.bookSourceUrl)
+            }
+        }
         credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
         var merged = saved
         for item in items where item.type == "text" || item.type == "password" {
@@ -248,21 +258,26 @@ extension BookSourceLoginView {
         formValues = merged
     }
 
-    /// Merges editable UI fields into persisted loginInfo without clobbering script-managed keys (e.g. `密钥` / tokens).
+    /// Merges editable UI fields into persisted loginInfo without clobbering script-managed keys (e.g. `密钥` / tokens)
+    /// or wiping an existing saved password/API key when the user leaves the password field blank while tapping actions.
     static func mergedLoginInfoForPersist(
         existing: [String: String],
         formValues: [String: String],
         uiItems: [LegadoLoginUIItem]
     ) -> [String: String] {
-        let editableKeys = Set(
-            uiItems
-                .filter { $0.type == "text" || $0.type == "password" || $0.isOptionControl }
-                .map(\.name)
-        )
+        let editableItems = uiItems.filter { $0.type == "text" || $0.type == "password" || $0.isOptionControl }
+        let editableKeys = Set(editableItems.map(\.name))
+        let passwordKeys = Set(uiItems.filter { $0.type == "password" }.map(\.name))
         var merged = existing
         let keysToWrite = editableKeys.isEmpty ? Set(formValues.keys) : editableKeys
         for key in keysToWrite {
             if let value = formValues[key] {
+                if passwordKeys.contains(key),
+                   value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let previous = existing[key],
+                   !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    continue
+                }
                 merged[key] = value
             }
         }
@@ -270,12 +285,23 @@ extension BookSourceLoginView {
     }
 
     private func persistFormValues() -> Bool {
-        let existing = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        let isQingYueTTS = source.qingyueHTMLScript != nil || source.bookSourceUrl.hasPrefix("qysgTTS:")
+        var existing = LegadoRuntimeStore.shared.getLoginInfoMap(sourceKey: source.bookSourceUrl)
+        if isQingYueTTS, existing.isEmpty,
+           let recovered = QingYuePersistentStore.shared.readLoginInfoMap(sourceKey: source.bookSourceUrl) {
+            existing = recovered
+        }
         let merged = Self.mergedLoginInfoForPersist(existing: existing, formValues: formValues, uiItems: uiItems)
         guard let data = try? JSONSerialization.data(withJSONObject: merged),
               let json = String(data: data, encoding: .utf8) else { return false }
         let result = LegadoRuntimeStore.shared.putLoginInfo(json, sourceKey: source.bookSourceUrl)
         credentialState = LegadoRuntimeStore.shared.credentialState(sourceKey: source.bookSourceUrl)
+        if isQingYueTTS {
+            QingYuePersistentStore.shared.writeLoginInfoJSON(json, sourceKey: source.bookSourceUrl)
+            QingYueTTSRuntime.syncKnownMiMoKeyIfPresent(from: merged)
+            formValues = merged
+            return true
+        }
         if case .failure(let error) = result {
             lastActionFailed = true
             lastActionOutput = error.localizedDescription

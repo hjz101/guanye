@@ -1,0 +1,111 @@
+export interface HubConfig {
+  appName: string;
+  baseUrl: string;
+  githubOAuthEnabled: boolean;
+  turnstileSiteKey: string | null;
+  emailDeliveryMode: "resend" | "dev";
+}
+
+export interface HubUser {
+  id: string;
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  role: "user" | "admin";
+  isBanned?: boolean;
+}
+
+export interface ThemeItem {
+  id: string;
+  name: string;
+  tagline: string;
+  author: string;
+  authorId: string;
+  baseSkin: string;
+  accentHex: string;
+  canvasLightHex: string;
+  canvasDarkHex: string;
+  tags: string[];
+  revision: number;
+  minAppSchema: number;
+  changelog: string;
+  previewImages: string[];
+  downloadURL: string;
+  fileSizeBytes: number;
+  sha256: string;
+  downloads: number;
+  updatedAt: string;
+  status?: "published" | "takedown";
+  takedownReason?: string | null;
+}
+
+export interface ThemeRevisionItem {
+  revision: number;
+  fileSizeBytes: number;
+  sha256: string;
+  changelog: string;
+  createdAt: string;
+}
+
+export interface AdminReportRow {
+  id: string;
+  theme_id: string;
+  reason: string;
+  status: string;
+  created_at: string;
+  theme_name: string | null;
+  author_name: string | null;
+  theme_status: string | null;
+}
+
+async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { credentials: "include", ...init });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+export const hubApi = {
+  getConfig: () => apiJson<HubConfig>("/api/v1/config"),
+  getMe: () => apiJson<{ user: HubUser | null }>("/api/v1/auth/me"),
+  logout: () => apiJson<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" }),
+  sendOtp: (email: string) =>
+    apiJson<{ ok: boolean; message: string; devCode?: string }>("/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+  verifyOtp: (email: string, code: string, displayName?: string) =>
+    apiJson<{ ok: boolean; user: HubUser }>("/api/v1/auth/email/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, code, displayName }),
+    }),
+  listThemes: (mine = false) => apiJson<{ themes: ThemeItem[] }>(`/api/v1/themes${mine ? "?mine=1" : ""}`),
+  getThemeDetail: (id: string) =>
+    apiJson<{ theme: ThemeItem; revisions: ThemeRevisionItem[] }>(`/api/v1/themes/${encodeURIComponent(id)}`),
+  publishTheme: (form: FormData) =>
+    apiJson<{ ok: boolean; theme: ThemeItem }>("/api/v1/themes", { method: "POST", body: form }),
+  pushRevision: (id: string, form: FormData) =>
+    apiJson<{ ok: boolean; theme: ThemeItem }>(`/api/v1/themes/${encodeURIComponent(id)}/revisions`, {
+      method: "POST",
+      body: form,
+    }),
+  deleteTheme: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/v1/themes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  reportTheme: (id: string, reason: string) =>
+    apiJson<{ ok: boolean; message: string }>(`/api/v1/themes/${encodeURIComponent(id)}/report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }),
+  listReports: () => apiJson<{ reports: AdminReportRow[] }>("/api/v1/admin/reports"),
+  takedownTheme: (id: string, reason: string, banAuthor: boolean) =>
+    apiJson<{ ok: boolean }>(`/api/v1/admin/themes/${encodeURIComponent(id)}/takedown`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason, banAuthor }),
+    }),
+};

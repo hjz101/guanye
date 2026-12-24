@@ -44,6 +44,7 @@ struct ThemeStudioView: View {
     @State var packPendingExport: ThemePack?
     @State var packPendingDelete: ThemePack?
     @State var storageBytes: Int64 = 0
+    @State private var themeStoreClient = ThemeStoreClient.shared
 
     init(initialExportURL: URL? = nil, editorPresentation: ThemeEditorPresentation = ThemeEditorPresentation()) {
         _exportItem = State(initialValue: initialExportURL.map { ShareableURL(url: $0) })
@@ -159,6 +160,9 @@ struct ThemeStudioView: View {
             let store = themeManager.assetStore
             let bytes = await Task.detached(priority: .utility) { store.totalStorageBytes() }.value
             if !Task.isCancelled { storageBytes = bytes }
+        }
+        .task {
+            await themeStoreClient.refreshAllSubscribedCatalogs(installedPacks: themeManager.customPacks)
         }
     }
 
@@ -305,6 +309,12 @@ struct ThemeStudioView: View {
         let summary = themeManager.autoSwitchDayNightPacks
             ? "日/夜独立 · \(count) 套"
             : "\(activeGlobalPack.name) · \(count) 套"
+        let updateCount = themeStoreClient.availableUpdates(for: themeManager.customPacks).count
+        let storeSummary: String = {
+            if updateCount > 0 { return "有 \(updateCount) 套可更新" }
+            if !themeStoreClient.activeItems.isEmpty { return "在线 \(themeStoreClient.activeItems.count) 套" }
+            return themeStoreClient.sources.isEmpty ? "绑定广场域名" : "浏览与更新"
+        }()
 
         return ThemeDirectoryGroupCard(palette: palette) {
             NavigationLink {
@@ -327,6 +337,21 @@ struct ThemeStudioView: View {
                     title: "主题切换",
                     summary: summary,
                     accentSummary: true
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 56)
+
+            NavigationLink {
+                ThemeOnlineStoreView()
+            } label: {
+                ThemeDirectoryNavRow(
+                    palette: palette,
+                    slot: .themeImportPack,
+                    title: "在线主题广场",
+                    summary: storeSummary,
+                    accentSummary: updateCount > 0
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))

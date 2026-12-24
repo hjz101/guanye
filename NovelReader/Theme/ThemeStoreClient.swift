@@ -1,0 +1,413 @@
+import CryptoKit
+import Foundation
+import Observation
+
+/// A subscribed online Theme Hub source serving the Guanye `catalog.json` v1 protocol.
+struct ThemeStoreSource: Identifiable, Codable, Hashable, Sendable {
+    let id: String
+    var name: String
+    var catalogURL: String
+    var isBuiltIn: Bool
+}
+
+struct ThemeStoreCatalogPayload: Codable, Sendable {
+    let catalogVersion: Int
+    let hubName: String?
+    let updatedAt: String?
+    let themes: [ThemeStoreCatalogItem]
+}
+
+struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let tagline: String
+    let author: String
+    let authorId: String?
+    let baseSkin: String?
+    let accentHex: String?
+    let canvasLightHex: String?
+    let canvasDarkHex: String?
+    let tags: [String]
+    let revision: Int
+    let minAppSchema: Int?
+    let changelog: String
+    let previewImages: [String]
+    let downloadURL: String
+    let fileSizeBytes: Int
+    let sha256: String
+    let downloads: Int
+    let updatedAt: String
+}
+
+struct ThemeStoreRevisionEntry: Identifiable, Codable, Hashable, Sendable {
+    var id: Int { revision }
+    let revision: Int
+    let fileSizeBytes: Int
+    let sha256: String
+    let changelog: String
+    let createdAt: String
+}
+
+struct ThemeStoreThemeDetailResponse: Codable, Sendable {
+    let theme: ThemeStoreCatalogItem
+    let revisions: [ThemeStoreRevisionEntry]
+}
+
+struct ThemeStoreAvailableUpdate: Identifiable, Equatable {
+    var id: String { localPack.id }
+    let localPack: ThemePack
+    let remoteItem: ThemeStoreCatalogItem
+    let catalogURL: String
+
+    var installedRevision: Int { localPack.remoteSource?.installedRevision ?? 0 }
+    var hasLocalEdits: Bool { localPack.remoteSource?.hasLocalEdits ?? false }
+}
+
+enum ThemeStoreError: LocalizedError {
+    case invalidURL
+    case badHTTPStatus(Int)
+    case archiveTooLarge
+    case sha256Mismatch(expected: String, actual: String)
+    case emptyCatalog
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "无效的主题源或下载地址"
+        case .badHTTPStatus(let code): return "主题服务返回错误（HTTP \(code)）"
+        case .archiveTooLarge: return "远端主题包超过 25 MB 安全上限"
+        case .sha256Mismatch: return "主题包校验失败（SHA-256 不一致），已中止安装"
+        case .emptyCatalog: return "主题源返回空列表"
+        }
+    }
+}
+
+/// Manages online Theme Hub catalog subscriptions, `.qtheme` streaming downloads with SHA-256 verification,
+/// and revision-based update checks for installed remote themes.
+@Observable
+@MainActor
+final class ThemeStoreClient {
+    static let shared = ThemeStoreClient()
+    static let maxArchiveBytes = 25 * 1024 * 1024
+
+    private enum Keys {
+        static let sources = "themeStore.sources.v1"
+        static let activeSourceID = "themeStore.activeSourceID.v1"
+        static let cachedCatalogs = "themeStore.cachedCatalogs.v1"
+    }
+
+    private let defaults: UserDefaults
+    private let session: URLSession
+
+    var sources: [ThemeStoreSource] = [] {
+        didSet { persistSources() }
+    }
+    var activeSourceID: String = "" {
+        didSet { defaults.set(activeSourceID, forKey: Keys.activeSourceID) }
+    }
+
+    /// Cached catalog items keyed by normalized catalog URL.
+    var catalogsByURL: [String: ThemeStoreCatalogPayload] = [:]
+    var isRefreshing: Bool = false
+    var installingThemeID: String? = nil
+    var lastErrorMessage: String? = nil
+
+    init(defaults: UserDefaults = .standard, session: URLSession = .shared) {
+        self.defaults = defaults
+        self.session = session
+        if let data = defaults.data(forKey: Keys.sources),
+           let decoded = try? JSONDecoder().decode([ThemeStoreSource].self, from: data),
+           !decoded.isEmpty {
+            self.sources = decoded
+        } else {
+            self.sources = []
+        }
+        self.activeSourceID = defaults.string(forKey: Keys.activeSourceID) ?? self.sources.first?.id ?? ""
+        if let cacheData = defaults.data(forKey: Keys.cachedCatalogs),
+           let decoded = try? JSONDecoder().decode([String: ThemeStoreCatalogPayload].self, from: cacheData) {
+            self.catalogsByURL = decoded
+        }
+    }
+
+    var activeSource: ThemeStoreSource? {
+        sources.first(where: { $0.id == activeSourceID }) ?? sources.first
+    }
+
+    var activeItems: [ThemeStoreCatalogItem] {
+        guard let source = activeSource else { return [] }
+        return catalogsByURL[source.catalogURL]?.themes ?? []
+    }
+
+    /// Normalizes a user-pasted hub domain (`https://themes.example.com`) into its `catalog.json` URL.
+    nonisolated static func normalizedCatalogURL(from raw: String) -> String? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains("://") {
+            trimmed = "https://" + trimmed
+        }
+        guard var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = components.host, !host.isEmpty else {
+            return nil
+        }
+        let path = components.path
+        if path.isEmpty || path == "/" {
+            components.path = "/catalog.json"
+        } else if !path.hasSuffix(".json") {
+            components.path = path.hasSuffix("/") ? path + "catalog.json" : path + "/catalog.json"
+        }
+        return components.url?.absoluteString
+    }
+
+    nonisolated static func baseOriginURL(from catalogURL: String) -> String {
+        guard let url = URL(string: catalogURL),
+              let scheme = url.scheme,
+              let host = url.host else {
+            return catalogURL
+        }
+        let port = url.port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(port)"
+    }
+
+    @discardableResult
+    func addOrSelectSource(name: String, rawURL: String) -> ThemeStoreSource? {
+        guard let normalized = Self.normalizedCatalogURL(from: rawURL) else { return nil }
+        if let existing = sources.first(where: { $0.catalogURL.caseInsensitiveCompare(normalized) == .orderedSame }) {
+            activeSourceID = existing.id
+            return existing
+        }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostTitle = URL(string: normalized)?.host ?? "自定义主题源"
+        let created = ThemeStoreSource(
+            id: UUID().uuidString,
+            name: cleanName.isEmpty ? hostTitle : cleanName,
+            catalogURL: normalized,
+            isBuiltIn: false
+        )
+        sources.append(created)
+        activeSourceID = created.id
+        return created
+    }
+
+    func removeSource(id: String) {
+        if let removed = sources.first(where: { $0.id == id }) {
+            catalogsByURL.removeValue(forKey: removed.catalogURL)
+            persistCachedCatalogs()
+        }
+        sources.removeAll { $0.id == id }
+        if activeSourceID == id {
+            activeSourceID = sources.first?.id ?? ""
+        }
+    }
+
+    func refreshActiveCatalog() async {
+        guard let source = activeSource else { return }
+        await refreshCatalog(urlString: source.catalogURL)
+    }
+
+    func refreshAllSubscribedCatalogs(installedPacks: [ThemePack]) async {
+        var urls = Set(sources.map(\.catalogURL))
+        for pack in installedPacks {
+            if let raw = pack.remoteSource?.catalogBaseURL,
+               let normalized = Self.normalizedCatalogURL(from: raw) {
+                urls.insert(normalized)
+            }
+        }
+        guard !urls.isEmpty else { return }
+        isRefreshing = true
+        lastErrorMessage = nil
+        defer { isRefreshing = false }
+
+        for url in urls {
+            await fetchCatalogSilently(urlString: url)
+        }
+    }
+
+    func refreshCatalog(urlString: String) async {
+        guard let normalized = Self.normalizedCatalogURL(from: urlString),
+              let url = URL(string: normalized) else {
+            lastErrorMessage = ThemeStoreError.invalidURL.localizedDescription
+            return
+        }
+        isRefreshing = true
+        lastErrorMessage = nil
+        defer { isRefreshing = false }
+
+        do {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await session.data(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw ThemeStoreError.badHTTPStatus(http.statusCode)
+            }
+            let payload = try JSONDecoder().decode(ThemeStoreCatalogPayload.self, from: data)
+            catalogsByURL[normalized] = payload
+            if let hubName = payload.hubName, !hubName.isEmpty,
+               let idx = sources.firstIndex(where: { $0.catalogURL == normalized && !$0.isBuiltIn }) {
+                sources[idx].name = hubName
+            }
+            persistCachedCatalogs()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func fetchCatalogSilently(urlString: String) async {
+        guard let normalized = Self.normalizedCatalogURL(from: urlString),
+              let url = URL(string: normalized) else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let payload = try? JSONDecoder().decode(ThemeStoreCatalogPayload.self, from: data) else {
+            return
+        }
+        catalogsByURL[normalized] = payload
+        persistCachedCatalogs()
+    }
+
+    func fetchThemeDetail(id: String, catalogURL: String) async -> ThemeStoreThemeDetailResponse? {
+        let origin = Self.baseOriginURL(from: catalogURL)
+        guard let encodedID = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(origin)/api/v1/themes/\(encodedID)") else {
+            return nil
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(ThemeStoreThemeDetailResponse.self, from: data)
+    }
+
+    /// Computes all installed remote themes that have a newer revision in the cached catalogs.
+    func availableUpdates(for customPacks: [ThemePack]) -> [ThemeStoreAvailableUpdate] {
+        var result: [ThemeStoreAvailableUpdate] = []
+        for pack in customPacks {
+            guard let remote = pack.remoteSource,
+                  let normalizedCatalog = Self.normalizedCatalogURL(from: remote.catalogBaseURL),
+                  let catalog = catalogsByURL[normalizedCatalog],
+                  let remoteItem = catalog.themes.first(where: { $0.id == remote.remoteID }),
+                  remoteItem.revision > remote.installedRevision else {
+                continue
+            }
+            result.append(ThemeStoreAvailableUpdate(
+                localPack: pack,
+                remoteItem: remoteItem,
+                catalogURL: normalizedCatalog
+            ))
+        }
+        return result
+    }
+
+    func installedPack(for remoteItem: ThemeStoreCatalogItem, catalogURL: String, in customPacks: [ThemePack]) -> ThemePack? {
+        guard let normalized = Self.normalizedCatalogURL(from: catalogURL) else { return nil }
+        return customPacks.first { pack in
+            guard let remote = pack.remoteSource,
+                  let packCatalog = Self.normalizedCatalogURL(from: remote.catalogBaseURL) else {
+                return false
+            }
+            return remote.remoteID == remoteItem.id && packCatalog.caseInsensitiveCompare(normalized) == .orderedSame
+        }
+    }
+
+    /// Downloads a `.qtheme` archive with a strict 25 MB cap and SHA-256 verification.
+    func downloadVerifiedArchive(for item: ThemeStoreCatalogItem) async throws -> URL {
+        guard let url = URL(string: item.downloadURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            throw ThemeStoreError.invalidURL
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        let (tempDownloadURL, response) = try await session.download(for: req)
+        defer { try? FileManager.default.removeItem(at: tempDownloadURL) }
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw ThemeStoreError.badHTTPStatus(http.statusCode)
+        }
+        let attrs = try FileManager.default.attributesOfItem(atPath: tempDownloadURL.path)
+        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        guard size > 0, size <= Self.maxArchiveBytes else {
+            throw ThemeStoreError.archiveTooLarge
+        }
+
+        let actualSHA = try Self.computeSHA256Hex(fileURL: tempDownloadURL)
+        let expectedSHA = item.sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !expectedSHA.isEmpty && actualSHA != expectedSHA {
+            throw ThemeStoreError.sha256Mismatch(expected: expectedSHA, actual: actualSHA)
+        }
+
+        let stagedURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("guanye_remote_\(UUID().uuidString).qtheme")
+        try FileManager.default.copyItem(at: tempDownloadURL, to: stagedURL)
+        return stagedURL
+    }
+
+    @discardableResult
+    func installOrUpdate(
+        item: ThemeStoreCatalogItem,
+        catalogURL: String,
+        themeManager: ThemeManager,
+        settings: ReaderSettingsStore,
+        replaceExistingPackID: String? = nil,
+        activateGlobal: Bool = true
+    ) async throws -> ThemeArchiveImportResult {
+        installingThemeID = item.id
+        lastErrorMessage = nil
+        defer { installingThemeID = nil }
+
+        let archiveURL = try await downloadVerifiedArchive(for: item)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let normalizedCatalog = Self.normalizedCatalogURL(from: catalogURL) ?? catalogURL
+        let metadata = ThemeRemoteSourceMetadata(
+            catalogBaseURL: normalizedCatalog,
+            remoteID: item.id,
+            installedRevision: item.revision,
+            installedSHA256: item.sha256.lowercased(),
+            author: item.author,
+            changelog: item.changelog,
+            hasLocalEdits: false
+        )
+
+        let result = try themeManager.installOrUpdateRemotePackArchive(
+            from: archiveURL,
+            remoteMetadata: metadata,
+            replaceExistingPackID: replaceExistingPackID,
+            activateGlobal: activateGlobal
+        )
+        if activateGlobal {
+            settings.appSkin = result.pack.baseSkin
+            settings.applyTypographyPresetIfAllowed(result.pack.typographyPreset, includeFont: false)
+        }
+        return result
+    }
+
+    nonisolated static func computeSHA256Hex(fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = handle.readData(ofLength: 65_536)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func persistSources() {
+        if let data = try? JSONEncoder().encode(sources) {
+            defaults.set(data, forKey: Keys.sources)
+        }
+    }
+
+    private func persistCachedCatalogs() {
+        if let data = try? JSONEncoder().encode(catalogsByURL) {
+            defaults.set(data, forKey: Keys.cachedCatalogs)
+        }
+    }
+}

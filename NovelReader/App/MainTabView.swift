@@ -276,6 +276,7 @@ struct MainTabView: View {
     @State private var webArticleImportURL: String?
     @State private var showDeepLinkNotesHub = false
     @State private var showDeepLinkVocabulary = false
+    @State private var deepLinkThemeInstall: AppIntentRoute.ThemeInstallRequest?
     @State private var bridgedLoginSource: LegadoBookSource?
     @State private var windowWidth: CGFloat = 390
     @State private var isFileDropTargeted = false
@@ -485,6 +486,15 @@ struct MainTabView: View {
             }
             .sheet(isPresented: $showDeepLinkVocabulary) {
                 VocabularySheet(initialText: "", contextSentence: "", bookTitle: "")
+            }
+            .sheet(item: $deepLinkThemeInstall) { req in
+                NavigationStack {
+                    ThemeOnlineStoreView(
+                        initialCatalogURL: req.catalogURL,
+                        initialThemeID: req.themeID,
+                        isPresentedAsSheet: true
+                    )
+                }
             }
             .onChange(of: urlRelay.revision, initial: true) { _, _ in
                 drainExternalURLRelay()
@@ -1002,6 +1012,10 @@ struct MainTabView: View {
         }
         if host == "vocabulary" {
             showDeepLinkVocabulary = true
+            return
+        }
+        if let themeReq = AppIntentRoute.themeInstallRequest(from: url) {
+            deepLinkThemeInstall = themeReq
             return
         }
         if host == "audio" {

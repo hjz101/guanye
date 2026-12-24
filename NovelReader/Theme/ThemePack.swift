@@ -2,6 +2,36 @@ import Foundation
 
 // MARK: - Unified ThemePack Model (iOS 27 Liquid Glass Architecture)
 
+/// Origin metadata persisted on themes installed from an online Theme Hub (`catalog.json`).
+/// Enables in-app revision checks, one-tap updates, and local-edit conflict protection.
+struct ThemeRemoteSourceMetadata: Codable, Hashable, Sendable {
+    var catalogBaseURL: String
+    var remoteID: String
+    var installedRevision: Int
+    var installedSHA256: String
+    var author: String
+    var changelog: String
+    var hasLocalEdits: Bool
+
+    init(
+        catalogBaseURL: String,
+        remoteID: String,
+        installedRevision: Int,
+        installedSHA256: String,
+        author: String = "",
+        changelog: String = "",
+        hasLocalEdits: Bool = false
+    ) {
+        self.catalogBaseURL = catalogBaseURL
+        self.remoteID = remoteID
+        self.installedRevision = installedRevision
+        self.installedSHA256 = installedSHA256
+        self.author = author
+        self.changelog = changelog
+        self.hasLocalEdits = hasLocalEdits
+    }
+}
+
 /// Unified theme package shared by built-in iOS 27 Liquid Glass presets and user-created custom themes.
 /// Supports JSON export/import and `.qtheme` archive sharing.
 struct ThemePack: Identifiable, Codable, Hashable, Sendable {
@@ -27,6 +57,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
     var surfaceTokens: ThemeSurfaceTokens?
     /// Optional per-theme Book Detail layout, CSS rules, and sandboxed HTML template.
     var bookDetail: BookDetailThemeConfig?
+    /// Optional online Theme Hub metadata for in-app update checks and conflict protection.
+    var remoteSource: ThemeRemoteSourceMetadata?
 
     init(
         id: String = UUID().uuidString,
@@ -46,7 +78,8 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         commentBubbleCSS: String? = nil,
         godCommentCSS: String? = nil,
         surfaceTokens: ThemeSurfaceTokens? = nil,
-        bookDetail: BookDetailThemeConfig? = nil
+        bookDetail: BookDetailThemeConfig? = nil,
+        remoteSource: ThemeRemoteSourceMetadata? = nil
     ) {
         self.id = id
         self.version = version
@@ -66,6 +99,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         self.godCommentCSS = godCommentCSS
         self.surfaceTokens = surfaceTokens
         self.bookDetail = bookDetail
+        self.remoteSource = remoteSource
     }
 
     init(from decoder: Decoder) throws {
@@ -93,6 +127,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         godCommentCSS = try c.decodeIfPresent(String.self, forKey: .godCommentCSS)
         surfaceTokens = try? c.decodeIfPresent(ThemeSurfaceTokens.self, forKey: .surfaceTokens)
         bookDetail = try? c.decodeIfPresent(BookDetailThemeConfig.self, forKey: .bookDetail)
+        remoteSource = try? c.decodeIfPresent(ThemeRemoteSourceMetadata.self, forKey: .remoteSource)
     }
 
     var resolvedBookDetail: BookDetailThemeConfig {

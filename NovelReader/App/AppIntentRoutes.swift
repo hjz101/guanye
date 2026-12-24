@@ -53,6 +53,26 @@ enum AppIntentRoute {
         return components.url!
     }
 
+    struct ThemeInstallRequest: Identifiable, Equatable {
+        let id = UUID()
+        let catalogURL: String
+        let themeID: String?
+    }
+
+    static func themeInstallRequest(from url: URL) -> ThemeInstallRequest? {
+        guard url.scheme?.lowercased() == scheme,
+              url.host?.lowercased() == "theme" else {
+            return nil
+        }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let catalog = items.first(where: { $0.name == "catalog" })?.value,
+              !catalog.isEmpty else {
+            return nil
+        }
+        let themeID = items.first(where: { $0.name == "id" })?.value
+        return ThemeInstallRequest(catalogURL: catalog, themeID: themeID)
+    }
+
     /// Parses the `dark` query for the appearance route. Nil means malformed/missing.
     static func appearanceIsDark(from url: URL) -> Bool? {
         guard url.host?.lowercased() == "appearance" else { return nil }

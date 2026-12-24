@@ -1682,4 +1682,126 @@ struct ThemePackTests {
         let restoredBadge = try #require(restored.chrome.themeBadgeImageFilename)
         #expect(dstAssets.fileURL(for: restoredBadge) != nil)
     }
+
+    @Test @MainActor func onlineThemeStoreInPlaceUpdatePreservesPackIDDetectsLocalEditsAndParsesDeepLink() throws {
+        // 1. Catalog URL normalization & deep link route parsing
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "themes.example.com") == "https://themes.example.com/catalog.json")
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "https://themes.example.com/catalog.json") == "https://themes.example.com/catalog.json")
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "ftp://invalid.host") == nil)
+
+        let deepURL = URL(string: "guanye://theme/install?catalog=https%3A%2F%2Fthemes.example.com%2Fcatalog.json&id=hanmei-01")!
+        let parsedRoute = try #require(AppIntentRoute.themeInstallRequest(from: deepURL))
+        #expect(parsedRoute.catalogURL == "https://themes.example.com/catalog.json")
+        #expect(parsedRoute.themeID == "hanmei-01")
+
+        // 2. Export v1 & v2 archives and verify in-place update keeps ThemePack.id + tracks local edits
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("theme-hub-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "theme.hub.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let srcAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("srcAssets", isDirectory: true))
+        let dstAssets = ThemeAssetStore(directoryURL: root.appendingPathComponent("dstAssets", isDirectory: true))
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("packs", isDirectory: true), assetStore: dstAssets)
+
+        var v1Source = ThemePack.builtInPacks[0]
+        v1Source.isBuiltIn = false
+        v1Source.name = "寒梅映雪"
+        v1Source.tagline = "第一版"
+        let v1URL = try ThemeArchiveService.exportArchive(pack: v1Source, assetStore: srcAssets)
+        defer { try? FileManager.default.removeItem(at: v1URL) }
+
+        var v2Source = v1Source
+        v2Source.tagline = "第二版优化对比度"
+        let v2URL = try ThemeArchiveService.exportArchive(pack: v2Source, assetStore: srcAssets)
+        defer { try? FileManager.default.removeItem(at: v2URL) }
+
+        let catalogURL = "https://themes.example.com/catalog.json"
+        let v1Meta = ThemeRemoteSourceMetadata(
+            catalogBaseURL: catalogURL,
+            remoteID: "hanmei-01",
+            installedRevision: 1,
+            installedSHA256: try ThemeStoreClient.computeSHA256Hex(fileURL: v1URL),
+            author: "槐橘",
+            changelog: "首次发布"
+        )
+        let installedV1 = try manager.installOrUpdateRemotePackArchive(
+            from: v1URL,
+            remoteMetadata: v1Meta,
+            replaceExistingPackID: nil,
+            assetStore: dstAssets,
+            activateGlobal: true
+        )
+        let originalLocalID = installedV1.pack.id
+        #expect(installedV1.pack.remoteSource?.installedRevision == 1)
+        #expect(installedV1.pack.remoteSource?.hasLocalEdits == false)
+
+        // Simulate user editing the installed remote theme locally -> hasLocalEdits flips to true
+        var edited = installedV1.pack
+        edited.tagline = "用户自己微调的简介"
+        #expect(manager.updatePack(edited))
+        let afterEdit = try #require(manager.customPacks.first(where: { $0.id == originalLocalID }))
+        #expect(afterEdit.remoteSource?.hasLocalEdits == true)
+
+        // Simulate remote catalog advertising v2 -> ThemeStoreClient detects update
+        let storeClient = ThemeStoreClient(defaults: defaults)
+        storeClient.catalogsByURL[catalogURL] = ThemeStoreCatalogPayload(
+            catalogVersion: 1,
+            hubName: "测试广场",
+            updatedAt: "2026-12-24T12:00:00Z",
+            themes: [
+                ThemeStoreCatalogItem(
+                    id: "hanmei-01",
+                    name: "寒梅映雪",
+                    tagline: "第二版优化对比度",
+                    author: "槐橘",
+                    authorId: "u1",
+                    baseSkin: "pureGlass",
+                    accentHex: "#B43E32",
+                    canvasLightHex: "#F7F5F0",
+                    canvasDarkHex: "#141518",
+                    tags: ["国风"],
+                    revision: 2,
+                    minAppSchema: 5,
+                    changelog: "优化深色模式对比度",
+                    previewImages: [],
+                    downloadURL: "https://themes.example.com/api/v1/themes/hanmei-01/download?rev=2",
+                    fileSizeBytes: 1024,
+                    sha256: try ThemeStoreClient.computeSHA256Hex(fileURL: v2URL),
+                    downloads: 12,
+                    updatedAt: "2026-12-24T12:00:00Z"
+                )
+            ]
+        )
+        let updates = storeClient.availableUpdates(for: manager.customPacks)
+        #expect(updates.count == 1)
+        #expect(updates[0].installedRevision == 1)
+        #expect(updates[0].remoteItem.revision == 2)
+        #expect(updates[0].hasLocalEdits == true)
+
+        // In-place update must preserve originalLocalID and reset hasLocalEdits = false
+        let v2Meta = ThemeRemoteSourceMetadata(
+            catalogBaseURL: catalogURL,
+            remoteID: "hanmei-01",
+            installedRevision: 2,
+            installedSHA256: try ThemeStoreClient.computeSHA256Hex(fileURL: v2URL),
+            author: "槐橘",
+            changelog: "优化深色模式对比度"
+        )
+        let updatedV2 = try manager.installOrUpdateRemotePackArchive(
+            from: v2URL,
+            remoteMetadata: v2Meta,
+            replaceExistingPackID: originalLocalID,
+            assetStore: dstAssets,
+            activateGlobal: true
+        )
+        #expect(updatedV2.pack.id == originalLocalID)
+        #expect(updatedV2.pack.tagline == "第二版优化对比度")
+        #expect(updatedV2.pack.remoteSource?.installedRevision == 2)
+        #expect(updatedV2.pack.remoteSource?.hasLocalEdits == false)
+        #expect(storeClient.availableUpdates(for: manager.customPacks).isEmpty)
+    }
 }

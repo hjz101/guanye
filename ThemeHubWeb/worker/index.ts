@@ -1,0 +1,859 @@
+import { Hono } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { cors } from "hono/cors";
+import { CATALOG_R2_KEY, rebuildAndPublishCatalog, resolvePublicBaseUrl, rowToCatalogEntry } from "./catalog";
+import {
+  DAILY_UPLOAD_LIMIT,
+  MAX_PREVIEW_BYTES,
+  MAX_PREVIEW_COUNT,
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_SECONDS,
+  constantTimeEqualHex,
+  detectImageContentType,
+  isAdminEmail,
+  randomSixDigitOtp,
+  randomTokenHex,
+  sanitizeHexColor,
+  sanitizeTags,
+  sha256Hex,
+  slugifyThemeId,
+  validateQThemeArchiveBytes,
+  verifyTurnstileIfConfigured,
+} from "./security";
+import type { Env, ThemeRevisionRow, ThemeRow, UserRow } from "./types";
+
+type Variables = {
+  user: UserRow | null;
+};
+
+const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+app.use(
+  "/api/*",
+  cors({
+    origin: (origin) => origin || "*",
+    credentials: true,
+    allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
+    allowHeaders: ["Content-Type"],
+  })
+);
+
+app.use("/catalog.json", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
+app.use("/files/*", cors({ origin: "*", allowMethods: ["GET", "HEAD", "OPTIONS"] }));
+
+// Session loader middleware for API routes
+app.use("/api/*", async (c, next) => {
+  const token = getCookie(c, SESSION_COOKIE_NAME);
+  if (token) {
+    const tokenHash = await sha256Hex(token);
+    const now = new Date().toISOString();
+    const user = await c.env.DB.prepare(
+      `SELECT u.* FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`
+    )
+      .bind(tokenHash, now)
+      .first<UserRow>();
+    c.set("user", user ?? null);
+  } else {
+    c.set("user", null);
+  }
+  await next();
+});
+
+async function createSessionForUser(c: { env: Env; req: { url: string } }, userId: string): Promise<string> {
+  const rawToken = randomTokenHex(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+  await c.env.DB.prepare(`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`)
+    .bind(tokenHash, userId, expiresAt, now.toISOString())
+    .run();
+  return rawToken;
+}
+
+function setSessionCookie(c: Parameters<typeof setCookie>[0], rawToken: string, reqUrl: string): void {
+  const isHttps = reqUrl.startsWith("https://");
+  setCookie(c, SESSION_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  });
+}
+
+function requireAuth(user: UserRow | null): { ok: true; user: UserRow } | { ok: false; status: 401 | 403; message: string } {
+  if (!user) return { ok: false, status: 401, message: "请先登录账号后再操作" };
+  if (user.is_banned) return { ok: false, status: 403, message: "当前账号已被限制发布，请联系管理员" };
+  return { ok: true, user };
+}
+
+// MARK: - Public Config & Static Catalog / Files
+
+app.get("/api/v1/config", (c) => {
+  return c.json({
+    appName: c.env.APP_NAME || "观页主题广场",
+    baseUrl: resolvePublicBaseUrl(c.req.url, c.env),
+    githubOAuthEnabled: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
+    turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || null,
+    emailDeliveryMode: c.env.RESEND_API_KEY ? "resend" : "dev",
+  });
+});
+
+app.get("/catalog.json", async (c) => {
+  const cached = await c.env.BUCKET.get(CATALOG_R2_KEY);
+  if (cached) {
+    return new Response(cached.body, {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=30, stale-while-revalidate=120",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
+  const rebuilt = await rebuildAndPublishCatalog(c.env, c.req.url);
+  return c.json(rebuilt, 200, {
+    "Cache-Control": "public, max-age=30, stale-while-revalidate=120",
+  });
+});
+
+app.get("/files/*", async (c) => {
+  const key = c.req.path.replace(/^\/files\//, "");
+  if (!key || key.includes("..") || key.startsWith("/")) {
+    return c.json({ error: "Invalid file path" }, 400);
+  }
+  const obj = await c.env.BUCKET.get(key);
+  if (!obj) {
+    return c.json({ error: "File not found" }, 404);
+  }
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", key.endsWith(".qtheme") ? "application/octet-stream" : "image/webp");
+  }
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("ETag", obj.httpEtag);
+  return new Response(obj.body, { headers });
+});
+
+// MARK: - Authentication (Email OTP + GitHub OAuth)
+
+app.get("/api/v1/auth/me", (c) => {
+  const user = c.get("user");
+  if (!user) return c.json({ user: null });
+  return c.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.display_name,
+      avatarUrl: user.avatar_url,
+      role: user.role,
+      isBanned: Boolean(user.is_banned),
+    },
+  });
+});
+
+app.post("/api/v1/auth/logout", async (c) => {
+  const token = getCookie(c, SESSION_COOKIE_NAME);
+  if (token) {
+    const hash = await sha256Hex(token);
+    await c.env.DB.prepare(`DELETE FROM sessions WHERE token_hash = ?`).bind(hash).run();
+  }
+  deleteCookie(c, SESSION_COOKIE_NAME, { path: "/" });
+  return c.json({ ok: true });
+});
+
+app.post("/api/v1/auth/email/send-otp", async (c) => {
+  const body: { email?: string; turnstileToken?: string } = await c.req
+    .json<{ email?: string; turnstileToken?: string }>()
+    .catch(() => ({}));
+  const email = (body.email ?? "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: "请输入有效的邮箱地址" }, 400);
+  }
+
+  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
+  const turnstileOk = await verifyTurnstileIfConfigured(body.turnstileToken, remoteIp, c.env);
+  if (!turnstileOk) {
+    return c.json({ error: "人机验证未通过，请重试" }, 400);
+  }
+
+  // Throttle: max 1 OTP per 45 seconds per email
+  const recentCutoff = new Date(Date.now() - 45_000).toISOString();
+  const recent = await c.env.DB.prepare(
+    `SELECT id FROM auth_otps WHERE email = ? AND created_at > ? LIMIT 1`
+  )
+    .bind(email, recentCutoff)
+    .first();
+  if (recent) {
+    return c.json({ error: "验证码发送过于频繁，请 45 秒后再试" }, 429);
+  }
+
+  const code = randomSixDigitOtp();
+  const codeHash = await sha256Hex(`${email}:${code}`);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO auth_otps (id, email, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`
+  )
+    .bind(crypto.randomUUID(), email, codeHash, expiresAt, now.toISOString())
+    .run();
+
+  if (c.env.RESEND_API_KEY) {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${c.env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: c.env.RESEND_FROM_EMAIL || "Guanye Theme Hub <noreply@guanye.app>",
+        to: [email],
+        subject: `【观页主题广场】登录验证码：${code}`,
+        html: `<div style="font-family:-apple-system,sans-serif;padding:24px;color:#1d1d1f">
+          <h2 style="margin:0 0 12px">观页主题广场 · 登录验证码</h2>
+          <p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:16px 0;color:#b43e32">${code}</p>
+          <p style="color:#6e6e73;font-size:13px">验证码 10 分钟内有效。如非本人操作请忽略本邮件。</p>
+        </div>`,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      console.error(JSON.stringify({ event: "resend_failed", status: res.status, errText }));
+      return c.json({ error: "邮件发送失败，请稍后重试" }, 502);
+    }
+    return c.json({ ok: true, message: "验证码已发送到邮箱，10 分钟内有效" });
+  }
+
+  // Dev fallback when RESEND_API_KEY is not configured locally
+  console.log(JSON.stringify({ event: "dev_otp_issued", email, code }));
+  return c.json({
+    ok: true,
+    message: "开发模式：未配置 Resend，验证码已返回供本地测试",
+    devCode: code,
+  });
+});
+
+app.post("/api/v1/auth/email/verify", async (c) => {
+  const body: { email?: string; code?: string; displayName?: string } = await c.req
+    .json<{ email?: string; code?: string; displayName?: string }>()
+    .catch(() => ({}));
+  const email = (body.email ?? "").trim().toLowerCase();
+  const code = (body.code ?? "").trim();
+  if (!email || !/^\d{6}$/.test(code)) {
+    return c.json({ error: "请输入邮箱和 6 位数字验证码" }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const otp = await c.env.DB.prepare(
+    `SELECT id, code_hash, expires_at, attempts, consumed FROM auth_otps
+     WHERE email = ? AND consumed = 0 ORDER BY created_at DESC LIMIT 1`
+  )
+    .bind(email)
+    .first<{ id: string; code_hash: string; expires_at: string; attempts: number; consumed: number }>();
+
+  if (!otp || otp.expires_at < nowIso) {
+    return c.json({ error: "验证码已过期或不存在，请重新获取" }, 400);
+  }
+  if (otp.attempts >= 5) {
+    return c.json({ error: "验证码错误次数过多，请重新获取" }, 429);
+  }
+
+  const expectedHash = await sha256Hex(`${email}:${code}`);
+  if (!constantTimeEqualHex(otp.code_hash, expectedHash)) {
+    await c.env.DB.prepare(`UPDATE auth_otps SET attempts = attempts + 1 WHERE id = ?`).bind(otp.id).run();
+    return c.json({ error: "验证码不正确" }, 400);
+  }
+
+  await c.env.DB.prepare(`UPDATE auth_otps SET consumed = 1 WHERE id = ?`).bind(otp.id).run();
+
+  let user = await c.env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first<UserRow>();
+  const role: "user" | "admin" = isAdminEmail(email, c.env) ? "admin" : "user";
+
+  if (!user) {
+    const userId = crypto.randomUUID();
+    const defaultName = (body.displayName ?? "").trim().slice(0, 24) || email.split("@")[0].slice(0, 20);
+    await c.env.DB.prepare(
+      `INSERT INTO users (id, email, display_name, role, created_at) VALUES (?, ?, ?, ?, ?)`
+    )
+      .bind(userId, email, defaultName, role, nowIso)
+      .run();
+    user = await c.env.DB.prepare(`SELECT * FROM users WHERE id = ?`).bind(userId).first<UserRow>();
+  } else if (role === "admin" && user.role !== "admin") {
+    await c.env.DB.prepare(`UPDATE users SET role = 'admin' WHERE id = ?`).bind(user.id).run();
+    user.role = "admin";
+  }
+
+  if (!user) return c.json({ error: "账号创建失败" }, 500);
+  if (user.is_banned) return c.json({ error: "该账号已被封禁" }, 403);
+
+  const rawToken = await createSessionForUser(c, user.id);
+  setSessionCookie(c, rawToken, c.req.url);
+  return c.json({
+    ok: true,
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.display_name,
+      avatarUrl: user.avatar_url,
+      role: user.role,
+    },
+  });
+});
+
+app.get("/api/v1/auth/github", (c) => {
+  const clientId = c.env.GITHUB_CLIENT_ID;
+  if (!clientId || !c.env.GITHUB_CLIENT_SECRET) {
+    return c.json({ error: "未启用 GitHub 登录" }, 501);
+  }
+  const state = randomTokenHex(16);
+  const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
+  setCookie(c, "guanye_gh_state", state, {
+    httpOnly: true,
+    secure: c.req.url.startsWith("https://"),
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600,
+  });
+  const redirectUri = `${baseUrl}/api/v1/auth/github/callback`;
+  const url = new URL("https://github.com/login/oauth/authorize");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", redirectUri);
+  url.searchParams.set("scope", "read:user user:email");
+  url.searchParams.set("state", state);
+  return c.redirect(url.toString());
+});
+
+app.get("/api/v1/auth/github/callback", async (c) => {
+  const code = c.req.query("code");
+  const state = c.req.query("state");
+  const savedState = getCookie(c, "guanye_gh_state");
+  deleteCookie(c, "guanye_gh_state", { path: "/" });
+
+  if (!code || !state || !savedState || !constantTimeEqualHex(state, savedState)) {
+    return c.redirect("/?authError=invalid_state");
+  }
+  if (!c.env.GITHUB_CLIENT_ID || !c.env.GITHUB_CLIENT_SECRET) {
+    return c.redirect("/?authError=github_disabled");
+  }
+
+  const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: c.env.GITHUB_CLIENT_ID,
+      client_secret: c.env.GITHUB_CLIENT_SECRET,
+      code,
+    }),
+  });
+  const tokenJson = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
+  if (!tokenJson.access_token) {
+    return c.redirect("/?authError=token_exchange_failed");
+  }
+
+  const ghHeaders = {
+    Authorization: `Bearer ${tokenJson.access_token}`,
+    Accept: "application/vnd.github+json",
+    "User-Agent": "GuanyeThemeHub/1.0",
+  };
+  const profileRes = await fetch("https://api.github.com/user", { headers: ghHeaders });
+  if (!profileRes.ok) return c.redirect("/?authError=profile_failed");
+  const profile = (await profileRes.json()) as {
+    id: number;
+    login: string;
+    name?: string | null;
+    email?: string | null;
+    avatar_url?: string | null;
+  };
+
+  let email = profile.email?.toLowerCase() ?? null;
+  if (!email) {
+    const emailsRes = await fetch("https://api.github.com/user/emails", { headers: ghHeaders });
+    if (emailsRes.ok) {
+      const emails = (await emailsRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
+      const primary = emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified);
+      email = primary?.email.toLowerCase() ?? null;
+    }
+  }
+
+  const githubId = String(profile.id);
+  const displayName = (profile.name || profile.login || "创作者").slice(0, 24);
+  const role: "user" | "admin" = isAdminEmail(email, c.env) ? "admin" : "user";
+  const nowIso = new Date().toISOString();
+
+  let user = await c.env.DB.prepare(`SELECT * FROM users WHERE github_id = ?`).bind(githubId).first<UserRow>();
+  if (!user && email) {
+    user = await c.env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first<UserRow>();
+    if (user) {
+      await c.env.DB.prepare(`UPDATE users SET github_id = ?, avatar_url = COALESCE(avatar_url, ?) WHERE id = ?`)
+        .bind(githubId, profile.avatar_url ?? null, user.id)
+        .run();
+    }
+  }
+  if (!user) {
+    const userId = crypto.randomUUID();
+    await c.env.DB.prepare(
+      `INSERT INTO users (id, email, github_id, display_name, avatar_url, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(userId, email, githubId, displayName, profile.avatar_url ?? null, role, nowIso)
+      .run();
+    user = await c.env.DB.prepare(`SELECT * FROM users WHERE id = ?`).bind(userId).first<UserRow>();
+  }
+
+  if (!user || user.is_banned) {
+    return c.redirect("/?authError=account_banned");
+  }
+
+  const rawToken = await createSessionForUser(c, user.id);
+  setSessionCookie(c, rawToken, c.req.url);
+  return c.redirect("/");
+});
+
+// MARK: - Themes: Browse, Detail, Download, Publish, Update, Delete
+
+app.get("/api/v1/themes", async (c) => {
+  const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
+  const mine = c.req.query("mine") === "1";
+  const user = c.get("user");
+
+  let rows: ThemeRow[] = [];
+  if (mine) {
+    if (!user) return c.json({ error: "请先登录" }, 401);
+    const res = await c.env.DB.prepare(
+      `SELECT * FROM themes WHERE author_id = ? ORDER BY updated_at DESC`
+    )
+      .bind(user.id)
+      .all<ThemeRow>();
+    rows = res.results ?? [];
+  } else {
+    const res = await c.env.DB.prepare(
+      `SELECT * FROM themes WHERE status = 'published' ORDER BY updated_at DESC LIMIT 500`
+    ).all<ThemeRow>();
+    rows = res.results ?? [];
+  }
+
+  return c.json({
+    themes: rows.map((row) => ({
+      ...rowToCatalogEntry(row, baseUrl),
+      status: row.status,
+      takedownReason: row.takedown_reason,
+    })),
+  });
+});
+
+app.get("/api/v1/themes/:id", async (c) => {
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(id).first<ThemeRow>();
+  if (!row || (row.status !== "published" && c.get("user")?.id !== row.author_id && c.get("user")?.role !== "admin")) {
+    return c.json({ error: "主题不存在或已下架" }, 404);
+  }
+  const revRes = await c.env.DB.prepare(
+    `SELECT * FROM theme_revisions WHERE theme_id = ? ORDER BY revision DESC LIMIT 30`
+  )
+    .bind(id)
+    .all<ThemeRevisionRow>();
+
+  const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
+  return c.json({
+    theme: rowToCatalogEntry(row, baseUrl),
+    revisions: (revRes.results ?? []).map((rev) => ({
+      revision: rev.revision,
+      fileSizeBytes: rev.file_size,
+      sha256: rev.sha256,
+      changelog: rev.changelog,
+      createdAt: rev.created_at,
+    })),
+  });
+});
+
+app.get("/api/v1/themes/:id/download", async (c) => {
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ? AND status = 'published'`)
+    .bind(id)
+    .first<ThemeRow>();
+  if (!row) {
+    return c.json({ error: "主题不存在或已下架" }, 404);
+  }
+
+  const obj = await c.env.BUCKET.get(row.current_r2_key);
+  if (!obj) {
+    return c.json({ error: "主题包文件缺失" }, 404);
+  }
+
+  // Non-blocking download count bump
+  c.executionCtx.waitUntil(
+    c.env.DB.prepare(`UPDATE themes SET downloads = downloads + 1 WHERE id = ?`).bind(id).run()
+  );
+
+  const safeFileName = `${row.name.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_v${row.current_revision}.qtheme`;
+  const headers = new Headers();
+  headers.set("Content-Type", "application/octet-stream");
+  headers.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(safeFileName)}`);
+  headers.set("X-Theme-SHA256", row.current_sha256);
+  headers.set("X-Theme-Revision", String(row.current_revision));
+  headers.set("Cache-Control", "public, max-age=86400");
+  headers.set("Access-Control-Allow-Origin", "*");
+  if (obj.size) headers.set("Content-Length", String(obj.size));
+
+  return new Response(obj.body, { headers });
+});
+
+async function checkDailyUploadQuota(db: D1Database, user: UserRow): Promise<boolean> {
+  if (user.role === "admin") return true;
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS cnt FROM upload_events WHERE user_id = ? AND created_at > ?`)
+    .bind(user.id, since)
+    .first<{ cnt: number }>();
+  return (row?.cnt ?? 0) < DAILY_UPLOAD_LIMIT;
+}
+
+async function uploadPreviewFiles(
+  bucket: R2Bucket,
+  themeId: string,
+  revision: number,
+  files: File[]
+): Promise<{ ok: true; keys: string[] } | { ok: false; error: string }> {
+  const keys: string[] = [];
+  const slice = files.slice(0, MAX_PREVIEW_COUNT);
+  for (let i = 0; i < slice.length; i++) {
+    const file = slice[i];
+    if (file.size === 0) continue;
+    if (file.size > MAX_PREVIEW_BYTES) {
+      return { ok: false, error: `第 ${i + 1} 张预览图超过 2 MB 上限` };
+    }
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const detected = detectImageContentType(buf);
+    if (!detected) {
+      return { ok: false, error: `第 ${i + 1} 张预览图格式不受支持（仅限 WebP / PNG / JPEG）` };
+    }
+    const key = `previews/${themeId}/r${revision}_${i + 1}_${randomTokenHex(4)}.${detected.ext}`;
+    await bucket.put(key, buf, {
+      httpMetadata: {
+        contentType: detected.contentType,
+        cacheControl: "public, max-age=31536000, immutable",
+      },
+    });
+    keys.push(key);
+  }
+  return { ok: true, keys };
+}
+
+app.post("/api/v1/themes", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const quotaOk = await checkDailyUploadQuota(c.env.DB, auth.user);
+  if (!quotaOk) {
+    return c.json({ error: `每个账号 24 小时内最多发布/更新 ${DAILY_UPLOAD_LIMIT} 次主题` }, 429);
+  }
+
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: "请使用 multipart/form-data 上传主题" }, 400);
+
+  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
+  const turnstileToken = String(form.get("turnstileToken") ?? "");
+  if (!(await verifyTurnstileIfConfigured(turnstileToken, remoteIp, c.env))) {
+    return c.json({ error: "人机验证未通过" }, 400);
+  }
+
+  const archiveField = form.get("archive");
+  if (!(archiveField instanceof File)) {
+    return c.json({ error: "请先选择 .qtheme 主题包文件" }, 400);
+  }
+
+  const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
+  const archiveCheck = validateQThemeArchiveBytes(archiveBytes);
+  if (!archiveCheck.ok) {
+    return c.json({ error: archiveCheck.error }, 400);
+  }
+
+  const name = String(form.get("name") ?? "").trim().slice(0, 40);
+  if (name.length < 1) {
+    return c.json({ error: "请填写主题名称" }, 400);
+  }
+  const tagline = String(form.get("tagline") ?? "").trim().slice(0, 80);
+  const baseSkin = String(form.get("baseSkin") ?? "pureGlass").trim().slice(0, 32) || "pureGlass";
+  const accentHex = sanitizeHexColor(String(form.get("accentHex") ?? ""), "#B43E32");
+  const canvasLightHex = sanitizeHexColor(String(form.get("canvasLightHex") ?? ""), "#F7F5F0");
+  const canvasDarkHex = sanitizeHexColor(String(form.get("canvasDarkHex") ?? ""), "#141518");
+  const tags = sanitizeTags(String(form.get("tags") ?? ""));
+  const changelog = String(form.get("changelog") ?? "首次发布").trim().slice(0, 240) || "首次发布";
+  const minAppSchema = Math.max(1, Math.min(20, Number(form.get("minAppSchema") ?? 5) || 5));
+
+  const themeId = slugifyThemeId(name);
+  const sha256 = await sha256Hex(archiveBytes);
+  const r2Key = `archives/${themeId}/r1_${sha256.slice(0, 12)}.qtheme`;
+
+  const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
+  const uploadedPreviews = await uploadPreviewFiles(c.env.BUCKET, themeId, 1, previewFields);
+  if (!uploadedPreviews.ok) {
+    return c.json({ error: uploadedPreviews.error }, 400);
+  }
+
+  await c.env.BUCKET.put(r2Key, archiveBytes, {
+    httpMetadata: {
+      contentType: "application/octet-stream",
+      cacheControl: "public, max-age=31536000, immutable",
+    },
+  });
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO themes (
+         id, author_id, author_name, name, tagline, base_skin,
+         accent_hex, canvas_light_hex, canvas_dark_hex, tags_json, preview_keys_json,
+         current_revision, min_app_schema, current_r2_key, current_file_size, current_sha256,
+         latest_changelog, downloads, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 'published', ?, ?)`
+    ).bind(
+      themeId,
+      auth.user.id,
+      auth.user.display_name,
+      name,
+      tagline,
+      baseSkin,
+      accentHex,
+      canvasLightHex,
+      canvasDarkHex,
+      JSON.stringify(tags),
+      JSON.stringify(uploadedPreviews.keys),
+      minAppSchema,
+      r2Key,
+      archiveBytes.byteLength,
+      sha256,
+      changelog,
+      nowIso,
+      nowIso
+    ),
+    c.env.DB.prepare(
+      `INSERT INTO theme_revisions (id, theme_id, revision, r2_key, file_size, sha256, changelog, created_at)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), themeId, r2Key, archiveBytes.byteLength, sha256, changelog, nowIso),
+    c.env.DB.prepare(`INSERT INTO upload_events (id, user_id, theme_id, created_at) VALUES (?, ?, ?, ?)`)
+      .bind(crypto.randomUUID(), auth.user.id, themeId, nowIso),
+  ]);
+
+  await rebuildAndPublishCatalog(c.env, c.req.url);
+
+  const inserted = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  return c.json(
+    {
+      ok: true,
+      theme: inserted ? rowToCatalogEntry(inserted, resolvePublicBaseUrl(c.req.url, c.env)) : null,
+    },
+    201
+  );
+});
+
+app.post("/api/v1/themes/:id/revisions", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const existing = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  if (!existing) return c.json({ error: "主题不存在" }, 404);
+  if (existing.author_id !== auth.user.id && auth.user.role !== "admin") {
+    return c.json({ error: "仅主题原作者可推送新版本" }, 403);
+  }
+  if (existing.status === "takedown" && auth.user.role !== "admin") {
+    return c.json({ error: "该主题已被管理员下架，无法更新" }, 403);
+  }
+
+  const quotaOk = await checkDailyUploadQuota(c.env.DB, auth.user);
+  if (!quotaOk) {
+    return c.json({ error: `每个账号 24 小时内最多发布/更新 ${DAILY_UPLOAD_LIMIT} 次主题` }, 429);
+  }
+
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: "请使用 multipart/form-data 上传新版本" }, 400);
+
+  const archiveField = form.get("archive");
+  if (!(archiveField instanceof File)) {
+    return c.json({ error: "请上传新版 .qtheme 主题包" }, 400);
+  }
+
+  const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
+  const archiveCheck = validateQThemeArchiveBytes(archiveBytes);
+  if (!archiveCheck.ok) return c.json({ error: archiveCheck.error }, 400);
+
+  const sha256 = await sha256Hex(archiveBytes);
+  const nextRevision = existing.current_revision + 1;
+  const r2Key = `archives/${themeId}/r${nextRevision}_${sha256.slice(0, 12)}.qtheme`;
+
+  const name = String(form.get("name") ?? "").trim().slice(0, 40) || existing.name;
+  const tagline = form.get("tagline") !== null ? String(form.get("tagline")).trim().slice(0, 80) : existing.tagline;
+  const accentHex = form.get("accentHex")
+    ? sanitizeHexColor(String(form.get("accentHex")), existing.accent_hex)
+    : existing.accent_hex;
+  const canvasLightHex = form.get("canvasLightHex")
+    ? sanitizeHexColor(String(form.get("canvasLightHex")), existing.canvas_light_hex)
+    : existing.canvas_light_hex;
+  const canvasDarkHex = form.get("canvasDarkHex")
+    ? sanitizeHexColor(String(form.get("canvasDarkHex")), existing.canvas_dark_hex)
+    : existing.canvas_dark_hex;
+  const tagsJson = form.get("tags") !== null ? JSON.stringify(sanitizeTags(String(form.get("tags")))) : existing.tags_json;
+  const changelog = String(form.get("changelog") ?? "").trim().slice(0, 240) || `更新至 v${nextRevision}`;
+
+  let previewKeysJson = existing.preview_keys_json;
+  const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
+  if (previewFields.length > 0) {
+    const uploadedPreviews = await uploadPreviewFiles(c.env.BUCKET, themeId, nextRevision, previewFields);
+    if (!uploadedPreviews.ok) return c.json({ error: uploadedPreviews.error }, 400);
+    previewKeysJson = JSON.stringify(uploadedPreviews.keys);
+  }
+
+  await c.env.BUCKET.put(r2Key, archiveBytes, {
+    httpMetadata: {
+      contentType: "application/octet-stream",
+      cacheControl: "public, max-age=31536000, immutable",
+    },
+  });
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE themes SET
+         name = ?, tagline = ?, accent_hex = ?, canvas_light_hex = ?, canvas_dark_hex = ?,
+         tags_json = ?, preview_keys_json = ?, current_revision = ?, current_r2_key = ?,
+         current_file_size = ?, current_sha256 = ?, latest_changelog = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      name,
+      tagline,
+      accentHex,
+      canvasLightHex,
+      canvasDarkHex,
+      tagsJson,
+      previewKeysJson,
+      nextRevision,
+      r2Key,
+      archiveBytes.byteLength,
+      sha256,
+      changelog,
+      nowIso,
+      themeId
+    ),
+    c.env.DB.prepare(
+      `INSERT INTO theme_revisions (id, theme_id, revision, r2_key, file_size, sha256, changelog, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), themeId, nextRevision, r2Key, archiveBytes.byteLength, sha256, changelog, nowIso),
+    c.env.DB.prepare(`INSERT INTO upload_events (id, user_id, theme_id, created_at) VALUES (?, ?, ?, ?)`)
+      .bind(crypto.randomUUID(), auth.user.id, themeId, nowIso),
+  ]);
+
+  await rebuildAndPublishCatalog(c.env, c.req.url);
+
+  const updated = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  return c.json({
+    ok: true,
+    theme: updated ? rowToCatalogEntry(updated, resolvePublicBaseUrl(c.req.url, c.env)) : null,
+  });
+});
+
+app.delete("/api/v1/themes/:id", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const existing = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  if (!existing) return c.json({ error: "主题不存在" }, 404);
+  if (existing.author_id !== auth.user.id && auth.user.role !== "admin") {
+    return c.json({ error: "无权删除该主题" }, 403);
+  }
+
+  const revs = await c.env.DB.prepare(`SELECT r2_key FROM theme_revisions WHERE theme_id = ?`)
+    .bind(themeId)
+    .all<{ r2_key: string }>();
+  const r2Keys: string[] = (revs.results ?? []).map((r) => r.r2_key);
+  try {
+    const previews = JSON.parse(existing.preview_keys_json);
+    if (Array.isArray(previews)) r2Keys.push(...previews.map(String));
+  } catch {
+    // ignore malformed preview json
+  }
+
+  await c.env.DB.prepare(`DELETE FROM themes WHERE id = ?`).bind(themeId).run();
+  if (r2Keys.length > 0) {
+    c.executionCtx.waitUntil(c.env.BUCKET.delete(r2Keys));
+  }
+  await rebuildAndPublishCatalog(c.env, c.req.url);
+  return c.json({ ok: true });
+});
+
+// MARK: - Moderation (Reports & Admin Takedown)
+
+app.post("/api/v1/themes/:id/report", async (c) => {
+  const themeId = c.req.param("id");
+  const body: { reason?: string } = await c.req.json<{ reason?: string }>().catch(() => ({}));
+  const reason = (body.reason ?? "").trim().slice(0, 200);
+  if (reason.length < 2) return c.json({ error: "请简要说明举报原因" }, 400);
+
+  const exists = await c.env.DB.prepare(`SELECT id FROM themes WHERE id = ?`).bind(themeId).first();
+  if (!exists) return c.json({ error: "主题不存在" }, 404);
+
+  const reporterIp = c.req.header("CF-Connecting-IP") ?? c.get("user")?.id ?? "anonymous";
+  const reporterHash = await sha256Hex(reporterIp);
+  await c.env.DB.prepare(
+    `INSERT INTO reports (id, theme_id, reporter_hash, reason, created_at) VALUES (?, ?, ?, ?, ?)`
+  )
+    .bind(crypto.randomUUID(), themeId, reporterHash, reason, new Date().toISOString())
+    .run();
+
+  return c.json({ ok: true, message: "已收到举报，管理员将尽快处理" });
+});
+
+app.get("/api/v1/admin/reports", async (c) => {
+  const user = c.get("user");
+  if (!user || user.role !== "admin") return c.json({ error: "需要管理员权限" }, 403);
+
+  const res = await c.env.DB.prepare(
+    `SELECT r.id, r.theme_id, r.reason, r.status, r.created_at, t.name AS theme_name, t.author_name, t.status AS theme_status
+     FROM reports r
+     LEFT JOIN themes t ON t.id = r.theme_id
+     ORDER BY r.created_at DESC LIMIT 100`
+  ).all();
+
+  return c.json({ reports: res.results ?? [] });
+});
+
+app.post("/api/v1/admin/themes/:id/takedown", async (c) => {
+  const user = c.get("user");
+  if (!user || user.role !== "admin") return c.json({ error: "需要管理员权限" }, 403);
+
+  const themeId = c.req.param("id");
+  const body: { reason?: string; banAuthor?: boolean } = await c.req
+    .json<{ reason?: string; banAuthor?: boolean }>()
+    .catch(() => ({}));
+  const reason = (body.reason ?? "违反社区规范").trim().slice(0, 200);
+
+  const theme = await c.env.DB.prepare(`SELECT author_id FROM themes WHERE id = ?`)
+    .bind(themeId)
+    .first<{ author_id: string }>();
+  if (!theme) return c.json({ error: "主题不存在" }, 404);
+
+  const statements: D1PreparedStatement[] = [
+    c.env.DB.prepare(`UPDATE themes SET status = 'takedown', takedown_reason = ?, updated_at = ? WHERE id = ?`).bind(
+      reason,
+      new Date().toISOString(),
+      themeId
+    ),
+    c.env.DB.prepare(`UPDATE reports SET status = 'resolved' WHERE theme_id = ?`).bind(themeId),
+  ];
+  if (body.banAuthor) {
+    statements.push(c.env.DB.prepare(`UPDATE users SET is_banned = 1 WHERE id = ?`).bind(theme.author_id));
+  }
+  await c.env.DB.batch(statements);
+  await rebuildAndPublishCatalog(c.env, c.req.url);
+
+  return c.json({ ok: true });
+});
+
+// Fallback: serve React SPA static assets
+app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
+
+export default app;

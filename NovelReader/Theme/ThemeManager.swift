@@ -603,7 +603,16 @@ final class ThemeManager {
         var candidate = customPacks
         if let idx = candidate.firstIndex(where: { $0.id == updated.id }) {
             if candidate[idx] == updated { return true }
-            candidate[idx] = updated
+            var nextPack = updated
+            // Mark locally edited if user modified a theme installed from an online Theme Hub
+            // without changing its remote revision metadata.
+            if let oldRemote = candidate[idx].remoteSource,
+               let newRemote = nextPack.remoteSource,
+               oldRemote == newRemote,
+               !newRemote.hasLocalEdits {
+                nextPack.remoteSource?.hasLocalEdits = true
+            }
+            candidate[idx] = nextPack
         } else {
             candidate.insert(updated, at: 0)
         }
@@ -823,6 +832,103 @@ final class ThemeManager {
     @discardableResult
     func importPackArchive(from fileURL: URL, assetStore: ThemeAssetStore? = nil, activateGlobal: Bool = true) throws -> ThemePack {
         try importPackArchiveBundle(from: fileURL, assetStore: assetStore, activateGlobal: activateGlobal).pack
+    }
+
+    /// Installs a `.qtheme` archive downloaded from an online Theme Hub, or updates an existing local
+    /// theme in-place while preserving its `ThemePack.id` (keeping per-book & day/night bindings intact).
+    @discardableResult
+    func installOrUpdateRemotePackArchive(
+        from fileURL: URL,
+        remoteMetadata: ThemeRemoteSourceMetadata,
+        replaceExistingPackID: String? = nil,
+        assetStore: ThemeAssetStore? = nil,
+        activateGlobal: Bool = true
+    ) throws -> ThemeArchiveImportResult {
+        guard repository.canSafelyPruneOrValidate else {
+            throw persistenceFailure
+        }
+        let store = assetStore ?? self.assetStore
+        let resolvedLaunch = LaunchAnimationStore.shared
+        let resolvedLoading = LoadingAnimationStore.shared
+        let resolvedAmbient = AmbientSoundStore.shared
+        let resolvedWidgets = JournalWidgetStore.shared
+
+        let result = try ThemeArchiveService.importArchiveBundle(
+            from: fileURL,
+            assetStore: store,
+            launchStore: resolvedLaunch,
+            loadingStore: resolvedLoading,
+            ambientStore: resolvedAmbient,
+            widgetStore: resolvedWidgets
+        )
+
+        var imported = result.pack
+        var cleanRemote = remoteMetadata
+        cleanRemote.hasLocalEdits = false
+        imported.remoteSource = cleanRemote
+
+        if let replaceID = replaceExistingPackID,
+           let idx = customPacks.firstIndex(where: { $0.id == replaceID }) {
+            // Preserve the existing local ThemePack.id so book bindings, day/night slots, and activePackID never break.
+            let preservedID = customPacks[idx].id
+            let rebound = ThemePack(
+                id: preservedID,
+                version: imported.version,
+                name: imported.name,
+                tagline: imported.tagline,
+                isBuiltIn: false,
+                baseSkin: imported.baseSkin,
+                chrome: imported.chrome,
+                readerPaper: imported.readerPaper,
+                chapterTitle: imported.chapterTitle,
+                commentStyle: imported.commentStyle,
+                headerFooter: imported.headerFooter,
+                typographyPreset: imported.typographyPreset,
+                iconOverrides: imported.iconOverrides,
+                chapterTitleCSS: imported.chapterTitleCSS,
+                commentBubbleCSS: imported.commentBubbleCSS,
+                godCommentCSS: imported.godCommentCSS,
+                surfaceTokens: imported.surfaceTokens,
+                bookDetail: imported.bookDetail,
+                remoteSource: cleanRemote
+            )
+            var candidate = customPacks
+            candidate[idx] = rebound
+            guard persistCustomPacks(candidate) else {
+                for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
+                throw persistenceFailure
+            }
+            pruneUnreferencedAssets()
+            if activateGlobal { activePackID = rebound.id }
+            return ThemeArchiveImportResult(
+                pack: rebound,
+                importedSplashName: result.importedSplashName,
+                importedLoaderName: result.importedLoaderName,
+                importedAmbientName: result.importedAmbientName,
+                importedWidgetNames: result.importedWidgetNames,
+                importedFontNames: result.importedFontNames,
+                importedFonts: result.importedFonts
+            )
+        } else {
+            guard persistCustomPacks([imported] + customPacks) else {
+                for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
+                ThemeAttachmentRegistry.unbindAll(
+                    forThemePackID: imported.id,
+                    providers: [resolvedLaunch, resolvedLoading, resolvedAmbient]
+                )
+                throw persistenceFailure
+            }
+            if activateGlobal { activePackID = imported.id }
+            return ThemeArchiveImportResult(
+                pack: imported,
+                importedSplashName: result.importedSplashName,
+                importedLoaderName: result.importedLoaderName,
+                importedAmbientName: result.importedAmbientName,
+                importedWidgetNames: result.importedWidgetNames,
+                importedFontNames: result.importedFontNames,
+                importedFonts: result.importedFonts
+            )
+        }
     }
 
     func stageImportShareCode(_ rawText: String) throws -> StagedThemeImport {

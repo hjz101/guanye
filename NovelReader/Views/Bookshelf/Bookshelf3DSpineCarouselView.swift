@@ -144,6 +144,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
     var openingBookID: UUID? = nil
+    var closingHiddenBookID: UUID? = nil
     var isFullscreen: Bool = false
     var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
@@ -197,6 +198,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                     ForEach(ringItems, id: \.slot) { item in
                         let book = books[item.bookIndex]
                         let isOpeningThis = item.isCenter && openingBookID == book.id
+                        let isClosingHidden = item.isCenter && closingHiddenBookID == book.id
                         let extraLift: CGFloat = isOpeningThis ? 18 : 0
 
                         Orbit3DArchivalBook(
@@ -208,8 +210,20 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                             palette: palette,
                             isDark: colorScheme == .dark
                         )
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { rect in
+                            guard item.isCenter, !isOpeningThis, !isClosingHidden else { return }
+                            BookTransitionOverlayStore.shared.registerSlotAnchor(
+                                sourceID: "kaleidoscope-\(book.id)",
+                                bookID: book.id,
+                                frame: rect,
+                                displayNumber: item.bookIndex + 1,
+                                is3DSpine: false
+                            )
+                        }
                         .scaleEffect(item.scale)
-                        .opacity(isOpeningThis ? 0.0 : item.opacity)
+                        .opacity((isOpeningThis || isClosingHidden) ? 0.0 : item.opacity)
                         .offset(x: item.xOffset, y: item.yOffset - extraLift)
                         .zIndex(item.zIndex)
                         .animation(.easeOut(duration: 0.14), value: isOpeningThis)

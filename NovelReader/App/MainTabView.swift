@@ -542,6 +542,13 @@ struct MainTabView: View {
                 Color.clear.ignoresSafeArea()
             }
 
+            BookTransitionOverlayHostView(
+                palette: palette,
+                paperBackground: settings.effectiveBackgroundColor,
+                paperInk: settings.effectiveTextColor
+            )
+            .zIndex(90)
+
             if let splash = activeLaunchAnimation, !privacyLocked {
                 LaunchAnimationOverlayView(
                     item: splash,

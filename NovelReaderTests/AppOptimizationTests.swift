@@ -274,4 +274,39 @@ struct AppOptimizationTests {
         #expect(MainTabView.transitionDirection(from: .bookshelf, to: .search) == 0)
         #expect(MainTabView.transitionDirection(from: .search, to: .aiCompanion) == 0)
     }
+
+    @Test @MainActor func bookTransitionStoreAnchorsAndRevealsBeforeCompletingClose() {
+        let store = BookTransitionOverlayStore()
+        let book = Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, sourceIdentifier: "test")
+        let spineSource = "spine-\(book.id)"
+        let rect = CGRect(x: 92, y: 240, width: 148, height: 250)
+
+        store.registerSlotAnchor(sourceID: spineSource, bookID: book.id, frame: rect, displayNumber: 1, is3DSpine: true)
+        let resolved = store.resolvedAnchor(for: spineSource, bookID: book.id)
+        #expect(resolved?.frame == rect)
+        #expect(resolved?.displayNumber == 1)
+        #expect(resolved?.is3DSpine == true)
+
+        var didDismissReader = false
+        store.startClosing(book: book, zoomSourceID: spineSource, isManga: false, to3DSpine: true) {
+            didDismissReader = true
+        }
+        guard let requestID = store.closingRequest?.id else {
+            Issue.record("Expected active closingRequest")
+            return
+        }
+        #expect(store.hiddenClosingBookID == book.id)
+        #expect(store.closingRequest?.anchor?.frame == rect)
+
+        store.triggerDismissReader(for: requestID)
+        #expect(didDismissReader)
+
+        // Shelf book must reveal BEFORE the closing overlay unmounts (zero empty-slot gap).
+        store.revealShelfBook(for: requestID)
+        #expect(store.hiddenClosingBookID == nil)
+        #expect(store.closingRequest != nil)
+
+        store.completeClosing(for: requestID)
+        #expect(store.closingRequest == nil)
+    }
 }

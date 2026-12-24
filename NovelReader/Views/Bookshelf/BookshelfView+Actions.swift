@@ -56,7 +56,7 @@ extension BookshelfView {
             )
             showAudioPlayer = true
         } else if isManga {
-            guard openingBookRequest == nil, closingBookRequest == nil else { return }
+            guard !bookTransitionStore.isTransitionActive else { return }
             if !book.isMangaBook {
                 book.sourceType = .legadoManga
                 try? modelContext.save()
@@ -65,12 +65,19 @@ extension BookshelfView {
                 activeZoomSourceID = zoomSourceID
                 activeMangaBook = book
             } else {
-                openingBookRequest = BookOpeningRequest(
+                bookTransitionStore.startOpening(
                     book: book,
                     zoomSourceID: zoomSourceID,
                     isManga: true,
                     from3DSpine: zoomSourceID.hasPrefix("spine-")
-                )
+                ) {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        activeZoomSourceID = zoomSourceID
+                        activeMangaBook = book
+                    }
+                }
             }
         } else if isVideo {
             if !book.isVideoBook {
@@ -80,17 +87,24 @@ extension BookshelfView {
             activeZoomSourceID = zoomSourceID
             activeVideoBook = book
         } else {
-            guard openingBookRequest == nil, closingBookRequest == nil else { return }
+            guard !bookTransitionStore.isTransitionActive else { return }
             if UIAccessibility.isReduceMotionEnabled {
                 activeZoomSourceID = zoomSourceID
                 activeBook = book
             } else {
-                openingBookRequest = BookOpeningRequest(
+                bookTransitionStore.startOpening(
                     book: book,
                     zoomSourceID: zoomSourceID,
                     isManga: false,
                     from3DSpine: zoomSourceID.hasPrefix("spine-")
-                )
+                ) {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        activeZoomSourceID = zoomSourceID
+                        activeBook = book
+                    }
+                }
             }
         }
     }
@@ -104,13 +118,22 @@ extension BookshelfView {
             }
             return
         }
-        guard closingBookRequest == nil else { return }
-        closingBookRequest = BookClosingRequest(
+        bookTransitionStore.startClosing(
             book: book,
             zoomSourceID: activeZoomSourceID,
             isManga: isManga,
             to3DSpine: activeZoomSourceID.hasPrefix("spine-")
-        )
+        ) {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                if isManga {
+                    activeMangaBook = nil
+                } else {
+                    activeBook = nil
+                }
+            }
+        }
     }
 
     // MARK: - Import & Delete

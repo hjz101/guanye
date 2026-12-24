@@ -648,6 +648,7 @@ private struct PlankGridRowView<BookMenu: View>: View {
                     .opacity(isBatchEditing && !isSelected ? 0.68 : 1)
                     .frame(maxWidth: .infinity)
                     .matchedTransitionSource(id: "plank-grid-\(book.id)", in: shelfNamespace)
+                    .bookTransitionAnchor(sourceID: "plank-grid-\(book.id)", bookID: book.id)
                     .ipadHoverLift()
                     .onTapGesture {
                         if isBatchEditing {

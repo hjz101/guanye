@@ -32,8 +32,7 @@ struct BookshelfView: View {
     @State var activeVideoBook: Book?
     @State var showAudioPlayer = false
     @State var activeZoomSourceID: String = ""
-    @State var openingBookRequest: BookOpeningRequest? = nil
-    @State var closingBookRequest: BookClosingRequest? = nil
+    @State var bookTransitionStore = BookTransitionOverlayStore.shared
     @State var errorMessage: String?
     @State var isProcessingImport = false
     @State var searchText = ""
@@ -406,59 +405,6 @@ struct BookshelfView: View {
             }
             .tabForegroundEntrance(for: .bookshelf)
         }
-        .overlay {
-            if let request = openingBookRequest {
-                BookOpenTransitionOverlay(
-                    request: request,
-                    paperBackground: settings.effectiveBackgroundColor,
-                    paperInk: settings.effectiveTextColor,
-                    palette: palette,
-                    onPresentReader: {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            activeZoomSourceID = request.zoomSourceID
-                            if request.isManga {
-                                activeMangaBook = request.book
-                            } else {
-                                activeBook = request.book
-                            }
-                        }
-                    },
-                    onComplete: {
-                        if openingBookRequest?.id == request.id {
-                            openingBookRequest = nil
-                        }
-                    }
-                )
-                .zIndex(999)
-            }
-            if let closeRequest = closingBookRequest {
-                BookCloseTransitionOverlay(
-                    request: closeRequest,
-                    paperBackground: settings.effectiveBackgroundColor,
-                    paperInk: settings.effectiveTextColor,
-                    palette: palette,
-                    onDismissReader: {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            if closeRequest.isManga {
-                                activeMangaBook = nil
-                            } else {
-                                activeBook = nil
-                            }
-                        }
-                    },
-                    onComplete: {
-                        if closingBookRequest?.id == closeRequest.id {
-                            closingBookRequest = nil
-                        }
-                    }
-                )
-                .zIndex(999)
-            }
-        }
         .toolbar(.hidden, for: .navigationBar)
     }
 
@@ -634,7 +580,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
-                openingBookID: openingBookRequest?.book.id ?? closingBookRequest?.book.id,
+                openingBookID: bookTransitionStore.hiddenOpeningBookID,
+                closingHiddenBookID: bookTransitionStore.hiddenClosingBookID,
                 isFullscreen: isFullscreen,
                 onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "spine-\(book.id)") },
@@ -645,7 +592,8 @@ struct BookshelfView: View {
                 books: displayedBooks,
                 palette: palette,
                 shelfNamespace: shelfNamespace,
-                openingBookID: openingBookRequest?.book.id ?? closingBookRequest?.book.id,
+                openingBookID: bookTransitionStore.hiddenOpeningBookID,
+                closingHiddenBookID: bookTransitionStore.hiddenClosingBookID,
                 isFullscreen: isFullscreen,
                 onToggleFullscreen: toggleShowcaseFullscreen,
                 onOpenBook: { book in openBook(book, zoomSourceID: "kaleidoscope-\(book.id)") },

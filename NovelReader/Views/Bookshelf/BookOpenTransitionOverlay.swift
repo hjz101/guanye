@@ -1,5 +1,15 @@
+import Observation
 import SwiftUI
 import UIKit
+
+/// Measured global screen placement for a book card or 3D slipcase on the bookshelf.
+struct BookSlotAnchor: Equatable {
+    let sourceID: String
+    let bookID: UUID
+    let frame: CGRect
+    let displayNumber: Int?
+    let is3DSpine: Bool
+}
 
 /// Describes an in-flight 3D physical book-opening transition from the bookshelf into the reader.
 struct BookOpeningRequest: Identifiable, Equatable {
@@ -8,6 +18,7 @@ struct BookOpeningRequest: Identifiable, Equatable {
     let zoomSourceID: String
     let isManga: Bool
     let from3DSpine: Bool
+    let anchor: BookSlotAnchor?
 
     static func == (lhs: BookOpeningRequest, rhs: BookOpeningRequest) -> Bool {
         lhs.id == rhs.id
@@ -21,14 +32,283 @@ struct BookClosingRequest: Identifiable, Equatable {
     let zoomSourceID: String
     let isManga: Bool
     let to3DSpine: Bool
+    let anchor: BookSlotAnchor?
+    let readerSnapshot: UIImage?
 
     static func == (lhs: BookClosingRequest, rhs: BookClosingRequest) -> Bool {
         lhs.id == rhs.id
     }
 }
 
+/// Shared coordinator that hosts full-screen 3D book open/close transitions above the floating tab dock
+/// and caches each shelf book's resting global frame without triggering SwiftUI invalidations on scroll.
+@Observable
+@MainActor
+final class BookTransitionOverlayStore {
+    static let shared = BookTransitionOverlayStore()
+
+    var openingRequest: BookOpeningRequest?
+    var closingRequest: BookClosingRequest?
+
+    /// Book currently hidden on the shelf while lifting open (animates with subtle lift).
+    var hiddenOpeningBookID: UUID?
+    /// Book currently hidden on the shelf while closing back into its slot (reveals instantaneously on landing).
+    var hiddenClosingBookID: UUID?
+    /// Exact `sourceID` hidden on the shelf during closing (so Grid/Plank/Hero hide only the matching slot).
+    var hiddenClosingSourceID: String?
+
+    @ObservationIgnored private var slotAnchorsBySource: [String: BookSlotAnchor] = [:]
+    @ObservationIgnored private var slotAnchorsByBookID: [UUID: BookSlotAnchor] = [:]
+    @ObservationIgnored private var onPresentReaderAction: (() -> Void)?
+    @ObservationIgnored private var onDismissReaderAction: (() -> Void)?
+
+    var isTransitionActive: Bool {
+        openingRequest != nil || closingRequest != nil
+    }
+
+    func registerSlotAnchor(
+        sourceID: String,
+        bookID: UUID,
+        frame: CGRect,
+        displayNumber: Int? = nil,
+        is3DSpine: Bool = false
+    ) {
+        guard frame.width > 12, frame.height > 12, frame.minX.isFinite, frame.minY.isFinite else { return }
+        let anchor = BookSlotAnchor(
+            sourceID: sourceID,
+            bookID: bookID,
+            frame: frame,
+            displayNumber: displayNumber,
+            is3DSpine: is3DSpine
+        )
+        slotAnchorsBySource[sourceID] = anchor
+        slotAnchorsByBookID[bookID] = anchor
+    }
+
+    func resolvedAnchor(for sourceID: String, bookID: UUID) -> BookSlotAnchor? {
+        if !sourceID.isEmpty, let exact = slotAnchorsBySource[sourceID] {
+            return exact
+        }
+        return slotAnchorsByBookID[bookID]
+    }
+
+    func startOpening(
+        book: Book,
+        zoomSourceID: String,
+        isManga: Bool,
+        from3DSpine: Bool,
+        onPresentReader: @escaping () -> Void
+    ) {
+        guard !isTransitionActive else { return }
+        let anchor = resolvedAnchor(for: zoomSourceID, bookID: book.id)
+        onPresentReaderAction = onPresentReader
+        hiddenOpeningBookID = book.id
+        openingRequest = BookOpeningRequest(
+            book: book,
+            zoomSourceID: zoomSourceID,
+            isManga: isManga,
+            from3DSpine: from3DSpine || (anchor?.is3DSpine == true),
+            anchor: anchor
+        )
+    }
+
+    func startClosing(
+        book: Book,
+        zoomSourceID: String,
+        isManga: Bool,
+        to3DSpine: Bool,
+        onDismissReader: @escaping () -> Void
+    ) {
+        guard closingRequest == nil else { return }
+        let snapshot = Self.captureKeyWindowSnapshot()
+        let anchor = resolvedAnchor(for: zoomSourceID, bookID: book.id)
+        let resolvedTo3DSpine = to3DSpine || (anchor?.is3DSpine == true)
+        onDismissReaderAction = onDismissReader
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            hiddenOpeningBookID = nil
+            hiddenClosingBookID = book.id
+            hiddenClosingSourceID = anchor?.sourceID ?? zoomSourceID
+            closingRequest = BookClosingRequest(
+                book: book,
+                zoomSourceID: zoomSourceID,
+                isManga: isManga,
+                to3DSpine: resolvedTo3DSpine,
+                anchor: anchor,
+                readerSnapshot: snapshot
+            )
+        }
+    }
+
+    func triggerPresentReader(for requestID: UUID) {
+        guard openingRequest?.id == requestID else { return }
+        let action = onPresentReaderAction
+        onPresentReaderAction = nil
+        action?()
+    }
+
+    func completeOpening(for requestID: UUID) {
+        guard openingRequest?.id == requestID else { return }
+        openingRequest = nil
+        hiddenOpeningBookID = nil
+        onPresentReaderAction = nil
+    }
+
+    func triggerDismissReader(for requestID: UUID) {
+        guard closingRequest?.id == requestID else { return }
+        let action = onDismissReaderAction
+        onDismissReaderAction = nil
+        action?()
+    }
+
+    func revealShelfBook(for requestID: UUID) {
+        guard closingRequest?.id == requestID else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            hiddenClosingBookID = nil
+            hiddenClosingSourceID = nil
+        }
+    }
+
+    func completeClosing(for requestID: UUID) {
+        guard closingRequest?.id == requestID else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            hiddenClosingBookID = nil
+            hiddenClosingSourceID = nil
+            closingRequest = nil
+        }
+        onDismissReaderAction = nil
+    }
+
+    /// Captures the live active UIWindow (including the fullScreenCover ReaderView) before dismissal
+    /// so the closing transition starts from the exact pixels the user is reading.
+    static func captureKeyWindowSnapshot() -> UIImage? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let window = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first,
+              window.bounds.width > 0, window.bounds.height > 0 else {
+            return nil
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(window.screen.scale, 2.0)
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        return renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+    }
+}
+
+/// Top-level host mounted inside `MainTabView.mainLayeredStage` so open/close transitions render
+/// cleanly ABOVE the floating bottom dock & mini-player without invalidating `MainTabView.body`.
+struct BookTransitionOverlayHostView: View {
+    let palette: AppSkinPalette
+    let paperBackground: Color
+    let paperInk: Color
+
+    @State private var store = BookTransitionOverlayStore.shared
+
+    var body: some View {
+        ZStack {
+            if let request = store.openingRequest {
+                BookOpenTransitionOverlay(
+                    request: request,
+                    paperBackground: paperBackground,
+                    paperInk: paperInk,
+                    palette: palette,
+                    onPresentReader: {
+                        store.triggerPresentReader(for: request.id)
+                    },
+                    onComplete: {
+                        store.completeOpening(for: request.id)
+                    }
+                )
+            }
+            if let closeRequest = store.closingRequest {
+                BookCloseTransitionOverlay(
+                    request: closeRequest,
+                    paperBackground: paperBackground,
+                    paperInk: paperInk,
+                    palette: palette,
+                    onDismissReader: {
+                        store.triggerDismissReader(for: closeRequest.id)
+                    },
+                    onRevealShelfBook: {
+                        store.revealShelfBook(for: closeRequest.id)
+                    },
+                    onComplete: {
+                        store.completeClosing(for: closeRequest.id)
+                    }
+                )
+            }
+        }
+        .allowsHitTesting(store.isTransitionActive)
+    }
+}
+
+/// Records a shelf book's resting global frame (zero redraws on scroll) and hides that specific slot
+/// while the closing overlay is flying back into it.
+private struct BookTransitionAnchorModifier: ViewModifier {
+    let sourceID: String
+    let bookID: UUID
+    let displayNumber: Int?
+    let is3DSpine: Bool
+    let hideDuringClose: Bool
+
+    @State private var store = BookTransitionOverlayStore.shared
+
+    private var isHiddenForClose: Bool {
+        guard hideDuringClose, store.hiddenClosingBookID == bookID else { return false }
+        if let hiddenSource = store.hiddenClosingSourceID, !hiddenSource.isEmpty {
+            return hiddenSource == sourceID
+        }
+        return true
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { rect in
+                guard !isHiddenForClose else { return }
+                store.registerSlotAnchor(
+                    sourceID: sourceID,
+                    bookID: bookID,
+                    frame: rect,
+                    displayNumber: displayNumber,
+                    is3DSpine: is3DSpine
+                )
+            }
+            .opacity(isHiddenForClose ? 0.0 : 1.0)
+    }
+}
+
+extension View {
+    func bookTransitionAnchor(
+        sourceID: String,
+        bookID: UUID,
+        displayNumber: Int? = nil,
+        is3DSpine: Bool = false,
+        hideDuringClose: Bool = true
+    ) -> some View {
+        modifier(BookTransitionAnchorModifier(
+            sourceID: sourceID,
+            bookID: bookID,
+            displayNumber: displayNumber,
+            is3DSpine: is3DSpine,
+            hideDuringClose: hideDuringClose
+        ))
+    }
+}
+
+// MARK: - 3D Book Opening Transition
+
 /// Full-screen 3D hardcover book opening animation:
-/// 1. Book lifts from the shelf, straightens, and centers.
+/// 1. Book lifts from its exact shelf slot, straightens, and centers.
 /// 2. Front cover swings open along the left spine hinge (`0° → -168°`), revealing the reader's
 ///    actual paper color (`paperBackground`) underneath.
 /// 3. The revealed paper page seamlessly expands to full screen and hands off to `ReaderView`.
@@ -57,21 +337,43 @@ struct BookOpenTransitionOverlay: View {
         GeometryReader { geo in
             let fullWidth = max(1, geo.size.width)
             let fullHeight = max(1, geo.size.height)
+            let overlayOrigin = geo.frame(in: .global).origin
+            let screenCenter = CGPoint(x: fullWidth / 2, y: fullHeight / 2)
             let expandScale = max(fullWidth / baseBookWidth, fullHeight / baseBookHeight) * 1.06
 
-            let bookScale: CGFloat = {
+            let usableStartFrame: CGRect? = {
+                guard let frame = request.anchor?.frame else { return nil }
+                let localFrame = frame.offsetBy(dx: -overlayOrigin.x, dy: -overlayOrigin.y)
+                let bounds = CGRect(x: -80, y: -80, width: fullWidth + 160, height: fullHeight + 160)
+                return localFrame.intersects(bounds) ? localFrame : nil
+            }()
+
+            let initialCenter: CGPoint = {
+                if let start = usableStartFrame {
+                    return CGPoint(x: start.midX, y: start.midY)
+                }
+                return CGPoint(x: screenCenter.x, y: screenCenter.y + (request.from3DSpine ? -38 : 24))
+            }()
+
+            let initialScale: CGFloat = {
+                if let start = usableStartFrame {
+                    return max(0.32, min(0.92, start.height / baseBookHeight))
+                }
+                return request.from3DSpine ? 0.62 : 0.56
+            }()
+
+            let bookCenter: CGPoint = {
                 switch phase {
-                case .initial: return request.from3DSpine ? 0.62 : 0.56
-                case .centered: return 1.0
-                case .opening: return expandScale
+                case .initial: return initialCenter
+                case .centered, .opening: return screenCenter
                 }
             }()
 
-            let bookOffsetY: CGFloat = {
+            let bookScale: CGFloat = {
                 switch phase {
-                case .initial: return request.from3DSpine ? -38 : 24
-                case .centered: return 0
-                case .opening: return 0
+                case .initial: return initialScale
+                case .centered: return 1.0
+                case .opening: return expandScale
                 }
             }()
 
@@ -91,25 +393,20 @@ struct BookOpenTransitionOverlay: View {
             }()
 
             ZStack {
-                // Soft dimming backdrop transitioning into the reader paper tone
                 (phase == .opening ? paperBackground : palette.canvasTop)
                     .opacity(scrimOpacity)
                     .ignoresSafeArea()
 
-                // 3D Physical Hardcover Book
                 ZStack {
-                    // Inner Paper Page Block (revealed as cover swings open)
                     innerPaperPage(cornerRadius: phase == .opening ? 0 : 10)
                         .frame(width: baseBookWidth, height: baseBookHeight)
 
-                    // Hinged Front Cover Leaf (swings around left spine edge)
                     AnimatableBookCoverLeaf(
                         book: request.book,
                         angle: coverAngle,
                         palette: palette
                     )
                     .frame(width: baseBookWidth, height: baseBookHeight)
-                    .opacity(phase == .opening && coverAngle < -145 ? 0 : 1)
                 }
                 .rotation3DEffect(
                     .degrees(stageYaw),
@@ -117,7 +414,7 @@ struct BookOpenTransitionOverlay: View {
                     perspective: 0.45
                 )
                 .scaleEffect(bookScale)
-                .offset(y: bookOffsetY)
+                .position(bookCenter)
                 .shadow(
                     color: palette.shelfShadow.opacity(phase == .opening ? 0.12 : 0.42),
                     radius: phase == .opening ? 8 : 22,
@@ -153,7 +450,6 @@ struct BookOpenTransitionOverlay: View {
         return ZStack(alignment: .topLeading) {
             shape.fill(paperBackground)
 
-            // Subtle opening chapter header watermark on the inner page
             VStack(alignment: .leading, spacing: 10) {
                 Text(request.book.title)
                     .font(.bookSerif(size: 13, weight: .semibold))
@@ -171,7 +467,6 @@ struct BookOpenTransitionOverlay: View {
             .padding(.horizontal, 24)
             .padding(.top, 36)
 
-            // Left spine fold shadow that clears as cover swings past 90°
             HStack(spacing: 0) {
                 LinearGradient(
                     colors: [Color.black.opacity(gutterShadowOpacity), .clear],
@@ -238,6 +533,8 @@ private struct AnimatableBookCoverLeaf: View, @preconcurrency Animatable {
 
     var body: some View {
         let isBackSideVisible = angle < -90
+        // Smoothly fades cover leaf in/out near the fully-open extreme (-154° → -136°) frame-by-frame.
+        let edgeVisibility = min(1.0, max(0.0, (angle + 154.0) / 18.0))
         let coverShape = UnevenRoundedRectangle(
             topLeadingRadius: 3,
             bottomLeadingRadius: 3,
@@ -258,6 +555,7 @@ private struct AnimatableBookCoverLeaf: View, @preconcurrency Animatable {
                     .clipShape(coverShape)
             }
         }
+        .opacity(edgeVisibility)
         .rotation3DEffect(
             .degrees(angle),
             axis: (x: 0, y: 1, z: 0),
@@ -268,25 +566,34 @@ private struct AnimatableBookCoverLeaf: View, @preconcurrency Animatable {
     }
 }
 
-/// Full-screen 3D hardcover book closing animation (exact physical mirror of `BookOpenTransitionOverlay`):
-/// 1. Starts as the full-screen open paper canvas so the live `ReaderView` hands off seamlessly without sliding down.
-/// 2. Paper shrinks to hardcover size while the 3D front cover swings shut (`-168° → 0°`) with a crisp tactile snap.
-/// 3. The closed hardcover tilts (`0° → -24°` / `-8°`) and slides smoothly back into the bookshelf slot.
+// MARK: - Continuous 3-Stage 3D Book Closing Transition
+
+/// Continuous physical book-closing transition from live reading back into the exact bookshelf slot:
+/// 1. Starts 1:1 with a live snapshot of `ReaderView` above the floating tab dock (zero cut when cover dismisses).
+/// 2. Live reading page visibly pulls back from fullscreen into an open physical book (`fullWidth×fullHeight → 216×304`),
+///    while the hinged 3D front cover swings smoothly shut (`-154° → 0°`) into a solid hardcover book.
+/// 3. The closed book unhurriedly glides to its measured bookshelf slot (morphing into `Archive3DBookBox` for the
+///    3D spine shelf) and slowly pushes into place, revealing the real shelf book underneath before unmounting (zero gap).
 struct BookCloseTransitionOverlay: View {
     let request: BookClosingRequest
     let paperBackground: Color
     let paperInk: Color
     let palette: AppSkinPalette
     let onDismissReader: () -> Void
+    let onRevealShelfBook: () -> Void
     let onComplete: () -> Void
 
-    @State private var phase: Phase = .openFullscreen
-    @State private var coverAngle: Double = -168
-    @State private var overlayOpacity: Double = 1
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var phase: Phase = .fullscreenReading
+    @State private var coverAngle: Double = -154
+    @State private var morphTo3DSpine = false
+    @State private var fallbackFadeOut = false
 
     private enum Phase {
-        case openFullscreen
-        case closedCentered
+        case fullscreenReading
+        case pullingBack
+        case poisedForShelf
         case shelved
     }
 
@@ -297,165 +604,306 @@ struct BookCloseTransitionOverlay: View {
         GeometryReader { geo in
             let fullWidth = max(1, geo.size.width)
             let fullHeight = max(1, geo.size.height)
-            let expandScale = max(fullWidth / baseBookWidth, fullHeight / baseBookHeight) * 1.06
+            let overlayOrigin = geo.frame(in: .global).origin
+            let screenCenter = CGPoint(x: fullWidth / 2, y: fullHeight / 2)
 
-            let bookScale: CGFloat = {
+            let targetLocalFrame: CGRect? = {
+                guard let frame = request.anchor?.frame else { return nil }
+                let local = frame.offsetBy(dx: -overlayOrigin.x, dy: -overlayOrigin.y)
+                let visibleBounds = CGRect(x: -60, y: -60, width: fullWidth + 120, height: fullHeight + 120)
+                return local.intersects(visibleBounds) ? local : nil
+            }()
+
+            let use3DSpineLanding = request.to3DSpine && targetLocalFrame != nil
+
+            let resolvedTargetCenter: CGPoint = {
+                if let target = targetLocalFrame {
+                    return CGPoint(x: target.midX, y: target.midY)
+                }
+                return CGPoint(x: screenCenter.x, y: screenCenter.y + (request.to3DSpine ? -36 : 24))
+            }()
+
+            let targetSpineScale: CGFloat = {
+                if let target = targetLocalFrame {
+                    return max(0.55, target.height / Archive3DBookBox.intrinsicHeight)
+                }
+                return 1.035
+            }()
+
+            let poisedCenter = CGPoint(
+                x: resolvedTargetCenter.x + 14,
+                y: resolvedTargetCenter.y - 14
+            )
+
+            // Current moving book center
+            let bookCenter: CGPoint = {
                 switch phase {
-                case .openFullscreen: return expandScale
-                case .closedCentered: return 1.0
-                case .shelved: return request.to3DSpine ? 0.60 : 0.54
+                case .fullscreenReading, .pullingBack:
+                    return screenCenter
+                case .poisedForShelf:
+                    return poisedCenter
+                case .shelved:
+                    return resolvedTargetCenter
                 }
             }()
 
-            let bookOffsetY: CGFloat = {
+            // Flat hardcover dimensions (animates smoothly from full-screen aspect to book aspect, then to grid slot)
+            let flatWidth: CGFloat = {
                 switch phase {
-                case .openFullscreen, .closedCentered: return 0
-                case .shelved: return request.to3DSpine ? -36 : 26
+                case .fullscreenReading:
+                    return fullWidth
+                case .pullingBack:
+                    return baseBookWidth
+                case .poisedForShelf:
+                    return (targetLocalFrame?.width ?? baseBookWidth * 0.65) * 1.08
+                case .shelved:
+                    if let target = targetLocalFrame, !use3DSpineLanding {
+                        return target.width
+                    }
+                    return baseBookWidth * (request.to3DSpine ? 0.62 : 0.56)
                 }
             }()
 
-            let stageYaw: Double = {
+            let flatHeight: CGFloat = {
                 switch phase {
-                case .openFullscreen, .closedCentered: return 0
-                case .shelved: return request.to3DSpine ? -24 : -8
+                case .fullscreenReading:
+                    return fullHeight
+                case .pullingBack:
+                    return baseBookHeight
+                case .poisedForShelf:
+                    return (targetLocalFrame?.height ?? baseBookHeight * 0.65) * 1.08
+                case .shelved:
+                    if let target = targetLocalFrame, !use3DSpineLanding {
+                        return target.height
+                    }
+                    return baseBookHeight * (request.to3DSpine ? 0.62 : 0.56)
+                }
+            }()
+
+            let flatYaw: Double = {
+                switch phase {
+                case .fullscreenReading, .pullingBack:
+                    return 0
+                case .poisedForShelf:
+                    return use3DSpineLanding ? -16 : -6
+                case .shelved:
+                    return use3DSpineLanding ? -20 : 0
+                }
+            }()
+
+            let spineBoxScale: CGFloat = {
+                switch phase {
+                case .fullscreenReading, .pullingBack:
+                    return targetSpineScale * 1.24
+                case .poisedForShelf:
+                    return targetSpineScale * 1.09
+                case .shelved:
+                    return targetSpineScale
                 }
             }()
 
             let scrimOpacity: Double = {
                 switch phase {
-                case .openFullscreen: return 0.96
-                case .closedCentered: return 0.36
-                case .shelved: return 0
+                case .fullscreenReading:
+                    return 1.0
+                case .pullingBack:
+                    return 0.34
+                case .poisedForShelf:
+                    return 0.08
+                case .shelved:
+                    return 0.0
                 }
             }()
 
+            let cornerRadius: CGFloat = phase == .fullscreenReading ? 0 : 10
+
             ZStack {
-                (phase == .openFullscreen ? paperBackground : palette.canvasTop)
+                // Backdrop scrim smoothly reveals the bookshelf + bottom dock as the reading page pulls back.
+                (phase == .fullscreenReading ? paperBackground : palette.canvasTop)
                     .opacity(scrimOpacity)
                     .ignoresSafeArea()
 
+                // Moving book stage: flat closing hardcover cross-fades cleanly into 3D slipcase on 3D spine shelf.
                 ZStack {
-                    innerPaperPage(cornerRadius: phase == .openFullscreen ? 0 : 10)
-                        .frame(width: baseBookWidth, height: baseBookHeight)
+                    ZStack {
+                        innerReadingPage(cornerRadius: cornerRadius)
+                            .frame(width: flatWidth, height: flatHeight)
 
-                    AnimatableBookCoverLeaf(
-                        book: request.book,
-                        angle: coverAngle,
-                        palette: palette
+                        AnimatableBookCoverLeaf(
+                            book: request.book,
+                            angle: coverAngle,
+                            palette: palette
+                        )
+                        .frame(width: flatWidth, height: flatHeight)
+                    }
+                    .rotation3DEffect(
+                        .degrees(flatYaw),
+                        axis: (x: 0, y: 1, z: 0),
+                        perspective: 0.45
                     )
-                    .frame(width: baseBookWidth, height: baseBookHeight)
-                    .opacity(phase == .openFullscreen && coverAngle < -145 ? 0 : 1)
+                    .shadow(
+                        color: palette.shelfShadow.opacity(phase == .fullscreenReading ? 0.0 : (phase == .pullingBack ? 0.40 : 0.24)),
+                        radius: phase == .pullingBack ? 24 : 12,
+                        x: 0,
+                        y: phase == .pullingBack ? 16 : 8
+                    )
+                    .opacity(use3DSpineLanding && morphTo3DSpine ? 0 : 1)
+
+                    if use3DSpineLanding {
+                        Archive3DBookBox(
+                            book: request.book,
+                            displayNumber: request.anchor?.displayNumber ?? 1,
+                            isLifted: true,
+                            palette: palette,
+                            isDark: colorScheme == .dark
+                        )
+                        .scaleEffect(spineBoxScale)
+                        .opacity(morphTo3DSpine ? 1 : 0)
+                    }
                 }
-                .rotation3DEffect(
-                    .degrees(stageYaw),
-                    axis: (x: 0, y: 1, z: 0),
-                    perspective: 0.45
-                )
-                .scaleEffect(bookScale)
-                .offset(y: bookOffsetY)
-                .shadow(
-                    color: palette.shelfShadow.opacity(phase == .openFullscreen ? 0.10 : (phase == .closedCentered ? 0.42 : 0.24)),
-                    radius: phase == .openFullscreen ? 8 : (phase == .closedCentered ? 22 : 12),
-                    x: 0,
-                    y: phase == .openFullscreen ? 4 : (phase == .closedCentered ? 16 : 8)
-                )
+                .position(bookCenter)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(overlayOpacity)
+            .opacity(fallbackFadeOut ? 0 : 1)
             .allowsHitTesting(true)
             .task(id: request.id) {
-                await runChoreography()
+                await runChoreography(
+                    hasMeasuredTarget: targetLocalFrame != nil,
+                    use3DSpineLanding: use3DSpineLanding
+                )
             }
         }
         .ignoresSafeArea()
     }
 
-    private func innerPaperPage(cornerRadius: CGFloat) -> some View {
+    private func innerReadingPage(cornerRadius: CGFloat) -> some View {
+        let isFullscreen = phase == .fullscreenReading
         let shape = UnevenRoundedRectangle(
-            topLeadingRadius: phase == .openFullscreen ? 0 : 3,
-            bottomLeadingRadius: phase == .openFullscreen ? 0 : 3,
+            topLeadingRadius: isFullscreen ? 0 : 3,
+            bottomLeadingRadius: isFullscreen ? 0 : 3,
             bottomTrailingRadius: cornerRadius,
             topTrailingRadius: cornerRadius
         )
-        let gutterShadowOpacity: Double = phase == .openFullscreen ? 0.0 : 0.24
+        let gutterShadowOpacity: Double = isFullscreen ? 0.0 : 0.22
 
         return ZStack(alignment: .topLeading) {
             shape.fill(paperBackground)
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text(request.book.title)
-                    .font(.bookSerif(size: 13, weight: .semibold))
-                    .foregroundStyle(paperInk.opacity(phase == .openFullscreen ? 0.0 : 0.45))
-                    .lineLimit(2)
+            if let snapshot = request.readerSnapshot {
+                Image(uiImage: snapshot)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(request.book.title)
+                        .font(.bookSerif(size: 13, weight: .semibold))
+                        .foregroundStyle(paperInk.opacity(isFullscreen ? 0.0 : 0.45))
+                        .lineLimit(2)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        Capsule()
-                            .fill(paperInk.opacity(phase == .openFullscreen ? 0.0 : 0.12))
-                            .frame(width: idx == 3 ? 96 : 156, height: 3.5)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(0..<4, id: \.self) { idx in
+                            Capsule()
+                                .fill(paperInk.opacity(isFullscreen ? 0.0 : 0.12))
+                                .frame(width: idx == 3 ? 96 : 156, height: 3.5)
+                        }
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 36)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 36)
 
+            // Left spine fold shadow appears softly as the page shrinks into an open book
             HStack(spacing: 0) {
                 LinearGradient(
                     colors: [Color.black.opacity(gutterShadowOpacity), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                .frame(width: 28)
+                .frame(width: 26)
                 Spacer(minLength: 0)
             }
         }
         .clipShape(shape)
         .overlay(
-            shape.strokeBorder(palette.cardBorder.opacity(phase == .openFullscreen ? 0 : 0.45), lineWidth: 0.7)
+            shape.strokeBorder(palette.cardBorder.opacity(isFullscreen ? 0 : 0.45), lineWidth: 0.7)
         )
     }
 
     @MainActor
-    private func runChoreography() async {
+    private func runChoreography(hasMeasuredTarget: Bool, use3DSpineLanding: Bool) async {
         defer { onComplete() }
 
-        // Ensure fullscreen paper is painted underneath for 1 frame, then dismiss the live cover without slide-down.
-        try? await Task.sleep(for: .milliseconds(28))
+        // 1. Paint full-screen snapshot for 1 frame above the tab dock, then instantaneously dismiss ReaderView.
+        try? await Task.sleep(for: .milliseconds(22))
         guard !Task.isCancelled else {
             onDismissReader()
             return
         }
         onDismissReader()
 
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(16))
         guard !Task.isCancelled else { return }
 
-        // Beat 1: Shrink page back to hardcover book and swing front cover shut (-168° → 0°)
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
-            phase = .closedCentered
+        // 2A. Pull reading page smoothly back from fullscreen into an open physical book.
+        withAnimation(.timingCurve(0.28, 0.06, 0.22, 1.0, duration: 0.36)) {
+            phase = .pullingBack
+        }
+
+        // Wait until the page has visibly detached from screen edges before swinging the cover across.
+        try? await Task.sleep(for: .milliseconds(115))
+        guard !Task.isCancelled else { return }
+
+        // 2B. Visibly swing front cover shut along the left spine (-154° → 0°) into a closed book.
+        withAnimation(.timingCurve(0.36, 0.04, 0.24, 1.0, duration: 0.38)) {
             coverAngle = 0
         }
 
-        try? await Task.sleep(for: .milliseconds(270))
+        try? await Task.sleep(for: .milliseconds(355))
         guard !Task.isCancelled else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
 
-        try? await Task.sleep(for: .milliseconds(90))
+        // Tiny natural poise so the eye clearly registers the closed book before shelving.
+        try? await Task.sleep(for: .milliseconds(45))
         guard !Task.isCancelled else { return }
 
-        // Beat 2: Tilt closed book and push smoothly back into the bookshelf slot
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            phase = .shelved
+        // 3. Slowly glide, align, and push the closed book into its exact bookshelf slot.
+        if use3DSpineLanding {
+            withAnimation(.timingCurve(0.30, 0.06, 0.24, 1.0, duration: 0.30)) {
+                phase = .poisedForShelf
+                morphTo3DSpine = true
+            }
+
+            try? await Task.sleep(for: .milliseconds(235))
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.timingCurve(0.22, 0.08, 0.20, 1.0, duration: 0.28)) {
+                phase = .shelved
+            }
+
+            try? await Task.sleep(for: .milliseconds(265))
+            guard !Task.isCancelled else { return }
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
+        } else {
+            withAnimation(.timingCurve(0.28, 0.04, 0.20, 1.0, duration: 0.44)) {
+                phase = .shelved
+            }
+
+            try? await Task.sleep(for: .milliseconds(425))
+            guard !Task.isCancelled else { return }
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
         }
 
-        try? await Task.sleep(for: .milliseconds(160))
-        guard !Task.isCancelled else { return }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
-
-        withAnimation(.easeOut(duration: 0.13)) {
-            overlayOpacity = 0
+        // 4. Pixel-locked zero-gap handoff: reveal real shelf book FIRST, then unmount overlay.
+        onRevealShelfBook()
+        if hasMeasuredTarget {
+            try? await Task.sleep(for: .milliseconds(34))
+        } else {
+            withAnimation(.easeOut(duration: 0.14)) {
+                fallbackFadeOut = true
+            }
+            try? await Task.sleep(for: .milliseconds(145))
         }
-
-        try? await Task.sleep(for: .milliseconds(135))
     }
 }

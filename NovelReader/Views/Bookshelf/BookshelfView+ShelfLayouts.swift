@@ -299,6 +299,7 @@ extension BookshelfView {
                                     }
                                     .opacity(isBatchEditing && !isSelected ? 0.72 : 1)
                                     .matchedTransitionSource(id: "shelf-\(book.id)", in: shelfNamespace)
+                                    .bookTransitionAnchor(sourceID: "shelf-\(book.id)", bookID: book.id)
                                     .ipadHoverLift()
                                     .onTapGesture {
                                         if isBatchEditing {

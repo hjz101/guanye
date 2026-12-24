@@ -501,6 +501,7 @@ extension BookshelfView {
                 .frame(width: 56, height: 78)
                 .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
                 .matchedTransitionSource(id: "hero-\(book.id)", in: shelfNamespace)
+                .bookTransitionAnchor(sourceID: "hero-\(book.id)", bookID: book.id)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

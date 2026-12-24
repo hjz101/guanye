@@ -114,6 +114,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     let palette: AppSkinPalette
     let shelfNamespace: Namespace.ID
     var openingBookID: UUID? = nil
+    var closingHiddenBookID: UUID? = nil
     var isFullscreen: Bool = false
     var onToggleFullscreen: (() -> Void)? = nil
     let onOpenBook: (Book) -> Void
@@ -170,6 +171,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                 ForEach(items, id: \.slot) { item in
                     let book = books[item.bookIndex]
                     let isOpeningThis = item.isCenter && openingBookID == book.id
+                    let isClosingHidden = item.isCenter && closingHiddenBookID == book.id
                     let extraLift: CGFloat = isOpeningThis ? 16 : 0
 
                     Archive3DBookBox(
@@ -179,13 +181,25 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         palette: palette,
                         isDark: colorScheme == .dark
                     )
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .global)
+                    } action: { rect in
+                        guard item.isCenter, !isOpeningThis, !isClosingHidden else { return }
+                        BookTransitionOverlayStore.shared.registerSlotAnchor(
+                            sourceID: "spine-\(book.id)",
+                            bookID: book.id,
+                            frame: rect,
+                            displayNumber: item.bookIndex + 1,
+                            is3DSpine: true
+                        )
+                    }
                     .scaleEffect(item.scale)
                     .rotation3DEffect(
                         .degrees(item.yawDegrees),
                         axis: (x: 0, y: 1, z: 0),
                         perspective: 0.45
                     )
-                    .opacity(isOpeningThis ? 0.0 : item.opacity)
+                    .opacity((isOpeningThis || isClosingHidden) ? 0.0 : item.opacity)
                     .offset(x: item.xOffset, y: item.yOffset - extraLift)
                     // Strict left -> right painter's order so each slipcase frames cleanly behind its right neighbor
                     .zIndex(item.zIndex)
@@ -309,17 +323,23 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
 
 // MARK: - Single 3D Isometric Archival Book Slipcase
 
-private struct Archive3DBookBox: View {
+struct Archive3DBookBox: View {
     let book: Book
     let displayNumber: Int
     let isLifted: Bool
     let palette: AppSkinPalette
     let isDark: Bool
 
-    private let spineWidth: CGFloat = 26
-    private let coverRawWidth: CGFloat = 122
-    private let boxHeight: CGFloat = 216
-    private let shearXScale: CGFloat = 0.84
+    static let intrinsicSpineWidth: CGFloat = 26
+    static let intrinsicCoverRawWidth: CGFloat = 122
+    static let intrinsicShearXScale: CGFloat = 0.84
+    static let intrinsicWidth: CGFloat = intrinsicSpineWidth + intrinsicCoverRawWidth * intrinsicShearXScale
+    static let intrinsicHeight: CGFloat = 216
+
+    private let spineWidth: CGFloat = Archive3DBookBox.intrinsicSpineWidth
+    private let coverRawWidth: CGFloat = Archive3DBookBox.intrinsicCoverRawWidth
+    private let boxHeight: CGFloat = Archive3DBookBox.intrinsicHeight
+    private let shearXScale: CGFloat = Archive3DBookBox.intrinsicShearXScale
     private let shearYSlope: CGFloat = -0.30
 
     private var projectedCoverWidth: CGFloat { coverRawWidth * shearXScale }

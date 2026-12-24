@@ -17,8 +17,47 @@ struct ThemeStoreCatalogPayload: Codable, Sendable {
     let themes: [ThemeStoreCatalogItem]
 }
 
+/// Resource category supported by Guanye Theme Hub `catalog.json` v1+.
+enum ThemeStoreResourceKind: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case theme
+    case bubble
+    case widget
+    case bookDetail
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .theme: return "主题"
+        case .bubble: return "气泡"
+        case .widget: return "手帐小组件"
+        case .bookDetail: return "书籍详情页"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .theme: return "paintpalette"
+        case .bubble: return "bubble.left"
+        case .widget: return "square.grid.2x2"
+        case .bookDetail: return "book.pages"
+        }
+    }
+
+    var defaultFileExtension: String {
+        switch self {
+        case .theme: return "qtheme"
+        case .bubble: return "css"
+        case .widget: return "guanyewidget.json"
+        case .bookDetail: return "guanyedetail.json"
+        }
+    }
+}
+
 struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
     let id: String
+    let kind: ThemeStoreResourceKind?
+    let fileExt: String?
     let name: String
     let tagline: String
     let author: String
@@ -37,6 +76,61 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
     let sha256: String
     let downloads: Int
     let updatedAt: String
+
+    var resolvedKind: ThemeStoreResourceKind { kind ?? .theme }
+
+    var resolvedFileExtension: String {
+        let cleaned = (fileExt ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == ".") }
+        return cleaned.isEmpty ? resolvedKind.defaultFileExtension : cleaned
+    }
+
+    init(
+        id: String,
+        kind: ThemeStoreResourceKind? = nil,
+        fileExt: String? = nil,
+        name: String,
+        tagline: String,
+        author: String,
+        authorId: String?,
+        baseSkin: String?,
+        accentHex: String?,
+        canvasLightHex: String?,
+        canvasDarkHex: String?,
+        tags: [String],
+        revision: Int,
+        minAppSchema: Int?,
+        changelog: String,
+        previewImages: [String],
+        downloadURL: String,
+        fileSizeBytes: Int,
+        sha256: String,
+        downloads: Int,
+        updatedAt: String
+    ) {
+        self.id = id
+        self.kind = kind
+        self.fileExt = fileExt
+        self.name = name
+        self.tagline = tagline
+        self.author = author
+        self.authorId = authorId
+        self.baseSkin = baseSkin
+        self.accentHex = accentHex
+        self.canvasLightHex = canvasLightHex
+        self.canvasDarkHex = canvasDarkHex
+        self.tags = tags
+        self.revision = revision
+        self.minAppSchema = minAppSchema
+        self.changelog = changelog
+        self.previewImages = previewImages
+        self.downloadURL = downloadURL
+        self.fileSizeBytes = fileSizeBytes
+        self.sha256 = sha256
+        self.downloads = downloads
+        self.updatedAt = updatedAt
+    }
 }
 
 struct ThemeStoreRevisionEntry: Identifiable, Codable, Hashable, Sendable {
@@ -304,7 +398,7 @@ final class ThemeStoreClient {
             guard let remote = pack.remoteSource,
                   let normalizedCatalog = Self.normalizedCatalogURL(from: remote.catalogBaseURL),
                   let catalog = catalogsByURL[normalizedCatalog],
-                  let remoteItem = catalog.themes.first(where: { $0.id == remote.remoteID }),
+                  let remoteItem = catalog.themes.first(where: { $0.id == remote.remoteID && $0.resolvedKind == .theme }),
                   remoteItem.revision > remote.installedRevision else {
                 continue
             }
@@ -356,9 +450,114 @@ final class ThemeStoreClient {
         }
 
         let stagedURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("guanye_remote_\(UUID().uuidString).qtheme")
+            .appendingPathComponent("guanye_remote_\(UUID().uuidString).\(item.resolvedFileExtension)")
         try FileManager.default.copyItem(at: tempDownloadURL, to: stagedURL)
         return stagedURL
+    }
+
+    /// Downloads, SHA-256 verifies, and installs any catalog resource into its corresponding module
+    /// (`.theme` → ThemeManager, `.bubble` → ThemeAssetStore, `.widget` → JournalWidgetStore,
+    /// `.bookDetail` → BookDetailTemplateStore).
+    @discardableResult
+    func installResource(
+        item: ThemeStoreCatalogItem,
+        catalogURL: String,
+        themeManager: ThemeManager,
+        settings: ReaderSettingsStore,
+        replaceExistingPackID: String? = nil,
+        activateGlobal: Bool = true
+    ) async throws -> String {
+        installingThemeID = item.id
+        lastErrorMessage = nil
+        defer { installingThemeID = nil }
+
+        let fileURL = try await downloadVerifiedArchive(for: item)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        return try Self.commitDownloadedResource(
+            at: fileURL,
+            item: item,
+            catalogURL: catalogURL,
+            themeManager: themeManager,
+            settings: settings,
+            replaceExistingPackID: replaceExistingPackID,
+            activateGlobal: activateGlobal
+        )
+    }
+
+    @discardableResult
+    static func commitDownloadedResource(
+        at fileURL: URL,
+        item: ThemeStoreCatalogItem,
+        catalogURL: String,
+        themeManager: ThemeManager,
+        settings: ReaderSettingsStore,
+        widgetStore: JournalWidgetStore? = nil,
+        bookDetailStore: BookDetailTemplateStore? = nil,
+        replaceExistingPackID: String? = nil,
+        activateGlobal: Bool = true
+    ) throws -> String {
+        switch item.resolvedKind {
+        case .theme:
+            let normalizedCatalog = Self.normalizedCatalogURL(from: catalogURL) ?? catalogURL
+            let metadata = ThemeRemoteSourceMetadata(
+                catalogBaseURL: normalizedCatalog,
+                remoteID: item.id,
+                installedRevision: item.revision,
+                installedSHA256: item.sha256.lowercased(),
+                author: item.author,
+                changelog: item.changelog,
+                hasLocalEdits: false
+            )
+            let result = try themeManager.installOrUpdateRemotePackArchive(
+                from: fileURL,
+                remoteMetadata: metadata,
+                replaceExistingPackID: replaceExistingPackID,
+                activateGlobal: activateGlobal
+            )
+            if activateGlobal {
+                settings.appSkin = result.pack.baseSkin
+                settings.applyTypographyPresetIfAllowed(result.pack.typographyPreset, includeFont: false)
+            }
+            return replaceExistingPackID != nil
+                ? "已将「\(result.pack.name)」更新至 v\(item.revision) 并应用"
+                : "已下载并应用主题「\(result.pack.name)」"
+
+        case .bubble:
+            let ext = item.resolvedFileExtension.lowercased()
+            let data = try Data(contentsOf: fileURL)
+            if ext == "svg", let rawSVG = String(data: data, encoding: .utf8) {
+                let saved = try themeManager.assetStore.saveLibrarySVG(name: item.name, rawSVG: rawSVG)
+                return "已导入气泡素材「\(saved.name)」至主题素材库"
+            }
+            let entries = try ExternalStylesImporter.parse(data: data, defaultName: item.name)
+            var savedCount = 0
+            for entry in entries {
+                _ = try themeManager.assetStore.saveLibraryCSS(
+                    name: entry.name,
+                    rawCSS: entry.css,
+                    scope: entry.scope ?? .commentBubble,
+                    groupName: entries.count > 1 ? item.name : nil
+                )
+                savedCount += 1
+            }
+            return "已导入气泡样式「\(item.name)」（\(savedCount) 条至主题素材库）"
+
+        case .widget:
+            let data = try Data(contentsOf: fileURL)
+            let store = widgetStore ?? JournalWidgetStore.shared
+            let widget = try store.importWidget(from: data, addToBoard: true)
+            return "已导入并添加手帐小组件「\(widget.name)」至阅读手帐"
+
+        case .bookDetail:
+            let data = try Data(contentsOf: fileURL)
+            let store = bookDetailStore ?? BookDetailTemplateStore.shared
+            let imported = try store.importTemplates(from: data, defaultName: item.name)
+            if imported.count == 1, let first = imported.first {
+                return "已导入书籍详情页模板「\(first.name)」至模板库"
+            }
+            return "已导入 \(imported.count) 套书籍详情页模板至模板库"
+        }
     }
 
     @discardableResult

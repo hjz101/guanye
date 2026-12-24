@@ -1808,4 +1808,165 @@ struct ThemePackTests {
         #expect(updatedV2.pack.remoteSource?.hasLocalEdits == false)
         #expect(storeClient.availableUpdates(for: manager.customPacks).isEmpty)
     }
+
+    @Test @MainActor func onlineThemeStoreDecodesAndInstallsBubbleWidgetAndBookDetailResources() throws {
+        // 1. Decode catalog JSON with mixed categories + legacy omitted kind
+        let catalogJSON = """
+        {
+          "catalogVersion": 1,
+          "hubName": "观页主题广场",
+          "updatedAt": "2026-12-24T12:00:00Z",
+          "themes": [
+            {
+              "id": "legacy-theme",
+              "name": "旧版主题",
+              "tagline": "",
+              "author": "A",
+              "tags": [],
+              "revision": 1,
+              "changelog": "init",
+              "previewImages": [],
+              "downloadURL": "https://themes.huaiju.xyz/api/v1/themes/legacy-theme/download",
+              "fileSizeBytes": 128,
+              "sha256": "",
+              "downloads": 0,
+              "updatedAt": "2026-12-24T12:00:00Z"
+            },
+            {
+              "id": "cloud-bubble",
+              "kind": "bubble",
+              "fileExt": "css",
+              "name": "云朵气泡",
+              "tagline": "透明云朵",
+              "author": "A",
+              "tags": ["气泡"],
+              "revision": 1,
+              "changelog": "init",
+              "previewImages": [],
+              "downloadURL": "https://themes.huaiju.xyz/api/v1/themes/cloud-bubble/download",
+              "fileSizeBytes": 64,
+              "sha256": "",
+              "downloads": 0,
+              "updatedAt": "2026-12-24T12:00:00Z"
+            },
+            {
+              "id": "daily-card",
+              "kind": "widget",
+              "fileExt": "guanyewidget.json",
+              "name": "书斋打卡签",
+              "tagline": "今日阅读",
+              "author": "A",
+              "tags": ["手帐小组件"],
+              "revision": 1,
+              "changelog": "init",
+              "previewImages": [],
+              "downloadURL": "https://themes.huaiju.xyz/api/v1/themes/daily-card/download",
+              "fileSizeBytes": 256,
+              "sha256": "",
+              "downloads": 0,
+              "updatedAt": "2026-12-24T12:00:00Z"
+            },
+            {
+              "id": "classic-detail",
+              "kind": "bookDetail",
+              "fileExt": "guanyedetail.json",
+              "name": "古籍函套详情卡",
+              "tagline": "经典布局",
+              "author": "A",
+              "tags": ["书籍详情页"],
+              "revision": 1,
+              "changelog": "init",
+              "previewImages": [],
+              "downloadURL": "https://themes.huaiju.xyz/api/v1/themes/classic-detail/download",
+              "fileSizeBytes": 256,
+              "sha256": "",
+              "downloads": 0,
+              "updatedAt": "2026-12-24T12:00:00Z"
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(ThemeStoreCatalogPayload.self, from: Data(catalogJSON.utf8))
+        #expect(decoded.themes.count == 4)
+        #expect(decoded.themes[0].resolvedKind == .theme)
+        #expect(decoded.themes[0].resolvedFileExtension == "qtheme")
+        #expect(decoded.themes[1].resolvedKind == .bubble)
+        #expect(decoded.themes[2].resolvedKind == .widget)
+        #expect(decoded.themes[3].resolvedKind == .bookDetail)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hub-res-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "hub.res.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let assetStore = ThemeAssetStore(directoryURL: root.appendingPathComponent("assets", isDirectory: true))
+        let manager = ThemeManager(defaults: defaults, storageDirectory: root.appendingPathComponent("packs", isDirectory: true), assetStore: assetStore)
+        let settings = ReaderSettingsStore(defaults: defaults)
+        let widgetStore = JournalWidgetStore(defaults: defaults, storageDirectory: root.appendingPathComponent("widgets", isDirectory: true))
+        let detailStore = BookDetailTemplateStore(storageURL: root.appendingPathComponent("detail/templates.json"))
+
+        // 2. Bubble CSS install -> ThemeAssetStore (.commentBubble)
+        let bubbleURL = root.appendingPathComponent("cloud.css")
+        try ".comment-bubble { background: #eef4ff; border-radius: 12px; }".write(to: bubbleURL, atomically: true, encoding: .utf8)
+        let bubbleMsg = try ThemeStoreClient.commitDownloadedResource(
+            at: bubbleURL,
+            item: decoded.themes[1],
+            catalogURL: "https://themes.huaiju.xyz/catalog.json",
+            themeManager: manager,
+            settings: settings,
+            widgetStore: widgetStore,
+            bookDetailStore: detailStore
+        )
+        #expect(bubbleMsg.contains("云朵气泡"))
+        let savedBubbles = assetStore.libraryAssets(kind: .css, includeBuiltInSVG: false)
+        #expect(savedBubbles.contains(where: { $0.cssScope == .commentBubble }))
+
+        // 3. Journal widget install -> JournalWidgetStore
+        let widgetURL = root.appendingPathComponent("daily.guanyewidget.json")
+        let starterWidget = try #require(JournalWidgetStore.starterWidgets.first)
+        var customWidget = starterWidget
+        customWidget.id = "remote.test.daily.\(UUID().uuidString)"
+        customWidget.name = "书斋打卡签"
+        let widgetData = try JSONEncoder().encode(customWidget)
+        try widgetData.write(to: widgetURL)
+        let widgetMsg = try ThemeStoreClient.commitDownloadedResource(
+            at: widgetURL,
+            item: decoded.themes[2],
+            catalogURL: "https://themes.huaiju.xyz/catalog.json",
+            themeManager: manager,
+            settings: settings,
+            widgetStore: widgetStore,
+            bookDetailStore: detailStore
+        )
+        #expect(widgetMsg.contains("书斋打卡签"))
+        #expect(widgetStore.customWidgets.contains(where: { $0.name == "书斋打卡签" }))
+
+        // 4. Book detail template install -> BookDetailTemplateStore
+        let detailURL = root.appendingPathComponent("classic.guanyedetail.json")
+        let detailJSON = """
+        {
+          "format": "guanye.bookDetailTemplate.v1",
+          "name": "古籍函套详情卡",
+          "tagline": "经典布局",
+          "config": {
+            "layoutStyle": "editorial"
+          }
+        }
+        """
+        try detailJSON.write(to: detailURL, atomically: true, encoding: .utf8)
+        let detailMsg = try ThemeStoreClient.commitDownloadedResource(
+            at: detailURL,
+            item: decoded.themes[3],
+            catalogURL: "https://themes.huaiju.xyz/catalog.json",
+            themeManager: manager,
+            settings: settings,
+            widgetStore: widgetStore,
+            bookDetailStore: detailStore
+        )
+        #expect(detailMsg.contains("古籍函套详情卡"))
+        #expect(detailStore.userTemplates.contains(where: { $0.name == "古籍函套详情卡" }))
+    }
 }

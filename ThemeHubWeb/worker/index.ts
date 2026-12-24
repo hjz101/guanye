@@ -16,10 +16,11 @@ import {
   randomSixDigitOtp,
   randomTokenHex,
   sanitizeHexColor,
+  sanitizeResourceKind,
   sanitizeTags,
   sha256Hex,
   slugifyThemeId,
-  validateQThemeArchiveBytes,
+  validateResourcePayload,
   verifyTurnstileIfConfigured,
 } from "./security";
 import type { Env, ThemeRevisionRow, ThemeRow, UserRow } from "./types";
@@ -513,12 +514,14 @@ app.get("/api/v1/themes/:id/download", async (c) => {
     c.env.DB.prepare(`UPDATE themes SET downloads = downloads + 1 WHERE id = ?`).bind(id).run()
   );
 
-  const safeFileName = `${row.name.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_v${row.current_revision}.qtheme`;
+  const safeExt = (row.file_ext ?? "").replace(/[^a-z0-9.]/gi, "") || "qtheme";
+  const safeFileName = `${row.name.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_v${row.current_revision}.${safeExt}`;
   const headers = new Headers();
   headers.set("Content-Type", "application/octet-stream");
   headers.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(safeFileName)}`);
   headers.set("X-Theme-SHA256", row.current_sha256);
   headers.set("X-Theme-Revision", String(row.current_revision));
+  headers.set("X-Theme-Kind", sanitizeResourceKind(row.kind));
   headers.set("Cache-Control", "public, max-age=86400");
   headers.set("Access-Control-Allow-Origin", "*");
   if (obj.size) headers.set("Content-Length", String(obj.size));
@@ -583,20 +586,21 @@ app.post("/api/v1/themes", async (c) => {
     return c.json({ error: "人机验证未通过" }, 400);
   }
 
+  const kind = sanitizeResourceKind(String(form.get("kind") ?? "theme"));
   const archiveField = form.get("archive");
   if (!(archiveField instanceof File)) {
-    return c.json({ error: "请先选择 .qtheme 主题包文件" }, 400);
+    return c.json({ error: "请先选择要上传的资源文件" }, 400);
   }
 
   const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
-  const archiveCheck = validateQThemeArchiveBytes(archiveBytes);
+  const archiveCheck = validateResourcePayload(archiveBytes, kind, archiveField.name || "");
   if (!archiveCheck.ok) {
     return c.json({ error: archiveCheck.error }, 400);
   }
 
   const name = String(form.get("name") ?? "").trim().slice(0, 40);
   if (name.length < 1) {
-    return c.json({ error: "请填写主题名称" }, 400);
+    return c.json({ error: "请填写名称" }, 400);
   }
   const tagline = String(form.get("tagline") ?? "").trim().slice(0, 80);
   const baseSkin = String(form.get("baseSkin") ?? "pureGlass").trim().slice(0, 32) || "pureGlass";
@@ -609,7 +613,7 @@ app.post("/api/v1/themes", async (c) => {
 
   const themeId = slugifyThemeId(name);
   const sha256 = await sha256Hex(archiveBytes);
-  const r2Key = `archives/${themeId}/r1_${sha256.slice(0, 12)}.qtheme`;
+  const r2Key = `archives/${themeId}/r1_${sha256.slice(0, 12)}.${archiveCheck.fileExt}`;
 
   const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
   const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, 1, previewFields);
@@ -626,15 +630,17 @@ app.post("/api/v1/themes", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO themes (
-         id, author_id, author_name, name, tagline, base_skin,
+         id, author_id, author_name, kind, file_ext, name, tagline, base_skin,
          accent_hex, canvas_light_hex, canvas_dark_hex, tags_json, preview_keys_json,
          current_revision, min_app_schema, current_r2_key, current_file_size, current_sha256,
          latest_changelog, downloads, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 'published', ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 'published', ?, ?)`
     ).bind(
       themeId,
       auth.user.id,
       auth.user.display_name,
+      kind,
+      archiveCheck.fileExt,
       name,
       tagline,
       baseSkin,
@@ -693,18 +699,19 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   const form = await c.req.formData().catch(() => null);
   if (!form) return c.json({ error: "请使用 multipart/form-data 上传新版本" }, 400);
 
+  const kind = sanitizeResourceKind(existing.kind);
   const archiveField = form.get("archive");
   if (!(archiveField instanceof File)) {
-    return c.json({ error: "请上传新版 .qtheme 主题包" }, 400);
+    return c.json({ error: "请上传新版资源文件" }, 400);
   }
 
   const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
-  const archiveCheck = validateQThemeArchiveBytes(archiveBytes);
+  const archiveCheck = validateResourcePayload(archiveBytes, kind, archiveField.name || "");
   if (!archiveCheck.ok) return c.json({ error: archiveCheck.error }, 400);
 
   const sha256 = await sha256Hex(archiveBytes);
   const nextRevision = existing.current_revision + 1;
-  const r2Key = `archives/${themeId}/r${nextRevision}_${sha256.slice(0, 12)}.qtheme`;
+  const r2Key = `archives/${themeId}/r${nextRevision}_${sha256.slice(0, 12)}.${archiveCheck.fileExt}`;
 
   const name = String(form.get("name") ?? "").trim().slice(0, 40) || existing.name;
   const tagline = form.get("tagline") !== null ? String(form.get("tagline")).trim().slice(0, 80) : existing.tagline;
@@ -737,11 +744,12 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE themes SET
-         name = ?, tagline = ?, accent_hex = ?, canvas_light_hex = ?, canvas_dark_hex = ?,
+         file_ext = ?, name = ?, tagline = ?, accent_hex = ?, canvas_light_hex = ?, canvas_dark_hex = ?,
          tags_json = ?, preview_keys_json = ?, current_revision = ?, current_r2_key = ?,
          current_file_size = ?, current_sha256 = ?, latest_changelog = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
+      archiveCheck.fileExt,
       name,
       tagline,
       accentHex,

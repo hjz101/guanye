@@ -1,11 +1,22 @@
-import type { Env } from "./types";
+import type { Env, ResourceKind } from "./types";
 
 export const MAX_QTHEME_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_RESOURCE_TEXT_BYTES = 5 * 1024 * 1024; // 5 MB for bubble / widget / bookDetail
 export const MAX_PREVIEW_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_PREVIEW_COUNT = 4;
 export const DAILY_UPLOAD_LIMIT = 5;
 export const SESSION_COOKIE_NAME = "guanye_hub_session";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+export const VALID_RESOURCE_KINDS: readonly ResourceKind[] = ["theme", "bubble", "widget", "bookDetail"];
+
+export function sanitizeResourceKind(raw: string | null | undefined): ResourceKind {
+  const val = (raw ?? "").trim();
+  if (val === "bubble" || val === "widget" || val === "bookDetail" || val === "theme") {
+    return val;
+  }
+  return "theme";
+}
 
 export function randomTokenHex(byteLength = 32): string {
   const bytes = new Uint8Array(byteLength);
@@ -44,24 +55,147 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Verify ZIP local file header (`PK\x03\x04`) or JSON-fallback theme bytes. */
-export function validateQThemeArchiveBytes(bytes: Uint8Array): { ok: true; isZip: boolean } | { ok: false; error: string } {
-  if (bytes.byteLength < 32) {
-    return { ok: false, error: "主题包文件为空或已损坏" };
+function stripMarkdownFences(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json|css|svg|styles)?\s*\n([\s\S]*?)\n```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+function isLikelyUtf8Text(bytes: Uint8Array): string | null {
+  for (let i = 0; i < Math.min(bytes.byteLength, 8192); i++) {
+    if (bytes[i] === 0x00) return null;
   }
-  if (bytes.byteLength > MAX_QTHEME_BYTES) {
-    return { ok: false, error: "主题包超过 25 MB 大小上限" };
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
   }
-  const isZip =
+}
+
+function isZipMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 4 &&
     bytes[0] === 0x50 &&
     bytes[1] === 0x4b &&
     (bytes[2] === 0x03 || bytes[2] === 0x05) &&
-    (bytes[3] === 0x04 || bytes[3] === 0x06);
+    (bytes[3] === 0x04 || bytes[3] === 0x06)
+  );
+}
 
-  if (isZip) {
-    return { ok: true, isZip: true };
+/** Verify uploaded bytes match the declared Guanye resource category. */
+export function validateResourcePayload(
+  bytes: Uint8Array,
+  kind: ResourceKind,
+  fileName: string
+): { ok: true; fileExt: string } | { ok: false; error: string } {
+  const lowerName = fileName.trim().toLowerCase();
+  if (lowerName.endsWith(".yuejingtheme")) {
+    return { ok: false, error: "暂不支持 .yuejingtheme 外站格式，请上传观页主题或资源文件" };
   }
-  return { ok: false, error: "请上传有效的 .qtheme 压缩主题包（ZIP 格式）" };
+  if (bytes.byteLength < 12) {
+    return { ok: false, error: "上传文件为空或已损坏" };
+  }
+
+  if (kind === "theme") {
+    if (bytes.byteLength > MAX_QTHEME_BYTES) {
+      return { ok: false, error: "主题包超过 25 MB 大小上限" };
+    }
+    if (isZipMagic(bytes)) {
+      return { ok: true, fileExt: "qtheme" };
+    }
+    const text = isLikelyUtf8Text(bytes);
+    if (text) {
+      try {
+        const parsed = JSON.parse(stripMarkdownFences(text)) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          if ("chrome" in parsed || "readerPaper" in parsed || "baseSkin" in parsed || "surfaceTokens" in parsed) {
+            return { ok: true, fileExt: "json" };
+          }
+        }
+      } catch {
+        // fall through
+      }
+    }
+    return { ok: false, error: "请上传有效的观页主题包（.qtheme / .zip）或主题清单 JSON" };
+  }
+
+  if (bytes.byteLength > MAX_RESOURCE_TEXT_BYTES) {
+    return { ok: false, error: "该分类资源文件不能超过 5 MB" };
+  }
+  const rawText = isLikelyUtf8Text(bytes);
+  if (!rawText) {
+    return { ok: false, error: "文件编码无效，请上传 UTF-8 文本格式资源" };
+  }
+  const cleaned = stripMarkdownFences(rawText);
+
+  if (kind === "bubble") {
+    if (lowerName.endsWith(".svg") || /^<svg[\s>]/i.test(cleaned)) {
+      if (!/<svg[\s>]/i.test(cleaned)) {
+        return { ok: false, error: "SVG 气泡文件缺少 <svg> 根节点" };
+      }
+      return { ok: true, fileExt: "svg" };
+    }
+    if (cleaned.startsWith("{") || cleaned.startsWith("[")) {
+      try {
+        JSON.parse(cleaned);
+        return { ok: true, fileExt: lowerName.endsWith(".styles") ? "styles" : "json" };
+      } catch {
+        return { ok: false, error: "气泡 JSON / .styles 格式不合法" };
+      }
+    }
+    if (cleaned.includes("{") && cleaned.includes("}")) {
+      return { ok: true, fileExt: lowerName.endsWith(".styles") ? "styles" : "css" };
+    }
+    return { ok: false, error: "未检测到有效的气泡样式规则（支持 .css / .styles / .json / .svg）" };
+  }
+
+  if (kind === "widget") {
+    try {
+      const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        ("engine" in parsed || "blocks" in parsed || "htmlTemplate" in parsed || "widget" in parsed || "kind" in parsed)
+      ) {
+        return { ok: true, fileExt: "guanyewidget.json" };
+      }
+    } catch {
+      // fall through
+    }
+    return { ok: false, error: "未识别到有效的观页手帐小组件 JSON（.guanyewidget / .guanyewidget.json）" };
+  }
+
+  // kind === "bookDetail"
+  try {
+    const parsed = JSON.parse(cleaned) as unknown;
+    const isBookDetailObj = (obj: unknown): boolean => {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+      const d = obj as Record<string, unknown>;
+      if ("chrome" in d || "readerPaper" in d || "baseSkin" in d || "surfaceTokens" in d) return false;
+      return (
+        d.format === "guanye.bookDetailTemplate.v1" ||
+        "config" in d ||
+        "customCSS" in d ||
+        "htmlTemplate" in d ||
+        "layoutStyle" in d
+      );
+    };
+    const valid =
+      (Array.isArray(parsed) && parsed.length > 0 && parsed.some(isBookDetailObj)) ||
+      isBookDetailObj(parsed) ||
+      (!!parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        (Array.isArray((parsed as Record<string, unknown>).templates) ||
+          Array.isArray((parsed as Record<string, unknown>).bookDetailTemplates)));
+    if (valid) {
+      return { ok: true, fileExt: "guanyedetail.json" };
+    }
+  } catch {
+    // fall through
+  }
+  return { ok: false, error: "未识别到书籍详情页模板字段（需含 config / customCSS / htmlTemplate / layoutStyle 之一）" };
 }
 
 export function detectImageContentType(bytes: Uint8Array): { contentType: string; ext: string } | null {

@@ -1,3 +1,4 @@
+import { sanitizeResourceKind } from "./security";
 import { blobStorage } from "./storage";
 import type { CatalogThemeEntry, Env, ThemeCatalogPayload, ThemeRow } from "./types";
 
@@ -28,8 +29,13 @@ export function rowToCatalogEntry(row: ThemeRow, baseUrl: string): CatalogThemeE
     previewKeys = [];
   }
 
+  const kind = sanitizeResourceKind(row.kind);
+  const fileExt = (row.file_ext ?? "").trim() || (kind === "theme" ? "qtheme" : kind === "bubble" ? "css" : kind === "widget" ? "guanyewidget.json" : "guanyedetail.json");
+
   return {
     id: row.id,
+    kind,
+    fileExt,
     name: row.name,
     tagline: row.tagline,
     author: row.author_name,

@@ -33,10 +33,14 @@ export interface UserRow {
   created_at: string;
 }
 
+export type ResourceKind = "theme" | "bubble" | "widget" | "bookDetail";
+
 export interface ThemeRow {
   id: string;
   author_id: string;
   author_name: string;
+  kind?: ResourceKind | string;
+  file_ext?: string;
   name: string;
   tagline: string;
   base_skin: string;
@@ -71,6 +75,8 @@ export interface ThemeRevisionRow {
 
 export interface CatalogThemeEntry {
   id: string;
+  kind: ResourceKind;
+  fileExt: string;
   name: string;
   tagline: string;
   author: string;

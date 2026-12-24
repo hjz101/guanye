@@ -15,8 +15,12 @@ export interface HubUser {
   isBanned?: boolean;
 }
 
+export type ResourceKind = "theme" | "bubble" | "widget" | "bookDetail";
+
 export interface ThemeItem {
   id: string;
+  kind?: ResourceKind;
+  fileExt?: string;
   name: string;
   tagline: string;
   author: string;

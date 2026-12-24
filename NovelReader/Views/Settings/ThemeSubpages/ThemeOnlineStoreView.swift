@@ -17,6 +17,7 @@ struct ThemeOnlineStoreView: View {
 
     @State private var store = ThemeStoreClient.shared
     @State private var searchText: String = ""
+    @State private var selectedKind: ThemeStoreResourceKind? = nil
     @State private var selectedTag: String? = nil
     @State private var sortByDownloads: Bool = false
     @State private var showSourceSheet: Bool = false
@@ -37,10 +38,15 @@ struct ThemeOnlineStoreView: View {
         store.availableUpdates(for: themeManager.customPacks)
     }
 
+    private var kindFilteredItems: [ThemeStoreCatalogItem] {
+        guard let selectedKind else { return store.activeItems }
+        return store.activeItems.filter { $0.resolvedKind == selectedKind }
+    }
+
     private var allTags: [String] {
         var seen = Set<String>()
         var result: [String] = []
-        for item in store.activeItems {
+        for item in kindFilteredItems {
             for tag in item.tags where !seen.contains(tag) {
                 seen.insert(tag)
                 result.append(tag)
@@ -51,7 +57,7 @@ struct ThemeOnlineStoreView: View {
 
     private var filteredItems: [ThemeStoreCatalogItem] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let list = store.activeItems.filter { item in
+        let list = kindFilteredItems.filter { item in
             if let selectedTag, !item.tags.contains(selectedTag) { return false }
             if q.isEmpty { return true }
             return item.name.localizedCaseInsensitiveContains(q)
@@ -137,6 +143,7 @@ struct ThemeOnlineStoreView: View {
         }
         .animation(AppMotion.snappy, value: statusBanner)
         .animation(AppMotion.snappy, value: availableUpdates.count)
+        .animation(AppMotion.snappy, value: selectedKind)
         .animation(AppMotion.snappy, value: selectedTag)
         .groupedStudyCanvas(palette)
         .navigationTitle("在线主题广场")
@@ -384,10 +391,26 @@ struct ThemeOnlineStoreView: View {
             .padding(.vertical, 9)
             .groupedStudyCard(palette)
 
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    tagChip(title: "全部 (\(store.activeItems.count))", active: selectedKind == nil) {
+                        selectedKind = nil
+                        selectedTag = nil
+                    }
+                    ForEach(ThemeStoreResourceKind.allCases) { kind in
+                        let count = store.activeItems.filter { $0.resolvedKind == kind }.count
+                        tagChip(title: "\(kind.displayName) (\(count))", active: selectedKind == kind) {
+                            selectedKind = (selectedKind == kind) ? nil : kind
+                            selectedTag = nil
+                        }
+                    }
+                }
+            }
+
             if !allTags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        tagChip(title: "全部", active: selectedTag == nil) {
+                        tagChip(title: "全部标签", active: selectedTag == nil) {
                             selectedTag = nil
                         }
                         ForEach(allTags, id: \.self) { tag in
@@ -417,7 +440,9 @@ struct ThemeOnlineStoreView: View {
     }
 
     private func themeStoreCard(_ item: ThemeStoreCatalogItem) -> some View {
-        let local = store.installedPack(for: item, catalogURL: activeCatalogURL, in: themeManager.customPacks)
+        let local = item.resolvedKind == .theme
+            ? store.installedPack(for: item, catalogURL: activeCatalogURL, in: themeManager.customPacks)
+            : nil
         let hasUpdate = (local?.remoteSource?.installedRevision ?? Int.max) < item.revision
         let isInstalling = store.installingThemeID == item.id
 
@@ -425,7 +450,7 @@ struct ThemeOnlineStoreView: View {
             selectedItem = item
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .top) {
                     if let firstPreview = item.previewImages.first, let url = URL(string: firstPreview) {
                         AsyncImage(url: url) { phase in
                             switch phase {
@@ -439,13 +464,22 @@ struct ThemeOnlineStoreView: View {
                         palettePreviewFallback(item)
                     }
 
-                    Text(hasUpdate ? "可更新 v\(item.revision)" : "v\(item.revision)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.primaryButtonFg)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(hasUpdate ? palette.accent : palette.inkPrimary.opacity(0.68), in: Capsule())
-                        .padding(8)
+                    HStack {
+                        Text(item.resolvedKind.displayName)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(palette.inkPrimary.opacity(0.62), in: Capsule())
+                        Spacer()
+                        Text(hasUpdate ? "可更新 v\(item.revision)" : "v\(item.revision)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(hasUpdate ? palette.accent : palette.inkPrimary.opacity(0.68), in: Capsule())
+                    }
+                    .padding(8)
                 }
                 .frame(height: 132)
                 .frame(maxWidth: .infinity)
@@ -498,17 +532,23 @@ struct ThemeOnlineStoreView: View {
         let accent = item.accentHex.flatMap(UIColor.init(hexString:)).map(Color.init(uiColor:)) ?? palette.accent
         return ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [light, dark], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Circle()
-                .fill(accent)
-                .frame(width: 24, height: 24)
-                .padding(10)
+            ZStack {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 30, height: 30)
+                Image(systemName: item.resolvedKind.symbolName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+            }
+            .padding(10)
         }
     }
 
     // MARK: - Actions
 
     private func handleInstallOrUpdateTap(item: ThemeStoreCatalogItem, catalogURL: String) {
-        if let local = store.installedPack(for: item, catalogURL: catalogURL, in: themeManager.customPacks) {
+        if item.resolvedKind == .theme,
+           let local = store.installedPack(for: item, catalogURL: catalogURL, in: themeManager.customPacks) {
             if local.remoteSource?.hasLocalEdits == true {
                 selectedItem = nil
                 conflictTarget = (item, local, catalogURL)
@@ -523,7 +563,7 @@ struct ThemeOnlineStoreView: View {
     private func performInstall(item: ThemeStoreCatalogItem, catalogURL: String, replacePackID: String?) {
         Task {
             do {
-                let res = try await store.installOrUpdate(
+                let message = try await store.installResource(
                     item: item,
                     catalogURL: catalogURL,
                     themeManager: themeManager,
@@ -534,9 +574,7 @@ struct ThemeOnlineStoreView: View {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.7)
                 selectedItem = nil
                 withAnimation(AppMotion.snappy) {
-                    statusBanner = replacePackID != nil
-                        ? "已将「\(res.pack.name)」更新至 v\(item.revision) 并应用"
-                        : "已下载并应用主题「\(res.pack.name)」"
+                    statusBanner = message
                 }
             } catch {
                 withAnimation(AppMotion.snappy) {
@@ -599,9 +637,19 @@ private struct ThemeOnlineDetailSheet: View {
 
     private var primaryButtonTitle: String {
         if isInstalling { return "正在下载校验…" }
-        if hasUpdate, let installedRev { return "更新至 v\(item.revision)（当前 v\(installedRev)）" }
-        if installedPack != nil { return "重新下载并应用" }
-        return "下载并应用（\(ByteCountFormatter.string(fromByteCount: Int64(item.fileSizeBytes), countStyle: .file))）"
+        let sizeText = ByteCountFormatter.string(fromByteCount: Int64(item.fileSizeBytes), countStyle: .file)
+        switch item.resolvedKind {
+        case .theme:
+            if hasUpdate, let installedRev { return "更新至 v\(item.revision)（当前 v\(installedRev)）" }
+            if installedPack != nil { return "重新下载并应用" }
+            return "下载并应用（\(sizeText)）"
+        case .bubble:
+            return "导入到气泡素材库（\(sizeText)）"
+        case .widget:
+            return "添加到阅读手帐（\(sizeText)）"
+        case .bookDetail:
+            return "导入到详情页模板库（\(sizeText)）"
+        }
     }
 
     var body: some View {
@@ -705,7 +753,7 @@ private struct ThemeOnlineDetailSheet: View {
                 .padding(18)
             }
             .groupedStudyCanvas(palette)
-            .navigationTitle("主题详情")
+            .navigationTitle("\(item.resolvedKind.displayName)详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

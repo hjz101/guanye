@@ -4,10 +4,11 @@ import {
   type AdminReportRow,
   type HubConfig,
   type HubUser,
+  type ResourceKind,
   type ThemeItem,
   type ThemeRevisionItem,
 } from "./api";
-import { compressPreviewImage, formatBytes, parseQThemeFile } from "./qtheme";
+import { RESOURCE_KINDS, compressPreviewImage, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
 
 type TabKey = "gallery" | "mine" | "admin";
 
@@ -24,6 +25,7 @@ const state: {
   loading: boolean;
   banner: string | null;
   query: string;
+  activeKind: "all" | ResourceKind;
   activeTag: string | null;
   sortBy: "latest" | "popular";
   copiedCatalog: boolean;
@@ -35,6 +37,7 @@ const state: {
         type: "upload";
         mode: "create" | "update";
         existing?: ThemeItem;
+        kind: ResourceKind;
         archiveFile: File | null;
         previewFiles: File[];
         name: string;
@@ -61,6 +64,7 @@ const state: {
   loading: true,
   banner: null,
   query: "",
+  activeKind: "all",
   activeTag: null,
   sortBy: "latest",
   copiedCatalog: false,
@@ -117,20 +121,23 @@ function openAuthModal(): void {
 }
 
 function openUploadModal(mode: "create" | "update", existing?: ThemeItem): void {
+  const initialKind: ResourceKind = existing?.kind ?? (state.activeKind === "all" ? "theme" : state.activeKind);
+  const info = resourceKindInfo(initialKind);
   state.modal = {
     type: "upload",
     mode,
     existing,
+    kind: initialKind,
     archiveFile: null,
     previewFiles: [],
     name: existing?.name ?? "",
     tagline: existing?.tagline ?? "",
-    tagsText: existing?.tags.join(", ") ?? "清朗极简",
+    tagsText: existing?.tags.join(", ") ?? info.defaultTag,
     changelog: mode === "update" ? "" : "首次发布",
-    accentHex: existing?.accentHex ?? "#B43E32",
+    accentHex: existing?.accentHex ?? info.defaultAccent,
     canvasLightHex: existing?.canvasLightHex ?? "#F7F5F0",
     canvasDarkHex: existing?.canvasDarkHex ?? "#141518",
-    baseSkin: existing?.baseSkin ?? "pureGlass",
+    baseSkin: existing?.baseSkin ?? (initialKind === "theme" ? "pureGlass" : initialKind),
     minAppSchema: existing?.minAppSchema ?? 5,
     parseNote: null,
     error: null,
@@ -159,8 +166,9 @@ function render(): void {
   if (!root) return;
 
   const q = state.query.trim().toLowerCase();
-  const allTags = Array.from(new Set([...PRESET_TAGS, ...state.themes.flatMap((t) => t.tags)]));
-  const filtered = state.themes
+  const kindScoped = state.themes.filter((t) => state.activeKind === "all" || (t.kind ?? "theme") === state.activeKind);
+  const allTags = Array.from(new Set([...PRESET_TAGS, ...kindScoped.flatMap((t) => t.tags)]));
+  const filtered = kindScoped
     .filter((t) => {
       if (state.activeTag && !t.tags.includes(state.activeTag)) return false;
       if (!q) return true;
@@ -182,17 +190,17 @@ function render(): void {
           <div class="brand-mark">观</div>
           <div>
             <div class="brand-title">${esc(state.config?.appName || "观页主题广场")}</div>
-            <div class="brand-sub">.qtheme 在线浏览 · 一键导入 · 持续更新</div>
+            <div class="brand-sub">主题 · 气泡 · 手帐小组件 · 书籍详情页 一键导入</div>
           </div>
         </div>
         <nav class="nav-pills">
           <button class="nav-pill ${state.tab === "gallery" ? "active" : ""}" data-tab="gallery">主题广场</button>
-          ${state.user ? `<button class="nav-pill ${state.tab === "mine" ? "active" : ""}" data-tab="mine">我的主题 (${state.myThemes.length})</button>` : ""}
+          ${state.user ? `<button class="nav-pill ${state.tab === "mine" ? "active" : ""}" data-tab="mine">我的发布 (${state.myThemes.length})</button>` : ""}
           ${state.user?.role === "admin" ? `<button class="nav-pill ${state.tab === "admin" ? "active" : ""}" data-tab="admin">治理 (${openReportCount})</button>` : ""}
         </nav>
         <div class="actions-row">
           <button class="btn btn-icon" id="btn-theme-mode" title="切换浅色/深色">${state.dark ? "☀" : "☾"}</button>
-          <button class="btn btn-primary" id="btn-publish">发布主题</button>
+          <button class="btn btn-primary" id="btn-publish">发布资源</button>
           ${
             state.user
               ? `<button class="btn" id="btn-logout" title="${esc(state.user.email ?? state.user.displayName)}">退出 · ${esc(state.user.displayName)}</button>`
@@ -219,19 +227,22 @@ function render(): void {
 }
 
 function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
+  const countByKind = (k: ResourceKind) => state.themes.filter((t) => (t.kind ?? "theme") === k).length;
   const cards = filtered
-    .map(
-      (t) => `
+    .map((t) => {
+      const kInfo = resourceKindInfo(t.kind);
+      return `
       <article class="theme-card" data-open-theme="${esc(t.id)}">
         <div class="card-preview">
           ${
             t.previewImages[0]
               ? `<img src="${esc(t.previewImages[0])}" alt="${esc(t.name)}" loading="lazy" />`
               : `<div class="palette-fallback" style="background:linear-gradient(135deg,${esc(t.canvasLightHex)},${esc(t.canvasDarkHex)})">
-                   <span style="align-self:flex-start;padding:4px 10px;border-radius:999px;background:${esc(t.accentHex)};color:#fff;font-size:12px;font-weight:600">${esc(t.baseSkin)}</span>
+                   <span style="align-self:flex-start;padding:4px 10px;border-radius:999px;background:${esc(t.accentHex)};color:#fff;font-size:12px;font-weight:600">${esc(kInfo.label)}</span>
                    <span style="color:#fff;font-size:18px;font-weight:700;text-shadow:0 2px 10px rgba(0,0,0,.35)">${esc(t.name)}</span>
                  </div>`
           }
+          <span class="kind-badge">${esc(kInfo.shortLabel)}</span>
           <span class="rev-badge">v${t.revision}</span>
         </div>
         <div class="card-body">
@@ -243,20 +254,27 @@ function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
               <span class="swatch-dot" style="background:${esc(t.accentHex)}"></span>
             </div>
           </div>
-          <p class="card-tagline">${esc(t.tagline || "自定义液态玻璃主题")}</p>
+          <p class="card-tagline">${esc(t.tagline || kInfo.taglinePlaceholder)}</p>
           <div class="card-meta">
             <span>by ${esc(t.author)}</span>
             <span>${t.downloads} 次下载 · ${formatBytes(t.fileSizeBytes)}</span>
           </div>
         </div>
-      </article>`
-    )
+      </article>`;
+    })
     .join("");
 
   return `
+    <div class="kind-strip">
+      <button class="kind-pill ${state.activeKind === "all" ? "active" : ""}" data-kind="all">全部 (${state.themes.length})</button>
+      ${RESOURCE_KINDS.map(
+        (k) =>
+          `<button class="kind-pill ${state.activeKind === k.key ? "active" : ""}" data-kind="${k.key}">${esc(k.label)} (${countByKind(k.key)})</button>`
+      ).join("")}
+    </div>
     <div class="hero-controls">
       <div class="search-box">
-        <input id="search-input" value="${esc(state.query)}" placeholder="搜索主题名、作者或标签…" />
+        <input id="search-input" value="${esc(state.query)}" placeholder="搜索名称、作者或标签…" />
       </div>
       <div class="actions-row">
         <button class="tag-chip ${state.sortBy === "latest" ? "active" : ""}" data-sort="latest">最新更新</button>
@@ -265,16 +283,16 @@ function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
       </div>
     </div>
     <div class="tags-strip">
-      <button class="tag-chip ${state.activeTag === null ? "active" : ""}" data-tag="">全部 (${state.themes.length})</button>
+      <button class="tag-chip ${state.activeTag === null ? "active" : ""}" data-tag="">全部标签</button>
       ${allTags
         .map((tag) => `<button class="tag-chip ${state.activeTag === tag ? "active" : ""}" data-tag="${esc(tag)}">${esc(tag)}</button>`)
         .join("")}
     </div>
     ${
       state.loading
-        ? `<div class="empty-state">正在载入主题广场…</div>`
+        ? `<div class="empty-state">正在载入广场资源…</div>`
         : filtered.length === 0
-          ? `<div class="empty-state">暂无匹配主题，点击右上角「发布主题」上传你的第一个 .qtheme 吧。</div>`
+          ? `<div class="empty-state">当前分类暂无匹配内容，点击右上角「发布资源」上传你的第一个作品吧。</div>`
           : `<div class="theme-grid">${cards}</div>`
     }
   `;
@@ -283,7 +301,7 @@ function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
 function renderMine(): string {
   if (!state.user) return "";
   if (state.myThemes.length === 0) {
-    return `<div class="empty-state">你还没有发布主题，点击「发布主题」上传 .qtheme。</div>`;
+    return `<div class="empty-state">你还没有发布作品，点击「发布资源」上传主题、气泡、手帐小组件或书籍详情页模板。</div>`;
   }
   return `<div class="theme-grid" style="margin-top:20px">${state.myThemes
     .map(
@@ -291,7 +309,7 @@ function renderMine(): string {
       <div class="theme-card" style="cursor:default">
         <div class="card-body">
           <div class="card-title-row">
-            <h3 class="card-title">${esc(t.name)} <small style="color:var(--ink-muted)">v${t.revision}</small></h3>
+            <h3 class="card-title">${esc(t.name)} <small style="color:var(--ink-muted)">${esc(resourceKindInfo(t.kind).shortLabel)} · v${t.revision}</small></h3>
             <span style="font-size:12px;color:${t.status === "takedown" ? "#d93829" : "var(--accent)"}">${t.status === "takedown" ? "已下架" : "已上架"}</span>
           </div>
           <p class="card-tagline">${esc(t.changelog)}</p>
@@ -374,6 +392,8 @@ function renderModal(): string {
 
   if (m.type === "detail") {
     const t = m.theme;
+    const kInfo = resourceKindInfo(t.kind);
+    const ext = t.fileExt || (t.kind === "bubble" ? "css" : t.kind === "widget" ? "guanyewidget.json" : t.kind === "bookDetail" ? "guanyedetail.json" : "qtheme");
     const revs =
       m.revisions.length > 0
         ? m.revisions
@@ -384,7 +404,7 @@ function renderModal(): string {
           <div class="modal-header">
             <div>
               <h2>${esc(t.name)} <small style="color:var(--accent)">v${t.revision}</small></h2>
-              <div class="brand-sub">作者：${esc(t.author)} · ${formatBytes(t.fileSizeBytes)} · ${t.downloads} 次下载</div>
+              <div class="brand-sub">${esc(kInfo.label)} · 作者：${esc(t.author)} · ${formatBytes(t.fileSizeBytes)} · ${t.downloads} 次下载</div>
             </div>
             <button class="btn btn-icon" id="modal-close">✕</button>
           </div>
@@ -395,11 +415,11 @@ function renderModal(): string {
                   .join("")}</div>`
               : ""
           }
-          <p style="margin-top:0;color:var(--ink-secondary);line-height:1.6">${esc(t.tagline || "自定义液态玻璃主题")}</p>
+          <p style="margin-top:0;color:var(--ink-secondary);line-height:1.6">${esc(t.tagline || kInfo.taglinePlaceholder)}</p>
           <div class="tags-strip" style="margin-bottom:16px">${t.tags.map((tag) => `<span class="tag-chip">${esc(tag)}</span>`).join("")}</div>
           <div class="actions-row" style="flex-wrap:wrap;margin-bottom:18px">
             <a class="btn btn-primary" href="${esc(deepLink(t))}">在观页 App 中安装</a>
-            <a class="btn" href="${esc(t.downloadURL)}">下载 .qtheme</a>
+            <a class="btn" href="${esc(t.downloadURL)}">下载 .${esc(ext)}</a>
             <button class="btn" id="btn-report-theme">举报</button>
           </div>
           <div>
@@ -424,22 +444,33 @@ function renderModal(): string {
   }
 
   // Upload / Push Revision modal
+  const kInfo = resourceKindInfo(m.kind);
   return `
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-panel" id="modal-inner">
         <div class="modal-header">
-          <h2>${m.mode === "update" ? `推送新版 · ${esc(m.existing?.name ?? "")} (→ v${(m.existing?.revision ?? 0) + 1})` : "发布新主题"}</h2>
+          <h2>${m.mode === "update" ? `推送新版 · ${esc(m.existing?.name ?? "")} (→ v${(m.existing?.revision ?? 0) + 1})` : `发布新${esc(kInfo.label)}`}</h2>
           <button class="btn btn-icon" id="modal-close">✕</button>
         </div>
         <div class="form-stack">
+          <div class="field">
+            <label>资源分类</label>
+            <div class="kind-strip" style="margin-top:0">
+              ${RESOURCE_KINDS.map(
+                (k) =>
+                  `<button type="button" class="kind-pill ${m.kind === k.key ? "active" : ""}" data-upload-kind="${k.key}" ${m.mode === "update" ? "disabled" : ""}>${esc(k.label)}</button>`
+              ).join("")}
+            </div>
+          </div>
           <label class="dropzone">
-            <input id="up-archive" type="file" accept=".qtheme,.zip" style="display:none" />
-            <div style="font-weight:600">${m.archiveFile ? esc(m.archiveFile.name) : "点击选择 .qtheme 主题包（上限 25 MB）"}</div>
-            <div class="brand-sub" style="margin-top:4px">浏览器将自动解析 theme.json 并回填主题名与色板</div>
+            <!-- Omit accept attribute so iOS Safari Files picker never grays out custom extensions (.qtheme / .guanyewidget / .styles) -->
+            <input id="up-archive" type="file" style="display:none" />
+            <div style="font-weight:600">${m.archiveFile ? esc(m.archiveFile.name) : esc(kInfo.dropzoneTitle)}</div>
+            <div class="brand-sub" style="margin-top:4px">${esc(kInfo.dropzoneHint)}</div>
           </label>
           ${m.parseNote ? `<div class="notice-banner" style="margin-top:0">${esc(m.parseNote)}</div>` : ""}
-          <div class="field"><label>主题名称</label><input id="up-name" value="${esc(m.name)}" placeholder="例如：寒梅映雪" /></div>
-          <div class="field"><label>一句话简介</label><input id="up-tagline" value="${esc(m.tagline)}" placeholder="宣纸红梅 · 浅深双模液态玻璃" /></div>
+          <div class="field"><label>名称</label><input id="up-name" value="${esc(m.name)}" placeholder="${esc(kInfo.namePlaceholder)}" /></div>
+          <div class="field"><label>一句话简介</label><input id="up-tagline" value="${esc(m.tagline)}" placeholder="${esc(kInfo.taglinePlaceholder)}" /></div>
           <div class="field"><label>标签（逗号分隔，最多 6 个）</label><input id="up-tags" value="${esc(m.tagsText)}" /></div>
           <div class="field"><label>${m.mode === "update" ? "本次更新日志（App 内可见）" : "版本说明"}</label><textarea id="up-changelog" rows="2">${esc(m.changelog)}</textarea></div>
           <div class="field">
@@ -513,6 +544,14 @@ function bindEvents(): void {
   document.querySelectorAll<HTMLElement>("[data-sort]").forEach((el) => {
     el.onclick = () => {
       state.sortBy = el.dataset.sort as "latest" | "popular";
+      render();
+    };
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-kind]").forEach((el) => {
+    el.onclick = () => {
+      state.activeKind = (el.dataset.kind as "all" | ResourceKind) || "all";
+      state.activeTag = null;
       render();
     };
   });
@@ -628,6 +667,25 @@ function bindEvents(): void {
       render();
     });
   } else if (m?.type === "upload") {
+    document.querySelectorAll<HTMLElement>("[data-upload-kind]").forEach((el) => {
+      el.onclick = () => {
+        if (m.mode === "update") return;
+        const nextKind = el.dataset.uploadKind as ResourceKind;
+        if (!nextKind || nextKind === m.kind) return;
+        const prevInfo = resourceKindInfo(m.kind);
+        const nextInfo = resourceKindInfo(nextKind);
+        m.kind = nextKind;
+        m.archiveFile = null;
+        m.parseNote = null;
+        m.error = null;
+        if (!m.tagsText.trim() || m.tagsText.trim() === prevInfo.defaultTag) {
+          m.tagsText = nextInfo.defaultTag;
+        }
+        m.accentHex = nextInfo.defaultAccent;
+        m.baseSkin = nextKind === "theme" ? "pureGlass" : nextKind;
+        render();
+      };
+    });
     (document.getElementById("up-name") as HTMLInputElement | null)?.addEventListener("input", (e) => {
       m.name = (e.target as HTMLInputElement).value;
     });
@@ -645,7 +703,7 @@ function bindEvents(): void {
       if (!file) return;
       m.error = null;
       try {
-        const meta = await parseQThemeFile(file);
+        const meta = await parseResourceFile(file, m.kind);
         m.archiveFile = file;
         if (m.mode === "create" || !m.name) m.name = meta.name;
         if (m.mode === "create" && meta.tagline) m.tagline = meta.tagline;
@@ -654,10 +712,10 @@ function bindEvents(): void {
         m.canvasDarkHex = meta.canvasDarkHex;
         m.baseSkin = meta.baseSkin;
         m.minAppSchema = meta.schemaVersion;
-        m.parseNote = `已解析 ${file.name}（${formatBytes(file.size)} · Schema v${meta.schemaVersion} · ${meta.iconCount} 个自定义图标槽位）`;
+        m.parseNote = meta.summaryNote;
       } catch (err) {
         m.archiveFile = null;
-        m.error = err instanceof Error ? err.message : "解析 .qtheme 失败";
+        m.error = err instanceof Error ? err.message : "解析文件失败";
       }
       render();
     });
@@ -676,7 +734,7 @@ function bindEvents(): void {
     });
     document.getElementById("up-submit")?.addEventListener("click", async () => {
       if (!m.archiveFile || !m.name.trim()) {
-        m.error = "请先选择 .qtheme 并填写主题名称";
+        m.error = "请先选择文件并填写名称";
         render();
         return;
       }
@@ -685,6 +743,7 @@ function bindEvents(): void {
       render();
       try {
         const form = new FormData();
+        form.append("kind", m.kind);
         form.append("archive", m.archiveFile);
         form.append("name", m.name.trim());
         form.append("tagline", m.tagline.trim());
@@ -701,11 +760,12 @@ function bindEvents(): void {
           m.mode === "update" && m.existing
             ? await hubApi.pushRevision(m.existing.id, form)
             : await hubApi.publishTheme(form);
+        const kindLabel = resourceKindInfo(m.kind).shortLabel;
         state.modal = null;
         state.banner =
           m.mode === "update"
-            ? `主题「${res.theme.name}」已更新至 v${res.theme.revision}，已安装用户可在观页内一键更新！`
-            : `主题「${res.theme.name}」v${res.theme.revision} 已发布上线！`;
+            ? `${kindLabel}「${res.theme.name}」已更新至 v${res.theme.revision}！`
+            : `${kindLabel}「${res.theme.name}」v${res.theme.revision} 已发布上线！`;
         await loadAll();
       } catch (err) {
         m.error = err instanceof Error ? err.message : "上传失败";

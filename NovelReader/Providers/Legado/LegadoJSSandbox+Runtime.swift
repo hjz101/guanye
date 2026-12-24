@@ -5,13 +5,28 @@ import SwiftSoup
 
 extension LegadoJSSandbox {
     private final class JsoupHandleStore {
+        private let maxHandles = 2048
         private var nextID: Int = 1
         private var elements: [Int: Element] = [:]
+        private var order: [Int] = []
+        private var head: Int = 0
 
         func store(_ element: Element) -> Int {
             let id = nextID
             nextID &+= 1
             elements[id] = element
+            order.append(id)
+            if elements.count > maxHandles {
+                while elements.count > maxHandles, head < order.count {
+                    let evicted = order[head]
+                    head += 1
+                    elements.removeValue(forKey: evicted)
+                }
+                if head > 512 && head * 2 >= order.count {
+                    order.removeFirst(head)
+                    head = 0
+                }
+            }
             return id
         }
 

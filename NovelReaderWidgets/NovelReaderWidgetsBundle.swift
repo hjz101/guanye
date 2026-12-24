@@ -179,7 +179,14 @@ private struct ReadingShelfWidgetView: View {
                 Divider().opacity(0.25)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(secondary) { item in
-                        Link(destination: URL(string: "guanye://open?bookId=\(item.id)")!) {
+                        let destination: URL = {
+                            var components = URLComponents()
+                            components.scheme = "guanye"
+                            components.host = "open"
+                            components.queryItems = [URLQueryItem(name: "bookId", value: item.id)]
+                            return components.url ?? URL(string: "guanye://open")!
+                        }()
+                        Link(destination: destination) {
                             HStack(spacing: 6) {
                                 coverThumbnail(book: item, width: 24, height: 34)
                                 VStack(alignment: .leading, spacing: 2) {

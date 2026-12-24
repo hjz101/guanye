@@ -27,9 +27,10 @@ struct ReadingNotesLibraryView: View {
     }
 
     private var booksWithNotes: [BookFilterItem] {
+        let lookup = bookLookup
         var counts: [UUID: (title: String, count: Int)] = [:]
         for note in allNotes {
-            let resolvedTitle = note.bookTitle.isEmpty ? (bookLookup[note.bookID]?.title ?? "未命名书籍") : note.bookTitle
+            let resolvedTitle = note.bookTitle.isEmpty ? (lookup[note.bookID]?.title ?? "未命名书籍") : note.bookTitle
             let prev = counts[note.bookID]
             counts[note.bookID] = (prev?.title ?? resolvedTitle, (prev?.count ?? 0) + 1)
         }
@@ -45,20 +46,21 @@ struct ReadingNotesLibraryView: View {
     }
 
     private var bookLookup: [UUID: Book] {
-        Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var filteredNotes: [LocalReaderNote] {
-        allNotes.filter { note in
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lookup = q.isEmpty ? [:] : bookLookup
+        return allNotes.filter { note in
             if let selectedBookID, note.bookID != selectedBookID {
                 return false
             }
             if let color = selectedColorFilter, note.highlightColorHex != color.hex {
                 return false
             }
-            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { return true }
-            let resolvedBookTitle = note.bookTitle.isEmpty ? (bookLookup[note.bookID]?.title ?? "") : note.bookTitle
+            let resolvedBookTitle = note.bookTitle.isEmpty ? (lookup[note.bookID]?.title ?? "") : note.bookTitle
             return note.paragraphExcerpt.localizedCaseInsensitiveContains(q)
                 || note.content.localizedCaseInsensitiveContains(q)
                 || resolvedBookTitle.localizedCaseInsensitiveContains(q)

@@ -23,7 +23,7 @@ struct BooklistPosterSheet: View {
     }
 
     private var selectedBooks: [Book] {
-        let lookup = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        let lookup = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return selectedBookIDs.compactMap { lookup[$0] }
     }
 
@@ -279,7 +279,7 @@ private struct BooklistPickerSection: View {
     let palette: AppSkinPalette
 
     private var selectedBooks: [Book] {
-        let lookup = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        let lookup = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return selectedBookIDs.compactMap { lookup[$0] }
     }
 

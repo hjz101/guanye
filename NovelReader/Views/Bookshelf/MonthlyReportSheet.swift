@@ -247,7 +247,7 @@ struct MonthlyReportSheet: View {
             return
         }
 
-        let bookByID = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        let bookByID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let bookByCleanTitle = Dictionary(
             books.map { (MonthlyReportCalculator.cleanDisplayTitle($0.title), $0) },
             uniquingKeysWith: { first, _ in first }

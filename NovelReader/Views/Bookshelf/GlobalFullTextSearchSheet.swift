@@ -24,7 +24,7 @@ struct GlobalFullTextSearchSheet: View {
     }
 
     private var bookLookup: [UUID: Book] {
-        Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     var body: some View {

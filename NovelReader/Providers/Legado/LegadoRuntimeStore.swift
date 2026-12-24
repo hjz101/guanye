@@ -19,6 +19,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     private var credentialStates: [String: CredentialState] = [:]
     private var failedCredentialWrites: [String: String] = [:]
     private var memoryCache: [String: String] = [:]
+    private var cookieRecordCache: [String: [CookieRecord]] = [:]
 
     private enum Prefix {
         static let cookie = "legado.cookie."
@@ -299,6 +300,16 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
     private func recordsLocked(_ sourceKey: String?) -> [CookieRecord] {
         let key = cookieStorageKey(sourceKey)
+        if let cached = cookieRecordCache[key] {
+            let now = Date()
+            let retained = cached.filter { $0.hasValidDomain && ($0.expires.map { $0 > now } ?? true) }
+            if retained.count != cached.count {
+                cookieRecordCache[key] = retained
+                saveLocked(retained, sourceKey: sourceKey)
+            }
+            return retained
+        }
+
         let records: [CookieRecord]
         var migratedFromDefaults = false
 
@@ -309,11 +320,17 @@ final class LegadoRuntimeStore: @unchecked Sendable {
                     defaults.removeObject(forKey: key)
                 }
                 guard let data = Data(base64Encoded: encoded),
-                      let decoded = decodeCookieRecords(from: data) else { return [] }
+                      let decoded = decodeCookieRecords(from: data) else {
+                    cookieRecordCache[key] = []
+                    return []
+                }
                 records = decoded
             case .notFound:
                 guard let legacyData = defaults.data(forKey: key),
-                      let decoded = decodeCookieRecords(from: legacyData) else { return [] }
+                      let decoded = decodeCookieRecords(from: legacyData) else {
+                    cookieRecordCache[key] = []
+                    return []
+                }
                 records = decoded
                 migratedFromDefaults = true
             case .failure:
@@ -321,12 +338,16 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             }
         } else {
             guard let data = defaults.data(forKey: key),
-                  let decoded = decodeCookieRecords(from: data) else { return [] }
+                  let decoded = decodeCookieRecords(from: data) else {
+                cookieRecordCache[key] = []
+                return []
+            }
             records = decoded
         }
 
         let now = Date()
         let retained = records.filter { $0.hasValidDomain && ($0.expires.map { $0 > now } ?? true) }
+        cookieRecordCache[key] = retained
         if migratedFromDefaults {
             if saveLocked(retained, sourceKey: sourceKey) {
                 defaults.removeObject(forKey: key)
@@ -339,6 +360,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     @discardableResult
     private func saveLocked(_ records: [CookieRecord], sourceKey: String?) -> Bool {
         let key = cookieStorageKey(sourceKey)
+        cookieRecordCache[key] = records
         if useKeychainForCookies {
             if records.isEmpty {
                 let result = KeychainHelper.save("", account: key, operations: keychain)

@@ -59,14 +59,16 @@ private final class LegadoCompletion<Value: Sendable>: @unchecked Sendable {
         if let result { lock.unlock(); continuation.resume(with: result) }
         else { self.continuation = continuation; lock.unlock() }
     }
-    func finish(_ result: Result<Value, Error>) {
+    @discardableResult
+    func finish(_ result: Result<Value, Error>) -> Bool {
         lock.lock()
-        guard self.result == nil else { lock.unlock(); return }
+        guard self.result == nil else { lock.unlock(); return false }
         self.result = result
         let continuation = self.continuation
         self.continuation = nil
         lock.unlock()
         continuation?.resume(with: result)
+        return true
     }
 }
 
@@ -76,18 +78,33 @@ enum LegadoExecutor {
     private static let key = DispatchSpecificKey<Int>()
     private static let lock = NSLock()
     nonisolated(unsafe) private static var next = 0
+    nonisolated(unsafe) private static var quarantinedWorkers = 0
+    private static let maxQuarantinedWorkers = 12
     private static let executionKey = "LegadoExecution.current"
     static let workerLimit = 4
-    private static let workers: [DispatchQueue] = (0..<workerLimit).map { index in
-        let queue = DispatchQueue(label: "com.novelreader.legado.worker.\(index)", qos: .userInitiated)
+    private static func makeWorker(index: Int, generation: Int = 0) -> DispatchQueue {
+        let queue = DispatchQueue(label: "com.novelreader.legado.worker.\(index).\(generation)", qos: .userInitiated)
         queue.setSpecific(key: key, value: index)
         return queue
     }
+    nonisolated(unsafe) private static var workers: [DispatchQueue] = (0..<workerLimit).map { index in
+        makeWorker(index: index)
+    }
     static var current: LegadoExecution? { Thread.current.threadDictionary[executionKey] as? LegadoExecution }
     static func worker() -> Int {
-        _ = workers
         if let index = DispatchQueue.getSpecific(key: key) { return index }
         return lock.withLock { let index = next; next = (next + 1) % workers.count; return index }
+    }
+    private static func workerQueue(at index: Int) -> DispatchQueue {
+        lock.withLock { workers[index % workers.count] }
+    }
+    private static func retireWedgedWorker(at index: Int, expected queue: DispatchQueue) {
+        lock.withLock {
+            let slot = index % workers.count
+            guard workers[slot] === queue, quarantinedWorkers < maxQuarantinedWorkers else { return }
+            quarantinedWorkers += 1
+            workers[slot] = makeWorker(index: slot, generation: quarantinedWorkers)
+        }
     }
     static func sync<T>(worker: Int, execution: LegadoExecution, _ body: () throws -> T) throws -> T {
         func operation() throws -> T {
@@ -100,23 +117,27 @@ enum LegadoExecutor {
             return value
         }
         if DispatchQueue.getSpecific(key: key) == worker { return try operation() }
-        return try workers[worker].sync(execute: operation)
+        return try workerQueue(at: worker).sync(execute: operation)
     }
     static func run<T: Sendable>(timeout: TimeInterval, _ body: @escaping @Sendable () throws -> T) async throws -> T {
         let execution = LegadoExecution(timeout: timeout)
         let completion = LegadoCompletion<T>()
         let index = worker()
+        let targetQueue = workerQueue(at: index)
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 completion.attach(continuation)
                 let lease = execution.requestLifetime?.retain()
-                workers[index].async {
+                targetQueue.async {
                     defer { withExtendedLifetime(lease) {} }
                     completion.finish(Result { try sync(worker: index, execution: execution, body) })
                 }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + execution.remaining) {
-                    completion.finish(.failure(BookProviderError.parseError("书源执行超过时间预算")))
+                    if completion.finish(.failure(BookProviderError.parseError("书源执行超过时间预算"))) {
+                        execution.cancel()
+                        retireWedgedWorker(at: index, expected: targetQueue)
+                    }
                 }
             }
         } onCancel: {

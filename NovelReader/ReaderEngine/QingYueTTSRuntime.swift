@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UIKit
 import WebKit
 
 /// Lightweight snapshot of the active book exposed to QingYueShiGuang (`轻悦时光`) HTML TTS scripts via `getReadBook`.
@@ -42,8 +43,29 @@ final class QingYueTTSRuntimePool {
     /// Keep up to 6 warm WKWebView runtimes (narration + 5 active speakers) so multi-character
     /// dialogue never thrashes & cold-reboots WKWebViews between turns.
     private let maxCachedRuntimes = 6
+    private var memoryWarningObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.invalidateAll()
+            }
+        }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.invalidateAll()
+            }
+        }
+    }
 
     func invalidate(sourceKey: String) {
         loadingTasks.removeValue(forKey: sourceKey)?.task.cancel()
@@ -89,8 +111,13 @@ final class QingYueTTSRuntimePool {
 
         let loadTask = Task<QingYueTTSRuntime, Error> { @MainActor in
             let rt = QingYueTTSRuntime(sourceKey: sourceKey, html: html, store: store, session: session)
-            try await rt.loadIfNeeded()
-            return rt
+            do {
+                try await rt.loadIfNeeded()
+                return rt
+            } catch {
+                rt.teardown()
+                throw error
+            }
         }
         loadingTasks[sourceKey] = (html: html, task: loadTask)
         defer {
@@ -169,6 +196,7 @@ final class QingYueTTSRuntime: NSObject {
     private var messageProxy: WeakMessageHandler?
     private var isLoaded = false
     private var loadContinuation: CheckedContinuation<Void, Error>?
+    private var activeLoadTask: Task<Void, Error>?
     private var isCookieJar = true
 
     private static let sharedSecretPrefix = "qysg.shared.secret."
@@ -184,6 +212,8 @@ final class QingYueTTSRuntime: NSObject {
     }
 
     func teardown() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         if let cont = loadContinuation {
             loadContinuation = nil
             cont.resume(throwing: CancellationError())
@@ -200,33 +230,62 @@ final class QingYueTTSRuntime: NSObject {
 
     func loadIfNeeded() async throws {
         if isLoaded, webView != nil { return }
-
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-
-        let ucc = WKUserContentController()
-        let proxy = WeakMessageHandler(target: self)
-        self.messageProxy = proxy
-        ucc.add(proxy, name: "qysgBridge")
-        ucc.addUserScript(WKUserScript(
-            source: Self.flutterBridgeBootstrapJS,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
-        config.userContentController = ucc
-
-        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
-        wv.customUserAgent = LegadoNetwork.defaultUserAgent
-        wv.navigationDelegate = self
-        self.webView = wv
-
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            self.loadContinuation = cont
-            wv.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
+        if let existing = activeLoadTask {
+            try await existing.value
+            return
         }
 
-        _ = try? await wv.evaluateJavaScript("window.dispatchEvent(new Event('flutterInAppWebViewPlatformReady')); true;")
-        isLoaded = true
+        let task = Task<Void, Error> { @MainActor in
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+
+            let ucc = WKUserContentController()
+            let proxy = WeakMessageHandler(target: self)
+            self.messageProxy = proxy
+            ucc.add(proxy, name: "qysgBridge")
+            ucc.addUserScript(WKUserScript(
+                source: Self.flutterBridgeBootstrapJS,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+            config.userContentController = ucc
+
+            let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
+            wv.customUserAgent = LegadoNetwork.defaultUserAgent
+            wv.navigationDelegate = self
+            self.webView = wv
+
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                    if Task.isCancelled {
+                        cont.resume(throwing: CancellationError())
+                        return
+                    }
+                    self.loadContinuation = cont
+                    wv.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.teardown()
+                }
+            }
+
+            try Task.checkCancellation()
+            _ = try? await wv.evaluateJavaScript("window.dispatchEvent(new Event('flutterInAppWebViewPlatformReady')); true;")
+            isLoaded = true
+        }
+        activeLoadTask = task
+        defer {
+            if activeLoadTask == task {
+                activeLoadTask = nil
+            }
+        }
+        do {
+            try await task.value
+        } catch {
+            teardown()
+            throw error
+        }
     }
 
     // MARK: - Login UI & Actions

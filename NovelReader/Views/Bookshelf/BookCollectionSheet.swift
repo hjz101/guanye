@@ -21,7 +21,7 @@ struct BookCollectionSheet: View {
     }
 
     private var booksByID: [UUID: Book] {
-        Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+        Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var sessionSnapshots: [ReadingSessionSnapshot] {

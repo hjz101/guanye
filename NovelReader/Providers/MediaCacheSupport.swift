@@ -155,6 +155,10 @@ final class MediaDiskStore: @unchecked Sendable {
     private let fileLimit: Int
     private var revisions: [String: Revision] = [:]
     private var pins: [URL: Int] = [:]
+    private var trackedBytes: Int64?
+    private var trackedCount: Int?
+    private var knownURLs: Set<URL> = []
+    private var lastDirectoryMtime: Date?
 
     init(directory: URL, byteLimit: Int64 = 200 * 1024 * 1024, fileLimit: Int = 500, accepts: @escaping @Sendable (URL) -> Bool) {
         self.directory = directory
@@ -178,6 +182,10 @@ final class MediaDiskStore: @unchecked Sendable {
         queue.sync {
             guard let data = try? Data(contentsOf: url) else { return nil }
             touch(url)
+            if trackedCount != nil && !knownURLs.contains(url.standardizedFileURL) {
+                trackedBytes = nil
+                trackedCount = nil
+            }
             return data
         }
     }
@@ -191,6 +199,10 @@ final class MediaDiskStore: @unchecked Sendable {
             if let match {
                 touch(match)
                 if pin { pins[match, default: 0] += 1 }
+                if trackedCount != nil && !knownURLs.contains(match.standardizedFileURL) {
+                    trackedBytes = nil
+                    trackedCount = nil
+                }
             }
             return match
         }
@@ -201,16 +213,40 @@ final class MediaDiskStore: @unchecked Sendable {
         return queue.sync { fileEntries(in: folder ?? directory).compactMap { $0.size > minBytes ? $0.url : nil } }
     }
     func sizeBytes() -> Int64 { queue.sync { fileEntries(in: directory).reduce(0) { $0 + $1.size } } }
-    func remove(_ url: URL) { queue.sync { _ = try? FileManager.default.removeItem(at: url) } }
+    func remove(_ url: URL) {
+        queue.sync {
+            let oldSize = size(url)
+            if (try? FileManager.default.removeItem(at: url)) != nil {
+                knownURLs.remove(url.standardizedFileURL)
+                if let tb = trackedBytes, let tc = trackedCount {
+                    trackedBytes = max(0, tb - oldSize)
+                    trackedCount = max(0, tc - 1)
+                    lastDirectoryMtime = directoryMtime()
+                }
+            }
+        }
+    }
 
     func write(_ data: Data, to destination: URL, revision: Revision? = nil) throws -> URL? {
         try queue.sync {
             try validate(revision)
             guard fileLimit > 0, Int64(data.count) <= byteLimit else { return nil }
+            if let lastMtime = lastDirectoryMtime, directoryMtime() != lastMtime {
+                trackedBytes = nil
+                trackedCount = nil
+            }
+            let existed = FileManager.default.fileExists(atPath: destination.path)
+            let oldSize = existed ? size(destination) : 0
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: destination, options: .atomic)
             touch(destination)
-            prune(protecting: destination)
+            knownURLs.insert(destination.standardizedFileURL)
+            if let tb = trackedBytes, let tc = trackedCount {
+                trackedBytes = max(0, tb - oldSize) + Int64(data.count)
+                trackedCount = tc + (existed ? 0 : 1)
+                lastDirectoryMtime = directoryMtime()
+            }
+            pruneIfNeeded(protecting: destination)
             return destination
         }
     }
@@ -218,19 +254,32 @@ final class MediaDiskStore: @unchecked Sendable {
     func move(_ source: URL, to destination: URL, revision: Revision) throws -> URL? {
         try queue.sync {
             try validate(revision)
-            guard fileLimit > 0, size(source) <= byteLimit else { return nil }
+            let incomingSize = size(source)
+            guard fileLimit > 0, incomingSize <= byteLimit else { return nil }
+            if let lastMtime = lastDirectoryMtime, directoryMtime() != lastMtime {
+                trackedBytes = nil
+                trackedCount = nil
+            }
+            let existed = FileManager.default.fileExists(atPath: destination.path)
+            let oldSize = existed ? size(destination) : 0
             let parent = destination.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             let staging = parent.appendingPathComponent(".\(UUID().uuidString).tmp")
             defer { try? FileManager.default.removeItem(at: staging) }
             try FileManager.default.moveItem(at: source, to: staging)
-            if FileManager.default.fileExists(atPath: destination.path) {
+            if existed {
                 _ = try FileManager.default.replaceItemAt(destination, withItemAt: staging)
             } else {
                 try FileManager.default.moveItem(at: staging, to: destination)
             }
             touch(destination)
-            prune(protecting: destination)
+            knownURLs.insert(destination.standardizedFileURL)
+            if let tb = trackedBytes, let tc = trackedCount {
+                trackedBytes = max(0, tb - oldSize) + incomingSize
+                trackedCount = tc + (existed ? 0 : 1)
+                lastDirectoryMtime = directoryMtime()
+            }
+            pruneIfNeeded(protecting: destination)
             return destination
         }
     }
@@ -242,6 +291,17 @@ final class MediaDiskStore: @unchecked Sendable {
             pins = pins.filter { !$0.key.path.hasPrefix(root.path + "/") }
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if folder == nil {
+                trackedBytes = 0
+                trackedCount = 0
+                knownURLs.removeAll()
+                lastDirectoryMtime = directoryMtime()
+            } else {
+                trackedBytes = nil
+                trackedCount = nil
+                knownURLs = knownURLs.filter { !$0.path.hasPrefix(root.path + "/") }
+                lastDirectoryMtime = nil
+            }
         }
     }
 
@@ -249,7 +309,7 @@ final class MediaDiskStore: @unchecked Sendable {
         queue.sync {
             if let count = pins[url], count > 1 { pins[url] = count - 1 }
             else { pins.removeValue(forKey: url) }
-            prune()
+            pruneIfNeeded()
         }
     }
 
@@ -259,11 +319,25 @@ final class MediaDiskStore: @unchecked Sendable {
         let date: Date
     }
 
+    private func pruneIfNeeded(protecting protected: URL? = nil) {
+        if let tb = trackedBytes, let tc = trackedCount, tb <= byteLimit, tc <= fileLimit {
+            return
+        }
+        prune(protecting: protected)
+    }
+
     private func prune(protecting protected: URL? = nil) {
         let entries = fileEntries(in: directory)
         var bytes = entries.reduce(Int64(0)) { $0 + $1.size }
         var count = entries.count
-        guard bytes > byteLimit || count > fileLimit else { return }
+        var surviving = Set(entries.map { $0.url.standardizedFileURL })
+        if bytes <= byteLimit && count <= fileLimit {
+            trackedBytes = bytes
+            trackedCount = count
+            knownURLs = surviving
+            lastDirectoryMtime = directoryMtime()
+            return
+        }
         for entry in entries.sorted(by: { $0.date < $1.date }) {
             guard bytes > byteLimit || count > fileLimit else { break }
             guard entry.url != protected, pins[entry.url] == nil else { continue }
@@ -271,8 +345,17 @@ final class MediaDiskStore: @unchecked Sendable {
                 try FileManager.default.removeItem(at: entry.url)
                 bytes -= entry.size
                 count -= 1
+                surviving.remove(entry.url.standardizedFileURL)
             } catch { /* A failed removal is retried on the next cache operation. */ }
         }
+        trackedBytes = bytes
+        trackedCount = count
+        knownURLs = surviving
+        lastDirectoryMtime = directoryMtime()
+    }
+
+    private func directoryMtime() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: directory.path)[.modificationDate]) as? Date
     }
 
     private func validate(_ revision: Revision?) throws {

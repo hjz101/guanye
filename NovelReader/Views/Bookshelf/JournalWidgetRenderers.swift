@@ -158,7 +158,13 @@ struct DeclarativeJournalWidgetView: View {
     @ViewBuilder
     private var mediumLayout: some View {
         let blocks = Array(definition.blocks.prefix(3))
-        if blocks.count <= 1, let first = blocks.first {
+        if blocks.isEmpty {
+            Spacer()
+            Text("空组件")
+                .font(.caption)
+                .foregroundStyle(palette.inkMuted)
+            Spacer()
+        } else if blocks.count == 1, let first = blocks.first {
             blockView(first, compact: false)
             Spacer(minLength: 0)
         } else if blocks.count == 2 {
@@ -169,7 +175,7 @@ struct DeclarativeJournalWidgetView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-        } else {
+        } else if blocks.count >= 3 {
             HStack(alignment: .center, spacing: 12) {
                 blockView(blocks[0], compact: true)
                 VStack(alignment: .leading, spacing: 6) {

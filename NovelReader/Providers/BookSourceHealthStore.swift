@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 // MARK: - Configurable Multi-Stage Check Options & Invalid Group Tags
 
@@ -127,6 +128,8 @@ final class BookSourceHealthStore {
 
     private let defaults: UserDefaults
     private(set) var records: [String: BookSourceHealthRecord] = [:]
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
     var checkConfig: BookSourceCheckConfig {
         didSet {
             if let data = try? JSONEncoder().encode(checkConfig) {
@@ -146,6 +149,15 @@ final class BookSourceHealthStore {
             self.checkConfig = decodedCfg
         } else {
             self.checkConfig = BookSourceCheckConfig()
+        }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.flushPersistence()
+            }
         }
     }
 
@@ -210,16 +222,30 @@ final class BookSourceHealthStore {
 
     func clearAll() {
         records.removeAll()
-        persist()
+        flushPersistence()
     }
 
     func record(for sourceURL: String) -> BookSourceHealthRecord? {
         records[sourceURL]
     }
 
-    private func persist() {
+    func flushPersistence() {
+        persistTask?.cancel()
+        persistTask = nil
         if let data = try? JSONEncoder().encode(records) {
             defaults.set(data, forKey: Keys.records)
+        }
+    }
+
+    private func persist() {
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            self.persistTask = nil
+            if let data = try? JSONEncoder().encode(self.records) {
+                self.defaults.set(data, forKey: Keys.records)
+            }
         }
     }
 }

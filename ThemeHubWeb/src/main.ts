@@ -9,8 +9,9 @@ import {
   type ThemeRevisionItem,
 } from "./api";
 import { RESOURCE_KINDS, compressPreviewImage, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
+import { AI_DOCS, extractFirstPromptBlock, getAiDoc, renderMarkdown } from "./docs";
 
-type TabKey = "gallery" | "mine" | "admin";
+type TabKey = "gallery" | "docs" | "mine" | "admin";
 
 const PRESET_TAGS = ["国风", "清朗极简", "深色护眼", "二次元", "胶片复古", "含图标包"];
 
@@ -26,6 +27,11 @@ const state: {
   banner: string | null;
   query: string;
   activeKind: "all" | ResourceKind;
+  activeDoc: ResourceKind;
+  docsCache: Partial<Record<ResourceKind, string>>;
+  docsLoading: boolean;
+  docsError: string | null;
+  copiedDocMode: null | "full" | "prompt";
   activeTag: string | null;
   sortBy: "latest" | "popular";
   copiedCatalog: boolean;
@@ -65,6 +71,11 @@ const state: {
   banner: null,
   query: "",
   activeKind: "all",
+  activeDoc: "theme",
+  docsCache: {},
+  docsLoading: false,
+  docsError: null,
+  copiedDocMode: null,
   activeTag: null,
   sortBy: "latest",
   copiedCatalog: false,
@@ -86,6 +97,53 @@ function catalogUrl(): string {
 
 function deepLink(theme: ThemeItem): string {
   return `guanye://theme/install?catalog=${encodeURIComponent(catalogUrl())}&id=${encodeURIComponent(theme.id)}`;
+}
+
+async function loadDoc(kind: ResourceKind): Promise<void> {
+  state.activeDoc = kind;
+  state.docsError = null;
+  if (state.docsCache[kind]) {
+    render();
+    return;
+  }
+  state.docsLoading = true;
+  render();
+  try {
+    const entry = getAiDoc(kind);
+    const res = await fetch(entry.filePath);
+    if (!res.ok) throw new Error(`文档加载失败 (${res.status})`);
+    state.docsCache[kind] = await res.text();
+  } catch (e) {
+    state.docsError = e instanceof Error ? e.message : "文档加载失败";
+  } finally {
+    state.docsLoading = false;
+    render();
+  }
+}
+
+function openDocsTab(kind?: ResourceKind): void {
+  state.modal = null;
+  state.tab = "docs";
+  const target = kind ?? state.activeDoc;
+  if (window.location.hash !== `#docs/${target}`) {
+    history.replaceState(null, "", `#docs/${target}`);
+  }
+  void loadDoc(target);
+}
+
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
 }
 
 async function loadAll(): Promise<void> {
@@ -195,6 +253,7 @@ function render(): void {
         </div>
         <nav class="nav-pills">
           <button class="nav-pill ${state.tab === "gallery" ? "active" : ""}" data-tab="gallery">主题广场</button>
+          <button class="nav-pill ${state.tab === "docs" ? "active" : ""}" data-tab="docs">AI 文档</button>
           ${state.user ? `<button class="nav-pill ${state.tab === "mine" ? "active" : ""}" data-tab="mine">我的发布 (${state.myThemes.length})</button>` : ""}
           ${state.user?.role === "admin" ? `<button class="nav-pill ${state.tab === "admin" ? "active" : ""}" data-tab="admin">治理 (${openReportCount})</button>` : ""}
         </nav>
@@ -217,6 +276,7 @@ function render(): void {
       ${state.banner ? `<div class="notice-banner">${esc(state.banner)}</div>` : ""}
 
       ${state.tab === "gallery" ? renderGallery(filtered, allTags) : ""}
+      ${state.tab === "docs" ? renderDocs() : ""}
       ${state.tab === "mine" ? renderMine() : ""}
       ${state.tab === "admin" ? renderAdmin() : ""}
       ${renderModal()}
@@ -294,6 +354,43 @@ function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
         : filtered.length === 0
           ? `<div class="empty-state">当前分类暂无匹配内容，点击右上角「发布资源」上传你的第一个作品吧。</div>`
           : `<div class="theme-grid">${cards}</div>`
+    }
+  `;
+}
+
+function renderDocs(): string {
+  const entry = getAiDoc(state.activeDoc);
+  const md = state.docsCache[state.activeDoc] ?? "";
+  const hasPrompt = md ? extractFirstPromptBlock(md) !== null : false;
+  return `
+    <div class="kind-strip">
+      ${AI_DOCS.map(
+        (d) =>
+          `<button class="kind-pill ${state.activeDoc === d.key ? "active" : ""}" data-doc-kind="${d.key}">${esc(d.title)}</button>`
+      ).join("")}
+    </div>
+    <div class="doc-toolbar">
+      <div>
+        <div class="doc-toolbar-title">${esc(entry.title)}</div>
+        <div class="brand-sub">${esc(entry.subtitle)}</div>
+      </div>
+      <div class="actions-row" style="flex-wrap:wrap">
+        <button class="btn btn-primary" id="btn-copy-doc-full" ${!md ? "disabled" : ""}>${state.copiedDocMode === "full" ? "✓ 已复制全文" : "复制全文给 AI"}</button>
+        ${
+          hasPrompt
+            ? `<button class="btn" id="btn-copy-doc-prompt">${state.copiedDocMode === "prompt" ? "✓ 已复制提示词" : "仅复制提示词"}</button>`
+            : ""
+        }
+        <a class="btn" href="${esc(entry.filePath)}" download="${esc(entry.downloadName)}">下载 .md</a>
+        <button class="btn" id="btn-doc-publish">去发布${esc(resourceKindInfo(entry.key).shortLabel)}</button>
+      </div>
+    </div>
+    ${
+      state.docsLoading
+        ? `<div class="empty-state">正在载入 ${esc(entry.title)}…</div>`
+        : state.docsError
+          ? `<div class="empty-state">${esc(state.docsError)}</div>`
+          : `<article class="doc-article">${renderMarkdown(md)}</article>`
     }
   `;
 }
@@ -461,6 +558,9 @@ function renderModal(): string {
                   `<button type="button" class="kind-pill ${m.kind === k.key ? "active" : ""}" data-upload-kind="${k.key}" ${m.mode === "update" ? "disabled" : ""}>${esc(k.label)}</button>`
               ).join("")}
             </div>
+            <div class="brand-sub" style="margin-top:6px">
+              需要让 AI 帮你生成？<a href="#docs/${m.kind}" id="up-open-doc" style="color:var(--accent);font-weight:600;text-decoration:none">查看「${esc(getAiDoc(m.kind).title)}」→</a>
+            </div>
           </div>
           <label class="dropzone">
             <!-- Omit accept attribute so iOS Safari Files picker never grays out custom extensions (.qtheme / .guanyewidget / .styles) -->
@@ -491,9 +591,59 @@ function renderModal(): string {
 function bindEvents(): void {
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
     el.onclick = () => {
-      state.tab = el.dataset.tab as TabKey;
+      const next = el.dataset.tab as TabKey;
+      if (next === "docs") {
+        openDocsTab();
+        return;
+      }
+      state.tab = next;
+      if (window.location.hash.startsWith("#docs")) {
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
       render();
     };
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-doc-kind]").forEach((el) => {
+    el.onclick = () => {
+      const k = el.dataset.docKind as ResourceKind;
+      if (k) openDocsTab(k);
+    };
+  });
+
+  document.getElementById("btn-copy-doc-full")?.addEventListener("click", async () => {
+    const md = state.docsCache[state.activeDoc];
+    if (!md) return;
+    await copyText(md);
+    state.copiedDocMode = "full";
+    render();
+    setTimeout(() => {
+      if (state.copiedDocMode === "full") {
+        state.copiedDocMode = null;
+        render();
+      }
+    }, 1800);
+  });
+
+  document.getElementById("btn-copy-doc-prompt")?.addEventListener("click", async () => {
+    const md = state.docsCache[state.activeDoc];
+    const promptText = md ? extractFirstPromptBlock(md) : null;
+    if (!promptText) return;
+    await copyText(promptText);
+    state.copiedDocMode = "prompt";
+    render();
+    setTimeout(() => {
+      if (state.copiedDocMode === "prompt") {
+        state.copiedDocMode = null;
+        render();
+      }
+    }, 1800);
+  });
+
+  document.getElementById("btn-doc-publish")?.addEventListener("click", () => {
+    state.activeKind = state.activeDoc;
+    if (state.user) openUploadModal("create");
+    else openAuthModal();
   });
 
   document.getElementById("btn-theme-mode")?.addEventListener("click", () => {
@@ -667,6 +817,10 @@ function bindEvents(): void {
       render();
     });
   } else if (m?.type === "upload") {
+    document.getElementById("up-open-doc")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openDocsTab(m.kind);
+    });
     document.querySelectorAll<HTMLElement>("[data-upload-kind]").forEach((el) => {
       el.onclick = () => {
         if (m.mode === "update") return;
@@ -774,6 +928,13 @@ function bindEvents(): void {
       }
     });
   }
+}
+
+const initialHash = window.location.hash.match(/^#docs(?:\/(theme|bubble|widget|bookDetail))?$/);
+if (initialHash) {
+  state.tab = "docs";
+  state.activeDoc = (initialHash[1] as ResourceKind) || "theme";
+  void loadDoc(state.activeDoc);
 }
 
 void loadAll();

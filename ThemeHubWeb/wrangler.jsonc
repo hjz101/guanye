@@ -39,7 +39,11 @@
   "vars": {
     "APP_NAME": "观页主题广场",
     "PUBLIC_BASE_URL": "https://themes.huaiju.xyz",
-    "ADMIN_EMAILS": "huaijuzhi101@gmail.com",
-    "RESEND_FROM_EMAIL": "Guanye Theme Hub <noreply@huaiju.xyz>"
+    "ADMIN_EMAILS": "99724421@qq.com,huaijuzhi101@gmail.com",
+    "RESEND_FROM_EMAIL": "Guanye Theme Hub <noreply@huaiju.xyz>",
+    "SMTP_HOST": "smtp.qq.com",
+    "SMTP_PORT": "465",
+    "SMTP_USER": "99724421@qq.com",
+    "SMTP_FROM_NAME": "观页主题广场"
   }
 }

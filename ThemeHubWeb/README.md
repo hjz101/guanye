@@ -31,7 +31,8 @@ npm run dev
 4. 应用线上数据库迁移并配置可选密钥：
    ```bash
    npm run db:migrate:remote
-   npx wrangler secret put RESEND_API_KEY          # 邮箱发码（Resend 免费层 3000 封/月）
+   npx wrangler secret put SMTP_PASS               # QQ 邮箱 SMTP 授权码（推荐：直连 smtp.qq.com:465 TLS）
+   npx wrangler secret put RESEND_API_KEY          # 或选 Resend 发码（免费层 3000 封/月）
    npx wrangler secret put GITHUB_CLIENT_ID        # 可选：GitHub OAuth
    npx wrangler secret put GITHUB_CLIENT_SECRET    # 可选：GitHub OAuth
    npx wrangler secret put TURNSTILE_SECRET_KEY    # 可选：防刷人机验证

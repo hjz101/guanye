@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import { CATALOG_R2_KEY, rebuildAndPublishCatalog, resolvePublicBaseUrl, rowToCatalogEntry } from "./catalog";
+import { sendSmtpEmail } from "./smtp";
 import { blobStorage } from "./storage";
 import {
   DAILY_UPLOAD_LIMIT,
@@ -98,7 +99,7 @@ app.get("/api/v1/config", (c) => {
     baseUrl: resolvePublicBaseUrl(c.req.url, c.env),
     githubOAuthEnabled: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
     turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || null,
-    emailDeliveryMode: c.env.RESEND_API_KEY ? "resend" : "dev",
+    emailDeliveryMode: c.env.SMTP_USER && c.env.SMTP_PASS ? "smtp" : c.env.RESEND_API_KEY ? "resend" : "dev",
   });
 });
 
@@ -203,6 +204,33 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
     .bind(crypto.randomUUID(), email, codeHash, expiresAt, now.toISOString())
     .run();
 
+  const emailSubject = `【观页主题广场】登录验证码：${code}`;
+  const emailHtml = `<div style="font-family:-apple-system,sans-serif;padding:24px;color:#1d1d1f">
+          <h2 style="margin:0 0 12px">观页主题广场 · 登录验证码</h2>
+          <p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:16px 0;color:#b43e32">${code}</p>
+          <p style="color:#6e6e73;font-size:13px">验证码 10 分钟内有效。如非本人操作请忽略本邮件。</p>
+        </div>`;
+
+  if (c.env.SMTP_USER && c.env.SMTP_PASS) {
+    try {
+      await sendSmtpEmail({
+        host: c.env.SMTP_HOST || "smtp.qq.com",
+        port: Number(c.env.SMTP_PORT || 465) || 465,
+        user: c.env.SMTP_USER,
+        pass: c.env.SMTP_PASS,
+        fromName: c.env.SMTP_FROM_NAME || c.env.APP_NAME || "观页主题广场",
+        to: email,
+        subject: emailSubject,
+        html: emailHtml,
+      });
+      return c.json({ ok: true, message: "验证码已发送到邮箱，10 分钟内有效" });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(JSON.stringify({ event: "smtp_failed", errMsg }));
+      return c.json({ error: "邮件发送失败，请检查 SMTP 配置或稍后重试" }, 502);
+    }
+  }
+
   if (c.env.RESEND_API_KEY) {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -213,12 +241,8 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
       body: JSON.stringify({
         from: c.env.RESEND_FROM_EMAIL || "Guanye Theme Hub <noreply@guanye.app>",
         to: [email],
-        subject: `【观页主题广场】登录验证码：${code}`,
-        html: `<div style="font-family:-apple-system,sans-serif;padding:24px;color:#1d1d1f">
-          <h2 style="margin:0 0 12px">观页主题广场 · 登录验证码</h2>
-          <p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:16px 0;color:#b43e32">${code}</p>
-          <p style="color:#6e6e73;font-size:13px">验证码 10 分钟内有效。如非本人操作请忽略本邮件。</p>
-        </div>`,
+        subject: emailSubject,
+        html: emailHtml,
       }),
     });
     if (!res.ok) {
@@ -229,11 +253,11 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
     return c.json({ ok: true, message: "验证码已发送到邮箱，10 分钟内有效" });
   }
 
-  // Dev fallback when RESEND_API_KEY is not configured locally
+  // Dev fallback when neither SMTP_PASS nor RESEND_API_KEY is configured
   console.log(JSON.stringify({ event: "dev_otp_issued", email, code }));
   return c.json({
     ok: true,
-    message: "开发模式：未配置 Resend，验证码已返回供本地测试",
+    message: "开发模式：未配置发信密钥（SMTP_PASS / RESEND_API_KEY），验证码已返回供本地测试",
     devCode: code,
   });
 });

@@ -8,8 +8,13 @@ export interface Env {
   PUBLIC_BASE_URL: string;
   ADMIN_EMAILS: string;
   RESEND_FROM_EMAIL: string;
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_USER?: string;
+  SMTP_FROM_NAME?: string;
 
-  // Secrets (configured via `wrangler secret put` or `.dev.vars`)
+  // Secrets (configured via Cloudflare Dashboard / `wrangler secret put` / `.dev.vars`)
+  SMTP_PASS?: string;
   RESEND_API_KEY?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;

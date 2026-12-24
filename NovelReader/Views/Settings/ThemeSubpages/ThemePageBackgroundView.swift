@@ -93,12 +93,15 @@ struct ThemePageBackgroundView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .groupedStudyCard(palette)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 AnyView(liveBackdropPreview)
                 AnyView(scopeAndImageCard)
                 AnyView(slidersCard)
             }
+            .animation(AppMotion.snappy, value: notice)
+            .animation(AppMotion.snappy, value: scope)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)

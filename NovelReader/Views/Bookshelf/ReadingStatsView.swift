@@ -169,6 +169,7 @@ struct ReadingStatsView: View {
 
                     if isEditingBoard {
                         editModeHintBar
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     if boardRows.isEmpty {

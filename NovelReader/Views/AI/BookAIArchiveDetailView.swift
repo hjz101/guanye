@@ -101,6 +101,7 @@ struct BookAIArchiveDetailView: View {
     @State private var exportedMarkdownURL: URL? = nil
     @State private var exportMessage: String? = nil
     @State private var isRunningCleanup = false
+    @Namespace private var sectionNamespace
 
     private struct CompanionSheetSeed: Identifiable {
         let id = UUID()
@@ -176,12 +177,17 @@ struct BookAIArchiveDetailView: View {
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .studyCard(palette, cornerRadius: 12)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 sectionTabBar
 
                 activeSectionContent
+                    .id(selectedSection)
+                    .transition(.opacity)
             }
+            .animation(AppMotion.snappy, value: selectedSection)
+            .animation(AppMotion.snappy, value: exportMessage)
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 32)
@@ -334,7 +340,7 @@ struct BookAIArchiveDetailView: View {
                     let isSelected = selectedSection == section
                     let count = count(for: section)
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(AppMotion.snappy) {
                             selectedSection = section
                         }
                     } label: {
@@ -343,13 +349,17 @@ struct BookAIArchiveDetailView: View {
                             .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkSecondary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 34)
-                            .background(
-                                isSelected ? palette.accent : palette.cardSurface.opacity(palette.isDarkAppearance ? 0.65 : 0.9),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().stroke(isSelected ? Color.clear : palette.cardBorder, lineWidth: 0.6)
-                            )
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(palette.accent)
+                                        .matchedGeometryEffect(id: "archive-section-pill", in: sectionNamespace)
+                                } else {
+                                    Capsule()
+                                        .fill(palette.cardSurface.opacity(palette.isDarkAppearance ? 0.65 : 0.9))
+                                        .overlay(Capsule().stroke(palette.cardBorder, lineWidth: 0.6))
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                 }
@@ -890,8 +900,12 @@ private struct BookArchiveCluesSection: View {
             HStack(spacing: 8) {
                 let pending = clues.filter { $0.status == .pending }.count
                 let resolved = clues.filter { $0.status == .resolved }.count
-                pill("待回收 \(pending)", active: !showResolved) { showResolved = false }
-                pill("已回收 \(resolved)", active: showResolved) { showResolved = true }
+                pill("待回收 \(pending)", active: !showResolved) {
+                    withAnimation(AppMotion.snappy) { showResolved = false }
+                }
+                pill("已回收 \(resolved)", active: showResolved) {
+                    withAnimation(AppMotion.snappy) { showResolved = true }
+                }
                 Spacer()
             }
 
@@ -996,9 +1010,13 @@ private struct BookArchiveCodexSection: View {
         VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    chip("全部", active: selectedCategory == nil) { selectedCategory = nil }
+                    chip("全部", active: selectedCategory == nil) {
+                        withAnimation(AppMotion.snappy) { selectedCategory = nil }
+                    }
                     ForEach(WorldbuildingCategory.allCases) { cat in
-                        chip(cat.displayName, active: selectedCategory == cat) { selectedCategory = cat }
+                        chip(cat.displayName, active: selectedCategory == cat) {
+                            withAnimation(AppMotion.snappy) { selectedCategory = cat }
+                        }
                     }
                 }
             }

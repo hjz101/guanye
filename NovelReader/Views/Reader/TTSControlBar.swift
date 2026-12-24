@@ -85,6 +85,7 @@ struct TTSMiniPlayerBar: View {
 
             // Right: Play/Pause + Close
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
                 player.togglePlayPause()
             } label: {
                 Group {
@@ -97,6 +98,7 @@ struct TTSMiniPlayerBar: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(palette.primaryButtonFg)
                             .offset(x: player.isPlaying ? 0 : 1)
+                            .contentTransition(.symbolEffect(.replace))
                     }
                 }
                 .frame(width: 34, height: 34)
@@ -104,10 +106,13 @@ struct TTSMiniPlayerBar: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.92))
             .accessibilityLabel(player.isPlaying ? "暂停听书" : "继续听书")
 
-            Button(action: onClose) {
+            Button {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
+                onClose()
+            } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(palette.inkSecondary)
@@ -116,7 +121,7 @@ struct TTSMiniPlayerBar: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.92))
             .accessibilityLabel("关闭听书")
         }
         .padding(.leading, 12)

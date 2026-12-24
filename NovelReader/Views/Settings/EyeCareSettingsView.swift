@@ -181,6 +181,7 @@ struct EyeCareSettingsView: View {
                             Slider(value: $eyeCare.eInkContrast, in: 1.0...1.30, step: 0.02)
                                 .tint(palette.accent)
                         }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
 
                         Divider().opacity(0.28)
 
@@ -195,6 +196,7 @@ struct EyeCareSettingsView: View {
                             }
                         }
                         .tint(palette.accent)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
 
                         Divider().opacity(0.28)
 
@@ -209,10 +211,12 @@ struct EyeCareSettingsView: View {
                             }
                         }
                         .tint(palette.accent)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
                 .padding(14)
                 .groupedStudyCard(palette)
+                .animation(AppMotion.snappy, value: eyeCare.eInkEnabled)
 
                 // 6. Reset Action
                 if eyeCare.isEnabled || eyeCare.eInkEnabled || abs(eyeCare.colorTemperature - 0.35) > 0.02 {
@@ -228,8 +232,11 @@ struct EyeCareSettingsView: View {
                             .groupedStudyCard(palette)
                     }
                     .buttonStyle(.plain)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
+            .animation(AppMotion.snappy, value: eyeCare.isEnabled)
+            .animation(AppMotion.snappy, value: eyeCare.eInkEnabled)
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 32)

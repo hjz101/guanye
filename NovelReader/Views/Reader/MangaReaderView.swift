@@ -365,18 +365,21 @@ struct MangaReaderView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            // Floating Frosted Capsule HUD
-            if showHUD {
-                VStack {
+            // Floating Frosted Capsule HUD (outer VStack stays mounted so top/bottom edge slides fire cleanly)
+            VStack {
+                if showHUD {
                     topHUD
                         .adaptiveHUDWidth()
                         .transition(.move(edge: .top).combined(with: .opacity))
-                    Spacer()
+                }
+                Spacer()
+                if showHUD {
                     bottomHUD
                         .adaptiveHUDWidth()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .allowsHitTesting(showHUD)
         }
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size

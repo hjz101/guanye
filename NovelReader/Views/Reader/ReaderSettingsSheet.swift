@@ -169,6 +169,7 @@ struct ReaderSettingsSheet: View {
             }
 
             activeSubpageView
+                .id(subpage)
                 .clipped()
                 .transition(.opacity)
         }

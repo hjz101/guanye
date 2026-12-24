@@ -624,9 +624,10 @@ struct ThemeAssetLibraryView: View {
                             }
                         }
 
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.inkMuted)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
                     }
                     .padding(.leading, (isMultiSelectMode && !removableIDs.isEmpty) ? 2 : 12)
                     .padding(.trailing, 12)
@@ -664,8 +665,11 @@ struct ThemeAssetLibraryView: View {
 
                 content()
                     .padding(12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(AppMotion.snappy, value: expanded)
+        .animation(AppMotion.snappy, value: isMultiSelectMode)
         .studyCard(palette, cornerRadius: 16)
     }
 

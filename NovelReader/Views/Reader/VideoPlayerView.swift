@@ -136,7 +136,9 @@ struct VideoPlayerView: View {
                     togglePlayPause()
                 },
                 onBoostSpeedChanged: { pressing in
-                    engine.isBoostSpeedActive = pressing
+                    withAnimation(AppMotion.snappy) {
+                        engine.isBoostSpeedActive = pressing
+                    }
                 },
                 onHorizontalScrub: { phase in
                     handleHorizontalScrub(phase)
@@ -164,6 +166,7 @@ struct VideoPlayerView: View {
                     AppSkinPalette.media.scrim.opacity(0.72),
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if let errorMessage = activeErrorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "play.slash.fill")
@@ -221,12 +224,14 @@ struct VideoPlayerView: View {
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                 )
                 .padding(.horizontal, 24)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 .onAppear {
                     showHUD = true
                 }
             } else if let scrubTarget = horizontalScrubTarget {
                 horizontalScrubPill(target: scrubTarget)
                     .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
             } else if isBufferingOverlayVisible {
                 AppLoadingIndicator(
                     text: engine.activeStream == nil ? "正在解析视频流…" : "正在缓冲…",
@@ -236,6 +241,7 @@ struct VideoPlayerView: View {
                 .padding(.vertical, 14)
                 .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
             } else if !engine.isPlaying && !isCleanScreen && engine.activeStream != nil {
                 Button {
                     togglePlayPause()
@@ -349,6 +355,14 @@ struct VideoPlayerView: View {
             }
         }
         .animation(AppMotion.snappy, value: showEpisodesSheet)
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: isCleanScreen)
+        .animation(AppMotion.snappy, value: engine.isPlaying)
+        .animation(AppMotion.snappy, value: engine.isBoostSpeedActive)
+        .animation(AppMotion.gentle, value: isBufferingOverlayVisible)
+        .animation(AppMotion.snappy, value: horizontalScrubTarget != nil)
+        .animation(AppMotion.gentle, value: activeErrorMessage != nil)
+        .animation(AppMotion.gentle, value: privacyRequiresPlay)
         .background {
             Group {
                 Button("播放或暂停") { togglePlayPause() }
@@ -1088,7 +1102,9 @@ struct VideoPlayerView: View {
                                 let e = min(total, (chunk + 1) * chunkSize)
                                 let selected = chunk == activeChunk
                                 Button {
-                                    episodeChunkIndex = chunk
+                                    withAnimation(AppMotion.snappy) {
+                                        episodeChunkIndex = chunk
+                                    }
                                 } label: {
                                     Text("\(s)-\(e)")
                                         .font(.caption.monospacedDigit().weight(selected ? .semibold : .medium))
@@ -1155,7 +1171,9 @@ struct VideoPlayerView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        isEpisodesReversed.toggle()
+                        withAnimation(AppMotion.snappy) {
+                            isEpisodesReversed.toggle()
+                        }
                     } label: {
                         Label(isEpisodesReversed ? "正序" : "倒序", systemImage: "arrow.up.arrow.down")
                             .font(.caption.weight(.semibold))

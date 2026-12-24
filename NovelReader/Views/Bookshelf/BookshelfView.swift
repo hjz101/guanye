@@ -252,8 +252,10 @@ struct BookshelfView: View {
                             .padding(.horizontal, 24)
                             .padding(.vertical, 20)
                             .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
                 }
+                .animation(AppMotion.snappy, value: isProcessingImport)
                 .alert("导入失败", isPresented: Binding(
                     get: { errorMessage != nil },
                     set: { if !$0 { errorMessage = nil } }
@@ -343,6 +345,7 @@ struct BookshelfView: View {
                 AudiobookPlayerView {
                     showAudioPlayer = false
                 }
+                .navigationTransition(.zoom(sourceID: activeZoomSourceID.isEmpty ? "bookshelf-audio" : activeZoomSourceID, in: shelfNamespace))
             }
             .fullScreenCover(item: $activeMangaBook) { book in
                 MangaReaderView(
@@ -399,10 +402,13 @@ struct BookshelfView: View {
             Group {
                 if books.isEmpty {
                     AnyView(emptyStudyView)
+                        .transition(.opacity)
                 } else {
                     AnyView(bookshelfScrollStage)
+                        .transition(.opacity)
                 }
             }
+            .animation(AppMotion.gentle, value: books.isEmpty)
             .tabForegroundEntrance(for: .bookshelf)
         }
         .toolbar(.hidden, for: .navigationBar)

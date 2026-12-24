@@ -143,7 +143,11 @@ struct ReaderView: View {
         Group {
             if book.sourceType == .localPDF {
                 // PDF has its own PDFKit-based reader, Eye Care overlay, and reading-session recorder.
-                PDFReaderView(book: book, initialPageIndex: localSearchTarget?.chapterIndex ?? jumpToChapterIndex)
+                PDFReaderView(
+                    book: book,
+                    initialPageIndex: localSearchTarget?.chapterIndex ?? jumpToChapterIndex,
+                    onRequestClose: closeReader
+                )
                     .onAppear {
                         if book.isInBookshelf {
                             RecentBookBridge.remember(book.id)
@@ -534,8 +538,10 @@ struct ReaderView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 18)
                 .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
+        .animation(AppMotion.gentle, value: vm.isLoading)
         .overlay {
             if let error = vm.errorMessage {
                 VStack(spacing: 12) {
@@ -592,8 +598,10 @@ struct ReaderView: View {
                 .padding(.vertical, 18)
                 .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .padding(.horizontal, 24)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
+        .animation(AppMotion.gentle, value: vm.errorMessage != nil)
     }
 
     var readerLifecycleStage: some View {
@@ -1029,18 +1037,25 @@ struct ReaderView: View {
                                 .clipped()
                         }
                     }
+                    .transition(.opacity)
                     settings.effectiveBackgroundColor.opacity(min(max(pack.readerPaper.backgroundOverlayOpacity, 0.15), 0.92))
                 }
             }
+            .animation(AppMotion.gentle, value: settings.effectiveBackgroundColor)
+            .animation(AppMotion.gentle, value: loadedKey)
             .task(id: taskKey) {
                 guard let bgFilename, !bgFilename.isEmpty else {
-                    loadedKey = taskKey
-                    loadedImage = nil
+                    withAnimation(AppMotion.gentle) {
+                        loadedKey = taskKey
+                        loadedImage = nil
+                    }
                     return
                 }
                 if let hit = ThemeAssetStore.shared.cachedBlurredImage(named: bgFilename, radius: blurRadius) {
-                    loadedKey = taskKey
-                    loadedImage = hit
+                    withAnimation(AppMotion.gentle) {
+                        loadedKey = taskKey
+                        loadedImage = hit
+                    }
                     return
                 }
                 let img = await ThemeAssetImagePipeline.shared.blurredBackdrop(
@@ -1049,8 +1064,10 @@ struct ReaderView: View {
                     from: ThemeAssetStore.shared
                 )
                 if !Task.isCancelled {
-                    loadedKey = taskKey
-                    loadedImage = img
+                    withAnimation(AppMotion.gentle) {
+                        loadedKey = taskKey
+                        loadedImage = img
+                    }
                 }
             }
         }

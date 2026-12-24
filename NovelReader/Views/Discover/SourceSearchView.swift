@@ -385,7 +385,10 @@ struct SourceSearchView: View {
                     .padding(.bottom, 24)
                     .adaptiveCenteredContent(maxWidth: 920)
                     .animation(AppMotion.snappy, value: selectedMediaCategory)
+                    .animation(AppMotion.snappy, value: scope)
                     .animation(AppMotion.gentle, value: isSearching)
+                    .animation(AppMotion.gentle, value: aggregatedResults.isEmpty)
+                    .animation(AppMotion.snappy, value: statusMessage)
                 }
                 .trackDockScrollCollapse()
                 .scrollDismissesKeyboard(.interactively)

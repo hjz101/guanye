@@ -54,6 +54,7 @@ extension BookshelfView {
                 settings: settings,
                 apiConfig: apiConfig.snapshot
             )
+            activeZoomSourceID = zoomSourceID
             showAudioPlayer = true
         } else if isManga {
             guard !bookTransitionStore.isTransitionActive else { return }

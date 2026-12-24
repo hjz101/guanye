@@ -21,6 +21,7 @@ struct SceneAutomationSettingsView: View {
     @State private var showTasteProfileSheet = false
     @State private var selectedTab: PeriodTab = .day
     @State private var appliedBanner: String?
+    @Namespace private var periodNamespace
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -53,6 +54,7 @@ struct SceneAutomationSettingsView: View {
                             shelfLayout: $store.dayShelfLayout,
                             shelfFullscreen: $store.dayShelfFullscreen
                         )
+                        .transition(.opacity)
                     } else {
                         sceneConfigCard(
                             title: "夜间场景配置",
@@ -65,6 +67,7 @@ struct SceneAutomationSettingsView: View {
                             shelfFullscreen: $store.nightShelfFullscreen,
                             isNightPeriod: true
                         )
+                        .transition(.opacity)
                     }
 
                     if let appliedBanner {
@@ -155,6 +158,7 @@ struct SceneAutomationSettingsView: View {
                 )
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.inkSecondary)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Divider().opacity(0.22)
@@ -331,10 +335,13 @@ struct SceneAutomationSettingsView: View {
                     .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(
-                        selected ? palette.primaryButtonBg : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(palette.primaryButtonBg)
+                                .matchedGeometryEffect(id: "scene-period-pill", in: periodNamespace)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
             }

@@ -471,23 +471,29 @@ struct ReaderFreeMarginEditorOverlay: View {
                     )
 
                     // Magnetic Snap Alignment Guides
-                    if let vx = verticalGuideX {
-                        Path { p in
-                            p.move(to: CGPoint(x: vx, y: metrics.fullScreenRect.minY))
-                            p.addLine(to: CGPoint(x: vx, y: metrics.fullScreenRect.maxY))
+                    Group {
+                        if let vx = verticalGuideX {
+                            Path { p in
+                                p.move(to: CGPoint(x: vx, y: metrics.fullScreenRect.minY))
+                                p.addLine(to: CGPoint(x: vx, y: metrics.fullScreenRect.maxY))
+                            }
+                            .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
                         }
-                        .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .allowsHitTesting(false)
-                    }
 
-                    if let hy = horizontalGuideY {
-                        Path { p in
-                            p.move(to: CGPoint(x: metrics.fullScreenRect.minX, y: hy))
-                            p.addLine(to: CGPoint(x: metrics.fullScreenRect.maxX, y: hy))
+                        if let hy = horizontalGuideY {
+                            Path { p in
+                                p.move(to: CGPoint(x: metrics.fullScreenRect.minX, y: hy))
+                                p.addLine(to: CGPoint(x: metrics.fullScreenRect.maxX, y: hy))
+                            }
+                            .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
                         }
-                        .stroke(palette.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .allowsHitTesting(false)
                     }
+                    .animation(.easeOut(duration: 0.12), value: verticalGuideX != nil)
+                    .animation(.easeOut(duration: 0.12), value: horizontalGuideY != nil)
 
                     // Center Floating Liquid Glass Controls (keeps top header & bottom footer 100% unobstructed!)
                     centerFloatingControlCluster
@@ -798,6 +804,7 @@ struct ReaderFreeMarginEditorOverlay: View {
         )
         .scaleEffect(isDragging ? 1.05 : 1.0)
         .shadow(color: palette.shelfShadow.opacity(isDragging ? 0.25 : 0.0), radius: 8, y: 4)
+        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isDragging)
         .position(placed.center)
         .zIndex(isDragging ? 30 : (isSelected ? 15 : 8))
         .onTapGesture {

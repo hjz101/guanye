@@ -109,7 +109,9 @@ extension ReaderView {
                             Spacer(minLength: 4)
                             if book.isOnlineNovel {
                                 Button("一键换源") {
-                                    chapterQualityIssue = nil
+                                    withAnimation(AppMotion.snappy) {
+                                        chapterQualityIssue = nil
+                                    }
                                     sheetRouter.present(.sourceSwitch(autoSwitchBest: true))
                                 }
                                 .font(.caption2.weight(.semibold))
@@ -120,7 +122,9 @@ extension ReaderView {
                                 .buttonStyle(.plain)
                             }
                             Button {
-                                chapterQualityIssue = nil
+                                withAnimation(AppMotion.snappy) {
+                                    chapterQualityIssue = nil
+                                }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.caption2.weight(.bold))
@@ -143,9 +147,11 @@ extension ReaderView {
                         .contentShape(Rectangle())
                         .ignoresSafeArea()
                         .onTapGesture {
-                            characterLookupRequest = nil
-                            inlineTranslationText = nil
-                            inlineAIQuery = nil
+                            withAnimation(AppMotion.snappy) {
+                                characterLookupRequest = nil
+                                inlineTranslationText = nil
+                                inlineAIQuery = nil
+                            }
                             dismissAllReaderOverlays()
                         }
                 }
@@ -221,10 +227,7 @@ extension ReaderView {
                 } else if let para = selectedParagraph {
                     paragraphActionDock(para: para, vm: vm)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if showHUD {
-                    hudOverlay(vm: vm)
-                        .transition(.opacity)
-                } else if isAutoPaging {
+                } else if isAutoPaging && !showHUD {
                     ReaderAutoPageControlPill(
                         palette: palette,
                         intervalSeconds: settings.autoPageIntervalSeconds,
@@ -234,7 +237,7 @@ extension ReaderView {
                         onStop: { stopAutoPaging() }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if showSerialEndBanner {
+                } else if showSerialEndBanner && !showHUD {
                     VStack {
                         Spacer()
                         Button {
@@ -260,6 +263,17 @@ extension ReaderView {
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+
+                // Split top/bottom edge-sliding HUD kept mounted at outer level so edges always glide cleanly.
+                hudOverlay(
+                    vm: vm,
+                    isVisible: showHUD
+                        && characterLookupRequest == nil
+                        && inlineTranslationText == nil
+                        && inlineAIQuery == nil
+                        && selectedText == nil
+                        && selectedParagraph == nil
+                )
 
                 // Left-edge vertical brightness gesture strip
                 if settings.brightnessGestureEnabled && !showHUD && !sheetRouter.isSettingsPresented {
@@ -355,6 +369,15 @@ extension ReaderView {
                         .zIndex(999)
                 }
         }
+        .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.snappy, value: chapterQualityIssue != nil)
+        .animation(AppMotion.snappy, value: FocusRitualStore.shared.isRunning)
+        .animation(AppMotion.snappy, value: FocusRitualStore.shared.showCompletionSealBanner)
+        .animation(AppMotion.snappy, value: inlineTranslationText != nil)
+        .animation(AppMotion.snappy, value: inlineAIQuery != nil)
+        .animation(AppMotion.snappy, value: characterLookupRequest != nil)
+        .animation(AppMotion.snappy, value: selectedText != nil)
+        .animation(AppMotion.snappy, value: selectedParagraph != nil)
         .animation(.easeInOut(duration: 0.2), value: isAutoPaging)
         .animation(.easeInOut(duration: 0.2), value: ttsPlayer.isActive)
     }
@@ -429,51 +452,54 @@ private struct ReadingFocusCompletedBannerHostView: View {
     private let timer = ReadingFocusTimer.shared
 
     var body: some View {
-        if case .completed(let mins) = timer.state {
-            VStack {
-                HStack(spacing: 10) {
-                    Image(systemName: "eye.circle.fill")
-                        .font(.title3)
+        Group {
+            if case .completed(let mins) = timer.state {
+                VStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "eye.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(palette.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("已专注阅读 \(mins) 分钟")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("远眺 20 秒让眼睛休息一下")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        Button("再设 \(mins)分") {
+                            timer.start(minutes: mins)
+                        }
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(palette.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("已专注阅读 \(mins) 分钟")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Text("远眺 20 秒让眼睛休息一下")
-                            .font(.caption2)
-                            .foregroundStyle(palette.inkSecondary)
-                    }
-                    Spacer(minLength: 4)
-                    Button("再设 \(mins)分") {
-                        timer.start(minutes: mins)
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 44)
-                    .background(palette.accent.opacity(0.12), in: Capsule())
-                    .buttonStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .background(palette.accent.opacity(0.12), in: Capsule())
+                        .buttonStyle(.plain)
 
-                    Button("知道了") {
-                        timer.dismissCompletedNotice()
+                        Button("知道了") {
+                            timer.dismissCompletedNotice()
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(palette.accent, in: Capsule())
+                        .buttonStyle(.plain)
                     }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(palette.accent, in: Capsule())
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: palette.shelfShadow, radius: 12, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 56)
+                    Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: palette.shelfShadow, radius: 12, y: 4)
-                .padding(.horizontal, 16)
-                .padding(.top, 56)
-                Spacer()
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .transition(.move(edge: .top).combined(with: .opacity))
         }
+        .animation(AppMotion.snappy, value: timer.state)
     }
 }
 
@@ -568,6 +594,7 @@ struct ReaderSwipeUpExitHostView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.14), value: isReadyToExit)
+        .animation(.easeOut(duration: 0.16), value: upwardPull > 22)
     }
 }
 

@@ -46,6 +46,7 @@ struct BookDetailView: View {
     @State private var cachedLegadoSource: LegadoBookSource?
     @State private var cachedBooksKey: String?
     @State private var cachedMatchedBooks: [Book] = []
+    @Namespace private var detailNamespace
 
     private var isTwoColumnLayout: Bool {
         AdaptiveLayoutMetrics.isBookDetailTwoColumn(width: containerWidth)
@@ -356,18 +357,54 @@ struct BookDetailView: View {
             }
         )
 
+        let detailZoomID = "detail-cover-\(activeResult.id)"
         return content
             .fullScreenCover(item: $readerBook, onDismiss: { refreshCachedLookup() }) { book in
-                ReaderView(book: book).id(book.id)
+                ReaderView(book: book, onRequestClose: {
+                    if UIAccessibility.isReduceMotionEnabled {
+                        readerBook = nil
+                    } else {
+                        BookTransitionOverlayStore.shared.startClosing(
+                            book: book,
+                            zoomSourceID: detailZoomID,
+                            isManga: false,
+                            to3DSpine: false
+                        ) {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) { readerBook = nil }
+                        }
+                    }
+                })
+                .id(book.id)
+                .navigationTransition(.zoom(sourceID: detailZoomID, in: detailNamespace))
             }
             .fullScreenCover(item: $mangaBook, onDismiss: { refreshCachedLookup() }) { book in
-                MangaReaderView(book: book)
+                MangaReaderView(book: book, onRequestClose: {
+                    if UIAccessibility.isReduceMotionEnabled {
+                        mangaBook = nil
+                    } else {
+                        BookTransitionOverlayStore.shared.startClosing(
+                            book: book,
+                            zoomSourceID: detailZoomID,
+                            isManga: true,
+                            to3DSpine: false
+                        ) {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) { mangaBook = nil }
+                        }
+                    }
+                })
+                .navigationTransition(.zoom(sourceID: detailZoomID, in: detailNamespace))
             }
             .fullScreenCover(item: $videoBook, onDismiss: { refreshCachedLookup() }) { book in
                 VideoPlayerView(book: book)
+                    .navigationTransition(.zoom(sourceID: detailZoomID, in: detailNamespace))
             }
             .fullScreenCover(isPresented: $showAudioPlayer) {
                 AudiobookPlayerView { showAudioPlayer = false }
+                    .navigationTransition(.zoom(sourceID: detailZoomID, in: detailNamespace))
             }
             .sheet(isPresented: $showFullTOC) {
                 BookDetailFullTOCSheet(
@@ -541,6 +578,14 @@ struct BookDetailView: View {
         VStack(spacing: 12) {
             detailCover
                 .frame(width: 128, height: 176)
+                .matchedTransitionSource(id: "detail-cover-\(activeResult.id)", in: detailNamespace)
+                .bookTransitionAnchor(
+                    sourceID: "detail-cover-\(activeResult.id)",
+                    bookID: existingBook?.id ?? UUID(),
+                    landingStyle: .pushForward,
+                    isActive: existingBook != nil,
+                    hideDuringTransition: false
+                )
                 .overlay(alignment: .leading) {
                     LinearGradient(
                         colors: [.white.opacity(0.22), .clear],
@@ -604,6 +649,14 @@ struct BookDetailView: View {
             HStack(alignment: .top, spacing: 14) {
                 detailCover
                     .frame(width: 90, height: 124)
+                    .matchedTransitionSource(id: "detail-cover-\(activeResult.id)", in: detailNamespace)
+                    .bookTransitionAnchor(
+                        sourceID: "detail-cover-\(activeResult.id)",
+                        bookID: existingBook?.id ?? UUID(),
+                        landingStyle: .pushForward,
+                        isActive: existingBook != nil,
+                        hideDuringTransition: false
+                    )
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let badge = detailRankBadge {
@@ -1238,6 +1291,7 @@ struct BookDetailView: View {
     private var bottomLiquidGlassDock: some View {
         HStack(spacing: 8) {
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                 if ensureBookInShelf() != nil {
                     withAnimation(AppMotion.snappy) { shelfFeedback = "已加入书架" }
                 }
@@ -1245,6 +1299,7 @@ struct BookDetailView: View {
                 VStack(spacing: 2) {
                     Image(systemName: existingBook == nil ? "books.vertical.fill" : "checkmark.circle.fill")
                         .font(.system(size: 16, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                     Text(existingBook == nil ? "加入书架" : "已在书架")
                         .font(.system(size: 10.5, weight: .medium))
                 }
@@ -1252,11 +1307,12 @@ struct BookDetailView: View {
                 .frame(minWidth: 58, minHeight: 46)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
             .disabled(existingBook != nil)
 
             if !isMangaTarget && !isVideoTarget && !isAudioTarget {
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
                     launchTTSFromDetail()
                 } label: {
                     VStack(spacing: 2) {
@@ -1273,7 +1329,7 @@ struct BookDetailView: View {
                     .frame(minWidth: 50, minHeight: 46)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
                 .disabled(isStartingTTS)
             }
 
@@ -1507,32 +1563,36 @@ struct BookDetailView: View {
     private func switchSource(to candidate: SearchBookResult) {
         tocLoadTask?.cancel()
         tocLoadGeneration = UUID()
-        activeResult = candidate
-        let seedMeta = LegadoBookInfoMetadata(kind: candidate.kind, wordCount: candidate.wordCount)
-        detailWordCount = candidate.wordCount
-        detailStatus = seedMeta.parsedStatus
-        detailRankBadge = seedMeta.parsedRankBadge
-        detailKindTags = seedMeta.displayTags
-        chapters = []
-        errorMessage = nil
-        shelfFeedback = nil
-        isLoadingChapters = false
+        withAnimation(AppMotion.snappy) {
+            activeResult = candidate
+            let seedMeta = LegadoBookInfoMetadata(kind: candidate.kind, wordCount: candidate.wordCount)
+            detailWordCount = candidate.wordCount
+            detailStatus = seedMeta.parsedStatus
+            detailRankBadge = seedMeta.parsedRankBadge
+            detailKindTags = seedMeta.displayTags
+            chapters = []
+            errorMessage = nil
+            shelfFeedback = nil
+            isLoadingChapters = false
+        }
     }
 
     private func toggleQuickLayoutPreset() {
-        var config = detailConfig
-        config.layoutStyle = resolvedStyle.layoutStyle == .bento ? .centered : .bento
-        var targetPack = themeManager.activePack
-        if targetPack.isBuiltIn {
-            guard let cloned = try? themeManager.duplicatePack(
-                targetPack,
-                name: "\(targetPack.name)·详情定制",
-                activateGlobal: true
-            ) else { return }
-            targetPack = cloned
+        withAnimation(AppMotion.fluid) {
+            var config = detailConfig
+            config.layoutStyle = resolvedStyle.layoutStyle == .bento ? .centered : .bento
+            var targetPack = themeManager.activePack
+            if targetPack.isBuiltIn {
+                guard let cloned = try? themeManager.duplicatePack(
+                    targetPack,
+                    name: "\(targetPack.name)·详情定制",
+                    activateGlobal: true
+                ) else { return }
+                targetPack = cloned
+            }
+            targetPack.bookDetail = config
+            _ = themeManager.updatePack(targetPack, pruneOrphans: false)
         }
-        targetPack.bookDetail = config
-        _ = themeManager.updatePack(targetPack, pruneOrphans: false)
     }
 
     private func triggerAICharacterAnalysis() {

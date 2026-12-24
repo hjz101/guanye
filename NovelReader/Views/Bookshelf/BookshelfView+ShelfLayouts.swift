@@ -234,10 +234,13 @@ extension BookshelfView {
     }
 
     func toggleBatchSelection(for book: Book) {
-        if selectedBookIDs.contains(book.id) {
-            selectedBookIDs.remove(book.id)
-        } else {
-            selectedBookIDs.insert(book.id)
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(AppMotion.snappy) {
+            if selectedBookIDs.contains(book.id) {
+                selectedBookIDs.remove(book.id)
+            } else {
+                selectedBookIDs.insert(book.id)
+            }
         }
     }
 
@@ -395,7 +398,7 @@ extension BookshelfView {
                 )
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
         .ipadHoverHighlight()
         .bookshelfBookLongPress(for: book) {
             bookContextMenu(for: book)

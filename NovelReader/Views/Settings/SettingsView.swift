@@ -281,7 +281,9 @@ struct SettingsView: View {
                     .contextMenu {
                         ForEach(AppAppearanceMode.allCases) { mode in
                             Button {
-                                themeManager.appearanceMode = mode
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    themeManager.appearanceMode = mode
+                                }
                             } label: {
                                 if themeManager.appearanceMode == mode {
                                     Label(mode.displayName, systemImage: "checkmark")

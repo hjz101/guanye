@@ -83,6 +83,7 @@ struct ThemeCardAppearanceView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .groupedStudyCard(palette)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 AnyView(liveCardPreview)
@@ -90,6 +91,8 @@ struct ThemeCardAppearanceView: View {
                 AnyView(glassAndRadiusCard)
                 AnyView(ornamentAndBadgeCard)
             }
+            .animation(AppMotion.snappy, value: notice)
+            .animation(AppMotion.snappy, value: displayedBackgroundMode)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.top, 14)

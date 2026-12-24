@@ -201,10 +201,13 @@ struct ReaderAIMascotOrbHostView: View {
                         Group {
                             if isExpandedTTSCapsule {
                                 mergedTTSMascotCapsule
+                                    .transition(.scale(scale: 0.9).combined(with: .opacity))
                             } else if isMergedTTSCapsule {
                                 dockedTTSMascotOrb
+                                    .transition(.scale(scale: 0.9).combined(with: .opacity))
                             } else {
                                 mascotOrbButton
+                                    .transition(.scale(scale: 0.9).combined(with: .opacity))
                             }
                         }
                         .position(activePoint)
@@ -246,8 +249,10 @@ struct ReaderAIMascotOrbHostView: View {
                     .animation(.easeInOut(duration: 0.2), value: activeReminder?.id)
                     .animation(.easeInOut(duration: 0.2), value: echoedClue?.id)
                 }
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
+        .animation(AppMotion.snappy, value: shouldShowHost)
         .onAppear {
             sessionStartedAt = Date()
             butler.resetSessionEyeRestCounter()
@@ -767,7 +772,12 @@ struct ReaderAIMascotOrbHostView: View {
 
                 AIMascotAvatarView(size: 42)
                     .scaleEffect(status.isRunning ? 0.94 : 1.0)
-                    .animation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true), value: status.isRunning)
+                    .animation(
+                        status.isRunning
+                            ? .easeInOut(duration: 0.45).repeatForever(autoreverses: true)
+                            : .easeOut(duration: 0.2),
+                        value: status.isRunning
+                    )
 
                 if status.isRunning {
                     ProgressView()

@@ -235,13 +235,16 @@ extension ReaderView {
             .overlay(alignment: .bottomTrailing) {
                 if teleprompter.isActive {
                     TeleprompterControlPill(scroller: teleprompter, palette: palette) {
-                        teleprompter.stop()
+                        withAnimation(AppMotion.snappy) {
+                            teleprompter.stop()
+                        }
                     }
                     .padding(.trailing, 18)
                     .padding(.bottom, 26)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .animation(AppMotion.snappy, value: teleprompter.isActive)
             .overlay {
                 if !isEditingFreeMargins {
                     ReaderMarginStatusOverlay(

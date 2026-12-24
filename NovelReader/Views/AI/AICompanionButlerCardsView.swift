@@ -291,7 +291,9 @@ struct AICompanionButlerCarouselCard: View {
     private func reminderTogglePill(icon: String, title: String, isOn: Binding<Bool>) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            isOn.wrappedValue.toggle()
+            withAnimation(AppMotion.snappy) {
+                isOn.wrappedValue.toggle()
+            }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)

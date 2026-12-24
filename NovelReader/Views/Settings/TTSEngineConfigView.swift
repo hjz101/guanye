@@ -55,11 +55,13 @@ struct TTSEngineConfigView: View {
 
                     if let msg = testStatusMessage {
                         AnyView(statusBanner(msg))
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     AnyView(engineDirectorySection)
                     AnyView(quickToolsSection)
                 }
+                .animation(AppMotion.snappy, value: testStatusMessage)
                 .adaptiveCenteredContent(maxWidth: 820)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)

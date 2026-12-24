@@ -446,6 +446,7 @@ struct ReadingUnifiedHeatmapCard: View {
 
     @State private var mode: Mode = .calendar
     @State private var selectedDay: CalendarHeatmapDay?
+    @Namespace private var heatmapModeNamespace
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -473,6 +474,7 @@ struct ReadingUnifiedHeatmapCard: View {
                                             .fill(palette.cardSurface)
                                             .overlay(Capsule().strokeBorder(palette.cardBorder.opacity(0.75), lineWidth: 0.6))
                                             .shadow(color: palette.shelfShadow.opacity(0.45), radius: 3, y: 1)
+                                            .matchedGeometryEffect(id: "heatmap-mode-pill", in: heatmapModeNamespace)
                                     }
                                 }
                         }
@@ -483,17 +485,22 @@ struct ReadingUnifiedHeatmapCard: View {
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
             }
 
-            switch mode {
-            case .calendar:
-                calendarBody
-            case .timeSlot:
-                timeSlotBody
-            case .sevenDay:
-                sevenDayBody
-            case .weekly:
-                weeklyBody
+            Group {
+                switch mode {
+                case .calendar:
+                    calendarBody
+                case .timeSlot:
+                    timeSlotBody
+                case .sevenDay:
+                    sevenDayBody
+                case .weekly:
+                    weeklyBody
+                }
             }
+            .id(mode)
+            .transition(.opacity)
         }
+        .animation(AppMotion.snappy, value: mode)
         .padding(16)
         .studyCard(palette, cornerRadius: 22)
     }
@@ -519,7 +526,9 @@ struct ReadingUnifiedHeatmapCard: View {
                             VStack(spacing: 4) {
                                 ForEach(week) { day in
                                     Button {
-                                        selectedDay = day
+                                        withAnimation(AppMotion.snappy) {
+                                            selectedDay = day
+                                        }
                                     } label: {
                                         RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                             .fill(cellColor(level: day.level))

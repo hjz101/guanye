@@ -117,6 +117,8 @@ struct ReaderInlineAIQuickCard: View {
 
                 footerRow
             }
+            .animation(AppMotion.snappy, value: hasTriggeredAI)
+            .animation(AppMotion.gentle, value: localError)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -244,7 +246,9 @@ struct ReaderInlineAIQuickCard: View {
                 ForEach(Intent.allCases) { intent in
                     let selected = (intent == activeIntent)
                     Button {
-                        activeIntent = intent
+                        withAnimation(AppMotion.snappy) {
+                            activeIntent = intent
+                        }
                         if store.isConfigured {
                             runIntent(intent)
                         }

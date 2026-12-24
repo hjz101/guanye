@@ -386,25 +386,57 @@ struct MainTabView: View {
                     bridgedLoginSource = parsed
                 }
             }
-            .fullScreenCover(isPresented: $showAudioPlayer) {
-                AudiobookPlayerView {
-                    let targetBook = ttsPlayer.activeBook
-                    showAudioPlayer = false
-                    if let targetBook {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            if ingress.isLocked { pendingAudioReaderBook = targetBook }
-                            else { audioReaderBook = targetBook }
-                        }
+            .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: {
+                if let targetBook = pendingAudioReaderBook {
+                    pendingAudioReaderBook = nil
+                    if !ingress.isLocked {
+                        audioReaderBook = targetBook
                     }
                 }
+            }) {
+                AudiobookPlayerView {
+                    pendingAudioReaderBook = ttsPlayer.activeBook
+                    showAudioPlayer = false
+                }
+                .navigationTransition(.zoom(sourceID: "mini-audio-player", in: dockNamespace))
             }
             .fullScreenCover(item: $audioReaderBook) { book in
-                ReaderView(book: book)
+                ReaderView(book: book, onRequestClose: {
+                    if UIAccessibility.isReduceMotionEnabled {
+                        audioReaderBook = nil
+                    } else {
+                        BookTransitionOverlayStore.shared.startClosing(
+                            book: book,
+                            zoomSourceID: "hero-\(book.id)",
+                            isManga: false,
+                            to3DSpine: settings.shelfLayoutMode == .spine3D
+                        ) {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) { audioReaderBook = nil }
+                        }
+                    }
+                })
                     .id(book.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
             }
             .fullScreenCover(item: $deepLinkMangaBook) { book in
-                MangaReaderView(book: book)
+                MangaReaderView(book: book, onRequestClose: {
+                    if UIAccessibility.isReduceMotionEnabled {
+                        deepLinkMangaBook = nil
+                    } else {
+                        BookTransitionOverlayStore.shared.startClosing(
+                            book: book,
+                            zoomSourceID: "hero-\(book.id)",
+                            isManga: true,
+                            to3DSpine: settings.shelfLayoutMode == .spine3D
+                        ) {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) { deepLinkMangaBook = nil }
+                        }
+                    }
+                })
                     .environment(\.appPrivacyLocked, privacyLocked)
             }
             .fullScreenCover(item: $deepLinkVideoBook) { book in
@@ -412,7 +444,22 @@ struct MainTabView: View {
                     .environment(\.appPrivacyLocked, privacyLocked)
             }
             .fullScreenCover(item: $localSearchTarget) { target in
-                ReaderView(book: target.book, localSearchTarget: target.readingTarget)
+                ReaderView(book: target.book, localSearchTarget: target.readingTarget, onRequestClose: {
+                    if UIAccessibility.isReduceMotionEnabled {
+                        localSearchTarget = nil
+                    } else {
+                        BookTransitionOverlayStore.shared.startClosing(
+                            book: target.book,
+                            zoomSourceID: "hero-\(target.book.id)",
+                            isManga: false,
+                            to3DSpine: settings.shelfLayoutMode == .spine3D
+                        ) {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) { localSearchTarget = nil }
+                        }
+                    }
+                })
                     .id(target.id)
                     .environment(\.appPrivacyLocked, privacyLocked)
             }
@@ -797,6 +844,7 @@ struct MainTabView: View {
                             )
                             .adaptiveHUDWidth()
                             .padding(.horizontal, 16)
+                            .matchedTransitionSource(id: "mini-audio-player", in: dockNamespace)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         if navStyle == .bottomCapsule {
@@ -806,6 +854,7 @@ struct MainTabView: View {
                         }
                     }
                     .animation(AppMotion.snappy, value: showMiniPlayer)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .overlay(alignment: navStyle == .topCapsule ? .top : .bottom) {
@@ -832,6 +881,8 @@ struct MainTabView: View {
                 .animation(AppMotion.snappy, value: navStyle)
             }
         }
+        .animation(AppMotion.snappy, value: dockHidden)
+        .animation(AppMotion.snappy, value: navStyle)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in
@@ -1348,6 +1399,7 @@ private struct IPadLeftNavigationSidebar: View {
                 ForEach(primaryTabs) { tab in
                     let isSelected = (selectedTab == tab)
                     Button {
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
                         selectedTab = tab
                     } label: {
                         VStack(spacing: 4) {
@@ -1383,7 +1435,10 @@ private struct IPadLeftNavigationSidebar: View {
             .padding(6)
             .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
 
-            Button(action: onSelectSearch) {
+            Button {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
+                onSelectSearch()
+            } label: {
                 ThemeSlotIconView(
                     slot: .tabSearch,
                     size: 22,
@@ -1403,6 +1458,7 @@ private struct IPadLeftNavigationSidebar: View {
             .buttonStyle(.plain)
             .ipadHoverHighlight()
             .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            .animation(AppMotion.snappy, value: selectedTab == .search)
             .accessibilityLabel("搜索")
 
             Spacer()

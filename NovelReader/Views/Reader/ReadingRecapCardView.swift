@@ -38,6 +38,8 @@ struct ReadingRecapFloatingHostView: View {
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isExpanded)
         .animation(.easeInOut(duration: 0.2), value: isDismissed)
+        .animation(AppMotion.gentle, value: hidden)
+        .animation(AppMotion.snappy, value: snapshot != nil)
         .task {
             await evaluateIfNeeded()
         }

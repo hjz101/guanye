@@ -61,6 +61,7 @@ extension AudiobookPlayerView {
                                 .font(.system(size: 24, weight: .bold))
                                 .foregroundStyle(palette.primaryButtonFg)
                                 .offset(x: player.isPlaying ? 0 : 2)
+                                .contentTransition(.symbolEffect(.replace))
                         }
                     }
                     .frame(width: 64, height: 64)
@@ -77,7 +78,7 @@ extension AudiobookPlayerView {
                     )
                     .shadow(color: palette.accent.opacity(0.36), radius: 14, y: 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudyCardPressStyle())
                 .accessibilityLabel(player.isPlaying ? "暂停播放" : "开始播放")
 
                 Spacer(minLength: 6)
@@ -232,7 +233,7 @@ extension AudiobookPlayerView {
             )
             .opacity(enabled ? 1 : 0.65)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudyCardPressStyle())
         .disabled(!enabled)
     }
 
@@ -247,7 +248,7 @@ extension AudiobookPlayerView {
         Button(action: action) {
             utilityCardLabel(topText: topText, slot: slot, fallbackSymbol: fallbackSymbol, label: label, isHighlighted: isHighlighted)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudyCardPressStyle())
     }
 
     private func utilityCardLabel(
@@ -344,6 +345,7 @@ private struct AudiobookProgressScrubberView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if player.isAudioStreamMode {
@@ -423,5 +425,6 @@ private struct AudiobookProgressScrubberView: View {
                 }
             }
         }
+        .animation(AppMotion.snappy, value: player.lastSeekAnchor != nil)
     }
 }

@@ -42,9 +42,10 @@ extension ReaderView {
         return vm.chapters[vm.currentChapterIndex].meta
     }
 
-    func hudOverlay(vm: ReaderViewModel) -> some View {
+    func hudOverlay(vm: ReaderViewModel, isVisible: Bool = true) -> some View {
         let legadoProvider = resolvedLegadoProvider(vm: vm)
         return ReaderHUDOverlayView(
+            isVisible: isVisible,
             book: book,
             vm: vm,
             palette: palette,
@@ -773,6 +774,7 @@ private struct ReaderParagraphActionDockView: View {
 // MARK: - Standalone HUD Subviews (isolates SwiftUI generic type metadata & stack depth on iOS)
 
 private struct ReaderHUDOverlayView: View {
+    let isVisible: Bool
     let book: Book
     let vm: ReaderViewModel
     let palette: AppSkinPalette
@@ -811,64 +813,72 @@ private struct ReaderHUDOverlayView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ReaderHUDTopBarView(
-                bookTitle: book.title,
-                chapterTitle: vm.currentChapterTitle,
-                isLocalEPUB: book.sourceType == .localEPUB,
-                isBookmarked: vm.isCurrentPositionBookmarked,
-                isAutoPaging: isAutoPaging,
-                palette: palette,
-                onBack: onBack,
-                onStopAutoPaging: onStopAutoPaging,
-                onToggleBookmark: onToggleBookmark,
-                onOpenAICompanion: onOpenAICompanion,
-                onOpenVocabulary: onOpenVocabulary,
-                onOpenForeshadowing: onOpenForeshadowing,
-                canToggleSplitCompanion: canToggleSplitCompanion,
-                isSplitCompanionOpen: isSplitCompanionOpen,
-                onToggleSplitCompanion: onToggleSplitCompanion,
-                onOpenSourceSwitch: onOpenSourceSwitch,
-                onOpenInBookSearch: onOpenInBookSearch,
-                onOpenHighlightRules: onOpenHighlightRules,
-                onOpenContextualTypesetting: onOpenContextualTypesetting,
-                onWorkshopAction: onWorkshopAction,
-                onOpenEPUBIllustrations: onOpenEPUBIllustrations,
-                onTriggerSourceCustomButton: onTriggerSourceCustomButton,
-                onTriggerSourceAuthor: onTriggerSourceAuthor,
-                onTriggerSourcePayAction: onTriggerSourcePayAction,
-                onToggleAutoPage: onToggleAutoPage
-            )
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-            .adaptiveHUDWidth()
-
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onDismissOverlays)
-
-            ReaderHUDQuickActionBar(palette: palette, onTrigger: onQuickAction)
+            if isVisible {
+                ReaderHUDTopBarView(
+                    bookTitle: book.title,
+                    chapterTitle: vm.currentChapterTitle,
+                    isLocalEPUB: book.sourceType == .localEPUB,
+                    isBookmarked: vm.isCurrentPositionBookmarked,
+                    isAutoPaging: isAutoPaging,
+                    palette: palette,
+                    onBack: onBack,
+                    onStopAutoPaging: onStopAutoPaging,
+                    onToggleBookmark: onToggleBookmark,
+                    onOpenAICompanion: onOpenAICompanion,
+                    onOpenVocabulary: onOpenVocabulary,
+                    onOpenForeshadowing: onOpenForeshadowing,
+                    canToggleSplitCompanion: canToggleSplitCompanion,
+                    isSplitCompanionOpen: isSplitCompanionOpen,
+                    onToggleSplitCompanion: onToggleSplitCompanion,
+                    onOpenSourceSwitch: onOpenSourceSwitch,
+                    onOpenInBookSearch: onOpenInBookSearch,
+                    onOpenHighlightRules: onOpenHighlightRules,
+                    onOpenContextualTypesetting: onOpenContextualTypesetting,
+                    onWorkshopAction: onWorkshopAction,
+                    onOpenEPUBIllustrations: onOpenEPUBIllustrations,
+                    onTriggerSourceCustomButton: onTriggerSourceCustomButton,
+                    onTriggerSourceAuthor: onTriggerSourceAuthor,
+                    onTriggerSourcePayAction: onTriggerSourcePayAction,
+                    onToggleAutoPage: onToggleAutoPage
+                )
                 .padding(.horizontal, 14)
-                .padding(.bottom, 8)
+                .padding(.top, 4)
                 .adaptiveHUDWidth()
+                .transition(.move(edge: .top).combined(with: .opacity))
 
-            ReaderHUDBottomDeckView(
-                vm: vm,
-                palette: palette,
-                isListeningThisBook: isListeningThisBook,
-                isDarkPaper: isDarkPaper,
-                draggingChapterIndex: $draggingChapterIndex,
-                onOpenTOC: onOpenTOC,
-                onOpenComments: onOpenComments,
-                onOpenTTS: onOpenTTS,
-                onRefreshChapter: onRefreshChapter,
-                onToggleNight: onToggleNight,
-                onOpenSettings: onOpenSettings
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 4)
-            .adaptiveHUDWidth()
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onDismissOverlays)
+
+                VStack(spacing: 0) {
+                    ReaderHUDQuickActionBar(palette: palette, onTrigger: onQuickAction)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                        .adaptiveHUDWidth()
+
+                    ReaderHUDBottomDeckView(
+                        vm: vm,
+                        palette: palette,
+                        isListeningThisBook: isListeningThisBook,
+                        isDarkPaper: isDarkPaper,
+                        draggingChapterIndex: $draggingChapterIndex,
+                        onOpenTOC: onOpenTOC,
+                        onOpenComments: onOpenComments,
+                        onOpenTTS: onOpenTTS,
+                        onRefreshChapter: onRefreshChapter,
+                        onToggleNight: onToggleNight,
+                        onOpenSettings: onOpenSettings
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 4)
+                    .adaptiveHUDWidth()
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .allowsHitTesting(isVisible)
+        .animation(AppMotion.snappy, value: isVisible)
     }
 }
 

@@ -376,6 +376,7 @@ struct ThemeEditorView: View {
                                 }
                         )
                         .accessibilityLabel("长按对比修改前原貌")
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
                     }
 
                     Button {
@@ -503,30 +504,33 @@ struct ThemeEditorView: View {
                 .padding(.top, 6)
         }
 
-        if let feedbackNotice {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.caption2)
-                    .foregroundStyle(editorChromePalette.accent)
-                Text(feedbackNotice)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(editorChromePalette.inkPrimary)
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    self.feedbackNotice = nil
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(editorChromePalette.inkMuted)
+                if let feedbackNotice {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.caption2)
+                            .foregroundStyle(editorChromePalette.accent)
+                        Text(feedbackNotice)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(editorChromePalette.inkPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            withAnimation(AppMotion.snappy) {
+                                self.feedbackNotice = nil
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(editorChromePalette.inkMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .studyCard(editorChromePalette, cornerRadius: 10, elevated: true)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .studyCard(editorChromePalette, cornerRadius: 10, elevated: true)
-            .padding(.top, 6)
-        }
     }
 
     private func moduleStrip(stageModules: [EditorDeckModule], leadingInset: CGFloat) -> some View {
@@ -704,8 +708,11 @@ struct ThemeEditorView: View {
                 }
                 .padding(14)
             }
+            .id(module)
+            .transition(.opacity)
             .scrollDismissesKeyboard(.interactively)
         }
+        .animation(AppMotion.snappy, value: module)
         .frame(maxHeight: .infinity)
         .studyCard(editorChromePalette, cornerRadius: 22)
     }

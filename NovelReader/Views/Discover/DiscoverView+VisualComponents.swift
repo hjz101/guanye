@@ -85,7 +85,9 @@ extension DiscoverView {
                         .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
                 )
             }
-            .buttonStyle(.plain)
+            .id(current.book.id)
+            .transition(.opacity)
+            .buttonStyle(StudyCardPressStyle())
 
             if items.count > 1 {
                 HStack(spacing: 8) {

@@ -143,6 +143,8 @@ extension BookshelfView {
         .foregroundStyle(palette.inkPrimary)
         .padding(14)
         .studyCard(palette, cornerRadius: 14)
+        .animation(AppMotion.snappy, value: updateRadar.isRunning)
+        .animation(AppMotion.snappy, value: updateRadar.entries.isEmpty)
     }
 
     private func radarStateLabel(_ state: BookshelfUpdateRadar.State) -> String {

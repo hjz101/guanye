@@ -286,38 +286,41 @@ struct SilentFailoverToastHostView: View {
     private let coordinator = SilentFailoverCoordinator.shared
 
     var body: some View {
-        if !hidden, let notice = coordinator.activeNotice, notice.bookID == bookID {
-            VStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.accent)
-                    Text("当前源异常，已自动从「\(notice.sourceName)」补全本章")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button("切全书") {
-                        coordinator.dismiss()
-                        onSwitchWholeBook()
+        let activeNotice = (!hidden && coordinator.activeNotice?.bookID == bookID) ? coordinator.activeNotice : nil
+        Group {
+            if let notice = activeNotice {
+                VStack {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.accent)
+                        Text("当前源异常，已自动从「\(notice.sourceName)」补全本章")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Button("切全书") {
+                            coordinator.dismiss()
+                            onSwitchWholeBook()
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(palette.accent, in: Capsule())
+                        .buttonStyle(.plain)
                     }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(palette.accent, in: Capsule())
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: palette.shelfShadow, radius: 10, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 56)
+                    Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: palette.shelfShadow, radius: 10, y: 4)
-                .padding(.horizontal, 16)
-                .padding(.top, 56)
-                Spacer()
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .transition(.move(edge: .top).combined(with: .opacity))
-            .animation(AppMotion.snappy, value: notice.id)
         }
+        .animation(AppMotion.snappy, value: activeNotice?.id)
     }
 }

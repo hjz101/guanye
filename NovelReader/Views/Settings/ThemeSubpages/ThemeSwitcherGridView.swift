@@ -58,6 +58,7 @@ struct ThemeSwitcherGridView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .groupedStudyCard(palette)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 if themeManager.autoSwitchDayNightPacks {
@@ -66,12 +67,16 @@ struct ThemeSwitcherGridView: View {
                         Text("🌙 深色主题").tag(true)
                     }
                     .pickerStyle(.segmented)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 swatchGridCard
                 switchingBehaviorCard
                 readerBindingCard
             }
+            .animation(AppMotion.snappy, value: statusBanner)
+            .animation(AppMotion.snappy, value: themeManager.autoSwitchDayNightPacks)
+            .animation(AppMotion.gentle, value: editingDarkSlot)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
         }
@@ -410,19 +415,21 @@ struct ThemeSwitcherGridView: View {
     }
 
     private func selectPack(_ pack: ThemePack) {
-        if themeManager.autoSwitchDayNightPacks {
-            if editingDarkSlot {
-                themeManager.nightPackID = pack.id
-                statusBanner = "已将深色主题设为「\(pack.name)」"
+        withAnimation(AppMotion.gentle) {
+            if themeManager.autoSwitchDayNightPacks {
+                if editingDarkSlot {
+                    themeManager.nightPackID = pack.id
+                    statusBanner = "已将深色主题设为「\(pack.name)」"
+                } else {
+                    themeManager.dayPackID = pack.id
+                    statusBanner = "已将亮色主题设为「\(pack.name)」"
+                }
             } else {
-                themeManager.dayPackID = pack.id
-                statusBanner = "已将亮色主题设为「\(pack.name)」"
+                themeManager.selectPack(pack.id)
+                settings.appSkin = pack.baseSkin
+                settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
+                statusBanner = "已应用全局主题「\(pack.name)」"
             }
-        } else {
-            themeManager.selectPack(pack.id)
-            settings.appSkin = pack.baseSkin
-            settings.applyTypographyPresetIfAllowed(pack.typographyPreset, includeFont: false)
-            statusBanner = "已应用全局主题「\(pack.name)」"
         }
     }
 }

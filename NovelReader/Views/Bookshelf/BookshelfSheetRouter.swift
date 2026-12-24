@@ -152,12 +152,11 @@ extension BookshelfView {
         case .globalFullTextSearch:
             GlobalFullTextSearchSheet(books: books) { book, chapterIndex in
                 jumpToChapterForActiveBook = chapterIndex
-                activeZoomSourceID = "hero-\(book.id)"
-                activeBook = book
+                openBook(book, zoomSourceID: "hero-\(book.id)")
             }
         case .webArticleImport:
             WebArticleImportSheet { importedBook in
-                activeBook = importedBook
+                openBook(importedBook, zoomSourceID: "hero-\(importedBook.id)")
             }
         case .privateBookshelf:
             PrivateBookshelfSheet(

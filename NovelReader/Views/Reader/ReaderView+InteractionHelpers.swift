@@ -202,7 +202,13 @@ extension ReaderView {
         guard let screen = activeScreen else { return }
         let clamped = min(max(target, 0.02), 1.0)
         screen.brightness = clamped
-        brightnessHUDValue = clamped
+        if brightnessHUDValue == nil {
+            withAnimation(AppMotion.snappy) {
+                brightnessHUDValue = clamped
+            }
+        } else {
+            brightnessHUDValue = clamped
+        }
         brightnessHideTask?.cancel()
         scheduleHideBrightnessHUD()
     }

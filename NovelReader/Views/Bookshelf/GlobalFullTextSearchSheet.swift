@@ -56,12 +56,16 @@ struct GlobalFullTextSearchSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             scopeChip(title: "全部来源", selected: scope == nil) {
-                                scope = nil
+                                withAnimation(AppMotion.snappy) {
+                                    scope = nil
+                                }
                                 triggerSearch()
                             }
                             ForEach(GlobalFullTextMatchKind.allCases) { kind in
                                 scopeChip(title: kind.displayName, selected: scope == kind) {
-                                    scope = (scope == kind) ? nil : kind
+                                    withAnimation(AppMotion.snappy) {
+                                        scope = (scope == kind) ? nil : kind
+                                    }
                                     triggerSearch()
                                 }
                             }
@@ -119,6 +123,8 @@ struct GlobalFullTextSearchSheet: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .animation(AppMotion.gentle, value: isSearching)
+            .animation(AppMotion.snappy, value: hits.count)
             .studyCanvas(palette)
             .navigationTitle("全书库全文检索")
             .navigationBarTitleDisplayMode(.inline)

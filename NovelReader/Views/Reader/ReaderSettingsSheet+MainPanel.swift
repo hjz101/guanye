@@ -85,6 +85,7 @@ extension ReaderSettingsSheet {
                         Text("\(Int(settings.fontSize))")
                             .font(.system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(palette.inkPrimary)
+                            .contentTransition(.numericText())
                         Text("pt")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(palette.inkMuted)
@@ -116,7 +117,9 @@ extension ReaderSettingsSheet {
                     Button {
                         let next = max(14, settings.fontSize - 1)
                         guard next != settings.fontSize else { return }
-                        settings.fontSize = next
+                        withAnimation(AppMotion.snappy) {
+                            settings.fontSize = next
+                        }
                         onTypographyChanged()
                     } label: {
                         Image(systemName: "minus")
@@ -136,7 +139,9 @@ extension ReaderSettingsSheet {
                     Button {
                         let next = min(32, settings.fontSize + 1)
                         guard next != settings.fontSize else { return }
-                        settings.fontSize = next
+                        withAnimation(AppMotion.snappy) {
+                            settings.fontSize = next
+                        }
                         onTypographyChanged()
                     } label: {
                         Image(systemName: "plus")
@@ -183,8 +188,10 @@ extension ReaderSettingsSheet {
                 ForEach(quickThemes) { theme in
                     let isSelected = !settings.isUsingThemeLinkedPaperColors && settings.theme == theme
                     Button {
-                        settings.followThemePaperColors = false
-                        settings.theme = theme
+                        withAnimation(AppMotion.gentle) {
+                            settings.followThemePaperColors = false
+                            settings.theme = theme
+                        }
                         onTypographyChanged()
                     } label: {
                         Circle()

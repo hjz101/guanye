@@ -278,16 +278,37 @@ final class ExternalImportBannerWindowController {
         win.windowLevel = .statusBar + 1
         win.allowsTopBannerHit = true
         win.rootViewController = host
-        win.isHidden = false
         bannerWindow = win
+        if UIAccessibility.isReduceMotionEnabled {
+            win.isHidden = false
+        } else {
+            host.view.alpha = 0
+            host.view.transform = CGAffineTransform(translationX: 0, y: -22)
+            win.isHidden = false
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.4, options: [.allowUserInteraction]) {
+                host.view.alpha = 1
+                host.view.transform = .identity
+            }
+        }
     }
 
     func hide() {
         guard let win = bannerWindow else { return }
-        win.allowsTopBannerHit = false
-        win.isHidden = true
-        win.rootViewController = nil
         bannerWindow = nil
+        win.allowsTopBannerHit = false
+        if UIAccessibility.isReduceMotionEnabled {
+            win.isHidden = true
+            win.rootViewController = nil
+        } else {
+            let rootView = win.rootViewController?.view
+            UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseIn]) {
+                rootView?.alpha = 0
+                rootView?.transform = CGAffineTransform(translationX: 0, y: -18)
+            } completion: { _ in
+                win.isHidden = true
+                win.rootViewController = nil
+            }
+        }
     }
 }
 

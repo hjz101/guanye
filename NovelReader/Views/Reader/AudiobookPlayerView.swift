@@ -243,8 +243,10 @@ struct AudiobookPlayerView: View {
                         AnyView(topBar)
                         if let err = player.errorMessage {
                             AnyView(errorBanner(err))
+                                .transition(.move(edge: .top).combined(with: .opacity))
                         } else if let notice = player.statusNotice {
                             AnyView(noticeBanner(notice))
+                                .transition(.move(edge: .top).combined(with: .opacity))
                         }
                         if isWideDualColumn {
                             HStack(spacing: 24) {
@@ -266,6 +268,8 @@ struct AudiobookPlayerView: View {
                             AnyView(bottomConsole)
                         }
                     }
+                    .animation(AppMotion.snappy, value: player.errorMessage)
+                    .animation(AppMotion.snappy, value: player.statusNotice)
                     .tag(AudioStreamPage.cover)
 
                     if let book = player.activeBook {
@@ -296,8 +300,10 @@ struct AudiobookPlayerView: View {
                     AnyView(topBar)
                     if let err = player.errorMessage {
                         AnyView(errorBanner(err))
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     } else if let notice = player.statusNotice {
                         AnyView(noticeBanner(notice))
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     if isWideDualColumn {
                         HStack(spacing: 24) {
@@ -479,6 +485,7 @@ struct AudiobookPlayerView: View {
                                         Capsule()
                                             .fill(palette.cardSurface.opacity(0.92))
                                             .shadow(color: palette.shelfShadow.opacity(0.55), radius: 4, y: 2)
+                                            .matchedGeometryEffect(id: "audioPagePill", in: modeNamespace)
                                     }
                                 }
                         }

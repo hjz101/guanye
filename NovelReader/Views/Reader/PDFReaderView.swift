@@ -19,6 +19,15 @@ struct PDFReaderView: View {
     let book: Book
     /// Jump straight to a chapter's page (from TOC or search).
     var initialPageIndex: Int? = nil
+    var onRequestClose: (() -> Void)? = nil
+
+    private func closePDF() {
+        if let onRequestClose {
+            onRequestClose()
+        } else {
+            dismiss()
+        }
+    }
 
     @State private var pageIndex: Int = 0
     @State private var pageCount: Int = 0
@@ -83,7 +92,7 @@ struct PDFReaderView: View {
                         .font(.subheadline)
                         .foregroundStyle(palette.inkSecondary)
                         .multilineTextAlignment(.center)
-                    Button("返回书架") { dismiss() }
+                    Button("返回书架") { closePDF() }
                         .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
                 .padding(28)
@@ -98,9 +107,10 @@ struct PDFReaderView: View {
                         appearance: tintMode,
                         palette: palette,
                         fontSize: settings.fontSize,
-                        onToggleHUD: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
+                        onToggleHUD: { showHUD.toggle() }
                     )
                     .ignoresSafeArea()
+                    .transition(.opacity)
                 } else {
                     PDFKitView(
                         document: document,
@@ -117,18 +127,18 @@ struct PDFReaderView: View {
                                 hostedPDFView = pdfView
                             }
                         },
-                        onSingleTap: { withAnimation(.easeInOut(duration: 0.18)) { showHUD.toggle() } }
+                        onSingleTap: { showHUD.toggle() }
                     )
                     .modifier(PDFContentStyle(appearance: tintMode, palette: paperPalette))
                     .ignoresSafeArea()
+                    .transition(.opacity)
                 }
             } else {
                 ProgressView().tint(palette.accent)
             }
 
-            if showHUD, loadError == nil {
+            if loadError == nil {
                 hud
-                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
             }
         }
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -158,7 +168,7 @@ struct PDFReaderView: View {
                 .keyboardShortcut("f", modifiers: .command)
                 Button("打开目录") { showTOC.toggle() }
                     .keyboardShortcut("l", modifiers: .command)
-                Button("退出 PDF") { dismiss() }
+                Button("退出 PDF") { closePDF() }
                     .keyboardShortcut(.escape, modifiers: [])
             }
             .opacity(0.001)
@@ -167,6 +177,8 @@ struct PDFReaderView: View {
             .accessibilityHidden(true)
         }
         .animation(AppMotion.snappy, value: showHUD)
+        .animation(AppMotion.gentle, value: tintMode)
+        .animation(AppMotion.gentle, value: smartLayoutMode)
         .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
@@ -231,127 +243,136 @@ struct PDFReaderView: View {
 
     private var hud: some View {
         VStack {
-            HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                }
-                .buttonStyle(.plain)
+            if showHUD {
+                HStack(spacing: 10) {
+                    Button { closePDF() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                            .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(book.title)
-                        .font(.bookSerif(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                    Text("\(pageIndex + 1) / \(max(1, pageCount))")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.inkMuted)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(book.title)
+                            .font(.bookSerif(size: 14, weight: .semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                        Text("\(pageIndex + 1) / \(max(1, pageCount))")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(palette.inkMuted)
+                    }
+                    Spacer()
+                    hudButton("list.bullet", label: "PDF 目录与书签") { showTOC = true }
+                    hudButton(PDFPageBookmarks.contains(book: book, pageIndex: pageIndex) ? "bookmark.fill" : "bookmark", label: PDFPageBookmarks.contains(book: book, pageIndex: pageIndex) ? "取消当前页书签" : "添加当前页书签") { toggleBookmark() }
                 }
-                Spacer()
-                hudButton("list.bullet", label: "PDF 目录与书签") { showTOC = true }
-                hudButton(PDFPageBookmarks.contains(book: book, pageIndex: pageIndex) ? "bookmark.fill" : "bookmark", label: PDFPageBookmarks.contains(book: book, pageIndex: pageIndex) ? "取消当前页书签" : "添加当前页书签") { toggleBookmark() }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .liquidGlassSurface(palette, in: Capsule())
+                .adaptiveHUDWidth()
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .liquidGlassSurface(palette, in: Capsule())
-            .adaptiveHUDWidth()
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
 
             Spacer()
 
-            if isWideViewport, let pdfView = hostedPDFView, pageCount > 1, smartLayoutMode == .original || smartLayoutMode == .autoCropMargins {
-                PDFThumbnailStripView(pdfView: pdfView)
-                    .frame(height: 54)
+            if showHUD {
+                VStack(spacing: 0) {
+                    if isWideViewport, let pdfView = hostedPDFView, pageCount > 1, smartLayoutMode == .original || smartLayoutMode == .autoCropMargins {
+                        PDFThumbnailStripView(pdfView: pdfView)
+                            .frame(height: 54)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .adaptiveHUDWidth()
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 6)
+                    }
+
+                    HStack(spacing: 18) {
+                        hudButton("magnifyingglass", label: "搜索 PDF 正文") {
+                            showSearch = true
+                            searchController?.search(searchQuery)
+                        }
+                        Menu {
+                            Picker("排版模式", selection: $smartLayoutMode) {
+                                ForEach(PDFSmartLayoutMode.allCases) { mode in
+                                    Label(mode.label, systemImage: mode.systemImage).tag(mode)
+                                }
+                            }
+                            Divider()
+                            Button {
+                                autoTwoUpInLandscape.toggle()
+                            } label: {
+                                Label("iPad 横屏双页并排", systemImage: autoTwoUpInLandscape ? "checkmark.circle.fill" : "circle")
+                            }
+                        } label: {
+                            Image(systemName: smartLayoutMode.systemImage)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(smartLayoutMode == .original ? palette.inkPrimary : palette.accent)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("排版模式：\(smartLayoutMode.label)")
+                        Menu {
+                            Picker("翻页方式", selection: $readingMode) {
+                                ForEach(PDFReadingMode.allCases) { mode in Text(mode.label).tag(mode) }
+                            }
+                        } label: {
+                            Image(systemName: readingMode == .verticalContinuous ? "scroll" : "book.pages")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("翻页方式：\(readingMode.label)")
+                        Menu {
+                            Picker("纸色", selection: $tintMode) {
+                                ForEach(PDFContentAppearance.allCases) { mode in Text(mode.label).tag(mode) }
+                            }
+                        } label: {
+                            Image(systemName: tintMode == .night ? "moon.fill" : "sun.max")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("纸色：\(tintMode.label)")
+                    }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .adaptiveHUDWidth()
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
-            }
+                    .liquidGlassSurface(palette, in: Capsule())
+                    .padding(.bottom, 8)
 
-            HStack(spacing: 18) {
-                hudButton("magnifyingglass", label: "搜索 PDF 正文") {
-                    showSearch = true
-                    searchController?.search(searchQuery)
+                    if pageCount > 1 {
+                        Slider(
+                            value: Binding(
+                                get: { scrubbingPageIndex ?? Double(pageIndex) },
+                                set: { scrubbingPageIndex = $0 }
+                            ),
+                            in: 0...Double(max(1, pageCount - 1)),
+                            step: 1,
+                            onEditingChanged: { editing in
+                                if !editing, let target = scrubbingPageIndex {
+                                    scrubbingPageIndex = nil
+                                    pageIndex = min(max(0, Int(target.rounded())), pageCount - 1)
+                                }
+                            }
+                        )
+                        .tint(palette.accent)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlassSurface(palette, in: Capsule())
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 10)
+                    }
                 }
-                Menu {
-                    Picker("排版模式", selection: $smartLayoutMode) {
-                        ForEach(PDFSmartLayoutMode.allCases) { mode in
-                            Label(mode.label, systemImage: mode.systemImage).tag(mode)
-                        }
-                    }
-                    Divider()
-                    Button {
-                        autoTwoUpInLandscape.toggle()
-                    } label: {
-                        Label("iPad 横屏双页并排", systemImage: autoTwoUpInLandscape ? "checkmark.circle.fill" : "circle")
-                    }
-                } label: {
-                    Image(systemName: smartLayoutMode.systemImage)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(smartLayoutMode == .original ? palette.inkPrimary : palette.accent)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("排版模式：\(smartLayoutMode.label)")
-                Menu {
-                    Picker("翻页方式", selection: $readingMode) {
-                        ForEach(PDFReadingMode.allCases) { mode in Text(mode.label).tag(mode) }
-                    }
-                } label: {
-                    Image(systemName: readingMode == .verticalContinuous ? "scroll" : "book.pages")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("翻页方式：\(readingMode.label)")
-                Menu {
-                    Picker("纸色", selection: $tintMode) {
-                        ForEach(PDFContentAppearance.allCases) { mode in Text(mode.label).tag(mode) }
-                    }
-                } label: {
-                    Image(systemName: tintMode == .night ? "moon.fill" : "sun.max")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("纸色：\(tintMode.label)")
-            }
-            .padding(.horizontal, 12)
-            .liquidGlassSurface(palette, in: Capsule())
-            .padding(.bottom, 8)
-
-            if pageCount > 1 {
-                Slider(
-                    value: Binding(
-                        get: { scrubbingPageIndex ?? Double(pageIndex) },
-                        set: { scrubbingPageIndex = $0 }
-                    ),
-                    in: 0...Double(max(1, pageCount - 1)),
-                    step: 1,
-                    onEditingChanged: { editing in
-                        if !editing, let target = scrubbingPageIndex {
-                            scrubbingPageIndex = nil
-                            pageIndex = min(max(0, Int(target.rounded())), pageCount - 1)
-                        }
-                    }
-                )
-                .tint(palette.accent)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .liquidGlassSurface(palette, in: Capsule())
-                .padding(.horizontal, 20)
-                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .allowsHitTesting(showHUD)
     }
 
     private var tocSheet: some View {
@@ -388,6 +409,7 @@ struct PDFReaderView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .animation(AppMotion.snappy, value: navigationTab)
             }
             .studyCanvas(palette)
             .navigationBarTitleDisplayMode(.inline)

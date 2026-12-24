@@ -215,10 +215,12 @@ extension AudiobookPlayerView {
                                                         .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
                                                 )
                                                 .shadow(color: palette.shelfShadow.opacity(0.45), radius: 8, y: 3)
+                                                .transition(.opacity)
                                         }
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .animation(.easeInOut(duration: 0.24), value: isCurrent)
                                 .id(idx)
                             }
                         }

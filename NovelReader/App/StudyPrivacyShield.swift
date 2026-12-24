@@ -45,18 +45,39 @@ final class StudyPrivacyShieldController {
         window.windowLevel = .alert + 1
         window.rootViewController = host
         shieldWindow = window
-        window.makeKeyAndVisible()
+        if UIAccessibility.isReduceMotionEnabled {
+            window.alpha = 1
+            window.makeKeyAndVisible()
+        } else {
+            window.alpha = 0
+            window.makeKeyAndVisible()
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                window.alpha = 1
+            }
+        }
     }
 
     func hide() {
         guard let window = shieldWindow else { return }
         let restoreKey = window.isKeyWindow
-        window.isHidden = true
-        window.rootViewController = nil
+        let savedA11y = sourceAccessibilityHidden
+        let prevKey = previousKeyWindow
         shieldWindow = nil
-        sourceWindow?.accessibilityElementsHidden = sourceAccessibilityHidden
-        if restoreKey { previousKeyWindow?.makeKey() }
         previousKeyWindow = nil
+        sourceWindow?.accessibilityElementsHidden = savedA11y
+        if restoreKey { prevKey?.makeKey() }
+        if UIAccessibility.isReduceMotionEnabled {
+            window.isHidden = true
+            window.rootViewController = nil
+        } else {
+            window.isUserInteractionEnabled = false
+            UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseIn]) {
+                window.alpha = 0
+            } completion: { _ in
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+        }
     }
 }
 

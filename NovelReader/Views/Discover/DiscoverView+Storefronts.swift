@@ -28,12 +28,15 @@ extension DiscoverView {
                         }()
                         Button {
                             guard !isSelected else { return }
-                            startExploreFilter(
-                                source: source,
-                                filter: modeFilter,
-                                option: option,
-                                allFilters: filters
-                            )
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
+                            withAnimation(AppMotion.snappy) {
+                                startExploreFilter(
+                                    source: source,
+                                    filter: modeFilter,
+                                    option: option,
+                                    allFilters: filters
+                                )
+                            }
                         } label: {
                             HStack(spacing: 3.5) {
                                 if !Self.startsWithEmoji(option) {
@@ -73,12 +76,15 @@ extension DiscoverView {
                         }()
                         Button {
                             guard !isSelected else { return }
-                            startExploreFilter(
-                                source: source,
-                                filter: btn,
-                                option: cleanLabel,
-                                allFilters: filters
-                            )
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
+                            withAnimation(AppMotion.snappy) {
+                                startExploreFilter(
+                                    source: source,
+                                    filter: btn,
+                                    option: cleanLabel,
+                                    allFilters: filters
+                                )
+                            }
                         } label: {
                             Text(cleanLabel)
                                 .font(.caption.weight(isSelected ? .bold : .medium))

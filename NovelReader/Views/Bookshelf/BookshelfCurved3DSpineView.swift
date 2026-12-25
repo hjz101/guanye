@@ -181,17 +181,21 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         palette: palette,
                         isDark: colorScheme == .dark
                     )
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .global)
-                    } action: { rect in
-                        guard item.isCenter, !isOpeningThis, !isClosingHidden else { return }
-                        BookTransitionOverlayStore.shared.registerSlotAnchor(
-                            sourceID: "spine-\(book.id)",
-                            bookID: book.id,
-                            frame: rect,
-                            displayNumber: item.bookIndex + 1,
-                            landingStyle: .spine3D
-                        )
+                    .background {
+                        if item.isCenter && !isOpeningThis && !isClosingHidden {
+                            Color.clear
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .global)
+                                } action: { rect in
+                                    BookTransitionOverlayStore.shared.registerSlotAnchor(
+                                        sourceID: "spine-\(book.id)",
+                                        bookID: book.id,
+                                        frame: rect,
+                                        displayNumber: item.bookIndex + 1,
+                                        landingStyle: .spine3D
+                                    )
+                                }
+                        }
                     }
                     .scaleEffect(item.scale)
                     .rotation3DEffect(
@@ -233,18 +237,6 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
-            }
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: .black, location: 0.07),
-                        .init(color: .black, location: 0.93),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
             }
             .contentShape(Rectangle())
             .padding(.horizontal, -18)
@@ -478,7 +470,7 @@ struct Archive3DBookBox: View {
                 }
             }
 
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false)
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false, palette: palette)
                 .padding(.trailing, -4.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))

@@ -172,11 +172,12 @@ struct ThemeBlurredBackdropView: View {
                             Image(uiImage: uiImage)
                                 .resizable(resizingMode: .tile)
                         } else if useAmbientExtend {
-                            Image(uiImage: uiImage)
+                            let ambientImg = assetStore.cachedBlurredImage(named: filename, radius: 22)
+                            Image(uiImage: ambientImg ?? uiImage)
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: geo.size.width, height: geo.size.height)
-                                .blur(radius: 26)
+                                .blur(radius: ambientImg == nil ? 22 : 0)
                                 .opacity(0.76)
                                 .clipped()
 

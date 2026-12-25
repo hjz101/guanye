@@ -210,17 +210,21 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                             palette: palette,
                             isDark: colorScheme == .dark
                         )
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .global)
-                        } action: { rect in
-                            guard item.isCenter, !isOpeningThis, !isClosingHidden else { return }
-                            BookTransitionOverlayStore.shared.registerSlotAnchor(
-                                sourceID: "kaleidoscope-\(book.id)",
-                                bookID: book.id,
-                                frame: rect,
-                                displayNumber: item.bookIndex + 1,
-                                landingStyle: .kaleidoscope
-                            )
+                        .background {
+                            if item.isCenter && !isOpeningThis && !isClosingHidden {
+                                Color.clear
+                                    .onGeometryChange(for: CGRect.self) { proxy in
+                                        proxy.frame(in: .global)
+                                    } action: { rect in
+                                        BookTransitionOverlayStore.shared.registerSlotAnchor(
+                                            sourceID: "kaleidoscope-\(book.id)",
+                                            bookID: book.id,
+                                            frame: rect,
+                                            displayNumber: item.bookIndex + 1,
+                                            landingStyle: .kaleidoscope
+                                        )
+                                    }
+                            }
                         }
                         .scaleEffect(item.scale)
                         .opacity((isOpeningThis || isClosingHidden) ? 0.0 : item.opacity)
@@ -482,10 +486,10 @@ struct Orbit3DArchivalBook: View {
         }
         .frame(width: coverWidth + spineThickness, height: bookHeight)
         .shadow(
-            color: isFocused ? palette.shelfShadow.opacity(0.28) : palette.shelfShadow.opacity(0.08 * depthNormalized),
-            radius: isFocused ? 14 : 6,
+            color: isFocused ? palette.shelfShadow.opacity(0.28) : .clear,
+            radius: isFocused ? 14 : 0,
             x: 0,
-            y: isFocused ? 12 : 6
+            y: isFocused ? 12 : 0
         )
     }
 
@@ -503,7 +507,7 @@ struct Orbit3DArchivalBook: View {
                 }
             }
 
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false)
+            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false, palette: palette)
                 .padding(.trailing, -4.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))

@@ -114,18 +114,17 @@ struct BookshelfCoverProgressOverlay: View {
     private var bottomBarOverlay: some View {
         VStack {
             Spacer(minLength: 0)
-            GeometryReader { geo in
-                let fillWidth = max(info.isUnread ? 0 : 4, geo.size.width * info.progress)
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(palette.cardSurface.opacity(0.68))
-                    if !info.isUnread {
-                        Capsule()
-                            .fill(palette.accent)
-                            .frame(width: min(geo.size.width, fillWidth))
-                    }
+            Canvas { ctx, size in
+                let fullRect = CGRect(origin: .zero, size: size)
+                let radius = size.height * 0.5
+                let trackPath = Path(roundedRect: fullRect, cornerRadius: radius)
+                ctx.fill(trackPath, with: .color(palette.cardSurface.opacity(0.68)))
+                if !info.isUnread {
+                    let fillW = min(size.width, max(4, size.width * info.progress))
+                    let fillRect = CGRect(x: 0, y: 0, width: fillW, height: size.height)
+                    ctx.fill(Path(roundedRect: fillRect, cornerRadius: radius), with: .color(palette.accent))
                 }
-                .overlay(Capsule().strokeBorder(palette.cardBorder.opacity(0.45), lineWidth: 0.4))
+                ctx.stroke(trackPath, with: .color(palette.cardBorder.opacity(0.45)), lineWidth: 0.4)
             }
             .frame(height: 4)
             .padding(.horizontal, 7)
@@ -176,26 +175,17 @@ struct BookshelfPageEdgeGaugeOverlay: View {
     let cornerRadius: CGFloat
 
     var body: some View {
-        GeometryReader { geo in
-            let height = geo.size.height
-            let fillHeight = max(info.isUnread ? 0 : 6, height * info.progress)
-            ZStack(alignment: .topTrailing) {
-                if !info.isUnread {
-                    // Vertical accent ink gauge along the visible right paper-edge strip
-                    RoundedRectangle(cornerRadius: max(1.5, cornerRadius * 0.25), style: .continuous)
-                        .fill(palette.accent.opacity(info.isFinished ? 0.92 : 0.78))
-                        .frame(width: 3.5, height: min(height, fillHeight))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+        Canvas { ctx, size in
+            guard !info.isUnread, size.height > 0 else { return }
+            let fillHeight = min(size.height, max(6, size.height * info.progress))
+            let gaugeRect = CGRect(x: size.width - 3.5, y: 0, width: 3.5, height: fillHeight)
+            let gaugePath = Path(roundedRect: gaugeRect, cornerRadius: max(1.5, cornerRadius * 0.25))
+            ctx.fill(gaugePath, with: .color(palette.accent.opacity(info.isFinished ? 0.92 : 0.78)))
 
-                    // Tiny protruding side bookmark tab right at the reading depth
-                    if !info.isFinished {
-                        let tabY = min(max(fillHeight - 4, 3), max(3, height - 10))
-                        Capsule()
-                            .fill(palette.accent)
-                            .frame(width: 6, height: 7)
-                            .offset(x: 2.5, y: tabY)
-                    }
-                }
+            if !info.isFinished {
+                let tabY = min(max(fillHeight - 4, 3), max(3, size.height - 10))
+                let tabRect = CGRect(x: size.width - 3.5, y: tabY, width: 6, height: 7)
+                ctx.fill(Path(roundedRect: tabRect, cornerRadius: 3), with: .color(palette.accent))
             }
         }
         .allowsHitTesting(false)
@@ -439,20 +429,20 @@ struct BookshelfFiveNodeBambooBar: View {
 
     var body: some View {
         let clamped = min(max(progress, 0), 1)
-        HStack(spacing: 2.5) {
-            ForEach(0..<5, id: \.self) { index in
-                let start = Double(index) * 0.2
-                let localFill = min(max((clamped - start) / 0.2, 0), 1)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(track)
-                        if localFill > 0.01 {
-                            Capsule()
-                                .fill(accent)
-                                .frame(width: max(2.5, geo.size.width * localFill))
-                        }
-                    }
+        Canvas { ctx, size in
+            let count = 5
+            let spacing: CGFloat = 2.5
+            let segWidth = max(1, (size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            let radius = size.height * 0.5
+            for index in 0..<count {
+                let x = CGFloat(index) * (segWidth + spacing)
+                let segRect = CGRect(x: x, y: 0, width: segWidth, height: size.height)
+                ctx.fill(Path(roundedRect: segRect, cornerRadius: radius), with: .color(track))
+                let localFill = min(max((clamped - Double(index) * 0.2) / 0.2, 0), 1)
+                if localFill > 0.01 {
+                    let fillW = min(segWidth, max(2.5, segWidth * localFill))
+                    let fillRect = CGRect(x: x, y: 0, width: fillW, height: size.height)
+                    ctx.fill(Path(roundedRect: fillRect, cornerRadius: radius), with: .color(accent))
                 }
             }
         }

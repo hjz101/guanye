@@ -514,13 +514,11 @@ struct BookshelfReadingTimelineView<MenuContent: View>: View {
                                         .foregroundStyle(palette.inkSecondary)
                                         .lineLimit(1)
 
-                                    GeometryReader { g in
-                                        ZStack(alignment: .leading) {
-                                            Capsule().fill(palette.inkMuted.opacity(0.18))
-                                            Capsule()
-                                                .fill(palette.accent)
-                                                .frame(width: max(5, g.size.width * book.readingProgress))
-                                        }
+                                    Canvas { ctx, size in
+                                        let r = size.height * 0.5
+                                        ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: r), with: .color(palette.inkMuted.opacity(0.18)))
+                                        let w = min(size.width, max(5, size.width * book.readingProgress))
+                                        ctx.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: w, height: size.height), cornerRadius: r), with: .color(palette.accent))
                                     }
                                     .frame(height: 3.5)
                                     .padding(.top, 2)

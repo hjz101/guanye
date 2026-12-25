@@ -389,45 +389,41 @@ private struct WoodenShelfPlankBar: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var plankTopColor: Color {
-        Color(uiColor: ThemeColorExtractor.blend(
-            UIColor(palette.cardSurface),
-            with: UIColor(palette.accent),
-            ratio: isDark ? 0.16 : 0.18
-        ))
+    private struct CachedPlankColors {
+        let top: Color
+        let mid: Color
+        let underside: Color
+        let ribbonTop: Color
+        let ribbonBottom: Color
     }
 
-    private var plankMidColor: Color {
-        Color(uiColor: ThemeColorExtractor.blend(
-            UIColor(palette.cardBorder),
-            with: UIColor(palette.accent),
-            ratio: isDark ? 0.28 : 0.36
-        ))
+    @MainActor
+    private static var plankColorCache: [String: CachedPlankColors] = [:]
+
+    private var resolvedPlankColors: CachedPlankColors {
+        let key = "\(palette.skinKind.rawValue)|\(isDark ? "D" : "L")|\(palette.accent.description)|\(palette.cardSurface.description)"
+        if let hit = Self.plankColorCache[key] {
+            return hit
+        }
+        let accentUI = UIColor(palette.accent)
+        let inkUI = UIColor(palette.inkPrimary)
+        let built = CachedPlankColors(
+            top: Color(uiColor: ThemeColorExtractor.blend(UIColor(palette.cardSurface), with: accentUI, ratio: isDark ? 0.16 : 0.18)),
+            mid: Color(uiColor: ThemeColorExtractor.blend(UIColor(palette.cardBorder), with: accentUI, ratio: isDark ? 0.28 : 0.36)),
+            underside: Color(uiColor: ThemeColorExtractor.blend(inkUI, with: accentUI, ratio: 0.42)).opacity(isDark ? 0.72 : 0.56),
+            ribbonTop: Color(uiColor: ThemeColorExtractor.blend(accentUI, with: inkUI, ratio: isDark ? 0.14 : 0.24)),
+            ribbonBottom: Color(uiColor: ThemeColorExtractor.blend(accentUI, with: inkUI, ratio: isDark ? 0.28 : 0.38))
+        )
+        if Self.plankColorCache.count > 24 { Self.plankColorCache.removeAll(keepingCapacity: true) }
+        Self.plankColorCache[key] = built
+        return built
     }
 
-    private var plankUndersideColor: Color {
-        Color(uiColor: ThemeColorExtractor.blend(
-            UIColor(palette.inkPrimary),
-            with: UIColor(palette.accent),
-            ratio: 0.42
-        )).opacity(isDark ? 0.72 : 0.56)
-    }
-
-    private var ribbonFillTop: Color {
-        Color(uiColor: ThemeColorExtractor.blend(
-            UIColor(palette.accent),
-            with: UIColor(palette.inkPrimary),
-            ratio: isDark ? 0.14 : 0.24
-        ))
-    }
-
-    private var ribbonFillBottom: Color {
-        Color(uiColor: ThemeColorExtractor.blend(
-            UIColor(palette.accent),
-            with: UIColor(palette.inkPrimary),
-            ratio: isDark ? 0.28 : 0.38
-        ))
-    }
+    private var plankTopColor: Color { resolvedPlankColors.top }
+    private var plankMidColor: Color { resolvedPlankColors.mid }
+    private var plankUndersideColor: Color { resolvedPlankColors.underside }
+    private var ribbonFillTop: Color { resolvedPlankColors.ribbonTop }
+    private var ribbonFillBottom: Color { resolvedPlankColors.ribbonBottom }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {

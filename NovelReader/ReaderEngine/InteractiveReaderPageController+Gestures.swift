@@ -27,9 +27,10 @@ enum ReaderTapZoneHelper {
         in size: CGSize,
         mode: PageTurnMode,
         tapZones: TapZoneConfiguration,
-        tapPagingLayout: TapPagingLayout
+        tapPagingLayout: TapPagingLayout,
+        isHUDVisible: Bool = false
     ) -> Bool {
-        if mode == .none || mode == .eInkFlash {
+        if isHUDVisible || mode == .none || mode == .eInkFlash {
             return false
         }
         return !isPageTurnTap(
@@ -83,15 +84,25 @@ extension InteractiveReaderPageContainerController {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === doubleTapRecognizer, let state else { return true }
-        if state.hasActiveTextSelection { return false }
+        if state.hasActiveTextSelection || state.isHUDVisible || state.onSelectText == nil { return false }
         let location = touch.location(in: view)
-        return ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
+        guard ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
             at: location,
             in: view.bounds.size,
             mode: state.pageTurnMode,
             tapZones: state.tapZones,
-            tapPagingLayout: state.tapPagingLayout
-        )
+            tapPagingLayout: state.tapPagingLayout,
+            isHUDVisible: state.isHUDVisible
+        ) else {
+            return false
+        }
+        // Fast O(lines) CoreText hit-test (<0.02ms): center taps on blank margins or paragraph
+        // spacing summon the HUD in 0ms instead of waiting ~280ms for double-tap timeout.
+        if let currentVC {
+            let pointInPage = currentVC.view.convert(location, from: view)
+            return currentVC.characterIndex(at: pointInPage) != nil
+        }
+        return true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -127,7 +138,7 @@ extension InteractiveReaderPageContainerController {
         let range = ReaderTextSelectionResolver.wordRange(at: index, in: pageText)
         let selected = ReaderTextSelectionResolver.selectedText(in: pageText, range: range)
         guard !selected.isEmpty else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        AppHaptics.light()
         onSelectText(selected, pageText, range)
     }
 
@@ -195,7 +206,7 @@ extension InteractiveReaderPageContainerController {
         let location = gesture.location(in: hostView)
         let pointInPage = currentVC.view.convert(location, from: hostView)
         if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            AppHaptics.medium()
             onLongPressParagraph(paraIdx)
         }
     }
@@ -220,7 +231,7 @@ extension InteractiveReaderPageContainerController {
             let pointInPage = currentVC.view.convert(location, from: hostView)
             if let paraIdx = currentVC.paragraphIndex(at: pointInPage) {
                 didTriggerPencilHighlightOnCurrentStroke = true
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                AppHaptics.light()
                 onLongPressParagraph(paraIdx)
             }
         case .ended, .cancelled, .failed:
@@ -242,7 +253,7 @@ extension InteractiveReaderPageContainerController {
     private func notifyBookEndFromPanIfNeeded(state: InteractiveReaderPageRepresentable) {
         guard !didTriggerBookEndOnCurrentPan, isAtTrueBookEnd(state: state) else { return }
         didTriggerBookEndOnCurrentPan = true
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        AppHaptics.light()
         state.onReachBookEnd?()
     }
 
@@ -263,6 +274,7 @@ extension InteractiveReaderPageContainerController {
         case .began:
             didTriggerBookEndOnCurrentPan = false
             didCommitInstantPanTurn = false
+            panActivationDelta = 0
             lastInteractionPoint = gesture.location(in: view)
             if let active = activeTransition {
                 // 新手势比排队中的外部导航更新，先丢弃避免 finalize 里又开一个新过渡互相覆盖。
@@ -274,15 +286,20 @@ extension InteractiveReaderPageContainerController {
             let freshDelta = isVertical ? freshTranslation.y : (freshTranslation.x * horizontalSign)
             if abs(freshDelta) > activationThreshold || abs(axisVelocity) > 12 {
                 let dir: TurnDirection = (freshDelta != 0 ? freshDelta < 0 : axisVelocity < 0) ? .forward : .reverse
-                if beginInteractiveTransition(direction: dir, mode: mode),
-                   abs(freshDelta) > activationThreshold,
-                   mode != .none,
-                   mode != .eInkFlash,
-                   var transition = activeTransition {
-                    let initialProgress = min(max(dir == .forward ? (-freshDelta / axisLength) : (freshDelta / axisLength), 0), 1)
-                    transition.progress = initialProgress
-                    activeTransition = transition
-                    applyVisualProgress(initialProgress, for: transition)
+                if beginInteractiveTransition(direction: dir, mode: mode) {
+                    if abs(freshDelta) > activationThreshold {
+                        panActivationDelta = freshDelta > 0 ? activationThreshold : -activationThreshold
+                    }
+                    if abs(freshDelta) > activationThreshold,
+                       mode != .none,
+                       mode != .eInkFlash,
+                       var transition = activeTransition {
+                        let effectiveDelta = freshDelta - panActivationDelta
+                        let initialProgress = min(max(dir == .forward ? (-effectiveDelta / axisLength) : (effectiveDelta / axisLength), 0), 1)
+                        transition.progress = initialProgress
+                        activeTransition = transition
+                        applyVisualProgress(initialProgress, for: transition)
+                    }
                 }
             }
 
@@ -300,11 +317,13 @@ extension InteractiveReaderPageContainerController {
                     }
                     return
                 }
+                panActivationDelta = axisDelta > 0 ? activationThreshold : -activationThreshold
             }
             guard var transition = activeTransition, !transition.isAnimatingToEnd else { return }
+            let effectiveDelta = axisDelta - panActivationDelta
             var rawProgress: CGFloat = transition.direction == .forward
-                ? (-axisDelta / axisLength)
-                : (axisDelta / axisLength)
+                ? (-effectiveDelta / axisLength)
+                : (effectiveDelta / axisLength)
 
             // Support seamless reverse-across-origin dragging so pulling back past the start point
             // immediately transitions in the opposite direction instead of stalling at progress 0.
@@ -312,6 +331,7 @@ extension InteractiveReaderPageContainerController {
                 let opposite: TurnDirection = transition.direction == .forward ? .reverse : .forward
                 finalizeTransition(completed: false, notifyCallback: false)
                 lastInteractionPoint = gesture.location(in: view)
+                panActivationDelta = 0
                 guard beginInteractiveTransition(direction: opposite, mode: mode),
                       let flipped = activeTransition else {
                     if opposite == .forward && -axisDelta >= 48 {
@@ -334,7 +354,7 @@ extension InteractiveReaderPageContainerController {
                 if directedDrag >= tuning.instantSwipeThreshold {
                     didCommitInstantPanTurn = true
                     if mode == .none {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
+                        AppHaptics.light(intensity: 0.45)
                         finalizeTransition(completed: true, notifyCallback: true)
                     } else {
                         runEInkFlashCommit(transition: transition, notifyCallback: true)

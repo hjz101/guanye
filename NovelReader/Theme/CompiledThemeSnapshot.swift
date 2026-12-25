@@ -30,6 +30,9 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
     /// Schema v5 specular rim tokens; stored here so `AppSkinPalette` stays pointer-sized.
     let specularHighlightEnabled: Bool
     let specularRimIntensity: Double
+    /// Pre-rasterized SVG corner/header ornament bitmap compiled once per theme appearance,
+    /// eliminating per-card XML sanitization and `UITraitCollection` color resolution during scroll.
+    let precompiledOrnamentImage: UIImage?
 
     init(
         sourceConfig: SettingsCardThemeConfig = SettingsCardThemeConfig(),
@@ -52,7 +55,8 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         backgroundImageOpacity: Double,
         nineSlice: CardNineSliceConfig? = nil,
         specularHighlightEnabled: Bool = true,
-        specularRimIntensity: Double = 0.28
+        specularRimIntensity: Double = 0.28,
+        precompiledOrnamentImage: UIImage? = nil
     ) {
         self.sourceConfig = sourceConfig
         self.cssBorderRadius = cssBorderRadius
@@ -75,6 +79,7 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
         self.nineSlice = nineSlice
         self.specularHighlightEnabled = specularHighlightEnabled
         self.specularRimIntensity = specularRimIntensity
+        self.precompiledOrnamentImage = precompiledOrnamentImage
     }
 
     static func compile(
@@ -150,6 +155,28 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
 
         let trimmedSVG = sc.decorationSVG?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedSVG = (trimmedSVG?.isEmpty == false) ? trimmedSVG : nil
+        let precompiledOrnamentImage: UIImage? = {
+            guard ornamentCSSBlock == nil, let rawSVG = cleanedSVG else { return nil }
+            let normalizedXML = rawSVG.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
+            guard let extracted = ReaderSVGRenderer.extractSVGXML(from: normalizedXML) else { return nil }
+            let accentHex = resolvedAccentUI.hexString
+            let tokens = ReaderSVGRenderer.ColorTokens(
+                currentColorHex: accentHex,
+                accentHex: accentHex,
+                inkHex: resolvedInkUI.hexString,
+                secondaryInkHex: resolvedSecondaryInkUI.hexString,
+                paperHex: resolvedPaperUI.hexString
+            )
+            let targetSize: CGSize = (sc.decorationPosition == .headerStrip)
+                ? CGSize(width: 240, height: 28)
+                : CGSize(width: 48, height: 48)
+            return ReaderSVGRenderer.shared.rasterize(
+                xml: extracted,
+                size: targetSize,
+                tokens: tokens,
+                scale: 2
+            )
+        }()
 
         return CompiledCardSurfaceStyle(
             sourceConfig: sc,
@@ -172,7 +199,8 @@ final class CompiledCardSurfaceStyle: @unchecked Sendable {
             backgroundImageOpacity: sc.backgroundImageOpacity,
             nineSlice: sc.nineSlice,
             specularHighlightEnabled: specularHighlightEnabled,
-            specularRimIntensity: specularRimIntensity
+            specularRimIntensity: specularRimIntensity,
+            precompiledOrnamentImage: precompiledOrnamentImage
         )
     }
 

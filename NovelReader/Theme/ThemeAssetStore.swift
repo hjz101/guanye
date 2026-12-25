@@ -191,7 +191,8 @@ final class ThemeAssetStore: @unchecked Sendable {
         if let cached = cache.object(forKey: filename as NSString) {
             return cached
         }
-        guard let fileURL = confinedURL(for: filename) else { return nil }
+        guard let fileURL = confinedURL(for: filename),
+              fileManager.fileExists(atPath: fileURL.path) else { return nil }
         // Decode with ImageIO thumbnail cap (2048px) so legacy full-res wallpapers never blow up RAM.
         if let img = Self.downsampledImage(at: fileURL, maxPixelSize: 2048) {
             cache.setObject(img, forKey: filename as NSString, cost: Self.imageByteCost(img))
@@ -279,7 +280,8 @@ final class ThemeAssetStore: @unchecked Sendable {
         if let cached = cache.object(forKey: cacheKey) {
             return cached
         }
-        guard let fileURL = confinedURL(for: filename) else { return nil }
+        guard let fileURL = confinedURL(for: filename),
+              fileManager.fileExists(atPath: fileURL.path) else { return nil }
         guard let raw = Self.downsampledImage(at: fileURL, maxPixelSize: 900) ?? image(named: filename),
               let ciInput = CIImage(image: raw) else {
             return image(named: filename)
@@ -297,23 +299,100 @@ final class ThemeAssetStore: @unchecked Sendable {
         return blurred
     }
 
-    /// Pre-decodes and blurs a theme pack's light/dark global & reader wallpapers off the main thread
-    /// so theme switching and first-frame reader rendering never stall on CoreImage or disk decode.
+    /// Background-thread synchronous thumbnail warmer populating `thumbnailCache` without hopping actors.
+    @discardableResult
+    func warmThumbnailSynchronously(named filename: String?, maxPixelSize: Int) -> UIImage? {
+        guard let filename, Self.isSafeFilename(filename) else { return nil }
+        let bucket = Self.normalizedThumbnailBucket(maxPixelSize)
+        let key = "\(filename)_t\(bucket)" as NSString
+        if let hit = thumbnailCache.object(forKey: key) {
+            return hit
+        }
+        guard let fileURL = confinedURL(for: filename),
+              fileManager.fileExists(atPath: fileURL.path),
+              let img = Self.downsampledImage(at: fileURL, maxPixelSize: bucket) else {
+            return nil
+        }
+        thumbnailCache.setObject(img, forKey: key, cost: Self.imageByteCost(img))
+        return img
+    }
+
+    /// Pre-decodes a theme pack's global/tab/reader wallpapers, card nine-slice frames, textures,
+    /// and custom PNG icon overrides off the main thread so navigation pushes and HUD reveals hit
+    /// synchronous memory cache on Frame 0 with zero `.task` pop-in storms.
     func prewarmWallpapers(for pack: ThemePack) {
-        let targets: [(filename: String?, blurRadius: Double)] = [
+        var wallpaperTargets: [(filename: String?, blurRadius: Double)] = [
             (pack.chrome.backgroundImageFilename, pack.chrome.backgroundBlur),
             (pack.chrome.darkBackgroundImageFilename, pack.chrome.backgroundBlur),
+            (pack.chrome.landscapeBackgroundImageFilename, pack.chrome.backgroundBlur),
+            (pack.chrome.darkLandscapeBackgroundImageFilename, pack.chrome.backgroundBlur),
             (pack.readerPaper.backgroundImageFilename, pack.readerPaper.backgroundBlur),
             (pack.readerPaper.darkBackgroundImageFilename, pack.readerPaper.backgroundBlur)
-        ].filter { $0.filename?.isEmpty == false }
-        guard !targets.isEmpty else { return }
+        ]
+        for tabOverride in pack.chrome.tabWallpaperOverrides.values {
+            let blur = tabOverride.blur ?? pack.chrome.backgroundBlur
+            wallpaperTargets.append((tabOverride.lightImageFilename, blur))
+            wallpaperTargets.append((tabOverride.darkImageFilename, blur))
+        }
+        let filteredWallpapers = wallpaperTargets.filter { $0.filename?.isEmpty == false }
+
+        let nineSlice = pack.chrome.settingsCard.nineSlice
+        let cardBgFilename = pack.chrome.settingsCard.backgroundImageFilename
+        let badgeFilename = pack.chrome.themeBadgeImageFilename
+        let defaultCoverFilenames = (pack.chrome.defaultCoverLightFilenames + pack.chrome.defaultCoverDarkFilenames)
+            .filter { !$0.isEmpty }
+
+        var iconFilenames: [String] = []
+        iconFilenames.reserveCapacity(pack.iconOverrides.count * 2)
+        var seenIcons = Set<String>()
+        for ov in pack.iconOverrides.values {
+            for candidate in [ov.imageFilename, ov.selectedImageFilename, ov.darkImageFilename, ov.darkSelectedImageFilename] {
+                if let name = candidate, !name.isEmpty, seenIcons.insert(name).inserted {
+                    iconFilenames.append(name)
+                }
+            }
+        }
+
+        let hasCardAssets = (nineSlice?.isEnabled == true && nineSlice?.hasAnyImage == true)
+            || (cardBgFilename?.isEmpty == false)
+            || (badgeFilename?.isEmpty == false)
+            || !defaultCoverFilenames.isEmpty
+        guard !filteredWallpapers.isEmpty || hasCardAssets || !iconFilenames.isEmpty else { return }
 
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
-            for item in targets {
-                _ = self.image(named: item.filename)
+            // 1. Prewarm nine-slice card skins & custom icon stickers FIRST (tiny, visible across every screen).
+            if let ns = nineSlice, ns.isEnabled {
+                for name in [ns.lightImageFilename, ns.darkImageFilename].compactMap({ $0 }) where !name.isEmpty {
+                    _ = self.warmThumbnailSynchronously(named: name, maxPixelSize: 720)
+                    if ns.mode == .nineSlice {
+                        _ = CardNineSliceImageCache.cachedResizableImage(filename: name, insets: ns.sliceInsets, assetStore: self)
+                    }
+                }
+            }
+            if let cardBgFilename, !cardBgFilename.isEmpty {
+                _ = self.warmThumbnailSynchronously(named: cardBgFilename, maxPixelSize: 540)
+            }
+            if let badgeFilename, !badgeFilename.isEmpty {
+                _ = self.warmThumbnailSynchronously(named: badgeFilename, maxPixelSize: 180)
+            }
+            for coverName in defaultCoverFilenames {
+                _ = self.warmThumbnailSynchronously(named: coverName, maxPixelSize: 540)
+            }
+            for iconName in iconFilenames {
+                _ = self.warmThumbnailSynchronously(named: iconName, maxPixelSize: 96)
+            }
+
+            // 2. Prewarm full & blurred wallpapers.
+            var seenWallpaperKeys = Set<String>()
+            for item in filteredWallpapers {
+                guard let name = item.filename else { continue }
+                let roundedBlur = Int(min(max(item.blurRadius, 0), 100).rounded())
+                let dedupeKey = "\(name)|\(roundedBlur)"
+                guard seenWallpaperKeys.insert(dedupeKey).inserted else { continue }
+                _ = self.image(named: name)
                 if item.blurRadius >= 0.5 {
-                    _ = self.blurredImage(named: item.filename, radius: item.blurRadius)
+                    _ = self.blurredImage(named: name, radius: item.blurRadius)
                 }
             }
         }

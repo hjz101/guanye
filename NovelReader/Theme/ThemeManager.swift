@@ -88,18 +88,21 @@ final class ThemeManager {
             defaults.set(autoSwitchDayNightPacks, forKey: Keys.autoSwitchDayNightPacks)
             refreshScheduleTick()
             reconcileScheduleTask()
+            prewarmActiveWallpapers()
         }
     }
     var dayPackID: String {
         didSet {
             routingRevision &+= 1
             defaults.set(dayPackID, forKey: Keys.dayPackID)
+            prewarmActiveWallpapers()
         }
     }
     var nightPackID: String {
         didSet {
             routingRevision &+= 1
             defaults.set(nightPackID, forKey: Keys.nightPackID)
+            prewarmActiveWallpapers()
         }
     }
     var useScheduledDayNight: Bool {

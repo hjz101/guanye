@@ -54,6 +54,8 @@ struct InteractiveReaderPageRepresentable: UIViewControllerRepresentable {
     var onSelectText: ((String, String, ReaderTextSelection) -> Void)? = nil
     /// True while a selection is active, so page-turn taps are suppressed until it is dismissed.
     var hasActiveTextSelection: Bool = false
+    /// True while the floating reader HUD is open so tapping the page dismisses HUD in 0ms without double-tap delay.
+    var isHUDVisible: Bool = false
 
 
     func makeUIViewController(context: Context) -> InteractiveReaderPageContainerController {
@@ -129,6 +131,7 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
     var didTriggerBookEndOnCurrentPan: Bool = false
     var didCommitInstantPanTurn: Bool = false
     var lastInteractionPoint: CGPoint?
+    var panActivationDelta: CGFloat = 0
 
     var isTransitioning: Bool { activeTransition != nil }
     var activeTuning: PageTurnTuning { state?.pageTurnTuning ?? .default }
@@ -241,8 +244,9 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         if abs(available.width - lastReportedAvailableSize.width) > 0.5
             || abs(available.height - lastReportedAvailableSize.height) > 0.5 {
             lastReportedAvailableSize = available
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 callback(available)
+                self?.schedulePrewarmNextPage()
             }
         }
     }
@@ -568,6 +572,8 @@ final class InteractiveReaderPageContainerController: UIViewController, UIGestur
         newVC.didMove(toParent: self)
         newVC.view.layoutIfNeeded()
         currentVC = newVC
-        schedulePrewarmNextPage()
+        if view.window != nil {
+            schedulePrewarmNextPage()
+        }
     }
 }

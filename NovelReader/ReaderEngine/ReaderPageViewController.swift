@@ -47,6 +47,8 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
     var onSelectText: ((String, String, ReaderTextSelection) -> Void)? = nil
     /// True while a selection is active, so page-turn taps are suppressed until it is dismissed.
     var hasActiveTextSelection: Bool = false
+    /// True while the floating reader HUD is open so tapping the page dismisses HUD in 0ms without double-tap delay.
+    var isHUDVisible: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -202,23 +204,31 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard gestureRecognizer === doubleTapRecognizer,
                   let hostView = pageViewController?.view else { return true }
-            if parent.hasActiveTextSelection { return false }
+            if parent.hasActiveTextSelection || parent.isHUDVisible || parent.onSelectText == nil { return false }
             let location = touch.location(in: hostView)
             let mode: PageTurnMode = parent.transitionStyle == .pageCurl ? .curl : .slide
-            return ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
+            guard ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
                 at: location,
                 in: hostView.bounds.size,
                 mode: mode,
                 tapZones: parent.tapZones,
-                tapPagingLayout: parent.tapPagingLayout
-            )
+                tapPagingLayout: parent.tapPagingLayout,
+                isHUDVisible: parent.isHUDVisible
+            ) else {
+                return false
+            }
+            if let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController {
+                let pointInPage = currentVC.view.convert(location, from: hostView)
+                return currentVC.characterIndex(at: pointInPage) != nil
+            }
+            return true
         }
 
         private func notifySwipeBookEndIfNeeded() {
             let now = CACurrentMediaTime()
             guard now - lastSwipeBookEndTime > 0.85 else { return }
             lastSwipeBookEndTime = now
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            AppHaptics.light()
             parent.onReachBookEnd?()
         }
 

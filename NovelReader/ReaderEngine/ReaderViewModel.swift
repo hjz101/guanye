@@ -771,8 +771,9 @@ final class ReaderViewModel {
                     )
                 }
 
-                // Offload heavy regex replacement, Chinese conversion, and CoreText pagination off MainActor for substantial chapters.
-                if strippedForLocal.text.count >= 2500 {
+                // Offload regex replacement, Chinese conversion, CJK kerning, and CoreText pagination
+                // off MainActor for all standard chapters (>= 600 chars, including ~2000-char web-novel chapters).
+                if strippedForLocal.text.count >= 600 {
                     layout = try await Task.detached(priority: .userInitiated) {
                         try buildLayout()
                     }.value

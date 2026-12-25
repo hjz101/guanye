@@ -80,6 +80,10 @@ final class BookTransitionOverlayStore {
     @ObservationIgnored private var onPresentReaderAction: (() -> Void)?
     @ObservationIgnored private var onDismissReaderAction: (() -> Void)?
 
+    /// True only while a closing book is still shrinking from fullscreen; once it starts gliding
+    /// toward its shelf slot, underlying tabs and shelf cards become immediately interactive.
+    var isClosingBlockingTouches: Bool = false
+
     var isTransitionActive: Bool {
         openingRequest != nil || closingRequest != nil
     }
@@ -157,6 +161,7 @@ final class BookTransitionOverlayStore {
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
+            isClosingBlockingTouches = true
             hiddenOpeningBookID = nil
             hiddenOpeningSourceID = nil
             hiddenClosingBookID = book.id
@@ -209,6 +214,7 @@ final class BookTransitionOverlayStore {
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
+            isClosingBlockingTouches = false
             hiddenClosingBookID = nil
             hiddenClosingSourceID = nil
             closingRequest = nil
@@ -278,7 +284,7 @@ struct BookTransitionOverlayHostView: View {
                 )
             }
         }
-        .allowsHitTesting(store.isTransitionActive)
+        .allowsHitTesting(store.openingRequest != nil || store.isClosingBlockingTouches)
     }
 }
 
@@ -537,36 +543,36 @@ struct BookOpenTransitionOverlay: View {
     @MainActor
     private func runChoreography() async {
         defer { onComplete() }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.7)
+        AppHaptics.medium(intensity: 0.68)
 
-        // Beat 1: Lift book from shelf to center & straighten
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+        // Beat 1: Crisp lift from shelf slot to center
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
             phase = .centered
         }
 
-        try? await Task.sleep(for: .milliseconds(135))
+        try? await Task.sleep(for: .milliseconds(80))
         guard !Task.isCancelled else { return }
 
         // Beat 2: Swing front cover open in 3D along left spine + expand inner paper to fullscreen
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
+        withAnimation(.timingCurve(0.20, 0.98, 0.32, 1.0, duration: 0.22)) {
             phase = .opening
             coverAngle = -168
         }
 
-        try? await Task.sleep(for: .milliseconds(305))
+        try? await Task.sleep(for: .milliseconds(195))
         guard !Task.isCancelled else { return }
 
         // Beat 3: Hand off seamlessly onto live ReaderView (same paper backdrop, zero slide-up jump)
         onPresentReader()
 
-        try? await Task.sleep(for: .milliseconds(70))
+        try? await Task.sleep(for: .milliseconds(36))
         guard !Task.isCancelled else { return }
 
-        withAnimation(.easeOut(duration: 0.12)) {
+        withAnimation(.easeOut(duration: 0.09)) {
             overlayOpacity = 0
         }
 
-        try? await Task.sleep(for: .milliseconds(125))
+        try? await Task.sleep(for: .milliseconds(85))
     }
 }
 
@@ -874,10 +880,10 @@ struct BookCloseTransitionOverlay: View {
                 }
                 .position(bookCenter)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(fallbackFadeOut ? 0 : 1)
-            .allowsHitTesting(true)
-            .task(id: request.id) {
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(fallbackFadeOut ? 0 : 1)
+        .allowsHitTesting(phase == .fullscreenReading || phase == .pullingBack)
+        .task(id: request.id) {
                 await runChoreography(
                     hasMeasuredTarget: targetLocalFrame != nil,
                     usesCustomShelfMorph: usesCustomShelfMorph
@@ -946,67 +952,63 @@ struct BookCloseTransitionOverlay: View {
         defer { onComplete() }
 
         // 1. Paint full-screen snapshot for 1 frame above the tab dock, then instantaneously dismiss ReaderView.
-        try? await Task.sleep(for: .milliseconds(22))
+        try? await Task.sleep(for: .milliseconds(16))
         guard !Task.isCancelled else {
             onDismissReader()
             return
         }
         onDismissReader()
 
-        try? await Task.sleep(for: .milliseconds(16))
+        try? await Task.sleep(for: .milliseconds(12))
         guard !Task.isCancelled else { return }
 
         // 2A. Pull reading page smoothly back from fullscreen into an open physical book.
-        withAnimation(.timingCurve(0.28, 0.06, 0.22, 1.0, duration: 0.36)) {
+        withAnimation(.timingCurve(0.24, 0.08, 0.22, 1.0, duration: 0.24)) {
             phase = .pullingBack
         }
 
-        // Wait until the page has visibly detached from screen edges before swinging the cover across.
-        try? await Task.sleep(for: .milliseconds(115))
+        // 2B. Overlap cover closing shortly after edges detach for a fluid single motion.
+        try? await Task.sleep(for: .milliseconds(55))
         guard !Task.isCancelled else { return }
 
-        // 2B. Visibly swing front cover shut along the left spine (-154° → 0°) into a closed book.
-        withAnimation(.timingCurve(0.36, 0.04, 0.24, 1.0, duration: 0.38)) {
+        withAnimation(.timingCurve(0.32, 0.06, 0.22, 1.0, duration: 0.24)) {
             coverAngle = 0
         }
 
-        try? await Task.sleep(for: .milliseconds(355))
+        try? await Task.sleep(for: .milliseconds(210))
         guard !Task.isCancelled else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
+        AppHaptics.light(intensity: 0.6)
+        BookTransitionOverlayStore.shared.isClosingBlockingTouches = false
 
-        // Tiny natural poise so the eye clearly registers the closed book before shelving.
-        try? await Task.sleep(for: .milliseconds(45))
-        guard !Task.isCancelled else { return }
-
-        // 3A. Glide closed book to poised position in front of / above its shelf slot (morphing if 3D archival box).
-        withAnimation(.timingCurve(0.30, 0.06, 0.24, 1.0, duration: 0.28)) {
+        // 3A. Glide closed book to poised position in front of / above its shelf slot.
+        withAnimation(.timingCurve(0.26, 0.08, 0.22, 1.0, duration: 0.18)) {
             phase = .poisedForShelf
             if usesCustomShelfMorph {
                 morphToShelfForm = true
             }
         }
 
-        try? await Task.sleep(for: .milliseconds(225))
+        try? await Task.sleep(for: .milliseconds(135))
         guard !Task.isCancelled else { return }
 
-        // 3B. Slowly push / drop the book into its exact shelf slot.
-        withAnimation(.timingCurve(0.22, 0.08, 0.20, 1.0, duration: 0.26)) {
+        // 3B. Settle the book into its exact shelf slot.
+        withAnimation(.timingCurve(0.20, 0.10, 0.20, 1.0, duration: 0.17)) {
             phase = .shelved
         }
 
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.sleep(for: .milliseconds(155))
         guard !Task.isCancelled else { return }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
+        AppHaptics.soft(intensity: 0.5)
 
         // 4. Pixel-locked zero-gap handoff: reveal real shelf book FIRST, then unmount overlay.
         onRevealShelfBook()
         if hasMeasuredTarget {
-            try? await Task.sleep(for: .milliseconds(34))
+            try? await Task.sleep(for: .milliseconds(24))
         } else {
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(.easeOut(duration: 0.10)) {
                 fallbackFadeOut = true
             }
-            try? await Task.sleep(for: .milliseconds(145))
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 }

@@ -18,10 +18,14 @@ final class PageTurnModesAuditFixesTests: XCTestCase {
             at: center, in: size, mode: .eInkFlash, tapZones: classic, tapPagingLayout: .standard
         ))
 
-        // Animated modes allow double-tap in the center non-paging zone,
-        // but suppress it in right/left edge page-turn zones for 0ms tap turns.
+        // Animated modes allow double-tap in the center non-paging zone when HUD is hidden,
+        // suppress it immediately when HUD is visible (0ms HUD dismiss),
+        // and suppress it in right/left edge page-turn zones for 0ms tap turns.
         XCTAssertTrue(ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
             at: center, in: size, mode: .cover, tapZones: classic, tapPagingLayout: .standard
+        ))
+        XCTAssertFalse(ReaderTapZoneHelper.shouldAllowDoubleTapSelection(
+            at: center, in: size, mode: .cover, tapZones: classic, tapPagingLayout: .standard, isHUDVisible: true
         ))
         let rightEdge = CGPoint(x: 360, y: 422)
         XCTAssertFalse(ReaderTapZoneHelper.shouldAllowDoubleTapSelection(

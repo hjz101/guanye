@@ -16,7 +16,7 @@ extension ReaderViewModel {
         if changedViewport || staleLayout {
             viewportSize = size
             guard renderedChapterIndex != nil else { return }
-            if currentChapterText.count >= 2500 {
+            if currentChapterText.count >= 1200 {
                 scheduleBackgroundRepagination(debounceMilliseconds: 0)
             } else {
                 typographyTask?.cancel()
@@ -85,7 +85,7 @@ extension ReaderViewModel {
             let bilingualTranslations = ChapterBilingualStore.shared.translations(for: self.book.id, chapterText: content)
             let effectiveSize = self.viewportSize.width > 40 ? self.viewportSize : CGSize(width: 390, height: 740)
 
-            if content.count >= 2500 {
+            if content.count >= 600 {
                 self.prepaginatedNeighbors.removeAll()
                 self.previousChapterLastPage = nil
                 self.nextChapterFirstPage = nil

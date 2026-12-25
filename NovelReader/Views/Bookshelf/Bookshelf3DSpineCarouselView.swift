@@ -155,6 +155,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
     /// Continuous scroll position in book-index units (unbounded for seamless infinite 360° rotation).
     @State private var scrollPosition: CGFloat = 0
     @State private var dragStartPosition: CGFloat? = nil
+    @State private var dragOriginX: CGFloat = 0
     @State private var lastHapticIndex: Int = 0
 
     private var count: Int { books.count }
@@ -211,7 +212,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                             isDark: colorScheme == .dark
                         )
                         .background {
-                            if item.isCenter && !isOpeningThis && !isClosingHidden {
+                            if item.isCenter && dragStartPosition == nil && !isOpeningThis && !isClosingHidden {
                                 Color.clear
                                     .onGeometryChange(for: CGRect.self) { proxy in
                                         proxy.frame(in: .global)
@@ -278,18 +279,26 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
                         if dragStartPosition == nil {
                             guard abs(value.translation.width) >= abs(value.translation.height) * 0.75 else { return }
                             dragStartPosition = scrollPosition
+                            dragOriginX = value.translation.width
                         }
                         guard let start = dragStartPosition else { return }
-                        let deltaBooks = -value.translation.width / dragPointsPerBook
-                        scrollPosition = start + deltaBooks
+                        let deltaBooks = -(value.translation.width - dragOriginX) / dragPointsPerBook
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            scrollPosition = start + deltaBooks
+                        }
                         fireHapticIfIndexChanged()
                     }
                     .onEnded { value in
                         guard let start = dragStartPosition else { return }
+                        let originX = dragOriginX
                         dragStartPosition = nil
+                        dragOriginX = 0
                         guard count > 1 else { return }
-                        let currentDelta = -value.translation.width / dragPointsPerBook
-                        let velocityDelta = (-value.predictedEndTranslation.width / dragPointsPerBook) - currentDelta
+                        let currentDelta = -(value.translation.width - originX) / dragPointsPerBook
+                        let velocityDelta = (-(value.predictedEndTranslation.width - originX) / dragPointsPerBook) - currentDelta
                         let clampedBoost = min(max(velocityDelta * 0.35, -3.0), 3.0)
                         let target = (start + currentDelta + clampedBoost).rounded()
                         snap(to: target)
@@ -330,7 +339,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
     }
 
     private func snap(to target: CGFloat) {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
             scrollPosition = target
         }
         fireHapticIfIndexChanged()
@@ -340,7 +349,7 @@ struct BookshelfKaleidoscopeCarouselView<MenuContent: View>: View {
         let idx = activeIndex
         guard idx != lastHapticIndex else { return }
         lastHapticIndex = idx
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        AppHaptics.light(intensity: 0.55)
     }
 }
 
@@ -414,13 +423,13 @@ struct Orbit3DArchivalBook: View {
         return palette.inkPrimary.opacity(alpha)
     }
 
-    private var verticalTitleChars: [String] {
+    private var verticalTitleText: String {
         let chars = Array(book.title)
         let maxChars = 8
         if chars.count > maxChars {
-            return chars.prefix(maxChars).map(String.init) + ["⋮"]
+            return (chars.prefix(maxChars).map(String.init) + ["⋮"]).joined(separator: "\n")
         }
-        return chars.map(String.init)
+        return chars.map(String.init).joined(separator: "\n")
     }
 
     private var archiveFooterCode: String {
@@ -507,7 +516,8 @@ struct Orbit3DArchivalBook: View {
                 }
             }
 
-            HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false, palette: palette)
+            OrbitMemoizedCoverArt(book: book, palette: palette)
+                .equatable()
                 .padding(.trailing, -4.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
@@ -591,15 +601,12 @@ struct Orbit3DArchivalBook: View {
 
             Spacer(minLength: 6)
 
-            VStack(spacing: 1) {
-                ForEach(Array(verticalTitleChars.enumerated()), id: \.offset) { _, ch in
-                    Text(ch)
-                        .font(.system(size: 10, weight: isFocused ? .semibold : .medium))
-                        .foregroundStyle(isFocused ? palette.inkPrimary : palette.inkSecondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 2)
+            Text(verticalTitleText)
+                .font(.system(size: 10, weight: isFocused ? .semibold : .medium))
+                .foregroundStyle(isFocused ? palette.inkPrimary : palette.inkSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(1)
+                .padding(.horizontal, 2)
 
             Spacer(minLength: 6)
 
@@ -635,5 +642,24 @@ struct Orbit3DArchivalBook: View {
             Rectangle()
                 .stroke(edgeStroke, lineWidth: 0.85)
         )
+    }
+}
+
+private struct OrbitMemoizedCoverArt: View, Equatable {
+    let book: Book
+    let palette: AppSkinPalette
+
+    nonisolated static func == (lhs: OrbitMemoizedCoverArt, rhs: OrbitMemoizedCoverArt) -> Bool {
+        lhs.book.id == rhs.book.id
+            && lhs.book.title == rhs.book.title
+            && lhs.book.author == rhs.book.author
+            && lhs.book.coverLocalPath == rhs.book.coverLocalPath
+            && lhs.book.coverRemoteURL == rhs.book.coverRemoteURL
+            && lhs.palette.isDarkAppearance == rhs.palette.isDarkAppearance
+            && lhs.palette.accent == rhs.palette.accent
+    }
+
+    var body: some View {
+        HardcoverBookView(book: book, showBellyBand: false, cornerRadius: 3, showShadow: false, palette: palette)
     }
 }

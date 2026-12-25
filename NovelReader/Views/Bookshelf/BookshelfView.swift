@@ -303,7 +303,8 @@ struct BookshelfView: View {
     }
 
     private var bookshelfPresentationsStage: some View {
-        AnyView(bookshelfCanvasStage)
+        let snapshot = makeShelfDerivedSnapshot()
+        return AnyView(bookshelfCanvasStage(snapshot: snapshot))
             .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem, let targetBook = coverPickingBook else { return }
@@ -368,7 +369,7 @@ struct BookshelfView: View {
                 bookshelfSheetContent(for: route)
             }
             .modifier(ReadingWidgetSnapshotModifier(
-                books: books,
+                books: snapshot.shelfBooks,
                 publisher: widgetPublisher,
                 redactForPrivacyLock: settings.appLockEnabled
             ))
@@ -395,28 +396,28 @@ struct BookshelfView: View {
             }
     }
 
-    private var bookshelfCanvasStage: some View {
-        ZStack {
+    private func bookshelfCanvasStage(snapshot: ShelfDerivedSnapshot) -> some View {
+        let shelfEmpty = snapshot.shelfBooks.isEmpty
+        return ZStack {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
             Group {
-                if books.isEmpty {
+                if shelfEmpty {
                     AnyView(emptyStudyView)
                         .transition(.opacity)
                 } else {
-                    AnyView(bookshelfScrollStage)
+                    AnyView(bookshelfScrollStage(snapshot: snapshot))
                         .transition(.opacity)
                 }
             }
-            .animation(AppMotion.gentle, value: books.isEmpty)
+            .animation(AppMotion.gentle, value: shelfEmpty)
             .tabForegroundEntrance(for: .bookshelf)
         }
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private var bookshelfScrollStage: some View {
-        let snapshot = makeShelfDerivedSnapshot()
-        return ScrollView {
+    private func bookshelfScrollStage(snapshot: ShelfDerivedSnapshot) -> some View {
+        ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 AnyView(studyHeader(snapshot: snapshot))
 
@@ -571,7 +572,7 @@ struct BookshelfView: View {
         withAnimation(AppMotion.fluid) {
             settings.shelfShowcaseFullscreen.toggle()
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        AppHaptics.light(intensity: 0.55)
     }
 
     @ViewBuilder

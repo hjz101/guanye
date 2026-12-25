@@ -125,6 +125,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     /// Continuous unbounded scroll position in book-index units for seamless infinite looping.
     @State private var scrollPosition: CGFloat = 0
     @State private var dragStartPosition: CGFloat? = nil
+    @State private var dragOriginX: CGFloat = 0
     @State private var lastHapticIndex: Int = 0
 
     private let dragPointsPerBook: CGFloat = 68
@@ -181,8 +182,9 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         palette: palette,
                         isDark: colorScheme == .dark
                     )
+                    .equatable()
                     .background {
-                        if item.isCenter && !isOpeningThis && !isClosingHidden {
+                        if item.isCenter && dragStartPosition == nil && !isOpeningThis && !isClosingHidden {
                             Color.clear
                                 .onGeometryChange(for: CGRect.self) { proxy in
                                     proxy.frame(in: .global)
@@ -247,18 +249,26 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
                         if dragStartPosition == nil {
                             guard abs(value.translation.width) >= abs(value.translation.height) * 0.78 else { return }
                             dragStartPosition = scrollPosition
+                            dragOriginX = value.translation.width
                         }
                         guard let start = dragStartPosition else { return }
-                        let deltaBooks = -value.translation.width / dragPointsPerBook
-                        scrollPosition = start + deltaBooks
+                        let deltaBooks = -(value.translation.width - dragOriginX) / dragPointsPerBook
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            scrollPosition = start + deltaBooks
+                        }
                         fireHapticIfIndexChanged()
                     }
                     .onEnded { value in
                         guard let start = dragStartPosition else { return }
+                        let originX = dragOriginX
                         dragStartPosition = nil
+                        dragOriginX = 0
                         guard count > 1 else { return }
-                        let currentDelta = -value.translation.width / dragPointsPerBook
-                        let velocityDelta = (-value.predictedEndTranslation.width / dragPointsPerBook) - currentDelta
+                        let currentDelta = -(value.translation.width - originX) / dragPointsPerBook
+                        let velocityDelta = (-(value.predictedEndTranslation.width - originX) / dragPointsPerBook) - currentDelta
                         let clampedBoost = min(max(velocityDelta * 0.35, -2.5), 2.5)
                         let target = (start + currentDelta + clampedBoost).rounded()
                         snap(to: target)
@@ -299,7 +309,7 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
     }
 
     private func snap(to target: CGFloat) {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             scrollPosition = target
         }
         fireHapticIfIndexChanged()
@@ -309,18 +319,33 @@ struct Bookshelf3DSpineCarouselView<MenuContent: View>: View {
         let idx = activeIndex
         guard idx != lastHapticIndex else { return }
         lastHapticIndex = idx
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        AppHaptics.light(intensity: 0.55)
     }
 }
 
 // MARK: - Single 3D Isometric Archival Book Slipcase
 
-struct Archive3DBookBox: View {
+struct Archive3DBookBox: View, Equatable {
     let book: Book
     let displayNumber: Int
     let isLifted: Bool
     let palette: AppSkinPalette
     let isDark: Bool
+
+    nonisolated static func == (lhs: Archive3DBookBox, rhs: Archive3DBookBox) -> Bool {
+        lhs.book.id == rhs.book.id
+            && lhs.displayNumber == rhs.displayNumber
+            && lhs.isLifted == rhs.isLifted
+            && lhs.isDark == rhs.isDark
+            && lhs.book.title == rhs.book.title
+            && lhs.book.coverLocalPath == rhs.book.coverLocalPath
+            && lhs.book.coverRemoteURL == rhs.book.coverRemoteURL
+            && lhs.book.unreadUpdateCount == rhs.book.unreadUpdateCount
+            && lhs.book.totalChapters == rhs.book.totalChapters
+            && lhs.book.currentChapterIndex == rhs.book.currentChapterIndex
+            && lhs.palette.accent == rhs.palette.accent
+            && lhs.palette.cardSurface == rhs.palette.cardSurface
+    }
 
     static let intrinsicSpineWidth: CGFloat = 26
     static let intrinsicCoverRawWidth: CGFloat = 122
@@ -354,13 +379,13 @@ struct Archive3DBookBox: View {
         isDark ? palette.inkPrimary.opacity(isLifted ? 0.28 : 0.14) : palette.inkPrimary.opacity(isLifted ? 0.24 : 0.12)
     }
 
-    private var verticalTitleChars: [String] {
+    private var verticalTitleText: String {
         let chars = Array(book.title)
         let maxChars = 9
         if chars.count > maxChars {
-            return chars.prefix(maxChars).map(String.init) + ["⋮"]
+            return (chars.prefix(maxChars).map(String.init) + ["⋮"]).joined(separator: "\n")
         }
-        return chars.map(String.init)
+        return chars.map(String.init).joined(separator: "\n")
     }
 
     private var archiveFooterCode: String {
@@ -431,15 +456,12 @@ struct Archive3DBookBox: View {
 
             Spacer(minLength: 8)
 
-            VStack(spacing: 1) {
-                ForEach(Array(verticalTitleChars.enumerated()), id: \.offset) { _, ch in
-                    Text(ch)
-                        .font(.system(size: 10.5, weight: isLifted ? .semibold : .medium))
-                        .foregroundStyle(isLifted ? palette.inkPrimary : palette.inkSecondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 2)
+            Text(verticalTitleText)
+                .font(.system(size: 10.5, weight: isLifted ? .semibold : .medium))
+                .foregroundStyle(isLifted ? palette.inkPrimary : palette.inkSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(1)
+                .padding(.horizontal, 2)
 
             Spacer(minLength: 8)
 

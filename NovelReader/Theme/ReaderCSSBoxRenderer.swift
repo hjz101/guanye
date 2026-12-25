@@ -605,8 +605,33 @@ final class ReaderCSSRasterImageCache: @unchecked Sendable {
         return c
     }()
 
+    /// Constant-time O(1) fingerprint sampling head, midpoint, and tail bytes so 50–200 KB embedded
+    /// base64 PNG ornaments never scan full buffers on every card render.
+    private nonisolated static func fastCacheKey(for data: Data) -> NSString {
+        let count = data.count
+        guard count > 0 else { return "0" }
+        let digest: UInt64 = data.withUnsafeBytes { raw in
+            var h: UInt64 = UInt64(count) &* 0x9E3779B97F4A7C15
+            let span = min(8, count)
+            for i in 0..<span {
+                h = (h &<< 7) ^ (h &>> 3) ^ UInt64(raw[i])
+            }
+            let mid = count / 2
+            let midEnd = min(count, mid + 8)
+            for i in mid..<midEnd {
+                h = (h &<< 7) ^ (h &>> 3) ^ UInt64(raw[i])
+            }
+            let tailStart = max(0, count - 8)
+            for i in tailStart..<count {
+                h = (h &<< 7) ^ (h &>> 3) ^ UInt64(raw[i])
+            }
+            return h
+        }
+        return "\(count)_\(String(digest, radix: 16))" as NSString
+    }
+
     nonisolated func image(for data: Data) -> UIImage? {
-        let key = "\(data.hashValue)|\(data.count)" as NSString
+        let key = Self.fastCacheKey(for: data)
         if let cached = cache.object(forKey: key) {
             return cached
         }

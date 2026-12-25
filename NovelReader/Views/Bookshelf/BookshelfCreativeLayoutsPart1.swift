@@ -350,26 +350,35 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
             .frame(height: stageHeight)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 12)
+                DragGesture(minimumDistance: 10)
                     .onChanged { value in
                         let primary = abs(value.translation.width) > abs(value.translation.height)
                             ? value.translation.width
                             : value.translation.height
-                        dragOffset = primary
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            dragOffset = primary
+                        }
                     }
                     .onEnded { value in
                         let primary = abs(value.translation.width) > abs(value.translation.height)
                             ? value.translation.width
                             : value.translation.height
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        let predicted = abs(value.predictedEndTranslation.width) > abs(value.predictedEndTranslation.height)
+                            ? value.predictedEndTranslation.width
+                            : value.predictedEndTranslation.height
+                        let effective = primary + (predicted - primary) * 0.35
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                             dragOffset = 0
                             if count > 1 {
-                                if primary < -36 {
+                                if effective < -32 {
                                     activeIndex = (safeIndex + 1) % count
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                                } else if primary > 36 {
+                                    AppHaptics.light(intensity: 0.6)
+                                } else if effective > 32 {
                                     activeIndex = (safeIndex - 1 + count) % count
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                                    AppHaptics.light(intensity: 0.6)
                                 }
                             }
                         }
@@ -400,10 +409,10 @@ struct BookshelfVinylCrateView<MenuContent: View>: View {
     }
 
     private func step(to target: Int) {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             activeIndex = target
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+        AppHaptics.light(intensity: 0.6)
     }
 }
 
@@ -421,6 +430,7 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var scrollPosition: CGFloat = 0
     @State private var dragStart: CGFloat? = nil
+    @State private var dragOriginX: CGFloat = 0
     @State private var lastHaptic: Int = 0
 
     private var isWide: Bool { horizontalSizeClass == .regular }
@@ -554,28 +564,36 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
             .padding(.horizontal, -18)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 10)
+                DragGesture(minimumDistance: 8)
                     .onChanged { value in
                         guard count > 1 else { return }
                         if dragStart == nil {
-                            guard abs(value.translation.width) >= abs(value.translation.height) * 0.85 else { return }
+                            guard abs(value.translation.width) >= abs(value.translation.height) * 0.82 else { return }
                             dragStart = scrollPosition
+                            dragOriginX = value.translation.width
                         }
                         guard let start = dragStart else { return }
-                        let delta = min(max(-value.translation.width / 88, -3.5), 3.5)
+                        let delta = min(max(-(value.translation.width - dragOriginX) / 84, -3.5), 3.5)
                         var next = start + delta
                         if !isLooping {
                             next = min(max(-0.25, next), CGFloat(count - 1) + 0.25)
                         }
-                        scrollPosition = next
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            scrollPosition = next
+                        }
                         fireHapticIfChanged()
                     }
                     .onEnded { value in
                         guard let start = dragStart else { return }
+                        let originX = dragOriginX
                         dragStart = nil
+                        dragOriginX = 0
                         guard count > 1 else { return }
-                        let delta = min(max(-value.translation.width / 88, -3.5), 3.5)
-                        let boost = min(max(((-value.predictedEndTranslation.width / 88) - delta) * 0.3, -1.2), 1.2)
+                        let delta = min(max(-(value.translation.width - originX) / 84, -3.5), 3.5)
+                        let boost = min(max(((-(value.predictedEndTranslation.width - originX) / 84) - delta) * 0.32, -1.5), 1.5)
                         let raw = (start + delta + boost).rounded()
                         let target = isLooping ? raw : min(max(0, raw), CGFloat(count - 1))
                         snap(to: target)
@@ -609,7 +627,7 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
     }
 
     private func snap(to target: CGFloat) {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             scrollPosition = target
         }
         fireHapticIfChanged()
@@ -619,7 +637,7 @@ struct BookshelfCoverFlowArcView<MenuContent: View>: View {
         let idx = activeIndex
         guard idx != lastHaptic else { return }
         lastHaptic = idx
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        AppHaptics.light(intensity: 0.55)
     }
 }
 
@@ -784,20 +802,27 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 12)
+                DragGesture(minimumDistance: 10)
                     .onChanged { value in
-                        dragY = value.translation.height
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            dragY = value.translation.height
+                        }
                     }
                     .onEnded { value in
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        let effectiveH = value.translation.height + (value.predictedEndTranslation.height - value.translation.height) * 0.3
+                        let effectiveW = value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.3
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                             dragY = 0
                             if count > 1 {
-                                if value.translation.height > 32 || value.translation.width < -36 {
+                                if effectiveH > 28 || effectiveW < -32 {
                                     activeIndex = (safeIndex + 1) % count
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                                } else if value.translation.height < -32 || value.translation.width > 36 {
+                                    AppHaptics.light(intensity: 0.6)
+                                } else if effectiveH < -28 || effectiveW > 32 {
                                     activeIndex = (safeIndex - 1 + count) % count
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                                    AppHaptics.light(intensity: 0.6)
                                 }
                             }
                         }
@@ -828,9 +853,9 @@ struct BookshelfIndexCardBoxView<MenuContent: View>: View {
     }
 
     private func step(to target: Int) {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             activeIndex = target
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+        AppHaptics.light(intensity: 0.6)
     }
 }

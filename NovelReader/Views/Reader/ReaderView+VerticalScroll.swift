@@ -124,7 +124,7 @@ extension ReaderView {
 
         let activeMarginWidgets: [ReaderFreeMarginWidget] = {
             if cfg.headerFooterStyle.layoutMode == .freeCanvas {
-                return cfg.headerFooterStyle.activeFreeWidgets(isChapterFirstPage: vm.currentPageIndex == 0)
+                return cfg.headerFooterStyle.activeFreeWidgets(isChapterFirstPage: false)
             }
             return cfg.headerFooterStyle.seededFreeWidgetsFromClassic()
         }()
@@ -247,20 +247,10 @@ extension ReaderView {
             .animation(AppMotion.snappy, value: teleprompter.isActive)
             .overlay {
                 if !isEditingFreeMargins {
-                    ReaderMarginStatusOverlay(
+                    VerticalScrollMarginStatusHost(
+                        vm: vm,
+                        bookTitle: book.title,
                         headerFooter: cfg.headerFooterStyle,
-                        displayContext: ReaderMarginDisplayContext(
-                            bookTitle: book.title,
-                            chapterTitle: vm.currentChapterTitle,
-                            pageIndex: vm.currentPageIndex,
-                            pageCount: max(1, vm.pageSlices.count),
-                            chapterIndex: vm.currentChapterIndex,
-                            totalChapters: max(1, vm.chapters.count),
-                            chapterProgressText: vm.chapterProgressText,
-                            sessionReadingMinutes: ReaderStatusTicker.shared.snapshot.sessionReadingMinutes,
-                            remainingChapterMinutes: max(1, Int(ceil(Double(max(1, vm.pageSlices.count - vm.currentPageIndex)) * 0.5))),
-                            chapterProgressFractionOverride: vm.verticalChapterProgressFraction
-                        ),
                         textColor: settings.effectiveTextColor,
                         leftMargin: CGFloat(settings.leftMargin),
                         rightMargin: CGFloat(settings.rightMargin),
@@ -938,5 +928,40 @@ extension ReaderView {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Isolates `@Observable` `ReaderViewModel` reading-progress reads (`currentPageIndex`,
+/// `currentVerticalParagraphIndex`, `currentCharOffset`) strictly to the 20pt margin status chrome
+/// so 120Hz vertical scrolling never invalidates `ReaderView` or re-diffs `LazyVStack` paragraphs.
+private struct VerticalScrollMarginStatusHost: View {
+    let vm: ReaderViewModel
+    let bookTitle: String
+    let headerFooter: ReaderHeaderFooterConfig
+    let textColor: Color
+    let leftMargin: CGFloat
+    let rightMargin: CGFloat
+    let showTimeAndBattery: Bool
+
+    var body: some View {
+        ReaderMarginStatusOverlay(
+            headerFooter: headerFooter,
+            displayContext: ReaderMarginDisplayContext(
+                bookTitle: bookTitle,
+                chapterTitle: vm.currentChapterTitle,
+                pageIndex: vm.currentPageIndex,
+                pageCount: max(1, vm.pageSlices.count),
+                chapterIndex: vm.currentChapterIndex,
+                totalChapters: max(1, vm.chapters.count),
+                chapterProgressText: vm.chapterProgressText,
+                sessionReadingMinutes: ReaderStatusTicker.shared.snapshot.sessionReadingMinutes,
+                remainingChapterMinutes: max(1, Int(ceil(Double(max(1, vm.pageSlices.count - vm.currentPageIndex)) * 0.5))),
+                chapterProgressFractionOverride: vm.verticalChapterProgressFraction
+            ),
+            textColor: textColor,
+            leftMargin: leftMargin,
+            rightMargin: rightMargin,
+            showTimeAndBattery: showTimeAndBattery
+        )
     }
 }

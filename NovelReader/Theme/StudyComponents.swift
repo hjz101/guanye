@@ -580,7 +580,8 @@ struct ThemedCardOrnamentHostView: View {
             ThemedCardSVGOrnamentView(
                 svgXML: svg,
                 position: compiled.decorationPosition,
-                palette: palette
+                palette: palette,
+                precompiledImage: compiled.precompiledOrnamentImage
             )
         }
     }
@@ -683,8 +684,12 @@ struct ThemedCardSVGOrnamentView: View {
     let svgXML: String
     let position: SettingsCardDecorationPosition
     let palette: AppSkinPalette
+    var precompiledImage: UIImage? = nil
 
     private var ornamentImage: UIImage? {
+        if let precompiledImage {
+            return precompiledImage
+        }
         let normalizedXML = svgXML.replacingOccurrences(of: "{{accent}}", with: "var(--accent)")
         guard let cleaned = ReaderSVGRenderer.extractSVGXML(from: normalizedXML) else { return nil }
         let trait = UITraitCollection(userInterfaceStyle: palette.isDarkAppearance ? .dark : .light)
@@ -742,11 +747,49 @@ struct ThemedCardSVGOrnamentView: View {
 
 enum AppMotion {
     /// Crisp, responsive spring for HUD islands, pills, tabs, and filter transitions.
-    static let snappy: Animation = .spring(response: 0.30, dampingFraction: 0.86)
+    static let snappy: Animation = .spring(response: 0.26, dampingFraction: 0.88)
     /// Slightly softer spring for layout switches, cards, and modals.
-    static let fluid: Animation = .spring(response: 0.38, dampingFraction: 0.86)
+    static let fluid: Animation = .spring(response: 0.34, dampingFraction: 0.88)
     /// Calm crossfade for theme palettes, loading-to-content reveals, and overlays.
-    static let gentle: Animation = .easeInOut(duration: 0.24)
+    static let gentle: Animation = .easeInOut(duration: 0.20)
+}
+
+/// Pre-warmed shared haptic generators eliminating per-frame `UIImpactFeedbackGenerator`
+/// allocation & CoreHaptics XPC setup stalls inside 120Hz drag/tap handlers.
+@MainActor
+enum AppHaptics {
+    private static let lightGenerator: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .light)
+        g.prepare()
+        return g
+    }()
+
+    private static let softGenerator: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .soft)
+        g.prepare()
+        return g
+    }()
+
+    private static let mediumGenerator: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .medium)
+        g.prepare()
+        return g
+    }()
+
+    static func light(intensity: CGFloat = 1.0) {
+        lightGenerator.impactOccurred(intensity: intensity)
+        lightGenerator.prepare()
+    }
+
+    static func soft(intensity: CGFloat = 1.0) {
+        softGenerator.impactOccurred(intensity: intensity)
+        softGenerator.prepare()
+    }
+
+    static func medium(intensity: CGFloat = 1.0) {
+        mediumGenerator.impactOccurred(intensity: intensity)
+        mediumGenerator.prepare()
+    }
 }
 
 /// Subtle tactile spring press feedback for cards and interactive rows without altering layout.

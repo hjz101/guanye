@@ -864,6 +864,7 @@ struct ReaderView: View {
                                     }
                                 },
                                 hasActiveTextSelection: selectedText != nil,
+                                isHUDVisible: showHUD
                             )
                         } else {
                             ReaderPageViewControllerRepresentable(
@@ -960,6 +961,7 @@ struct ReaderView: View {
                                     }
                                 },
                                 hasActiveTextSelection: selectedText != nil,
+                                isHUDVisible: showHUD
                             )
                         }
                     }

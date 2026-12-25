@@ -15,6 +15,7 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeIndex: Int = 0
+    @State private var dragX: CGFloat = 0
 
     private var isWide: Bool { horizontalSizeClass == .regular }
     private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
@@ -60,6 +61,12 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
                     if list.indices.contains(safeIndex) {
                         centerScreenPanel(book: list[safeIndex])
                             .id(list[safeIndex].id)
+                            .offset(x: min(max(dragX * 0.42, -52), 52))
+                            .rotation3DEffect(
+                                .degrees(Double(min(max(dragX / 8.0, -14), 14))),
+                                axis: (x: 0, y: 1, z: 0),
+                                perspective: 0.45
+                            )
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                             .onTapGesture { onOpenBook(list[safeIndex]) }
                             .bookshelfBookLongPress(for: list[safeIndex]) { contextMenuBuilder(list[safeIndex]) }
@@ -97,12 +104,25 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
             .frame(height: stageHeight)
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 14)
+                DragGesture(minimumDistance: 10)
+                    .onChanged { value in
+                        guard count > 1, abs(value.translation.width) >= abs(value.translation.height) * 0.8 else { return }
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            dragX = value.translation.width
+                        }
+                    }
                     .onEnded { value in
-                        guard count > 1, abs(value.translation.width) > abs(value.translation.height) else { return }
-                        if value.translation.width < -32 {
+                        let effectiveX = value.translation.width + (value.predictedEndTranslation.width - value.translation.width) * 0.32
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                            dragX = 0
+                        }
+                        guard count > 1, abs(value.translation.width) >= abs(value.translation.height) * 0.8 else { return }
+                        if effectiveX < -28 {
                             selectIndex((safeIndex + 1) % count)
-                        } else if value.translation.width > 32 {
+                        } else if effectiveX > 28 {
                             selectIndex((safeIndex - 1 + count) % count)
                         }
                     }
@@ -201,10 +221,10 @@ struct BookshelfFoldingScreenView<MenuContent: View>: View {
     }
 
     private func selectIndex(_ target: Int) {
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             activeIndex = target
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        AppHaptics.light(intensity: 0.55)
     }
 }
 
@@ -222,6 +242,7 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var rotationAngle: Double = 0
     @State private var dragStartAngle: Double? = nil
+    @State private var dragOriginX: CGFloat = 0
     @State private var lastHapticSector: Int = 0
 
     private var isWide: Bool { horizontalSizeClass == .regular }
@@ -301,22 +322,30 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                         if dragStartAngle == nil {
                             guard abs(value.translation.width) >= abs(value.translation.height) * 0.8 else { return }
                             dragStartAngle = rotationAngle
+                            dragOriginX = value.translation.width
                         }
                         guard let start = dragStartAngle else { return }
-                        rotationAngle = start + Double(value.translation.width) * 0.72
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            rotationAngle = start + Double(value.translation.width - dragOriginX) * 0.72
+                        }
                         let sector = Int((rotationAngle / 45.0).rounded())
                         if sector != lastHapticSector {
                             lastHapticSector = sector
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
+                            AppHaptics.light(intensity: 0.45)
                         }
                     }
                     .onEnded { value in
                         guard let start = dragStartAngle else { return }
+                        let originX = dragOriginX
                         dragStartAngle = nil
-                        let predicted = start + Double(value.predictedEndTranslation.width) * 0.72
+                        dragOriginX = 0
+                        let predicted = start + Double(value.predictedEndTranslation.width - originX) * 0.72
                         let step = stepDegrees
                         let snapped = (predicted / step).rounded() * step
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
                             rotationAngle = snapped
                         }
                     }
@@ -337,10 +366,10 @@ struct BookshelfRotatingTowerView<MenuContent: View>: View {
                     onToggleFullscreen: onToggleFullscreen,
                     onOpenBook: onOpenBook,
                     onStep: { delta in
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
                             rotationAngle -= Double(delta) * stepDegrees
                         }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+                        AppHaptics.light(intensity: 0.55)
                     },
                     contextMenuBuilder: contextMenuBuilder
                 )
@@ -574,6 +603,7 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
     @State private var activeIndex: Int = 0
     @State private var orbitPhase: Double = 0
     @State private var dragStartPhase: Double? = nil
+    @State private var dragOriginX: CGFloat = 0
 
     private var isWide: Bool { horizontalSizeClass == .regular }
     private var featured: [Book] { isFullscreen ? books : Array(books.prefix(isWide ? 16 : 12)) }
@@ -643,10 +673,10 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                     .offset(x: x, y: y)
                     .zIndex(depthFactor > 0.65 ? 12 : 2)
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
                             activeIndex = item.bookIndex
                         }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                        AppHaptics.light(intensity: 0.6)
                     }
                     .bookshelfBookLongPress(for: item.book) { contextMenuBuilder(item.book) }
                 }
@@ -683,12 +713,27 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                         if dragStartPhase == nil {
                             guard abs(value.translation.width) >= abs(value.translation.height) * 0.7 else { return }
                             dragStartPhase = orbitPhase
+                            dragOriginX = value.translation.width
                         }
                         guard let start = dragStartPhase else { return }
-                        orbitPhase = start + Double(value.translation.width) * 0.55
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.isContinuous = true
+                        withTransaction(tx) {
+                            orbitPhase = start + Double(value.translation.width - dragOriginX) * 0.55
+                        }
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
+                        if let start = dragStartPhase {
+                            let originX = dragOriginX
+                            let current = start + Double(value.translation.width - originX) * 0.55
+                            let inertia = Double(value.predictedEndTranslation.width - value.translation.width) * 0.18
+                            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                                orbitPhase = current + min(max(inertia, -72), 72)
+                            }
+                        }
                         dragStartPhase = nil
+                        dragOriginX = 0
                     }
             )
 
@@ -707,11 +752,11 @@ struct BookshelfOrbitalView<MenuContent: View>: View {
                     onOpenBook: onOpenBook,
                     onStep: { delta in
                         guard count > 1 else { return }
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
                             activeIndex = (safeIndex + delta + count) % count
                             orbitPhase += Double(delta) * 42
                         }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+                        AppHaptics.light(intensity: 0.55)
                     },
                     contextMenuBuilder: contextMenuBuilder
                 )

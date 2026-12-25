@@ -3,41 +3,64 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension BookshelfView {
-    func openBook(_ book: Book, zoomSourceID: String) {
-        let firstChapterURL: String = {
-            guard book.sourceType.isLegadoBacked,
-                  !book.isAudioBook, !book.isMangaBook, !book.isVideoBook else { return "" }
-            let bookID = book.id
-            var descriptor = FetchDescriptor<Chapter>(
-                predicate: #Predicate<Chapter> { $0.book?.id == bookID },
-                sortBy: [SortDescriptor(\.index)]
-            )
-            descriptor.fetchLimit = 1
-            return (try? modelContext.fetch(descriptor).first)?.url ?? ""
-        }()
-        let isAudio = book.isAudioBook
-            || LegadoProvider.isAudioBookURL(book.bookURL)
-            || LegadoProvider.isAudioBookURL(book.tocURL)
-            || LegadoProvider.isAudioBookURL(firstChapterURL)
-        let isManga = !isAudio && (
-            book.isMangaBook
-                || LegadoProvider.isMangaBookURL(book.bookURL)
-                || LegadoProvider.isMangaBookURL(book.tocURL)
-                || LegadoProvider.isMangaBookURL(firstChapterURL)
+    /// Session cache avoiding repeated synchronous SQLite `Chapter` & `BookSourceRecord` fetches
+    /// on the touch frame when opening `.legadoSource` novels.
+    @MainActor
+    private static var openBookMediaCache: [String: BookMediaCategory] = [:]
+
+    private func resolveOpenMediaCategory(for book: Book) -> BookMediaCategory {
+        if book.isAudioBook { return .audio }
+        if book.isMangaBook { return .manga }
+        if book.isVideoBook { return .video }
+        guard book.sourceType.isLegadoBacked else { return .novel }
+
+        let cacheKey = "\(book.id.uuidString)|\(book.sourceTypeRaw)|\(book.sourceIdentifier)|\(book.totalChapters)"
+        if let cached = Self.openBookMediaCache[cacheKey] {
+            return cached
+        }
+
+        let urlCategory = book.resolvedMediaCategory
+        if urlCategory != .novel {
+            Self.openBookMediaCache[cacheKey] = urlCategory
+            return urlCategory
+        }
+
+        let bookID = book.id
+        var descriptor = FetchDescriptor<Chapter>(
+            predicate: #Predicate<Chapter> { $0.book?.id == bookID },
+            sortBy: [SortDescriptor(\.index)]
         )
-        let linkedSourceIsVideo: Bool = {
-            guard book.sourceType == .legadoSource, !book.sourceIdentifier.isEmpty else { return false }
+        descriptor.fetchLimit = 1
+        let firstChapterURL = (try? modelContext.fetch(descriptor).first)?.url ?? ""
+
+        let resolved: BookMediaCategory
+        if LegadoProvider.isAudioBookURL(firstChapterURL) {
+            resolved = .audio
+        } else if LegadoProvider.isMangaBookURL(firstChapterURL) {
+            resolved = .manga
+        } else if LegadoProvider.isVideoBookURL(firstChapterURL) {
+            resolved = .video
+        } else if book.sourceType == .legadoSource, !book.sourceIdentifier.isEmpty {
             let sourceURL = book.sourceIdentifier
             let query = FetchDescriptor<BookSourceRecord>(predicate: #Predicate { $0.sourceURL == sourceURL })
-            return (try? modelContext.fetch(query).first)?.parsedSource?.isVideoSource == true
-        }()
-        let isVideo = !isAudio && !isManga && (
-            book.isVideoBook
-                || linkedSourceIsVideo
-                || LegadoProvider.isVideoBookURL(book.bookURL)
-                || LegadoProvider.isVideoBookURL(book.tocURL)
-                || LegadoProvider.isVideoBookURL(firstChapterURL)
-        )
+            let isVideoSource = (try? modelContext.fetch(query).first)?.parsedSource?.isVideoSource == true
+            resolved = isVideoSource ? .video : .novel
+        } else {
+            resolved = .novel
+        }
+
+        if Self.openBookMediaCache.count > 256 {
+            Self.openBookMediaCache.removeAll(keepingCapacity: true)
+        }
+        Self.openBookMediaCache[cacheKey] = resolved
+        return resolved
+    }
+
+    func openBook(_ book: Book, zoomSourceID: String) {
+        let media = resolveOpenMediaCategory(for: book)
+        let isAudio = (media == .audio)
+        let isManga = (media == .manga)
+        let isVideo = (media == .video)
 
         if isAudio {
             if !book.isAudioBook {

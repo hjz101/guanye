@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import NovelReader
 
 struct AppOptimizationTests {
@@ -311,6 +312,7 @@ struct AppOptimizationTests {
             return
         }
         #expect(store.hiddenClosingBookID == book.id)
+        #expect(store.isClosingBlockingTouches == true)
         #expect(store.closingRequest?.anchor?.frame == rect)
 
         store.triggerDismissReader(for: requestID)
@@ -323,5 +325,42 @@ struct AppOptimizationTests {
 
         store.completeClosing(for: requestID)
         #expect(store.closingRequest == nil)
+        #expect(store.isClosingBlockingTouches == false)
+    }
+
+    @Test func precompiledOrnamentAndRasterFastKeyAndThumbnailWarmupHitCache() throws {
+        var sc = SettingsCardThemeConfig()
+        sc.decorationSVG = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="{{accent}}"/></svg>"#
+        let compiled = CompiledCardSurfaceStyle.compile(
+            settingsCard: sc,
+            isDarkAppearance: true,
+            accent: .red,
+            inkPrimary: .white,
+            inkSecondary: .gray,
+            cardSurface: .black,
+            cardBorder: .gray,
+            cardBorderWidth: 1,
+            cardOpacity: 0.9
+        )
+        #expect(compiled.precompiledOrnamentImage != nil)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24))
+        let samplePNG = renderer.pngData { ctx in
+            UIColor.systemRed.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        let img1 = ReaderCSSRasterImageCache.shared.image(for: samplePNG)
+        let img2 = ReaderCSSRasterImageCache.shared.image(for: samplePNG)
+        #expect(img1 != nil)
+        #expect(img1 === img2)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ThemeWarmupTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let assetStore = ThemeAssetStore(directoryURL: tempDir)
+        let savedIcon = try assetStore.saveRawAssetData(samplePNG, preferredExtension: "png")
+        #expect(assetStore.cachedThumbnail(named: savedIcon, maxPixelSize: 96) == nil)
+        let warmed = assetStore.warmThumbnailSynchronously(named: savedIcon, maxPixelSize: 96)
+        #expect(warmed != nil)
+        #expect(assetStore.cachedThumbnail(named: savedIcon, maxPixelSize: 96) != nil)
     }
 }

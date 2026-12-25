@@ -123,13 +123,14 @@ private struct TabForegroundEntranceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let settled = isSettled
-        let dx: CGFloat = settled ? 0 : (transition.horizontalDirection * 18)
-        let dy: CGFloat = settled ? 0 : (transition.horizontalDirection == 0 ? 10 : 0)
+        let dx: CGFloat = settled ? 0 : (transition.horizontalDirection * 7)
+        let dy: CGFloat = settled ? 0 : (transition.horizontalDirection == 0 ? 4 : 0)
         content
             .offset(x: dx, y: dy)
-            .opacity(settled ? 1 : 0)
+            // Keep incoming tab content immediately visible on frame 0 (never blank to opacity 0).
+            .opacity(settled ? 1 : 0.96)
             .animation(
-                settled ? .spring(response: 0.25, dampingFraction: 0.90) : nil,
+                settled ? .spring(response: 0.19, dampingFraction: 0.92) : nil,
                 value: settled
             )
             .onAppear {
@@ -148,7 +149,6 @@ private struct TabForegroundEntranceModifier: ViewModifier {
 
     private func scheduleSettle(for token: Int) {
         Task { @MainActor in
-            await Task.yield()
             settledToken = token
         }
     }
@@ -827,7 +827,7 @@ struct MainTabView: View {
             }
 
             ZStack {
-                StudyCanvasBackgroundView(palette: palette)
+                palette.canvasTop
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
 
@@ -1193,6 +1193,22 @@ struct MainTabView: View {
         searchSubmitToken = UUID()
     }
 
+    /// Short-circuits parent-driven SwiftUI diffing into hidden background tabs while keeping their
+    /// `NavigationStack` path & scroll position alive in memory.
+    private struct InactiveTabHost<Content: View>: View, Equatable {
+        let active: Bool
+        let themeKey: String
+        let content: Content
+
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+            !lhs.active && !rhs.active && lhs.themeKey == rhs.themeKey
+        }
+
+        var body: some View {
+            content
+        }
+    }
+
     @ViewBuilder
     private func tabRootPage<Content: View>(
         for tab: RootTab,
@@ -1200,12 +1216,13 @@ struct MainTabView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         if active || visitedTabs.contains(tab) {
-            // Instant tab swap (matching native iOS TabView): animating scale/opacity on a
-            // NavigationStack clips its top/bottom safe-area bleed mid-transition and causes
-            // full-screen ghosting + Liquid Glass backdrop flicker.
-            content()
+            let themeKey = "\(themeManager.activePackID)|\(colorScheme == .dark ? "d" : "l")"
+            // Instant tab swap (matching native iOS TabView): pass `tabTransitionState` only to the
+            // active tab so switching between two tabs never invalidates the other 4 hidden tabs.
+            InactiveTabHost(active: active, themeKey: themeKey, content: content())
+                .equatable()
                 .environment(\.dockOwnerTab, tab)
-                .environment(\.tabTransitionState, tabTransitionState)
+                .environment(\.tabTransitionState, active ? tabTransitionState : TabTransitionState(activeTab: tab))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(active ? 1 : 0)
                 .allowsHitTesting(active)
@@ -1236,7 +1253,7 @@ private struct FloatingMorphTabDock: View {
     @State private var bounceResetTask: Task<Void, Never>? = nil
 
     private func triggerTabFeedback(for tab: MainTabView.RootTab) {
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
+        AppHaptics.soft(intensity: 0.45)
         guard !reduceMotion else { return }
         bounceResetTask?.cancel()
         withAnimation(.spring(response: 0.16, dampingFraction: 0.52)) {
@@ -1468,7 +1485,7 @@ private struct IPadLeftNavigationSidebar: View {
                 ForEach(primaryTabs) { tab in
                     let isSelected = (selectedTab == tab)
                     Button {
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
+                        AppHaptics.soft(intensity: 0.45)
                         selectedTab = tab
                     } label: {
                         VStack(spacing: 4) {
@@ -1505,7 +1522,7 @@ private struct IPadLeftNavigationSidebar: View {
             .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
 
             Button {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
+                AppHaptics.soft(intensity: 0.45)
                 onSelectSearch()
             } label: {
                 ThemeSlotIconView(

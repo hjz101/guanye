@@ -107,32 +107,23 @@ struct ThemeStudioView: View {
                     }
                 )
 
-                // Top Dual-Screen Specimen Hero -> Scheme D Direct-Manipulation Canvas
-                ThemeDirectoryHeroCard(
+                // Top Rose-Glaze Porcelain Dual-Screen Specimen Hero
+                ThemeStudioPorcelainHeroCard(
                     pack: activeGlobalPack,
                     palette: palette,
-                    isDark: colorScheme == .dark,
                     isDualDayNightEnabled: themeManager.autoSwitchDayNightPacks,
                     hasDedicatedReaderPack: themeManager.readerPackID != nil,
                     onOpenCanvas: { openEditor(activeGlobalPack) },
                     onOpenFullscreenPreview: { previewingPack = activeGlobalPack }
                 )
 
-                // Group 1: Theme Switcher
-                AnyView(switcherGroupSection)
-
-                // Group 2: Interface Components (Leaflow Skeleton)
-                AnyView(componentsGroupSection)
-
-                // Group 3: Current Theme Surfaces
-                AnyView(surfacesGroupSection)
-
-                // Group 4: Assets & Import/Export
-                AnyView(assetsAndImportGroupSection)
+                // Cohesive Porcelain Liquid Glass Bento Body
+                AnyView(themeStudioBentoContent)
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
             .padding(.bottom, 28)
+            .adaptiveCenteredContent(maxWidth: AdaptiveLayoutMetrics.centeredFormMaxWidth)
         }
         .animation(AppMotion.snappy, value: statusBanner)
         .groupedStudyCanvas(palette)
@@ -142,8 +133,13 @@ struct ThemeStudioView: View {
             ThemeStudioToolbar(
                 palette: palette,
                 hasCustomPacks: !themeManager.customPacks.isEmpty,
+                canPublishCurrentPack: !activeGlobalPack.isBuiltIn,
+                publishCurrentTitle: activeGlobalPack.remoteSource != nil ? "推送当前主题新版本" : "发布当前主题到广场",
+                isCheckingUpdates: isCheckingUpdates,
                 onWallpaperWizard: { showWallpaperWizard = true },
                 onCreateFromFocused: { createCustomPackFromFocused() },
+                onCheckUpdates: { Task { await checkInstalledThemeUpdates() } },
+                onPublishCurrentPack: { packPendingPublish = activeGlobalPack },
                 onCopyAIPrompt: {
                     UIPasteboard.general.string = ThemeAIPromptHelper.buildGenerationPrompt()
                     statusBanner = "已复制 AI 主题创作提示词，发送给任意 AI 生成 JSON 后粘贴导入即可"
@@ -317,94 +313,41 @@ struct ThemeStudioView: View {
         packPendingDelete = nil
     }
 
-    // MARK: - 4 Directory Groups
+    // MARK: - Porcelain Bento Studio Body
 
-    private var switcherGroupSection: some View {
-        let count = themeManager.allPacks.count
-        let summary = themeManager.autoSwitchDayNightPacks
-            ? "日/夜独立 · \(count) 套"
-            : "\(activeGlobalPack.name) · \(count) 套"
+    private var themeStudioBentoContent: some View {
         let updateCount = themeStoreClient.availableUpdates(for: themeManager.customPacks).count
         let storeSummary: String = {
             if updateCount > 0 { return "有 \(updateCount) 套可更新" }
-            if !themeStoreClient.activeItems.isEmpty { return "在线 \(themeStoreClient.activeItems.count) 套" }
-            return themeStoreClient.sources.isEmpty ? "绑定广场域名" : "浏览与更新"
+            if !themeStoreClient.activeItems.isEmpty { return "在线 \(themeStoreClient.activeItems.count) 套 · 发布" }
+            return themeStoreClient.sources.isEmpty ? "浏览 · 更新 · 发布" : "浏览与更新"
         }()
+        let sizeText = storageBytes > 0
+            ? ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file)
+            : "素材与贴图"
 
-        return ThemeDirectoryGroupCard(palette: palette) {
-            NavigationLink {
-                ThemeSwitcherGridView(
-                    onOpenCanvas: { pack in openEditor(pack) },
-                    onCreateFromWallpaper: { showWallpaperWizard = true },
-                    onImportFiles: { presentThemeFilePicker() },
-                    onExportPack: { pack in exportPack(pack) },
-                    onExportPreset: { pack in exportTypographyPreset(pack) },
-                    onDeletePack: { _ in
-                        storageBytes = themeManager.assetStorageBytes()
-                        centeredPackID = focusedPack.id
-                    }
-                )
-            } label: {
-                ThemeDirectoryNavRow(
-                    palette: palette,
-                    slot: .themeSwitcher,
-                    title: "主题切换",
-                    summary: summary,
-                    accentSummary: true
-                )
-            }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-            Divider().opacity(0.28).padding(.leading, 56)
-
-            NavigationLink {
-                ThemeOnlineStoreView()
-            } label: {
-                ThemeDirectoryNavRow(
-                    palette: palette,
-                    slot: .themeImportPack,
-                    title: "在线主题广场",
-                    summary: storeSummary,
-                    accentSummary: updateCount > 0
-                )
-            }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-            Divider().opacity(0.28).padding(.leading, 56)
-
-            Button {
-                Task { await checkInstalledThemeUpdates() }
-            } label: {
-                ThemeDirectoryNavRow(
-                    palette: palette,
-                    slot: .themeImportPack,
-                    title: "检查已装主题更新",
-                    summary: isCheckingUpdates
-                        ? "检查中…"
-                        : (updateCount > 0 ? "\(updateCount) 套可升级" : "一键检测"),
-                    accentSummary: updateCount > 0
-                )
-            }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-            .disabled(isCheckingUpdates || isBatchUpdating)
-
-            if !activeGlobalPack.isBuiltIn {
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                Button {
-                    packPendingPublish = activeGlobalPack
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeImportPack,
-                        title: activeGlobalPack.remoteSource != nil ? "推送当前主题新版本" : "发布当前主题到广场",
-                        summary: activeGlobalPack.name,
-                        accentSummary: true
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-            }
-        }
+        return ThemeStudioBentoBodyView(
+            pack: activeGlobalPack,
+            palette: palette,
+            totalPackCount: themeManager.allPacks.count,
+            storeSummary: storeSummary,
+            hasStoreUpdates: updateCount > 0,
+            isCheckingUpdates: isCheckingUpdates,
+            storageText: sizeText,
+            isLiveBridgeRunning: ThemeLiveBridgeCoordinator.shared.isRunning,
+            onOpenCanvas: { pack in openEditor(pack) },
+            onOpenFullscreenPreview: { previewingPack = activeGlobalPack },
+            onCreateFromWallpaper: { showWallpaperWizard = true },
+            onImportFiles: { presentThemeFilePicker() },
+            onExportPack: { pack in exportPack(pack) },
+            onExportPreset: { pack in exportTypographyPreset(pack) },
+            onDeletePack: { _ in
+                storageBytes = themeManager.assetStorageBytes()
+                centeredPackID = focusedPack.id
+            },
+            onCheckUpdates: { Task { await checkInstalledThemeUpdates() } },
+            onPublishCurrentPack: { packPendingPublish = activeGlobalPack }
+        )
     }
 
     private func checkInstalledThemeUpdates() async {
@@ -432,160 +375,6 @@ struct ThemeStudioView: View {
         withAnimation(AppMotion.snappy) {
             statusBanner = outcome.summaryMessage
         }
-    }
-
-    private var componentsGroupSection: some View {
-        ThemeStudioComponentsGroupSection(
-            pack: activeGlobalPack,
-            palette: palette,
-            tabBarFourPlusOneEnabled: settings.tabBarFourPlusOneEnabled
-        )
-    }
-
-    private var surfacesGroupSection: some View {
-        let pack = activeGlobalPack
-        let hasWallpaper = pack.chrome.backgroundImageFilename != nil
-            || pack.chrome.darkBackgroundImageFilename != nil
-            || !pack.chrome.tabWallpaperOverrides.isEmpty
-        let wallpaperSummary: String = {
-            if hasWallpaper {
-                return pack.chrome.canvasGlowIntensity > 0.01 ? "壁纸 + 光晕" : "已配置壁纸"
-            }
-            return pack.chrome.canvasGlowIntensity > 0.01
-                ? "混色光晕 \(Int(pack.chrome.canvasGlowIntensity * 100))%"
-                : "原生清朗"
-        }()
-
-        return VStack(alignment: .leading, spacing: 6) {
-            sectionCaption("当前主题外观")
-            ThemeDirectoryGroupCard(palette: palette) {
-                NavigationLink {
-                    ThemePageBackgroundView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themePageWallpaper,
-                        title: "页面壁纸与混色光晕",
-                        summary: wallpaperSummary
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeCardAppearanceView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeCardAppearance,
-                        title: "卡片背景与九宫格",
-                        summary: pack.chrome.settingsCard.visualBackgroundMode.displayName
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeGlobalFontView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeGlobalFont,
-                        title: "全局字体",
-                        summary: AppGlobalFontStore.shared.currentDisplayName
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-            }
-        }
-    }
-
-    private var assetsAndImportGroupSection: some View {
-        let sizeText = storageBytes > 0
-            ? ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file)
-            : "素材与贴图"
-
-        return VStack(alignment: .leading, spacing: 6) {
-            sectionCaption("素材与导入导出")
-            ThemeDirectoryGroupCard(palette: palette) {
-                NavigationLink {
-                    ThemeAssetLibraryView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeAssetLibrary,
-                        title: "主题素材库",
-                        summary: sizeText
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                Button {
-                    showWallpaperWizard = true
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themePhotoWizard,
-                        title: "照片一键生成主题",
-                        summary: "自动取色"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                Button {
-                    presentThemeFilePicker()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeImportPack,
-                        title: "导入主题包",
-                        summary: ".qtheme / .red / .styles"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeLiveBridgeView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeLiveBridge,
-                        title: "AI 实时主题联调",
-                        summary: ThemeLiveBridgeCoordinator.shared.isRunning ? "运行中" : "MCP 热更新"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeAIGuideView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeAIGuide,
-                        title: "AI 主题创作指南",
-                        summary: "复制 / 存文件"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-            }
-        }
-    }
-
-    private func sectionCaption(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(palette.inkMuted)
-            .padding(.leading, 6)
     }
 
     private func presentThemeFilePicker() {
@@ -664,8 +453,13 @@ struct ThemeStudioToolbar: ToolbarContent {
 
     let palette: AppSkinPalette
     let hasCustomPacks: Bool
+    let canPublishCurrentPack: Bool
+    let publishCurrentTitle: String
+    let isCheckingUpdates: Bool
     let onWallpaperWizard: () -> Void
     let onCreateFromFocused: () -> Void
+    let onCheckUpdates: () -> Void
+    let onPublishCurrentPack: () -> Void
     let onCopyAIPrompt: () -> Void
     let onImportFromClipboard: () -> Void
     let onImportFiles: () -> Void
@@ -711,6 +505,16 @@ struct ThemeStudioToolbar: ToolbarContent {
                     Label("基于当前主题新建副本", systemImage: "plus.circle")
                 }
                 Divider()
+                Button(action: onCheckUpdates) {
+                    Label(isCheckingUpdates ? "正在检查已装主题更新…" : "检查已装主题更新", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(isCheckingUpdates)
+                if canPublishCurrentPack {
+                    Button(action: onPublishCurrentPack) {
+                        Label(publishCurrentTitle, systemImage: "icloud.and.arrow.up")
+                    }
+                }
+                Divider()
                 Button(action: onCopyAIPrompt) {
                     Label("复制 AI 主题创作提示词", systemImage: "sparkles.rectangle.stack")
                 }
@@ -730,155 +534,11 @@ struct ThemeStudioToolbar: ToolbarContent {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "plus")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.inkPrimary)
             }
-            .accessibilityLabel("更多主题操作")
-        }
-    }
-}
-
-/// Extracted directory group view keeping `ThemeStudioView.Body` stack frame well below the 8 KB safety limit.
-private struct ThemeStudioComponentsGroupSection: View {
-    let pack: ThemePack
-    let palette: AppSkinPalette
-    let tabBarFourPlusOneEnabled: Bool
-
-    private var autoRuleSummary: String {
-        let store = ThemeAutoRuleStore.shared
-        let sceneEnabled = SceneAutomationStore.shared.isEnabled
-        let activeCount = store.rules.filter(\.isEnabled).count
-        if store.isEnabled && activeCount > 0 {
-            return "\(activeCount) 条题材/时段规则"
-        }
-        return sceneEnabled ? "已开启日夜场景" : "按题材/时段切换"
-    }
-
-    private var autoRuleHighlighted: Bool {
-        (ThemeAutoRuleStore.shared.isEnabled && ThemeAutoRuleStore.shared.rules.contains(where: \.isEnabled))
-            || SceneAutomationStore.shared.isEnabled
-    }
-
-    var body: some View {
-        let iconCount = pack.iconOverrides.count
-        let dockLabel = "4+1"
-        let coverCount = pack.chrome.defaultCoverLightFilenames.count + pack.chrome.defaultCoverDarkFilenames.count
-
-        VStack(alignment: .leading, spacing: 6) {
-            Text("界面部件")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.inkMuted)
-                .padding(.horizontal, 6)
-
-            ThemeDirectoryGroupCard(palette: palette) {
-                NavigationLink {
-                    ThemeReaderStyleHubView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeReaderStyle,
-                        title: "阅读界面",
-                        summary: "\(pack.commentStyle.bubbleStyle.displayName) · \(pack.headerFooter.progressBarStyle.displayName)"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeTabAndIconsView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeTabIcons,
-                        title: "Tab 栏与全站图标",
-                        summary: iconCount > 0 ? "\(dockLabel) · \(iconCount)/\(ThemeIconSlot.allCases.count) 槽" : "\(dockLabel) · \(ThemeIconSlot.allCases.count) 槽"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeBookshelfAndCoverView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeBookshelfCover,
-                        title: "书架与默认封面",
-                        summary: coverCount > 0 ? "\(coverCount) 张封面" : pack.chrome.listDensity.displayName
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    BookDetailCustomizeSheet(
-                        initialConfig: pack.resolvedBookDetail,
-                        palette: palette,
-                        embeddedInNavigationStack: false
-                    )
-                } label: {
-                    let bd = pack.resolvedBookDetail
-                    let bdSummary = bd.hasHTMLTemplate
-                        ? "\(bd.layoutStyle.displayName) · HTML+CSS"
-                        : (bd.hasCustomCSS ? "\(bd.layoutStyle.displayName) · CSS" : bd.layoutStyle.displayName)
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeCardAppearance,
-                        title: "书籍详情页布局与 CSS",
-                        summary: bdSummary,
-                        accentSummary: bd.hasCustomCSS || bd.hasHTMLTemplate
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeVibeBundleView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .settingsLaunchAnimation,
-                        title: "启动、加载与白噪音",
-                        summary: LaunchAnimationStore.shared.statusBadgeText(forThemePackID: pack.id),
-                        accentSummary: LaunchAnimationStore.shared.isEnabled
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    SceneAutomationSettingsView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .settingsSceneAutomation,
-                        title: "题材与时段自动换肤",
-                        summary: autoRuleSummary,
-                        accentSummary: autoRuleHighlighted
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                Divider().opacity(0.28).padding(.leading, 56)
-
-                NavigationLink {
-                    ThemeVisualRemixComposerView()
-                } label: {
-                    ThemeDirectoryNavRow(
-                        palette: palette,
-                        slot: .themeCardAppearance,
-                        title: "跨主题自由混搭",
-                        summary: "多套主题按模块拼装成新主题"
-                    )
-                }
-                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-            }
+            .accessibilityLabel("新建与更多主题操作")
         }
     }
 }

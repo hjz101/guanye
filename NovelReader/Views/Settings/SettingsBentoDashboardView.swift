@@ -423,7 +423,7 @@ struct SettingsBentoDashboardView: View {
     }
 }
 
-private struct BentoThemeMiniThumbnail: View {
+struct BentoThemeMiniThumbnail: View {
     let filename: String
     let assetStore: ThemeAssetStore
     @State private var image: UIImage?
@@ -457,7 +457,7 @@ private struct BentoThemeMiniThumbnail: View {
 
 // MARK: - Shared Porcelain Bento Level-2 Building Blocks
 
-private struct PorcelainHubMedallion: View {
+struct PorcelainHubMedallion: View {
     @Environment(\.colorScheme) private var colorScheme
     let palette: AppSkinPalette
     let glaze: SettingsBentoGlaze
@@ -504,7 +504,7 @@ private struct PorcelainHubMedallion: View {
     }
 }
 
-private struct PorcelainHubStatusDot: View {
+struct PorcelainHubStatusDot: View {
     let palette: AppSkinPalette
     let glaze: SettingsBentoGlaze
     let isActive: Bool
@@ -522,7 +522,7 @@ private struct PorcelainHubStatusDot: View {
     }
 }
 
-private struct PorcelainHubTileLabel: View {
+struct PorcelainHubTileLabel: View {
     let palette: AppSkinPalette
     let glaze: SettingsBentoGlaze
     let title: String
@@ -572,7 +572,7 @@ private struct PorcelainHubTileLabel: View {
     }
 }
 
-private struct PorcelainHubHeroLabel: View {
+struct PorcelainHubHeroLabel: View {
     let palette: AppSkinPalette
     let glaze: SettingsBentoGlaze
     let title: String
@@ -634,7 +634,7 @@ private struct PorcelainHubHeroLabel: View {
     }
 }
 
-private struct PorcelainHubMiniTileLabel: View {
+struct PorcelainHubMiniTileLabel: View {
     @Environment(\.colorScheme) private var colorScheme
     let palette: AppSkinPalette
     let glaze: SettingsBentoGlaze

@@ -13,6 +13,10 @@ struct SwiftUIStackSafetyTests {
         let sizes: [(String, Int)] = [
             ("MainTabView", MemoryLayout<MainTabView.Body>.size),
             ("SettingsView", MemoryLayout<SettingsView.Body>.size),
+            ("SettingsFoldingFanStageView", MemoryLayout<SettingsFoldingFanStageView.Body>.size),
+            ("SettingsRulesAndPurificationHubView", MemoryLayout<SettingsRulesAndPurificationHubView.Body>.size),
+            ("SettingsSyncAndBackupHubView", MemoryLayout<SettingsSyncAndBackupHubView.Body>.size),
+            ("SettingsTransferAndStorageHubView", MemoryLayout<SettingsTransferAndStorageHubView.Body>.size),
             ("ReaderSettingsSheet", MemoryLayout<ReaderSettingsSheet.Body>.size),
             ("ReaderView", MemoryLayout<ReaderView.Body>.size),
             ("BookshelfView", MemoryLayout<BookshelfView.Body>.size),

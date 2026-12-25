@@ -45,6 +45,9 @@ struct SettingsView: View {
         case offlineDownloads
         case cacheStorage
         case diagnosticLogs
+        case rulesHub
+        case syncBackupHub
+        case transferStorageHub
 
         var id: String { rawValue }
     }
@@ -60,6 +63,9 @@ struct SettingsView: View {
     @State private var cachedJournalStrip: JournalStripSummary?
     @State private var containerWidth: CGFloat = 390
     @State private var selectedSplitRoute: SettingsDetailRoute = .themeStudio
+    @State private var navigationPath: [SettingsDetailRoute] = []
+    @State private var activeFanModule: SettingsFanModule = .typography
+    @State private var showSearchField = false
     @State private var searchQuery: String = ""
 
     private var isSplitMode: Bool {
@@ -130,13 +136,15 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
-                    NavigationStack {
+                    NavigationStack(path: $navigationPath) {
                         // Stack guard: keeps SettingsView.Body < 8 KB for iOS 1 MB main-thread stack.
-                        AnyView(settingsScrollStage(journalStrip: journalStrip))
-                            .trackDockScrollCollapse()
+                        AnyView(settingsFanStage(journalStrip: journalStrip))
                             .tabForegroundEntrance(for: .settings)
                             .groupedStudyCanvas(palette)
                             .toolbar(.hidden, for: .navigationBar)
+                            .navigationDestination(for: SettingsDetailRoute.self) { route in
+                                settingsDestinationView(for: route)
+                            }
                     }
                 }
             }
@@ -232,9 +240,251 @@ struct SettingsView: View {
         case .offlineDownloads: return AnyView(OfflineDownloadCenterView())
         case .cacheStorage: return AnyView(CacheStorageView())
         case .diagnosticLogs: return AnyView(DiagnosticLogsView())
+        case .rulesHub: return AnyView(SettingsRulesAndPurificationHubView())
+        case .syncBackupHub: return AnyView(SettingsSyncAndBackupHubView())
+        case .transferStorageHub: return AnyView(SettingsTransferAndStorageHubView())
         }
     }
 
+    /// Primary iPhone / compact layout: Direction M architectural folding silk fan.
+    private func settingsFanStage(journalStrip: JournalStripSummary) -> some View {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(spacing: 0) {
+            // 1. Minimal Top Header (Settings Title + Search Orb + Appearance Orb)
+            HStack(alignment: .center, spacing: 10) {
+                Text("设置")
+                    .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                    .foregroundStyle(palette.inkPrimary)
+
+                Spacer()
+
+                LiquidGlassIconOrb(palette: palette) {
+                    withAnimation(AppMotion.snappy) {
+                        if showSearchField {
+                            searchQuery = ""
+                            showSearchField = false
+                        } else {
+                            showSearchField = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .accessibilityLabel(showSearchField ? "关闭设置搜索" : "搜索设置")
+
+                appearanceModeOrb
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+
+            if showSearchField || !trimmedQuery.isEmpty {
+                SettingsInlineSearchBar(query: $searchQuery, palette: palette)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if !trimmedQuery.isEmpty {
+                ScrollView {
+                    SettingsSearchResultsList(
+                        query: trimmedQuery,
+                        palette: palette,
+                        onOpenTypographySheet: { showTypographySheet = true },
+                        routeLink: { route, item in
+                            settingsRouteLink(route) {
+                                SettingsSearchHitRow(item: item, palette: palette)
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 104)
+                }
+            } else {
+                Spacer(minLength: 10)
+
+                SettingsFoldingFanStageView(
+                    palette: palette,
+                    activeModule: $activeFanModule,
+                    subtitleForModule: { fanSubtitle(for: $0, journalStrip: journalStrip) },
+                    actionsForModule: { fanActions(for: $0) },
+                    secondaryRowForModule: { fanSecondaryRow(for: $0, journalStrip: journalStrip) },
+                    onNavigate: { route in
+                        navigationPath.append(route)
+                    }
+                )
+                .padding(.horizontal, 6)
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 6) {
+                    Text("左右轻拨扇面切换")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                    Text("·")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted.opacity(0.6))
+                    Text("观页 v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.5")")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .padding(.bottom, 94)
+            }
+        }
+        .animation(AppMotion.snappy, value: showSearchField)
+    }
+
+    private var appearanceModeOrb: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                themeManager.appearanceMode = (colorScheme == .dark) ? .light : .dark
+            }
+        } label: {
+            Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.stars.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(palette.inkPrimary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 40, height: 40)
+                .liquidGlassSurface(palette, in: Circle(), interactive: true)
+        }
+        .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Circle())
+        .contextMenu {
+            ForEach(AppAppearanceMode.allCases) { mode in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        themeManager.appearanceMode = mode
+                    }
+                } label: {
+                    if themeManager.appearanceMode == mode {
+                        Label(mode.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(mode.displayName)
+                    }
+                }
+            }
+        }
+        .accessibilityLabel("切换浅色与深色模式")
+    }
+
+    private func fanSubtitle(for module: SettingsFanModule, journalStrip: JournalStripSummary) -> String {
+        switch module {
+        case .appearance:
+            let modeText = themeManager.autoSwitchDayNightPacks ? "昼夜双主题" : "单主题"
+            return "\(activePack.name) · \(modeText)"
+        case .sources:
+            let apiStatus = apiConfig.baseURL.isEmpty ? "OPDS" : "OPDS · API"
+            return "\(enabledSourcesCount) 书源启用 · \(apiStatus)"
+        case .typography:
+            return "\(settings.activeFontDisplayName) \(Int(settings.fontSize))pt · \(eyeCare.isEnabled ? "护眼开启" : "标准显示")"
+        case .companion:
+            let aiText = aiCompanion.isConfigured ? "AI 已配置" : "AI 待配置"
+            return "\(ttsPlayer.selectedVoiceDisplayName) · \(aiText)"
+        case .cloudSystem:
+            let cloudText = ThemeStoreClient.shared.hubUser != nil ? "云空间已登录" : "云端与本地备份"
+            let cacheText = ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
+            return "\(cloudText) · \(cacheText)"
+        }
+    }
+
+    private func fanActions(for module: SettingsFanModule) -> [SettingsFanPillAction] {
+        switch module {
+        case .appearance:
+            return [
+                SettingsFanPillAction(id: "theme", title: "主题工坊", systemImage: "paintpalette", route: .themeStudio),
+                SettingsFanPillAction(
+                    id: "scene",
+                    title: "昼夜换肤",
+                    systemImage: "circle.lefthalf.filled",
+                    isHighlighted: SceneAutomationStore.shared.isEnabled,
+                    route: .sceneAutomation
+                ),
+                SettingsFanPillAction(
+                    id: "eyecare",
+                    title: "护眼",
+                    systemImage: "eye",
+                    isHighlighted: eyeCare.isEnabled,
+                    route: .eyeCare
+                )
+            ]
+        case .sources:
+            return [
+                SettingsFanPillAction(id: "sources", title: "开源书源", systemImage: "tray.2", isHighlighted: enabledSourcesCount > 0, route: .bookSources),
+                SettingsFanPillAction(id: "opds", title: "OPDS", systemImage: "books.vertical", route: .opds),
+                SettingsFanPillAction(id: "api", title: "自有 API", systemImage: "network", isHighlighted: !apiConfig.baseURL.isEmpty, route: .customAPI)
+            ]
+        case .typography:
+            return [
+                SettingsFanPillAction(
+                    id: "font",
+                    title: "字体",
+                    systemImage: "textformat.size",
+                    customAction: { showTypographySheet = true }
+                ),
+                SettingsFanPillAction(
+                    id: "eyecareToggle",
+                    title: eyeCare.isEnabled ? "护眼开" : "护眼",
+                    systemImage: "eye",
+                    isHighlighted: eyeCare.isEnabled,
+                    customAction: {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(AppMotion.snappy) {
+                            eyeCare.isEnabled.toggle()
+                        }
+                    }
+                ),
+                SettingsFanPillAction(id: "rules", title: "规则", systemImage: "sparkles", route: .rulesHub)
+            ]
+        case .companion:
+            return [
+                SettingsFanPillAction(id: "tts", title: "听书语音", systemImage: "waveform", route: .ttsEngine),
+                SettingsFanPillAction(id: "ai", title: "AI 伴读", systemImage: "sparkles", isHighlighted: aiCompanion.isConfigured, route: .aiCompanion),
+                SettingsFanPillAction(id: "notes", title: "摘录本", systemImage: "highlighter", route: .notesLibrary)
+            ]
+        case .cloudSystem:
+            return [
+                SettingsFanPillAction(id: "sync", title: "云同步", systemImage: "icloud", isHighlighted: ThemeStoreClient.shared.hubUser != nil, route: .syncBackupHub),
+                SettingsFanPillAction(id: "storage", title: "传书缓存", systemImage: "arrow.down.circle", route: .transferStorageHub),
+                SettingsFanPillAction(
+                    id: "privacy",
+                    title: settings.appLockEnabled ? "隐私锁开" : "隐私锁",
+                    systemImage: "lock",
+                    isHighlighted: settings.appLockEnabled,
+                    customAction: {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(AppMotion.snappy) {
+                            settings.appLockEnabled.toggle()
+                        }
+                    }
+                ),
+                SettingsFanPillAction(id: "logs", title: "日志", systemImage: "waveform.path.ecg", isAlert: hasDiagnosticAlert, route: .diagnosticLogs)
+            ]
+        }
+    }
+
+    private func fanSecondaryRow(
+        for module: SettingsFanModule,
+        journalStrip: JournalStripSummary
+    ) -> (title: String, badge: String, route: SettingsDetailRoute)? {
+        switch module {
+        case .appearance:
+            return ("阅读手账", "今日 \(journalStrip.todayMinutes) 分钟", .readingStats)
+        case .sources:
+            return nil
+        case .typography:
+            let totalRules = enabledReplaceCount + highlightRuleStore.enabledCount
+            return ("排版规则与净化", totalRules > 0 ? "\(totalRules) 项启用" : "语境精排", .rulesHub)
+        case .companion:
+            return ("阅读统计与年度报告", "连续 \(journalStrip.streakDays) 天", .readingStats)
+        case .cloudSystem:
+            return ("观页云空间直达", ThemeStoreClient.shared.hubUser != nil ? "已登录" : "登录同步", .cloudSpace)
+        }
+    }
+
+    /// Clean consolidated sidebar used on iPad wide split-screen mode.
     private func settingsScrollStage(journalStrip: JournalStripSummary) -> some View {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return ScrollView {
@@ -254,7 +504,6 @@ struct SettingsView: View {
                 } else {
                     sourcesGroupSection
                     readingGroupSection
-                    rulesGroupSection
                     syncStorageGroupSection
                     privacyGroupSection
                     colophonSection
@@ -488,6 +737,18 @@ struct SettingsView: View {
 
             Divider().opacity(0.28).padding(.leading, 44)
 
+            settingsRouteLink(.rulesHub) {
+                SettingsCompactRow(
+                    palette: palette,
+                    slot: .settingsReplace,
+                    title: "排版规则与净化",
+                    badge: "\(enabledReplaceCount + highlightRuleStore.enabledCount) 启用",
+                    accentBadge: (enabledReplaceCount + highlightRuleStore.enabledCount) > 0
+                )
+            }
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
             settingsRouteLink(.notesLibrary) {
                 SettingsCompactRow(
                     palette: palette,
@@ -498,60 +759,7 @@ struct SettingsView: View {
         }
     }
 
-    // 6. Group 3: Text Rules
-    private var rulesGroupSection: AnyView {
-        settingsGroupCard {
-            settingsRouteLink(.replaceRules) {
-                SettingsCompactRow(
-                    palette: palette,
-                    slot: .settingsReplace,
-                    title: "正文净化规则",
-                    badge: "\(enabledReplaceCount) 启用",
-                    accentBadge: enabledReplaceCount > 0
-                )
-            }
-
-            Divider().opacity(0.28).padding(.leading, 44)
-
-            settingsRouteLink(.highlightRules) {
-                SettingsCompactRow(
-                    palette: palette,
-                    slot: .settingsHighlight,
-                    title: "正文高亮规则",
-                    badge: "\(highlightRuleStore.enabledCount) 启用",
-                    accentBadge: highlightRuleStore.enabledCount > 0
-                )
-            }
-
-            Divider().opacity(0.28).padding(.leading, 44)
-
-            settingsRouteLink(.contextualTypesetting) {
-                let readerPaper = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).readerPaper
-                let activeCount = contextualTypesettingStore.enabledFeatureCount(themePaper: readerPaper)
-                SettingsCompactRow(
-                    palette: palette,
-                    slot: .settingsContextualTypesetting,
-                    title: "语境排版",
-                    badge: contextualTypesettingStore.statusBadgeText(themePaper: readerPaper),
-                    accentBadge: activeCount > 0
-                )
-            }
-
-            Divider().opacity(0.28).padding(.leading, 44)
-
-            settingsRouteLink(.smartFormat) {
-                SettingsCompactRow(
-                    palette: palette,
-                    slot: .settingsSmartFormat,
-                    title: "网文智能排版净化",
-                    badge: WebNovelSmartFormatStore.shared.statusBadgeText,
-                    accentBadge: WebNovelSmartFormatStore.shared.isEnabled
-                )
-            }
-        }
-    }
-
-    // 7. Group 4: Sync, Transfer & Storage
+    // 6. Group 3: Sync, Transfer & Storage
     private var syncStorageGroupSection: AnyView {
         settingsGroupCard {
             settingsRouteLink(.cloudSpace) {

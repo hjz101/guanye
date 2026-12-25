@@ -201,6 +201,53 @@ final class TTSPlayer: NSObject {
     /// Incremented whenever timestamped audio notes are added/deleted so SwiftUI lists refresh immediately.
     var audioNotesRevision: UUID = UUID()
 
+    /// Most recently played synthesized TTS audio segment (used for 1-tap Audio Excerpt capture).
+    @ObservationIgnored var lastSynthesizedAudioData: Data? = nil
+    @ObservationIgnored var lastSynthesizedAudioText: String = ""
+    @ObservationIgnored var lastSynthesizedVoiceLabel: String = ""
+
+    /// Captures the currently speaking paragraph + synthesized audio segment into a `LocalReaderNote`
+    /// with an attached playable clip in `AudioExcerptClipStore`.
+    @discardableResult
+    func captureAudioExcerpt(into modelContext: ModelContext) -> (note: LocalReaderNote, hasAudioClip: Bool)? {
+        guard let book = activeBook else { return nil }
+        let paraIdx = max(0, currentParagraphIndex)
+        let excerpt: String = {
+            if paragraphs.indices.contains(paraIdx) {
+                let p = paragraphs[paraIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !p.isEmpty { return p }
+            }
+            return lastSynthesizedAudioText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+        guard !excerpt.isEmpty else { return nil }
+
+        let voiceLabel = lastSynthesizedVoiceLabel.isEmpty ? selectedVoiceDisplayName : lastSynthesizedVoiceLabel
+        let hasAudioData = (lastSynthesizedAudioData?.isEmpty == false)
+        let note = LocalReaderNote(
+            bookID: book.id,
+            chapterIndex: currentChapterIndex,
+            paragraphIndex: paraIdx,
+            paragraphExcerpt: excerpt,
+            content: hasAudioData ? "🎙️ 有声摘录 · \(voiceLabel)" : "🎙️ 听书摘录",
+            highlightColorHex: "#C95B4A",
+            bookTitle: book.title,
+            chapterTitle: currentChapterTitle
+        )
+        modelContext.insert(note)
+        try? modelContext.save()
+
+        var savedClip = false
+        if let audioData = lastSynthesizedAudioData, !audioData.isEmpty {
+            if (try? AudioExcerptClipStore.shared.saveClip(data: audioData, for: note.id, voiceLabel: voiceLabel)) != nil {
+                savedClip = true
+            }
+        }
+        statusNotice = savedClip
+            ? "已保存有声摘录（原声 + 原文），可在「手帐 → 摘录」直接回放"
+            : "已保存听书文字摘录（切换 Edge / OpenAI / 自定义 TTS 引擎时可同时保存原声）"
+        return (note, savedClip)
+    }
+
     var currentBookAudioNotes: [Bookmark] {
         _ = audioNotesRevision
         return activeBook?.sortedBookmarks.filter { $0.positionKind != .textUTF16 } ?? []

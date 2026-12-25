@@ -594,6 +594,12 @@ struct AudiobookPlayerView: View {
                     Divider()
 
                     Button {
+                        _ = player.captureAudioExcerpt(into: modelContext)
+                    } label: {
+                        Label("有声摘录（原声 + 原文）", systemImage: "waveform.badge.plus")
+                    }
+
+                    Button {
                         showCommuteMode = true
                     } label: {
                         Label("盲操 / 车载大字模式", systemImage: "car.fill")

@@ -403,6 +403,9 @@ extension TTSPlayer {
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 if self.activeSynthesisKey == key { self.activeSynthesisKey = nil }
                 self.storeInAudioCache(key: key, data: data)
+                self.lastSynthesizedAudioData = data
+                self.lastSynthesizedAudioText = text
+                self.lastSynthesizedVoiceLabel = self.selectedVoiceDisplayName
                 self.isSynthesizingAudio = false
                 self.statusNotice = nil
                 self.playSynthesizedAudio(

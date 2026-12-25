@@ -83,6 +83,9 @@ struct ReadingNotesLibraryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "搜索摘录、批注或书名")
         .hidesMainDock()
+        .onDisappear {
+            AudioExcerptClipStore.shared.stopPlayback()
+        }
         .toolbar {
             if !filteredNotes.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -443,6 +446,39 @@ struct ReadingNotesLibraryView: View {
                     .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
+            if let clip = AudioExcerptClipStore.shared.meta(for: note.id) {
+                let isPlaying = AudioExcerptClipStore.shared.playingNoteID == note.id
+                Button {
+                    AudioExcerptClipStore.shared.togglePlayback(for: note.id)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.accent)
+                        Text(isPlaying ? "正在回放原声…" : "回放有声摘录 · \(clip.formattedDuration)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                        if !clip.voiceLabel.isEmpty {
+                            Text(clip.voiceLabel)
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "waveform")
+                            .font(.caption)
+                            .foregroundStyle(isPlaying ? palette.accent : palette.inkMuted)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(
+                        isPlaying ? palette.accent.opacity(0.12) : palette.cardElevated,
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
             HStack(spacing: 8) {
                 Text("《\(title)》")
                     .font(.caption2.weight(.semibold))
@@ -465,6 +501,7 @@ struct ReadingNotesLibraryView: View {
                 .buttonStyle(.plain)
 
                 Button(role: .destructive) {
+                    AudioExcerptClipStore.shared.deleteClip(for: note.id)
                     modelContext.delete(note)
                     try? modelContext.save()
                 } label: {

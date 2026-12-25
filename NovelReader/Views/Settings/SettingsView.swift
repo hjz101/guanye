@@ -45,9 +45,11 @@ struct SettingsView: View {
         case offlineDownloads
         case cacheStorage
         case diagnosticLogs
+        case readingLayoutHub
+        case sourcesHub
+        case audioCompanionHub
         case rulesHub
-        case syncBackupHub
-        case transferStorageHub
+        case cloudStorageHub
 
         var id: String { rawValue }
     }
@@ -64,7 +66,6 @@ struct SettingsView: View {
     @State private var containerWidth: CGFloat = 390
     @State private var selectedSplitRoute: SettingsDetailRoute = .themeStudio
     @State private var navigationPath: [SettingsDetailRoute] = []
-    @State private var activeFanModule: SettingsFanModule = .typography
     @State private var showSearchField = false
     @State private var searchQuery: String = ""
 
@@ -138,7 +139,8 @@ struct SettingsView: View {
                 } else {
                     NavigationStack(path: $navigationPath) {
                         // Stack guard: keeps SettingsView.Body < 8 KB for iOS 1 MB main-thread stack.
-                        AnyView(settingsFanStage(journalStrip: journalStrip))
+                        AnyView(settingsBentoStage(journalStrip: journalStrip))
+                            .trackDockScrollCollapse()
                             .tabForegroundEntrance(for: .settings)
                             .groupedStudyCanvas(palette)
                             .toolbar(.hidden, for: .navigationBar)
@@ -240,54 +242,61 @@ struct SettingsView: View {
         case .offlineDownloads: return AnyView(OfflineDownloadCenterView())
         case .cacheStorage: return AnyView(CacheStorageView())
         case .diagnosticLogs: return AnyView(DiagnosticLogsView())
+        case .readingLayoutHub: return AnyView(SettingsReadingAndLayoutHubView())
+        case .sourcesHub: return AnyView(SettingsSourcesHubView())
+        case .audioCompanionHub: return AnyView(SettingsAudioAndCompanionHubView())
         case .rulesHub: return AnyView(SettingsRulesAndPurificationHubView())
-        case .syncBackupHub: return AnyView(SettingsSyncAndBackupHubView())
-        case .transferStorageHub: return AnyView(SettingsTransferAndStorageHubView())
+        case .cloudStorageHub: return AnyView(SettingsCloudAndStorageHubView())
         }
     }
 
-    /// Primary iPhone / compact layout: Direction M architectural folding silk fan.
-    private func settingsFanStage(journalStrip: JournalStripSummary) -> some View {
+    /// Primary iPhone / compact layout: New Card 1 Luminous Porcelain Liquid Glass Bento.
+    private func settingsBentoStage(journalStrip: JournalStripSummary) -> some View {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(spacing: 0) {
-            // 1. Minimal Top Header (Settings Title + Search Orb + Appearance Orb)
-            HStack(alignment: .center, spacing: 10) {
-                Text("设置")
-                    .font(.appTitle(size: 30, weight: .bold, palette: palette))
-                    .foregroundStyle(palette.inkPrimary)
+        let pack = activePack
+        let previewFilename = pack.chrome.themeBadgeImageFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedThumb = (previewFilename?.isEmpty == false)
+            ? previewFilename
+            : pack.chrome.resolvedBackgroundImageFilename(isDark: colorScheme == .dark)
 
-                Spacer()
+        let bentoData = SettingsBentoDashboardData(
+            activeThemeName: pack.name,
+            autoSwitchDayNightPacks: themeManager.autoSwitchDayNightPacks,
+            themePreviewFilename: resolvedThumb,
+            fontDisplayName: settings.activeFontDisplayName,
+            fontSize: Int(settings.fontSize),
+            eyeCareEnabled: eyeCare.isEnabled,
+            enabledSourcesCount: enabledSourcesCount,
+            hasCustomAPI: !apiConfig.baseURL.isEmpty,
+            voiceDisplayName: ttsPlayer.selectedVoiceDisplayName,
+            aiConfigured: aiCompanion.isConfigured,
+            activeRulesCount: enabledReplaceCount + highlightRuleStore.enabledCount,
+            cloudSignedIn: ThemeStoreClient.shared.hubUser != nil,
+            cacheSizeText: ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file),
+            hasDiagnosticAlert: hasDiagnosticAlert,
+            todayMinutes: journalStrip.todayMinutes
+        )
 
-                LiquidGlassIconOrb(palette: palette) {
-                    withAnimation(AppMotion.snappy) {
-                        if showSearchField {
-                            searchQuery = ""
-                            showSearchField = false
-                        } else {
-                            showSearchField = true
-                        }
-                    }
-                } label: {
-                    Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 15, weight: .semibold))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // 1. Minimal Header + Twin Liquid Glass Search/Appearance Pill (matching 新版卡 1)
+                HStack(alignment: .center) {
+                    Text("设置")
+                        .font(.appTitle(size: 30, weight: .bold, palette: palette))
                         .foregroundStyle(palette.inkPrimary)
+
+                    Spacer()
+
+                    twinHeaderControlPill
                 }
-                .accessibilityLabel(showSearchField ? "关闭设置搜索" : "搜索设置")
+                .padding(.top, 6)
 
-                appearanceModeOrb
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
+                if showSearchField || !trimmedQuery.isEmpty {
+                    SettingsInlineSearchBar(query: $searchQuery, palette: palette)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
-            if showSearchField || !trimmedQuery.isEmpty {
-                SettingsInlineSearchBar(query: $searchQuery, palette: palette)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 10)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            if !trimmedQuery.isEmpty {
-                ScrollView {
+                if !trimmedQuery.isEmpty {
                     SettingsSearchResultsList(
                         query: trimmedQuery,
                         palette: palette,
@@ -298,190 +307,87 @@ struct SettingsView: View {
                             }
                         }
                     )
-                    .padding(.horizontal, 18)
-                    .padding(.top, 12)
-                    .padding(.bottom, 104)
+                } else {
+                    SettingsBentoDashboardView(
+                        palette: palette,
+                        data: bentoData,
+                        appLockEnabled: Binding(
+                            get: { settings.appLockEnabled },
+                            set: { settings.appLockEnabled = $0 }
+                        ),
+                        onOpenRoute: { route in
+                            navigationPath.append(route)
+                        }
+                    )
+
+                    colophonSection
+                        .padding(.top, 2)
                 }
-            } else {
-                Spacer(minLength: 10)
-
-                SettingsFoldingFanStageView(
-                    palette: palette,
-                    activeModule: $activeFanModule,
-                    subtitleForModule: { fanSubtitle(for: $0, journalStrip: journalStrip) },
-                    actionsForModule: { fanActions(for: $0) },
-                    secondaryRowForModule: { fanSecondaryRow(for: $0, journalStrip: journalStrip) },
-                    onNavigate: { route in
-                        navigationPath.append(route)
-                    }
-                )
-                .padding(.horizontal, 6)
-
-                Spacer(minLength: 4)
-
-                HStack(spacing: 6) {
-                    Text("左右轻拨扇面切换")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted)
-                    Text("·")
-                        .font(.caption2)
-                        .foregroundStyle(palette.inkMuted.opacity(0.6))
-                    Text("观页 v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.5")")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.inkMuted)
-                }
-                .padding(.bottom, 94)
             }
+            .animation(AppMotion.snappy, value: showSearchField)
+            .padding(.horizontal, 18)
+            .padding(.top, 6)
+            .padding(.bottom, 102)
+            .adaptiveCenteredContent(maxWidth: AdaptiveLayoutMetrics.centeredFormMaxWidth)
         }
-        .animation(AppMotion.snappy, value: showSearchField)
     }
 
-    private var appearanceModeOrb: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                themeManager.appearanceMode = (colorScheme == .dark) ? .light : .dark
-            }
-        } label: {
-            Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.stars.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(palette.inkPrimary)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 40, height: 40)
-                .liquidGlassSurface(palette, in: Circle(), interactive: true)
-        }
-        .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Circle())
-        .contextMenu {
-            ForEach(AppAppearanceMode.allCases) { mode in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        themeManager.appearanceMode = mode
-                    }
-                } label: {
-                    if themeManager.appearanceMode == mode {
-                        Label(mode.displayName, systemImage: "checkmark")
+    private var twinHeaderControlPill: some View {
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(AppMotion.snappy) {
+                    if showSearchField {
+                        searchQuery = ""
+                        showSearchField = false
                     } else {
-                        Text(mode.displayName)
+                        showSearchField = true
+                    }
+                }
+            } label: {
+                Image(systemName: showSearchField ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 44, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showSearchField ? "关闭设置搜索" : "搜索设置")
+
+            Rectangle()
+                .fill(palette.cardBorder.opacity(0.6))
+                .frame(width: 0.8, height: 18)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    themeManager.appearanceMode = (colorScheme == .dark) ? .light : .dark
+                }
+            } label: {
+                Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.stars.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 44, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                ForEach(AppAppearanceMode.allCases) { mode in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            themeManager.appearanceMode = mode
+                        }
+                    } label: {
+                        if themeManager.appearanceMode == mode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(mode.displayName)
+                        }
                     }
                 }
             }
+            .accessibilityLabel("切换浅色与深色模式")
         }
-        .accessibilityLabel("切换浅色与深色模式")
-    }
-
-    private func fanSubtitle(for module: SettingsFanModule, journalStrip: JournalStripSummary) -> String {
-        switch module {
-        case .appearance:
-            let modeText = themeManager.autoSwitchDayNightPacks ? "昼夜双主题" : "单主题"
-            return "\(activePack.name) · \(modeText)"
-        case .sources:
-            let apiStatus = apiConfig.baseURL.isEmpty ? "OPDS" : "OPDS · API"
-            return "\(enabledSourcesCount) 书源启用 · \(apiStatus)"
-        case .typography:
-            return "\(settings.activeFontDisplayName) \(Int(settings.fontSize))pt · \(eyeCare.isEnabled ? "护眼开启" : "标准显示")"
-        case .companion:
-            let aiText = aiCompanion.isConfigured ? "AI 已配置" : "AI 待配置"
-            return "\(ttsPlayer.selectedVoiceDisplayName) · \(aiText)"
-        case .cloudSystem:
-            let cloudText = ThemeStoreClient.shared.hubUser != nil ? "云空间已登录" : "云端与本地备份"
-            let cacheText = ByteCountFormatter.string(fromByteCount: coverCacheBytes, countStyle: .file)
-            return "\(cloudText) · \(cacheText)"
-        }
-    }
-
-    private func fanActions(for module: SettingsFanModule) -> [SettingsFanPillAction] {
-        switch module {
-        case .appearance:
-            return [
-                SettingsFanPillAction(id: "theme", title: "主题工坊", systemImage: "paintpalette", route: .themeStudio),
-                SettingsFanPillAction(
-                    id: "scene",
-                    title: "昼夜换肤",
-                    systemImage: "circle.lefthalf.filled",
-                    isHighlighted: SceneAutomationStore.shared.isEnabled,
-                    route: .sceneAutomation
-                ),
-                SettingsFanPillAction(
-                    id: "eyecare",
-                    title: "护眼",
-                    systemImage: "eye",
-                    isHighlighted: eyeCare.isEnabled,
-                    route: .eyeCare
-                )
-            ]
-        case .sources:
-            return [
-                SettingsFanPillAction(id: "sources", title: "开源书源", systemImage: "tray.2", isHighlighted: enabledSourcesCount > 0, route: .bookSources),
-                SettingsFanPillAction(id: "opds", title: "OPDS", systemImage: "books.vertical", route: .opds),
-                SettingsFanPillAction(id: "api", title: "自有 API", systemImage: "network", isHighlighted: !apiConfig.baseURL.isEmpty, route: .customAPI)
-            ]
-        case .typography:
-            return [
-                SettingsFanPillAction(
-                    id: "font",
-                    title: "字体",
-                    systemImage: "textformat.size",
-                    customAction: { showTypographySheet = true }
-                ),
-                SettingsFanPillAction(
-                    id: "eyecareToggle",
-                    title: eyeCare.isEnabled ? "护眼开" : "护眼",
-                    systemImage: "eye",
-                    isHighlighted: eyeCare.isEnabled,
-                    customAction: {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(AppMotion.snappy) {
-                            eyeCare.isEnabled.toggle()
-                        }
-                    }
-                ),
-                SettingsFanPillAction(id: "rules", title: "规则", systemImage: "sparkles", route: .rulesHub)
-            ]
-        case .companion:
-            return [
-                SettingsFanPillAction(id: "tts", title: "听书语音", systemImage: "waveform", route: .ttsEngine),
-                SettingsFanPillAction(id: "ai", title: "AI 伴读", systemImage: "sparkles", isHighlighted: aiCompanion.isConfigured, route: .aiCompanion),
-                SettingsFanPillAction(id: "notes", title: "摘录本", systemImage: "highlighter", route: .notesLibrary)
-            ]
-        case .cloudSystem:
-            return [
-                SettingsFanPillAction(id: "sync", title: "云同步", systemImage: "icloud", isHighlighted: ThemeStoreClient.shared.hubUser != nil, route: .syncBackupHub),
-                SettingsFanPillAction(id: "storage", title: "传书缓存", systemImage: "arrow.down.circle", route: .transferStorageHub),
-                SettingsFanPillAction(
-                    id: "privacy",
-                    title: settings.appLockEnabled ? "隐私锁开" : "隐私锁",
-                    systemImage: "lock",
-                    isHighlighted: settings.appLockEnabled,
-                    customAction: {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(AppMotion.snappy) {
-                            settings.appLockEnabled.toggle()
-                        }
-                    }
-                ),
-                SettingsFanPillAction(id: "logs", title: "日志", systemImage: "waveform.path.ecg", isAlert: hasDiagnosticAlert, route: .diagnosticLogs)
-            ]
-        }
-    }
-
-    private func fanSecondaryRow(
-        for module: SettingsFanModule,
-        journalStrip: JournalStripSummary
-    ) -> (title: String, badge: String, route: SettingsDetailRoute)? {
-        switch module {
-        case .appearance:
-            return ("阅读手账", "今日 \(journalStrip.todayMinutes) 分钟", .readingStats)
-        case .sources:
-            return nil
-        case .typography:
-            let totalRules = enabledReplaceCount + highlightRuleStore.enabledCount
-            return ("排版规则与净化", totalRules > 0 ? "\(totalRules) 项启用" : "语境精排", .rulesHub)
-        case .companion:
-            return ("阅读统计与年度报告", "连续 \(journalStrip.streakDays) 天", .readingStats)
-        case .cloudSystem:
-            return ("观页云空间直达", ThemeStoreClient.shared.hubUser != nil ? "已登录" : "登录同步", .cloudSpace)
-        }
+        .liquidGlassSurface(palette, in: Capsule(), interactive: true)
     }
 
     /// Clean consolidated sidebar used on iPad wide split-screen mode.

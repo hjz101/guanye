@@ -254,6 +254,249 @@ final class LocalBackupSnapshotService {
         return items.sorted { $0.createdAt > $1.createdAt }
     }
 
+    @ObservationIgnored private var dailyAutoSnapshotTask: Task<Void, Never>?
+
+    /// Schedules a non-blocking daily rolling snapshot off `@MainActor` after a short grace delay
+    /// so cold launch and foreground resume animations stay 100% stall-free.
+    func scheduleDailyAutoSnapshotIfNeeded(
+        modelContext: ModelContext,
+        settings: ReaderSettingsStore,
+        themeManager: ThemeManager,
+        defaults: UserDefaults = .standard
+    ) {
+        let todayKey = ReadingStatsCalculator.dayKey(for: .now)
+        guard defaults.string(forKey: Self.lastAutoBackupDayKey) != todayKey else { return }
+        guard dailyAutoSnapshotTask == nil else { return }
+        dailyAutoSnapshotTask = Task { @MainActor [weak self] in
+            defer { self?.dailyAutoSnapshotTask = nil }
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled, let self else { return }
+            guard defaults.string(forKey: Self.lastAutoBackupDayKey) != todayKey else { return }
+            let captured = self.captureSnapshotInputs(
+                label: "daily_auto",
+                password: nil,
+                modelContext: modelContext,
+                settings: settings,
+                themeManager: themeManager
+            )
+            let dir = Self.defaultBackupsDirectory()
+            let savedName = await Task.detached(priority: .utility) { () -> String? in
+                guard let url = try? Self.writeSnapshotArchive(from: captured, backupsDirectory: dir, excludingFromPrune: nil) else {
+                    return nil
+                }
+                return url.lastPathComponent
+            }.value
+            if let savedName {
+                defaults.set(todayKey, forKey: Self.lastAutoBackupDayKey)
+                self.refreshSnapshots(in: dir)
+                self.lastStatusMessage = "已创建时光机快照 \(savedName)"
+            }
+        }
+    }
+
+    private struct CapturedSnapshotInputs: Sendable {
+        let label: String
+        let trimmedPassword: String
+        let deviceName: String
+        let booksPayload: BackupBooksProgressPayload
+        let replaceRecords: [BackupReplaceRuleRecord]
+        let settingsPayload: BackupReaderSettingsPayload
+        let themeIndex: [BackupThemeIndexEntry]
+        let rawBlobs: [String: Data]
+        let templatesData: Data
+        let privateIDs: [String]
+    }
+
+    private func captureSnapshotInputs(
+        label: String,
+        password: String?,
+        modelContext: ModelContext,
+        settings: ReaderSettingsStore,
+        themeManager: ThemeManager
+    ) -> CapturedSnapshotInputs {
+        let allBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        let allBookmarks = (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
+        let allReplaceRules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
+
+        let bookRecords = allBooks.filter(\.isInBookshelf).map { book in
+            BackupBookProgressRecord(
+                id: book.id,
+                title: book.title,
+                author: book.author,
+                currentChapterIndex: book.currentChapterIndex,
+                currentCharOffset: book.currentCharOffset,
+                audioResumeSeconds: book.audioResumeSeconds,
+                readingStatusRaw: book.readingStatus.rawValue,
+                shelfGroup: book.shelfGroup,
+                isPinned: book.isPinned,
+                fattenTargetChapters: book.fattenTargetChapters,
+                lastReadAt: book.lastReadAt
+            )
+        }
+        let bookmarkRecords = allBookmarks.compactMap { bm -> BackupBookmarkRecord? in
+            guard let bookID = bm.book?.id else { return nil }
+            return BackupBookmarkRecord(
+                id: bm.id,
+                bookID: bookID,
+                chapterIndex: bm.chapterIndex,
+                chapterTitle: bm.chapterTitle,
+                charOffset: bm.charOffset,
+                excerpt: bm.excerpt,
+                note: bm.note,
+                createdAt: bm.createdAt
+            )
+        }
+        let replaceRecords = allReplaceRules.map { rule in
+            BackupReplaceRuleRecord(
+                id: rule.id,
+                name: rule.name,
+                pattern: rule.pattern,
+                replacement: rule.replacement,
+                isRegex: rule.isRegex,
+                isEnabled: rule.isEnabled,
+                scope: rule.scope
+            )
+        }
+
+        let booksPayload = BackupBooksProgressPayload(
+            books: bookRecords,
+            bookmarks: bookmarkRecords,
+            reviewMeta: BookReviewMetaStore.shared.entries
+        )
+        let settingsPayload = BackupReaderSettingsPayload(
+            fontSize: settings.fontSize,
+            lineSpacing: settings.lineSpacing,
+            paragraphSpacing: settings.paragraphSpacing,
+            verticalWritingEnabled: settings.verticalWritingEnabled,
+            verticalWritingStandardTapDirection: settings.verticalWritingStandardTapDirection,
+            chapterPreloadCount: settings.chapterPreloadCount,
+            shelfLayoutModeRaw: settings.shelfLayoutMode.rawValue
+        )
+        let themeIndex = themeManager.allPacks.map {
+            BackupThemeIndexEntry(id: $0.id, name: $0.name, baseSkinRaw: $0.baseSkin.rawValue)
+        }
+
+        let defaults = UserDefaults.standard
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let templatesData = (try? encoder.encode(BookDetailTemplateStore.shared.userTemplates)) ?? Data("[]".utf8)
+        let privateIDs = defaults.stringArray(forKey: "bookshelf.privateBookIDs.v1") ?? []
+
+        let rawBlobs: [String: Data] = [
+            "worldbuilding_codex.json": defaults.data(forKey: "worldbuilding.codex.entries.v1") ?? Data("[]".utf8),
+            "highlight_rules.json": defaults.data(forKey: "reader.highlightRules.v1") ?? Data("[]".utf8),
+            "chapter_dwell.json": ChapterDwellHeatStore.shared.exportJSONData(),
+            "study_notes_bundle.json": ChapterStudyNotesStore.shared.exportAllBooksBundleData(),
+            "feature_prefs.json": Self.exportFeaturePrefsData(defaults: defaults),
+            "ai_companion_bundle.json": Self.exportAICompanionBundleData(),
+        ]
+
+        return CapturedSnapshotInputs(
+            label: label,
+            trimmedPassword: password?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            deviceName: UIDevice.current.name,
+            booksPayload: booksPayload,
+            replaceRecords: replaceRecords,
+            settingsPayload: settingsPayload,
+            themeIndex: themeIndex,
+            rawBlobs: rawBlobs,
+            templatesData: templatesData,
+            privateIDs: privateIDs
+        )
+    }
+
+    private nonisolated static func writeSnapshotArchive(
+        from inputs: CapturedSnapshotInputs,
+        backupsDirectory dir: URL,
+        excludingFromPrune: URL?,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        var moduleFiles = inputs.rawBlobs
+        moduleFiles["books_progress.json"] = try encoder.encode(inputs.booksPayload)
+        moduleFiles["replace_rules.json"] = try encoder.encode(inputs.replaceRecords)
+        moduleFiles["reader_settings.json"] = try encoder.encode(inputs.settingsPayload)
+        moduleFiles["themes/index.json"] = try encoder.encode(inputs.themeIndex)
+        moduleFiles["book_detail_templates.json"] = inputs.templatesData
+        moduleFiles["private_bookshelf.json"] = (try? encoder.encode(inputs.privateIDs)) ?? Data("[]".utf8)
+
+        var checksums: [String: String] = [:]
+        for (path, data) in moduleFiles {
+            checksums[path] = LocalBackupCrypto.sha256Hex(of: data)
+        }
+
+        let highlightData = moduleFiles["highlight_rules.json"] ?? Data("[]".utf8)
+        let templateCount = (try? JSONSerialization.jsonObject(with: inputs.templatesData) as? [Any])?.count ?? 0
+        let highlightCount = (try? JSONSerialization.jsonObject(with: highlightData) as? [Any])?.count ?? 0
+
+        let manifest = BackupSnapshotManifest(
+            schemaVersion: BackupSnapshotManifest.currentSchemaVersion,
+            deviceName: inputs.deviceName,
+            createdAt: Date(),
+            label: inputs.label,
+            isEncrypted: !inputs.trimmedPassword.isEmpty,
+            moduleCounts: [
+                "books": inputs.booksPayload.books.count,
+                "bookmarks": inputs.booksPayload.bookmarks.count,
+                "replaceRules": inputs.replaceRecords.count,
+                "templates": templateCount,
+                "highlightRules": highlightCount,
+                "themes": inputs.themeIndex.count
+            ],
+            sha256Checksums: checksums
+        )
+        moduleFiles["manifest.json"] = try encoder.encode(manifest)
+
+        let tempZipURL = fileManager.temporaryDirectory
+            .appendingPathComponent("guanye_snap_\(UUID().uuidString).zip")
+        defer { try? fileManager.removeItem(at: tempZipURL) }
+
+        let archive = try Archive(url: tempZipURL, accessMode: .create)
+        for path in moduleFiles.keys.sorted() {
+            guard let payload = moduleFiles[path] else { continue }
+            try archive.addEntry(
+                with: path,
+                type: .file,
+                uncompressedSize: Int64(payload.count),
+                compressionMethod: .deflate
+            ) { position, size in
+                let start = Int(position)
+                let end = min(start + size, payload.count)
+                return payload.subdata(in: start..<end)
+            }
+        }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = formatter.string(from: manifest.createdAt)
+        let safeLabel = inputs.label.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+        let finalFileName = "guanye_\(safeLabel)_\(stamp)_\(UUID().uuidString.prefix(4)).\(Self.fileExtension)"
+        let finalURL = dir.appendingPathComponent(finalFileName)
+
+        let rawZipData = try Data(contentsOf: tempZipURL)
+        let outputData: Data
+        if !inputs.trimmedPassword.isEmpty {
+            outputData = try LocalBackupCrypto.encrypt(rawZipData, password: inputs.trimmedPassword)
+        } else {
+            outputData = rawZipData
+        }
+        try outputData.write(to: finalURL, options: .atomic)
+
+        Self.pruneOldSnapshots(
+            in: dir,
+            keepLast: Self.maxRollingSnapshots,
+            excludingURL: excludingFromPrune,
+            fileManager: fileManager
+        )
+        return finalURL
+    }
+
     /// Creates a daily rolling snapshot at most once per calendar day.
     func createDailyAutoSnapshotIfNeeded(
         modelContext: ModelContext,

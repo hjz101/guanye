@@ -280,6 +280,7 @@ struct MainTabView: View {
     @State private var bridgedLoginSource: LegadoBookSource?
     @State private var windowWidth: CGFloat = 390
     @State private var isFileDropTargeted = false
+    @State private var lastInboxSweepUptime: TimeInterval = 0
 
     private var isWideNavigationChrome: Bool {
         AdaptiveLayoutMetrics.isWideSplitEligible(width: windowWidth)
@@ -543,6 +544,11 @@ struct MainTabView: View {
     }
 
     private func drainPendingInboxFiles() {
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        if (nowUptime - lastInboxSweepUptime) < 0.25 {
+            return
+        }
+        lastInboxSweepUptime = nowUptime
         let pending = AppFileImport.pendingInboxFileURLs()
         if !pending.isEmpty {
             for url in pending {
@@ -554,7 +560,7 @@ struct MainTabView: View {
             ShareInboxCoordinator.shared.drainIfAvailable(modelContext: modelContext) { fileURL in
                 urlRelay.enqueue(fileURL)
             }
-            LocalBackupSnapshotService.shared.createDailyAutoSnapshotIfNeeded(
+            LocalBackupSnapshotService.shared.scheduleDailyAutoSnapshotIfNeeded(
                 modelContext: modelContext,
                 settings: settings,
                 themeManager: themeManager
@@ -896,8 +902,6 @@ struct MainTabView: View {
                 .animation(AppMotion.snappy, value: navStyle)
             }
         }
-        .animation(AppMotion.snappy, value: dockHidden)
-        .animation(AppMotion.snappy, value: navStyle)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in

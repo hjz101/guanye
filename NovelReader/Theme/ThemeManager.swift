@@ -181,6 +181,7 @@ final class ThemeManager {
 
     private struct CachedResolvedRoute {
         let revision: UInt64
+        let minuteBucket: Int?
         let pack: ThemePack
         let snapshot: CompiledThemeSnapshot
     }
@@ -440,8 +441,12 @@ final class ThemeManager {
         pinnedPackIDs.contains(id)
     }
 
-    private var canUseRouteCache: Bool {
-        !(autoSwitchDayNightPacks && (useScheduledDayNight || useSolarDayNight))
+    private var usesClockRouting: Bool {
+        autoSwitchDayNightPacks && (useScheduledDayNight || useSolarDayNight)
+    }
+
+    private func currentMinuteBucket(now: Date) -> Int? {
+        usesClockRouting ? Int(floor(now.timeIntervalSince1970 / 60.0)) : nil
     }
 
     private func trackGlobalRoutingDependencies() {
@@ -470,16 +475,21 @@ final class ThemeManager {
 
     private func cachedGlobalRoute(for colorScheme: ColorScheme) -> CachedResolvedRoute {
         trackGlobalRoutingDependencies()
-        if let hit = cachedGlobalRoutes[colorScheme], hit.revision == routingRevision {
+        let now = usesClockRouting ? scheduleNow() : Date.distantPast
+        let bucket = currentMinuteBucket(now: now)
+        if let hit = cachedGlobalRoutes[colorScheme],
+           hit.revision == routingRevision,
+           hit.minuteBucket == bucket {
             return hit
         }
         let pack = ThemeResolver.effectivePack(
             context: routingContext,
             colorScheme: colorScheme,
-            now: scheduleNow()
+            now: usesClockRouting ? now : scheduleNow()
         )
         let route = CachedResolvedRoute(
             revision: routingRevision,
+            minuteBucket: bucket,
             pack: pack,
             snapshot: compiledSnapshot(for: pack)
         )
@@ -489,16 +499,21 @@ final class ThemeManager {
 
     private func cachedReaderRoute(for colorScheme: ColorScheme) -> CachedResolvedRoute {
         trackReaderRoutingDependencies()
-        if let hit = cachedReaderRoutes[colorScheme], hit.revision == routingRevision {
+        let now = usesClockRouting ? scheduleNow() : Date.distantPast
+        let bucket = currentMinuteBucket(now: now)
+        if let hit = cachedReaderRoutes[colorScheme],
+           hit.revision == routingRevision,
+           hit.minuteBucket == bucket {
             return hit
         }
         let pack = ThemeResolver.effectiveReaderPack(
             context: routingContext,
             colorScheme: colorScheme,
-            now: scheduleNow()
+            now: usesClockRouting ? now : scheduleNow()
         )
         let route = CachedResolvedRoute(
             revision: routingRevision,
+            minuteBucket: bucket,
             pack: pack,
             snapshot: compiledSnapshot(for: pack)
         )
@@ -508,7 +523,7 @@ final class ThemeManager {
 
     /// Returns the active pack for a given Light/Dark color scheme.
     func effectivePack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
-        if date == nil && canUseRouteCache {
+        if date == nil {
             return cachedGlobalRoute(for: colorScheme).pack
         }
         _ = scheduleTick
@@ -521,7 +536,7 @@ final class ThemeManager {
 
     /// Returns the active reader theme pack.
     func effectiveReaderPack(for colorScheme: ColorScheme, at date: Date? = nil) -> ThemePack {
-        if date == nil && canUseRouteCache {
+        if date == nil {
             return cachedReaderRoute(for: colorScheme).pack
         }
         _ = scheduleTick
@@ -1062,30 +1077,17 @@ final class ThemeManager {
     }
 
     func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
-        if canUseRouteCache {
-            let route = cachedGlobalRoute(for: colorScheme)
-            ThemeDisplayFontBridge.set(route.pack.chrome.titleFontStyle)
-            return route.snapshot.appearance(for: colorScheme).palette
-        }
-        let pack = effectivePack(for: colorScheme)
-        ThemeDisplayFontBridge.set(pack.chrome.titleFontStyle)
-        return compiledSnapshot(for: pack).appearance(for: colorScheme).palette
+        let route = cachedGlobalRoute(for: colorScheme)
+        ThemeDisplayFontBridge.set(route.pack.chrome.titleFontStyle)
+        return route.snapshot.appearance(for: colorScheme).palette
     }
 
     func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {
-        if canUseRouteCache {
-            return cachedReaderRoute(for: colorScheme).snapshot.appearance(for: colorScheme).palette
-        }
-        let pack = effectiveReaderPack(for: colorScheme)
-        return compiledSnapshot(for: pack).appearance(for: colorScheme).palette
+        cachedReaderRoute(for: colorScheme).snapshot.appearance(for: colorScheme).palette
     }
 
     func resolvedReaderCSS(colorScheme: ColorScheme) -> ResolvedReaderCSS {
-        if canUseRouteCache {
-            return cachedReaderRoute(for: colorScheme).snapshot.appearance(for: colorScheme).readerCSS
-        }
-        let pack = effectiveReaderPack(for: colorScheme)
-        return compiledSnapshot(for: pack).appearance(for: colorScheme).readerCSS
+        cachedReaderRoute(for: colorScheme).snapshot.appearance(for: colorScheme).readerCSS
     }
 
     // MARK: - Repository Sync & Validation
@@ -1149,7 +1151,9 @@ final class ThemeManager {
             lightAccentHex: Self.hexRGB(from: light.accent),
             darkAccentHex: Self.hexRGB(from: dark.accent)
         )
-        WidgetThemePaletteStore.save(snapshot)
+        Task.detached(priority: .utility) {
+            WidgetThemePaletteStore.save(snapshot)
+        }
     }
 
     private static func hexRGB(from color: Color) -> String {

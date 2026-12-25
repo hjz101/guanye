@@ -21,16 +21,54 @@ struct ReadingWidgetBookInput: Hashable, Sendable {
         return min(max(Double(chapterIndex + 1) / Double(totalChapters), 0), 1)
     }
 
+    /// Selects the top-N most recently read books in a single O(N) pass without sorting the entire library.
     @MainActor
-    static func recent(from books: [Book]) -> [Self] {
-        books.sorted {
-            if $0.lastReadAt != $1.lastReadAt { return $0.lastReadAt > $1.lastReadAt }
-            return $0.id.uuidString < $1.id.uuidString
-        }.prefix(3).map { book in
-            let ordered = book.sortedChapters
-            let chapterTitle = ordered.indices.contains(book.currentChapterIndex)
-                ? ordered[book.currentChapterIndex].title
-                : ""
+    static func topRecentBooks(from books: [Book], limit: Int = 3) -> [Book] {
+        guard limit > 0, !books.isEmpty else { return [] }
+        var top: [Book] = []
+        top.reserveCapacity(limit)
+        for book in books {
+            var insertAt: Int? = nil
+            for idx in top.indices {
+                let existing = top[idx]
+                if book.lastReadAt > existing.lastReadAt
+                    || (book.lastReadAt == existing.lastReadAt && book.id.uuidString < existing.id.uuidString) {
+                    insertAt = idx
+                    break
+                }
+            }
+            if let insertAt {
+                top.insert(book, at: insertAt)
+                if top.count > limit { top.removeLast() }
+            } else if top.count < limit {
+                top.append(book)
+            }
+        }
+        return top
+    }
+
+    @MainActor
+    private static func resolveCurrentChapterTitle(for book: Book, modelContext: ModelContext?) -> String {
+        let targetIndex = book.currentChapterIndex
+        guard targetIndex >= 0 else { return "" }
+        if let ctx = modelContext ?? book.modelContext {
+            let targetBookID = book.id
+            var descriptor = FetchDescriptor<Chapter>(
+                predicate: #Predicate<Chapter> { $0.book?.id == targetBookID && $0.index == targetIndex }
+            )
+            descriptor.fetchLimit = 1
+            if let hit = try? ctx.fetch(descriptor).first {
+                return hit.title
+            }
+        }
+        // Fallback for detached in-memory test fixtures without a live ModelContext
+        return book.chapters.first(where: { $0.index == targetIndex })?.title ?? ""
+    }
+
+    @MainActor
+    static func recent(from books: [Book], modelContext: ModelContext? = nil) -> [Self] {
+        topRecentBooks(from: books, limit: 3).map { book in
+            let chapterTitle = resolveCurrentChapterTitle(for: book, modelContext: modelContext)
             let coverURL = book.coverLocalPath.map {
                 LocalFileStorage.booksRootDirectory
                     .appendingPathComponent(book.id.uuidString, isDirectory: true)
@@ -163,10 +201,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
         if isRedacted {
             return ScalarTriggerKey(redacted: true, topThree: [])
         }
-        let top = books.sorted {
-            if $0.lastReadAt != $1.lastReadAt { return $0.lastReadAt > $1.lastReadAt }
-            return $0.id.uuidString < $1.id.uuidString
-        }.prefix(3).map {
+        let top = ReadingWidgetBookInput.topRecentBooks(from: books, limit: 3).map {
             ScalarTriggerKey.Entry(
                 id: $0.id,
                 title: $0.title,
@@ -179,27 +214,39 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
     }
 
     private var currentInputs: [ReadingWidgetBookInput] {
-        isRedacted ? [] : ReadingWidgetBookInput.recent(from: books)
+        isRedacted ? [] : ReadingWidgetBookInput.recent(from: books, modelContext: modelContext)
     }
 
     func body(content: Content) -> some View {
         content
             .onChange(of: scalarTriggerKey, initial: true) { _, _ in
                 publisher.update(currentInputs)
-                publishJournalSnapshot(force: lastPublishedRedacted != isRedacted)
+                scheduleJournalSnapshotPublish(force: lastPublishedRedacted != isRedacted)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     let latest = currentInputs
-                    publishJournalSnapshot(force: true)
+                    publishJournalSnapshot(force: lastPublishedRedacted != isRedacted)
                     Task { await publisher.flush(latest) }
                 }
             }
             .onDisappear {
                 let latest = currentInputs
-                publishJournalSnapshot(force: true)
+                scheduleJournalSnapshotPublish(force: lastPublishedRedacted != isRedacted)
                 Task { await publisher.flush(latest) }
             }
+    }
+
+    private func scheduleJournalSnapshotPublish(force: Bool) {
+        if isRedacted && lastPublishedRedacted != true {
+            // Privacy lock redaction must apply synchronously without delay.
+            publishJournalSnapshot(force: true)
+            return
+        }
+        Task { @MainActor in
+            await Task.yield()
+            publishJournalSnapshot(force: force)
+        }
     }
 
     private func publishJournalSnapshot(force: Bool = false) {
@@ -230,6 +277,14 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
         SpotlightIndexService.syncIndex(books: visibleBooks, notes: notes, isPrivacyLocked: false)
     }
 
+    nonisolated private static func fastDayKey(for date: Date, calendar: Calendar) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        let y = comps.year ?? 1970
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
     nonisolated static func buildJournalStatsSnapshot(
         sessions: [ReadingSession],
         dailyGoalMinutes: Int,
@@ -237,15 +292,13 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
     ) -> WidgetJournalStatsSnapshot {
         let cal = Calendar.current
         let todayStart = cal.startOfDay(for: now)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
 
         var secondsByDay: [String: Int] = [:]
         for session in sessions {
             secondsByDay[session.dayKey, default: 0] += max(0, session.durationSeconds)
         }
 
-        let todayKey = formatter.string(from: todayStart)
+        let todayKey = fastDayKey(for: todayStart, calendar: cal)
         let todayMins = (secondsByDay[todayKey] ?? 0) / 60
 
         // Consecutive reading days streak ending today (or yesterday if not read yet today).
@@ -256,7 +309,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
             cursor = yesterday
         }
         for _ in 0..<365 {
-            let key = formatter.string(from: cursor)
+            let key = fastDayKey(for: cursor, calendar: cal)
             if (secondsByDay[key] ?? 0) > 0 {
                 streak += 1
                 guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
@@ -271,7 +324,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
         recent28.reserveCapacity(28)
         for offset in stride(from: -27, through: 0, by: 1) {
             if let day = cal.date(byAdding: .day, value: offset, to: todayStart) {
-                let key = formatter.string(from: day)
+                let key = fastDayKey(for: day, calendar: cal)
                 recent28.append((secondsByDay[key] ?? 0) / 60)
             } else {
                 recent28.append(0)

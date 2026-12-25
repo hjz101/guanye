@@ -118,6 +118,7 @@ final class BookSourceSubscriptionStore {
         let allRecords = (try? modelContext.fetch(FetchDescriptor<BookSourceRecord>())) ?? []
         var deleted = 0
         for record in allRecords where exclusiveURLs.contains(record.sourceURL) {
+            LegadoRuntimeStore.shared.purgeAllData(forSourceKey: record.sourceURL)
             modelContext.delete(record)
             deleted += 1
         }

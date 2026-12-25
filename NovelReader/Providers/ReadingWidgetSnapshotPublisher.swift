@@ -216,7 +216,9 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
             return
         }
         let sessions = (try? modelContext.fetch(FetchDescriptor<ReadingSession>())) ?? []
-        let notes = (try? modelContext.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
+        let allNotes = (try? modelContext.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
+        let notes = allNotes.filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
+        let visibleBooks = books.filter { !PrivateBookshelfStore.shared.isPrivate($0.id) }
         let todayKey = ReadingStatsCalculator.dayKey(for: .now)
         let snapshot = Self.buildJournalStatsSnapshot(
             sessions: sessions,
@@ -225,7 +227,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
         )
         ReadingJournalWidgetStore.save(snapshot)
         DailyQuoteReviewStore.shared.publishDailyQuoteToWidget(from: notes, isPrivacyLocked: false, dayKey: todayKey)
-        SpotlightIndexService.syncIndex(books: books, notes: notes, isPrivacyLocked: false)
+        SpotlightIndexService.syncIndex(books: visibleBooks, notes: notes, isPrivacyLocked: false)
     }
 
     nonisolated static func buildJournalStatsSnapshot(

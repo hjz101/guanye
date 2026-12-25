@@ -107,9 +107,35 @@ final class TTSEngineConfigStore {
         didSet { defaults.set(openAIResponseFormat, forKey: Keys.openAIFormat) }
     }
 
+    private static func customHTTPHeaderKeychainAccount(for id: UUID) -> String {
+        "tts.customHTTP.headers.\(id.uuidString)"
+    }
+
+    private func strippedForDefaults(_ config: CustomHTTPTTSConfig) -> CustomHTTPTTSConfig {
+        guard defaults === UserDefaults.standard else { return config }
+        let trimmed = config.headersJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = KeychainHelper.save(trimmed, account: Self.customHTTPHeaderKeychainAccount(for: config.id))
+        var copy = config
+        copy.headersJSON = ""
+        return copy
+    }
+
+    private static func hydratedFromKeychain(_ config: CustomHTTPTTSConfig, defaults: UserDefaults) -> CustomHTTPTTSConfig {
+        guard defaults === UserDefaults.standard else { return config }
+        var copy = config
+        let account = customHTTPHeaderKeychainAccount(for: config.id)
+        let stored = KeychainHelper.read(account: account).stringValue
+        if !stored.isEmpty {
+            copy.headersJSON = stored
+        } else if !copy.headersJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            _ = KeychainHelper.save(copy.headersJSON, account: account)
+        }
+        return copy
+    }
+
     var customHTTP: CustomHTTPTTSConfig {
         didSet {
-            if let data = try? JSONEncoder().encode(customHTTP) {
+            if let data = try? JSONEncoder().encode(strippedForDefaults(customHTTP)) {
                 defaults.set(data, forKey: Keys.customHTTPJSON)
             }
         }
@@ -118,7 +144,8 @@ final class TTSEngineConfigStore {
     /// Multiple saved custom HTTP audio endpoints that can coexist and be switched freely.
     var savedCustomHTTPProfiles: [CustomHTTPTTSConfig] {
         didSet {
-            if let data = try? JSONEncoder().encode(savedCustomHTTPProfiles) {
+            let safeProfiles = savedCustomHTTPProfiles.map { strippedForDefaults($0) }
+            if let data = try? JSONEncoder().encode(safeProfiles) {
                 defaults.set(data, forKey: Keys.customHTTPProfilesJSON)
             }
         }
@@ -196,36 +223,45 @@ final class TTSEngineConfigStore {
         self.openAIModel = defaults.string(forKey: Keys.openAIModel) ?? "gpt-4o-mini-tts"
         self.openAIVoice = defaults.string(forKey: Keys.openAIVoice) ?? "nova"
         self.openAIResponseFormat = defaults.string(forKey: Keys.openAIFormat) ?? "mp3"
-        let loadedCustom: CustomHTTPTTSConfig
+        var loadedCustom: CustomHTTPTTSConfig
         if let data = defaults.data(forKey: Keys.customHTTPJSON),
            let decoded = try? JSONDecoder().decode(CustomHTTPTTSConfig.self, from: data) {
             loadedCustom = decoded
         } else {
             loadedCustom = CustomHTTPTTSConfig()
         }
-        self.customHTTP = loadedCustom
-
+        var loadedProfiles: [CustomHTTPTTSConfig] = []
+        var loadedSelID: UUID? = nil
+        var migratedLegacySingle = false
         if let profilesData = defaults.data(forKey: Keys.customHTTPProfilesJSON),
            let decodedProfiles = try? JSONDecoder().decode([CustomHTTPTTSConfig].self, from: profilesData) {
-            self.savedCustomHTTPProfiles = decodedProfiles
+            loadedProfiles = decodedProfiles
             if let rawSel = defaults.string(forKey: Keys.customHTTPSelectedID),
                let selID = UUID(uuidString: rawSel),
                decodedProfiles.contains(where: { $0.id == selID }) {
-                self.selectedCustomHTTPProfileID = selID
-            } else {
-                self.selectedCustomHTTPProfileID = nil
+                loadedSelID = selID
             }
         } else if !loadedCustom.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            // Migrate legacy single custom HTTP config into the first saved profile seamlessly
-            self.savedCustomHTTPProfiles = [loadedCustom]
-            self.selectedCustomHTTPProfileID = loadedCustom.id
-            if let data = try? JSONEncoder().encode([loadedCustom]) {
+            loadedProfiles = [loadedCustom]
+            loadedSelID = loadedCustom.id
+            migratedLegacySingle = true
+        }
+        let hydratedCustom = Self.hydratedFromKeychain(loadedCustom, defaults: defaults)
+        let hydratedProfiles = loadedProfiles.map { Self.hydratedFromKeychain($0, defaults: defaults) }
+        self.customHTTP = hydratedCustom
+        self.savedCustomHTTPProfiles = hydratedProfiles
+        self.selectedCustomHTTPProfileID = loadedSelID
+        if migratedLegacySingle {
+            let safeList = hydratedProfiles.map { config -> CustomHTTPTTSConfig in
+                guard defaults === UserDefaults.standard else { return config }
+                var copy = config
+                copy.headersJSON = ""
+                return copy
+            }
+            if let data = try? JSONEncoder().encode(safeList) {
                 defaults.set(data, forKey: Keys.customHTTPProfilesJSON)
             }
-            defaults.set(loadedCustom.id.uuidString, forKey: Keys.customHTTPSelectedID)
-        } else {
-            self.savedCustomHTTPProfiles = []
-            self.selectedCustomHTTPProfileID = nil
+            defaults.set(hydratedCustom.id.uuidString, forKey: Keys.customHTTPSelectedID)
         }
         if defaults.object(forKey: Keys.autoFallback) == nil {
             self.autoFallbackToSystem = true
@@ -357,12 +393,18 @@ final class TTSEngineConfigStore {
 
     func deleteCustomHTTPProfile(id: UUID) {
         guard let idx = savedCustomHTTPProfiles.firstIndex(where: { $0.id == id }) else { return }
-        savedCustomHTTPProfiles.remove(at: idx)
+        let removed = savedCustomHTTPProfiles.remove(at: idx)
+        if defaults === UserDefaults.standard {
+            _ = KeychainHelper.save("", account: Self.customHTTPHeaderKeychainAccount(for: removed.id))
+            LegadoRuntimeStore.shared.purgeAllData(forSourceKey: removed.effectiveSourceKey)
+            QingYuePersistentStore.shared.removeLoginInfo(sourceKey: removed.effectiveSourceKey)
+        }
         if selectedCustomHTTPProfileID == id {
             if let fallback = savedCustomHTTPProfiles.first {
                 selectCustomHTTPProfile(fallback)
             } else {
                 selectedCustomHTTPProfileID = nil
+                customHTTP = CustomHTTPTTSConfig()
             }
         }
     }

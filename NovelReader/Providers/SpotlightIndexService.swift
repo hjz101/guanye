@@ -164,7 +164,7 @@ enum SpotlightIndexService {
         }
 
         let bookRecords: [BookRecord] = books
-            .filter(\.isInBookshelf)
+            .filter { $0.isInBookshelf && !PrivateBookshelfStore.shared.isPrivate($0.id) }
             .sorted { $0.lastReadAt > $1.lastReadAt }
             .prefix(400)
             .map {
@@ -180,6 +180,7 @@ enum SpotlightIndexService {
             }
 
         let noteRecords: [NoteRecord] = notes
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
             .sorted { $0.createdAt > $1.createdAt }
             .prefix(300)
             .map {

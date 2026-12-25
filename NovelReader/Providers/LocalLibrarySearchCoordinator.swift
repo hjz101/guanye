@@ -49,9 +49,12 @@ final class LocalLibrarySearchService {
         in context: ModelContext,
         onBatch: @escaping @MainActor ([LocalLibraryHit]) -> Void
     ) async throws {
-        let books = ((try? context.fetch(FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)]))) ?? []).filter(\.isInBookshelf)
-        let notes = (try? context.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
-        let bookmarks = (try? context.fetch(FetchDescriptor<Bookmark>())) ?? []
+        let books = ((try? context.fetch(FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)]))) ?? [])
+            .filter { $0.isInBookshelf && !PrivateBookshelfStore.shared.isPrivate($0.id) }
+        let notes = ((try? context.fetch(FetchDescriptor<LocalReaderNote>())) ?? [])
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
+        let bookmarks = ((try? context.fetch(FetchDescriptor<Bookmark>())) ?? [])
+            .filter { mark in mark.book.map { !PrivateBookshelfStore.shared.isPrivate($0.id) } ?? false }
 
         // Pre-group notes and bookmarks by bookID once to avoid O(books * records) scans.
         let notesByBook = Dictionary(grouping: notes, by: \.bookID)

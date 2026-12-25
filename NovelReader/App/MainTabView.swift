@@ -1029,7 +1029,9 @@ struct MainTabView: View {
                 showAudioPlayer = true
             } else {
                 let descriptor = FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)])
-                if let latestAudio = (try? modelContext.fetch(descriptor))?.first(where: { $0.isInBookshelf && $0.isAudioBook }) {
+                if let latestAudio = (try? modelContext.fetch(descriptor))?.first(where: {
+                    $0.isInBookshelf && $0.isAudioBook && !PrivateBookshelfStore.shared.isPrivate($0.id)
+                }) {
                     ttsPlayer.startAudioBook(
                         book: latestAudio,
                         modelContext: modelContext,
@@ -1045,7 +1047,8 @@ struct MainTabView: View {
         if host == "resume" {
             let targetID = RecentBookBridge.recentBookID
             let descriptor = FetchDescriptor<Book>(sortBy: [SortDescriptor(\.lastReadAt, order: .reverse)])
-            let books = (try? modelContext.fetch(descriptor)) ?? []
+            let books = ((try? modelContext.fetch(descriptor)) ?? [])
+                .filter { !PrivateBookshelfStore.shared.isPrivate($0.id) }
             let target = targetID.flatMap { id in books.first(where: { $0.id == id }) }
                 ?? books.first(where: \.isInBookshelf)
             if let target {
@@ -1087,7 +1090,15 @@ struct MainTabView: View {
             if let book = try? modelContext.fetch(descriptor).first {
                 let chapterIndex = components.queryItems?.first(where: { $0.name == "chapter" })?.value.flatMap(Int.init)
                 let paragraphIndex = components.queryItems?.first(where: { $0.name == "paragraph" })?.value.flatMap(Int.init)
-                openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
+                if PrivateBookshelfStore.shared.isPrivate(book.id) {
+                    Task { @MainActor in
+                        if await PrivateBookshelfStore.shared.authenticate() {
+                            openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
+                        }
+                    }
+                } else {
+                    openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
+                }
             }
         }
     }

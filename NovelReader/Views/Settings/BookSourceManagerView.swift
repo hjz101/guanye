@@ -711,6 +711,7 @@ struct BookSourceManagerView: View {
                                 if selectedSourceURL == record.sourceURL {
                                     selectedSourceURL = nil
                                 }
+                                LegadoRuntimeStore.shared.purgeAllData(forSourceKey: record.sourceURL)
                                 modelContext.delete(record)
                                 try? modelContext.save()
                             } label: {

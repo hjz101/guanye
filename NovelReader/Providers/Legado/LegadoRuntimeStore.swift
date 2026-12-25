@@ -89,13 +89,55 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func getSourceVariable(sourceKey: String) -> String {
         lock.lock()
         defer { lock.unlock() }
-        return defaults.string(forKey: Prefix.variable + normalizedKey(sourceKey)) ?? ""
+        let normalized = normalizedKey(sourceKey)
+        let legacyKey = Prefix.variable + normalized
+        if useKeychainForCookies {
+            let stored = readCredentialLocked(account: legacyKey)
+            if !stored.isEmpty {
+                defaults.removeObject(forKey: legacyKey)
+                return stored
+            }
+            if let legacy = defaults.string(forKey: legacyKey), !legacy.isEmpty {
+                if saveCredentialLocked(legacy, account: legacyKey).isSuccess {
+                    defaults.removeObject(forKey: legacyKey)
+                }
+                return legacy
+            }
+            return ""
+        }
+        return defaults.string(forKey: legacyKey) ?? ""
     }
 
     func setSourceVariable(_ value: String, sourceKey: String) {
         lock.lock()
         defer { lock.unlock() }
-        defaults.set(value, forKey: Prefix.variable + normalizedKey(sourceKey))
+        let normalized = normalizedKey(sourceKey)
+        let legacyKey = Prefix.variable + normalized
+        if useKeychainForCookies {
+            _ = saveCredentialLocked(value, account: legacyKey)
+            defaults.removeObject(forKey: legacyKey)
+            return
+        }
+        defaults.set(value, forKey: legacyKey)
+    }
+
+    /// Removes persisted login credentials, cookies, and source variables when a source or TTS profile is deleted.
+    func purgeAllData(forSourceKey sourceKey: String) {
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let normalized = normalizedKey(trimmed)
+        lock.lock()
+        defer { lock.unlock() }
+        _ = saveCredentialLocked("", account: Prefix.loginKeychain + normalized)
+        _ = saveCredentialLocked("", account: Prefix.loginHeaderKeychain + normalized)
+        if useKeychainForCookies {
+            _ = saveCredentialLocked("", account: Prefix.variable + normalized)
+            _ = saveCredentialLocked("", account: Prefix.cookieV2 + normalized)
+        }
+        defaults.removeObject(forKey: Prefix.variable + normalized)
+        defaults.removeObject(forKey: Prefix.cookie + normalized)
+        defaults.removeObject(forKey: Prefix.cookieV2 + normalized)
+        cookieRecordCache.removeValue(forKey: Prefix.cookieV2 + normalized)
     }
 
     /// Persists `java.put(key, value)` / `java.get(key)` per source so flags like `java.put("dev", "ios")`

@@ -155,10 +155,17 @@ final class BackgroundUpdateNotifier {
         saveContext: (@MainActor (ModelContext) throws -> Void)? = nil,
         notificationSender: (@MainActor (String, String) async -> Void)? = nil
     ) async -> Bool {
-        let context = ModelContext(modelContainer)
+        guard !BookshelfUpdateRadar.shared.isRunning else { return true }
+        let context = modelContainer.mainContext
         let allBooks = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         let candidates = allBooks
-            .filter { $0.isInBookshelf && ($0.sourceType.isLegadoBacked || $0.sourceType == .customAPI) && $0.readingStatus != .finished }
+            .filter {
+                $0.isInBookshelf
+                    && !PrivateBookshelfStore.shared.isPrivate($0.id)
+                    && !$0.autoUpdateDisabled
+                    && ($0.sourceType.isLegadoBacked || $0.sourceType == .customAPI)
+                    && $0.readingStatus != .finished
+            }
             .sorted { lhs, rhs in
                 if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
                 if (lhs.readingStatus == .fattening) != (rhs.readingStatus == .fattening) {
@@ -228,15 +235,19 @@ final class BackgroundUpdateNotifier {
         lastRunAt = now
         defaults.set(now.timeIntervalSince1970, forKey: Keys.lastRunAt)
 
-        if let notification = Self.composeNotificationContent(updatedBooks: updatedResults) {
-            lastSummary = notification.body
-            defaults.set(notification.body, forKey: Keys.lastSummary)
+        if let rawNotification = Self.composeNotificationContent(updatedBooks: updatedResults) {
+            let privacyLockActive = defaults.bool(forKey: "security.appLockEnabled")
+            let totalAdded = updatedResults.reduce(0) { $0 + $1.addedCount }
+            let notificationTitle = privacyLockActive ? "观页书架更新提醒" : rawNotification.title
+            let notificationBody = privacyLockActive ? "书架有 \(totalAdded) 章新内容可阅读" : rawNotification.body
+            lastSummary = notificationBody
+            defaults.set(notificationBody, forKey: Keys.lastSummary)
             if let notificationSender {
-                await notificationSender(notification.title, notification.body)
+                await notificationSender(notificationTitle, notificationBody)
             } else {
                 let content = UNMutableNotificationContent()
-                content.title = notification.title
-                content.body = notification.body
+                content.title = notificationTitle
+                content.body = notificationBody
                 content.sound = .default
                 let request = UNNotificationRequest(
                     identifier: "guanye.update.\(UUID().uuidString)",

@@ -135,10 +135,13 @@ struct GlobalFullTextSearchSheet: View {
             }
             .onAppear {
                 if corpus == nil {
+                    let visibleBooks = books.filter { !PrivateBookshelfStore.shared.isPrivate($0.id) }
+                    let visibleNotes = allNotes.filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
+                    let visibleClues = ForeshadowingStore.shared.clues.filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
                     corpus = GlobalFullTextSearchService.buildCorpus(
-                        books: books,
-                        notes: allNotes,
-                        clues: ForeshadowingStore.shared.clues
+                        books: visibleBooks,
+                        notes: visibleNotes,
+                        clues: visibleClues
                     )
                 }
             }

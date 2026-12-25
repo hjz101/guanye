@@ -282,17 +282,18 @@ final class AppDiagnosticLog: @unchecked Sendable {
     private func recordUncaughtException(_ exception: NSException) {
         let timestamp = Self.formatTimestamp(Date())
         let stack = exception.callStackSymbols.prefix(24).joined(separator: "\n")
+        let safeReason = Self.sanitize(exception.reason ?? "未知")
         let report = """
         时间: \(timestamp)
         异常类型: \(exception.name.rawValue)
-        原因: \(exception.reason ?? "未知")
+        原因: \(safeReason)
         调用栈:
         \(stack)
         """
         let fm = FileManager.default
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         try? Data(report.utf8).write(to: lastCrashReportURL, options: .atomic)
-        let line = "\(timestamp) [ERROR] [异常] 未捕获异常 \(exception.name.rawValue): \(Self.sanitize(exception.reason ?? "未知"))"
+        let line = "\(timestamp) [ERROR] [异常] 未捕获异常 \(exception.name.rawValue): \(safeReason)"
         appendLineToDisk(line)
     }
 
@@ -487,6 +488,9 @@ final class AppDiagnosticLog: @unchecked Sendable {
     // MARK: - Sanitization
 
     private static let queryStripRegex = try? NSRegularExpression(pattern: #"https?://[^\s"'<>]+"#, options: [.caseInsensitive])
+    private static let cookieHeaderRegex = try? NSRegularExpression(
+        pattern: #"(?i)\b((?:set-)?cookie)\s*:\s*[^\r\n"'}\]]+"#
+    )
     private static let secretPairRegex = try? NSRegularExpression(
         pattern: #"(?i)\b(qttoken|sessionid|ssionid|access_token|refresh_token|token|password|passwd|secret|api_key|apikey|x-api-key|authorization|cookie)\s*([=:])\s*((?:(?:Bearer|Basic)\s+)?[^\s,;}"'&]+)"#
     )
@@ -494,7 +498,7 @@ final class AppDiagnosticLog: @unchecked Sendable {
         pattern: #"(?i)"([^"]*(?:token|sessionid|ssionid|password|secret|cookie|authorization|apikey|api_key|密钥|密码)[^"]*)"\s*:\s*"([^"]*)""#
     )
     private static let standaloneKeyRegex = try? NSRegularExpression(
-        pattern: #"\b(sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{16,})"#
+        pattern: #"\b(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|Bearer\s+[A-Za-z0-9._-]{16,}|Basic\s+[A-Za-z0-9+/=]{12,})"#
     )
 
     static func sanitize(_ raw: String) -> String {
@@ -521,6 +525,13 @@ final class AppDiagnosticLog: @unchecked Sendable {
                 in: text,
                 range: NSRange(text.startIndex..., in: text),
                 withTemplate: #""$1":"[REDACTED]""#
+            )
+        }
+        if let cookieRegex = cookieHeaderRegex {
+            text = cookieRegex.stringByReplacingMatches(
+                in: text,
+                range: NSRange(text.startIndex..., in: text),
+                withTemplate: "$1:[REDACTED]"
             )
         }
         if let pairRegex = secretPairRegex {

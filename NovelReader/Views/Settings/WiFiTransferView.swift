@@ -246,7 +246,7 @@ struct WiFiTransferView: View {
         let ext = uploaded.tempFileURL.pathExtension.lowercased()
         do {
             switch ext {
-            case "txt", "epub", "pdf", "cbz":
+            case "txt", "epub", "pdf", "cbz", "mobi", "azw3", "azw", "prc":
                 let tempURL = uploaded.tempFileURL
                 let prepared = try await Task.detached(priority: .userInitiated) {
                     try await AppFileImport.prepare(tempURL)

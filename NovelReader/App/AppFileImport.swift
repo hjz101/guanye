@@ -30,7 +30,7 @@ enum AppFileImport {
         "json", "guanyesplash", "guanyeloader", "guanyewidget", "guanyedetail", "guanyebackup", "guanyearchive", "ttf", "otf", "ttc"
     ]
     static let zipDocumentBookExtensions: Set<String> = [
-        "txt", "epub", "pdf", "cbz"
+        "txt", "epub", "pdf", "cbz", "mobi", "azw3", "azw", "prc"
     ]
     static let knownExtensions: Set<String> =
         zipAuxiliaryExtensions
@@ -43,7 +43,7 @@ enum AppFileImport {
     static func prepare(_ url: URL) async throws -> ImportedLocalBook? {
         let ext = url.pathExtension.lowercased()
         let isAudio = LocalAudioProvider.supportedExtensions.contains(ext)
-        guard isAudio || ext == "epub" || ext == "txt" || ext == "pdf" || ext == "cbz" else { return nil }
+        guard isAudio || zipDocumentBookExtensions.contains(ext) else { return nil }
 
         let (stagedURL, cleanupDir) = try await Task.detached(priority: .userInitiated) {
             try SystemFilePicker.stageReadableCopy(from: url)

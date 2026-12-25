@@ -6,7 +6,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>TXT / EPUB 电子书与本地有声书</string>
+			<string>TXT / EPUB / MOBI / AZW3 电子书与本地有声书</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
@@ -14,6 +14,8 @@
 				<string>public.plain-text</string>
 				<string>public.text</string>
 				<string>org.idpf.epub-container</string>
+				<string>com.amazon.mobipocket-ebook</string>
+				<string>com.amazon.azw3-ebook</string>
 				<string>com.adobe.pdf</string>
 				<string>com.comicbook.cbz</string>
 				<string>public.zip-archive</string>
@@ -272,6 +274,45 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>styles</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.amazon.mobipocket-ebook</string>
+			<key>UTTypeDescription</key>
+			<string>MOBI / PRC Kindle 电子书</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mobi</string>
+					<string>prc</string>
+					<string>azw</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.amazon.azw3-ebook</string>
+			<key>UTTypeDescription</key>
+			<string>AZW3 (KF8) Kindle 电子书</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>azw3</string>
 				</array>
 			</dict>
 		</dict>

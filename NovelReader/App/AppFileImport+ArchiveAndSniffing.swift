@@ -441,6 +441,7 @@ extension AppFileImport {
         case "epub": return try LocalEPUBProvider().importFile(from: localURL)
         case "pdf": return try LocalPDFProvider().importFile(from: localURL)
         case "cbz": return try LocalCBZProvider().importFile(from: localURL)
+        case "mobi", "azw3", "azw", "prc": return try LocalMOBIProvider().importFile(from: localURL)
         default: return try LocalTXTProvider().importFile(from: localURL)
         }
     }
@@ -482,6 +483,12 @@ extension AppFileImport {
             if let head = try? handle.read(upToCount: 256), !head.isEmpty {
                 if head.count >= 4 && head[0] == 0x52 && head[1] == 0x45 && head[2] == 0x44 && head[3] == 0x04 {
                     return "red"
+                }
+                if head.count >= 68 {
+                    let pdbSig = String(bytes: head[60..<68], encoding: .ascii) ?? ""
+                    if pdbSig == "BOOKMOBI" || pdbSig == "TEXtREAd" {
+                        return "mobi"
+                    }
                 }
                 if head.count >= 5 && head[0] == 0x25 && head[1] == 0x50 && head[2] == 0x44 && head[3] == 0x46 && head[4] == 0x2D {
                     return "pdf"

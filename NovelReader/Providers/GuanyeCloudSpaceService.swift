@@ -127,6 +127,17 @@ final class GuanyeCloudSpaceService {
         }
     }
 
+    private var lastUploadedContentHash: String? {
+        get { UserDefaults.standard.string(forKey: "guanye.cloudspace.lastContentHash") }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: "guanye.cloudspace.lastContentHash")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "guanye.cloudspace.lastContentHash")
+            }
+        }
+    }
+
     func uploadCurrentSnapshot(modelContext: ModelContext, catalogURL: String? = nil) async throws {
         let targetCatalog = catalogURL ?? activeCatalogURL
         isBusy = true
@@ -140,6 +151,13 @@ final class GuanyeCloudSpaceService {
                 includeInlineThemeAssets: false,
                 scope: .all
             )
+            let contentHash = WebDAVSyncService.normalizedPayloadHash(payload)
+            if let contentHash,
+               status?.hasSnapshot == true,
+               lastUploadedContentHash == contentHash {
+                statusBanner = "云空间已是最新，无新增变更（已增量跳过）"
+                return
+            }
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             let body = try encoder.encode(payload)
@@ -171,7 +189,10 @@ final class GuanyeCloudSpaceService {
                 sha256: uploaded.sha256,
                 summary: uploaded.summary
             )
-            statusBanner = "已上传云空间：\(uploaded.summary.booksCount) 本书 · \(uploaded.summary.notesCount) 条笔记"
+            statusBanner = "已增量上传云空间（本地覆盖云端）：\(uploaded.summary.booksCount) 本书 · \(uploaded.summary.notesCount) 条笔记"
+            if let contentHash {
+                lastUploadedContentHash = contentHash
+            }
         } catch {
             errorMessage = error.localizedDescription
             throw error
@@ -228,6 +249,7 @@ final class GuanyeCloudSpaceService {
                 sha256: nil,
                 summary: nil
             )
+            lastUploadedContentHash = nil
             statusBanner = "已清空云端快照"
         } catch {
             errorMessage = error.localizedDescription

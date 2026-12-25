@@ -222,17 +222,9 @@ final class WebDAVAutoSyncCoordinator {
 
     private init() {}
 
-    /// Triggered when the app returns to foreground so iPhone ↔ iPad automatically pull & merge
-    /// newer reading progress and notes from WebDAV without manual tapping.
+    /// Triggered when the app returns to foreground; intentionally does NOT pull cloud over local.
     func scheduleForegroundResumeSync(modelContext: ModelContext, force: Bool = false) {
-        let store = WebDAVConfigStore.shared
-        let silentScope = store.backupScope.forSilentAutoSync
-        guard store.autoSyncEnabled, store.isCredentialsReady, !silentScope.isEmpty else { return }
-        if !force && Date().timeIntervalSince(lastForegroundSyncDate) < foregroundResumeCooldownSeconds {
-            return
-        }
-        lastForegroundSyncDate = .now
-        scheduleSilentSync(modelContext: modelContext, trigger: "前台接力合并", force: force)
+        // Cloud restore is now explicit only; automatic sync is incremental local -> cloud on background.
     }
 
     func scheduleSilentSync(modelContext: ModelContext, trigger: String, force: Bool = false) {
@@ -265,21 +257,22 @@ final class WebDAVAutoSyncCoordinator {
             }
             let service = WebDAVSyncService(config: snapshot)
             do {
-                // Background tasks only get ~30s on iOS: sync lightweight JSON snapshot only,
-                // leaving bulk theme image asset uploads to explicit manual backups.
-                _ = try await service.syncCurrentSnapshotWithMerge(
+                // Background tasks only get ~30s on iOS: incremental local-overwrites-cloud JSON snapshot only.
+                _ = try await service.uploadCurrentSnapshot(
                     from: modelContext,
                     scope: silentScope,
                     syncThemeAssets: false,
-                    syncLocalBooks: false
+                    syncLocalBooks: false,
+                    forceOverwrite: true,
+                    incremental: true
                 )
                 store.lastBackupDate = .now
-                store.lastAutoSyncStatus = "静默同步成功（\(trigger)）"
+                store.lastAutoSyncStatus = "自动增量备份成功（\(trigger)）"
                 AppDiagnosticLog.shared.info(.sync, store.lastAutoSyncStatus)
             } catch is CancellationError {
-                store.lastAutoSyncStatus = "静默同步已超时取消（\(trigger)）"
+                store.lastAutoSyncStatus = "自动备份已超时取消（\(trigger)）"
             } catch {
-                store.lastAutoSyncStatus = "静默同步失败（\(trigger)）：\(error.localizedDescription)"
+                store.lastAutoSyncStatus = "自动备份失败（\(trigger)）：\(error.localizedDescription)"
                 AppDiagnosticLog.shared.error(.sync, store.lastAutoSyncStatus)
             }
         }
@@ -629,8 +622,38 @@ actor WebDAVVersionStore {
         }
     }
 
+    func snapshotHash(for scope: String) -> String? {
+        defaults.string(forKey: snapshotHashKey(scope))
+    }
+
+    func setSnapshotHash(_ hash: String?, for scope: String) {
+        if let hash {
+            defaults.set(hash, forKey: snapshotHashKey(scope))
+        } else {
+            defaults.removeObject(forKey: snapshotHashKey(scope))
+        }
+    }
+
+    func fileFingerprints(bucket: String, for scope: String) -> [String: String] {
+        defaults.dictionary(forKey: fingerprintsKey(bucket: bucket, scope: scope)) as? [String: String] ?? [:]
+    }
+
+    func setFileFingerprint(_ fingerprint: String, for itemName: String, bucket: String, scope: String) {
+        var map = fileFingerprints(bucket: bucket, for: scope)
+        map[itemName] = fingerprint
+        defaults.set(map, forKey: fingerprintsKey(bucket: bucket, scope: scope))
+    }
+
     private func key(_ scope: String) -> String {
         "webdav.remoteBase." + Data(scope.utf8).base64EncodedString()
+    }
+
+    private func snapshotHashKey(_ scope: String) -> String {
+        "webdav.snapshotHash." + Data(scope.utf8).base64EncodedString()
+    }
+
+    private func fingerprintsKey(bucket: String, scope: String) -> String {
+        "webdav.fingerprints.\(bucket)." + Data(scope.utf8).base64EncodedString()
     }
 }
 

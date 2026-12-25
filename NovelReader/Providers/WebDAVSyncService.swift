@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftData
 
@@ -82,8 +83,53 @@ struct WebDAVSyncService: Sendable {
         }
     }
 
-    /// 唯一的上传入口：快照与版本基线都在串行所有权内生成，
-    /// 因此快照必然晚于任何已完成的恢复，If-Match 用的也是快照所基于的版本。
+    /// Re-serializes embedded JSON blobs with sorted keys so dictionary ordering never changes the hash.
+    static func canonicalJSONData(_ data: Data?) -> Data? {
+        guard let data, let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+              let sorted = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .fragmentsAllowed]) else {
+            return data
+        }
+        return sorted
+    }
+
+    /// Deterministic content hash of a backup payload (ignoring `exportedAt`) for incremental uploads.
+    static func normalizedPayloadHash(_ payload: NovelReaderBackupPayload) -> String? {
+        var ext = payload.extendedData
+        let studyNotes = canonicalJSONData(payload.extendedData?.chapterStudyNotesData)
+        let dwellHeat = canonicalJSONData(payload.extendedData?.chapterDwellHeatData)
+        ext?.chapterStudyNotesData = studyNotes
+        ext?.chapterDwellHeatData = dwellHeat
+        let normalized = NovelReaderBackupPayload(
+            schemaVersion: payload.schemaVersion,
+            exportedAt: Date(timeIntervalSince1970: 0),
+            books: payload.books,
+            bookSources: payload.bookSources,
+            replaceRules: payload.replaceRules,
+            themes: payload.themes,
+            notes: payload.notes,
+            readingSessions: payload.readingSessions,
+            pendingTXTRecoveries: payload.pendingTXTRecoveries,
+            preferences: payload.preferences,
+            extendedData: ext
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(normalized) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func remoteFileExists(at url: URL) async -> Bool {
+        var req = authorizedRequest(url: url, method: "HEAD")
+        req.timeoutInterval = 12
+        guard let (_, resp) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
+              let http = resp as? HTTPURLResponse else {
+            return false
+        }
+        return (200...299).contains(http.statusCode)
+    }
+
+    /// 唯一的上传入口：支持增量跳过未变更的快照/主题素材/本地书籍，并默认允许本地覆盖云端。
     @MainActor
     func uploadCurrentSnapshot(
         from context: ModelContext,
@@ -92,6 +138,8 @@ struct WebDAVSyncService: Sendable {
         syncThemeAssets: Bool? = nil,
         syncLocalBooks: Bool? = nil,
         forceOverwrite: Bool = false,
+        incremental: Bool = true,
+        forceReuploadAllFiles: Bool = false,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
         onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
@@ -127,18 +175,22 @@ struct WebDAVSyncService: Sendable {
             )
 
             // When uploading a narrowed backup scope, preserve unchecked categories from the existing remote
-            // snapshot AND archive the pre-overwrite snapshot into a rotating history slot first.
-            if !scope.isFullSnapshot && !forceOverwrite {
-                emit(WebDAVSyncProgress(
-                    phase: .snapshotting,
-                    currentItem: "保留云端未勾选分类并归档旧版快照…",
-                    overallFraction: 0.12
-                ))
-                if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
-                    let archived = await writeRotatingHistorySnapshot(existingRemote)
-                    if !archived {
-                        throw BookProviderError.networkError("覆盖前保存云端旧版快照失败，已中止本次局部备份以防丢失未勾选数据")
+            // snapshot in memory (never mutating local SwiftData).
+            if !scope.isFullSnapshot {
+                if !forceOverwrite {
+                    emit(WebDAVSyncProgress(
+                        phase: .snapshotting,
+                        currentItem: "保留云端未勾选分类并归档旧版快照…",
+                        overallFraction: 0.12
+                    ))
+                    if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
+                        let archived = await writeRotatingHistorySnapshot(existingRemote)
+                        if !archived {
+                            throw BookProviderError.networkError("覆盖前保存云端旧版快照失败，已中止本次局部备份以防丢失未勾选数据")
+                        }
+                        payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
                     }
+                } else if let existingRemote = try? await fetchExistingRemoteSnapshotIfPresent() {
                     payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
                 }
             }
@@ -146,25 +198,52 @@ struct WebDAVSyncService: Sendable {
             let snapshotEndFraction: Double = (effectiveSyncThemeAssets || effectiveSyncLocalBooks) ? 0.30 : 0.96
             var completedStages: [String] = []
             let initialCompletedStages = completedStages
-            try await uploadBackup(
-                payload,
-                forceOverwrite: forceOverwrite,
-                onProgress: { step in
-                    emit(WebDAVSyncProgress(
-                        phase: .uploadingSnapshot,
-                        currentItem: step,
-                        overallFraction: 0.20,
-                        completedStages: initialCompletedStages
-                    ))
+            let fileURL = try backupFileURL()
+            let scopeKey = versionScope(for: fileURL)
+            let payloadForHash = payload
+            let contentHash = await Task.detached(priority: .userInitiated) {
+                Self.normalizedPayloadHash(payloadForHash)
+            }.value
+            let lastHash = incremental ? await versionStore.snapshotHash(for: scopeKey) : nil
+            let shouldSkipUnchangedSnapshot: Bool
+            if incremental, let contentHash, lastHash == contentHash {
+                shouldSkipUnchangedSnapshot = await remoteFileExists(at: fileURL)
+            } else {
+                shouldSkipUnchangedSnapshot = false
+            }
+
+            if shouldSkipUnchangedSnapshot {
+                emit(WebDAVSyncProgress(
+                    phase: .uploadingSnapshot,
+                    currentItem: "核心数据无变更，增量跳过重复上传",
+                    overallFraction: snapshotEndFraction,
+                    completedStages: initialCompletedStages
+                ))
+                completedStages.append("数据快照（无变更 · 增量跳过）")
+            } else {
+                try await uploadBackup(
+                    payload,
+                    forceOverwrite: forceOverwrite,
+                    onProgress: { step in
+                        emit(WebDAVSyncProgress(
+                            phase: .uploadingSnapshot,
+                            currentItem: step,
+                            overallFraction: 0.20,
+                            completedStages: initialCompletedStages
+                        ))
+                    }
+                )
+                if let contentHash {
+                    await versionStore.setSnapshotHash(contentHash, for: scopeKey)
                 }
-            )
-            var snapshotParts: [String] = []
-            if scope.booksAndProgress { snapshotParts.append("\(payload.books.count) 本进度") }
-            if scope.sourcesAndRules { snapshotParts.append("\(payload.bookSources.count) 书源") }
-            if scope.notesAndStudy { snapshotParts.append("\(payload.notes.count) 批注") }
-            if scope.readerPreferences { snapshotParts.append("排版与偏好") }
-            if scope.customTemplates { snapshotParts.append("自定义模板") }
-            completedStages.append("数据快照（\(snapshotParts.isEmpty ? "已同步" : snapshotParts.joined(separator: " · "))）")
+                var snapshotParts: [String] = []
+                if scope.booksAndProgress { snapshotParts.append("\(payload.books.count) 本进度") }
+                if scope.sourcesAndRules { snapshotParts.append("\(payload.bookSources.count) 书源") }
+                if scope.notesAndStudy { snapshotParts.append("\(payload.notes.count) 批注") }
+                if scope.readerPreferences { snapshotParts.append("排版与偏好") }
+                if scope.customTemplates { snapshotParts.append("自定义模板") }
+                completedStages.append("数据快照（\(snapshotParts.isEmpty ? "已同步" : snapshotParts.joined(separator: " · "))）")
+            }
 
             if effectiveSyncThemeAssets, let packs = payload.themes?.customPacks, !packs.isEmpty {
                 let themeEndFraction: Double = effectiveSyncLocalBooks ? 0.62 : 0.98
@@ -174,9 +253,10 @@ struct WebDAVSyncService: Sendable {
                     baseFraction: snapshotEndFraction,
                     spanFraction: themeEndFraction - snapshotEndFraction,
                     completedStages: completedStages,
+                    forceReuploadAll: forceReuploadAllFiles,
                     onDetailedProgress: emit
                 )
-                completedStages.append("自定义主题（\(packs.count) 套 · 同步 \(themeCount.uploaded) 项 / 已有 \(themeCount.skipped) 项）")
+                completedStages.append("自定义主题（\(packs.count) 套 · 新增/更新 \(themeCount.uploaded) 项 / 跳过未变 \(themeCount.skipped) 项）")
             }
 
             var hasWarnings = false
@@ -188,10 +268,10 @@ struct WebDAVSyncService: Sendable {
                     baseFraction: booksBase,
                     spanFraction: 0.98 - booksBase,
                     completedStages: completedStages,
-                    forceOverwrite: forceOverwrite,
+                    forceOverwrite: forceReuploadAllFiles,
                     onProgress: emit
                 )
-                var parts = ["上传 \(bookResult.uploadedCount) 本", "已有 \(bookResult.skippedExistingCount) 本"]
+                var parts = ["增量上传 \(bookResult.uploadedCount) 本", "跳过未变 \(bookResult.skippedExistingCount) 本"]
                 if bookResult.skippedOversizedCount > 0 {
                     let preview = bookResult.oversizedTitles.prefix(3).joined(separator: "、")
                     let detail = preview.isEmpty ? "" : "：\(preview)"
@@ -565,6 +645,13 @@ struct WebDAVSyncService: Sendable {
         return Self.parsePropfindChildFilenames(from: data, excludingFolderName: folderLeafName)
     }
 
+    static func fileFingerprint(at url: URL) -> String? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize else { return nil }
+        let mtime = Int((values.contentModificationDate ?? .distantPast).timeIntervalSince1970)
+        return "\(size):\(mtime)"
+    }
+
     @MainActor
     @discardableResult
     func syncThemeAssetsUp(
@@ -573,18 +660,19 @@ struct WebDAVSyncService: Sendable {
         baseFraction: Double = 0.30,
         spanFraction: Double = 0.65,
         completedStages: [String] = [],
+        forceReuploadAll: Bool = false,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
         onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async -> (uploaded: Int, skipped: Int) {
         guard let assetsDirURL = try? themeAssetsFolderURL() else { return (0, 0) }
-        var localItems: [(name: String, url: URL)] = []
+        var localItems: [(name: String, url: URL, fingerprint: String)] = []
         var seen = Set<String>()
         for pack in packs {
             for rawName in pack.referencedAssetFilenames {
                 let cleanName = URL(fileURLWithPath: rawName).lastPathComponent
                 guard !cleanName.isEmpty, seen.insert(cleanName).inserted,
                       let localURL = assetStore.fileURL(for: cleanName) else { continue }
-                localItems.append((cleanName, localURL))
+                localItems.append((cleanName, localURL, Self.fileFingerprint(at: localURL) ?? ""))
             }
         }
         guard !localItems.isEmpty else { return (0, 0) }
@@ -602,17 +690,28 @@ struct WebDAVSyncService: Sendable {
         _ = try? await session.data(for: mkcol, delegate: SameOriginAuthRedirectDelegate())
         guard !Task.isCancelled else { return (0, 0) }
 
-        // One PROPFIND (Depth: 1) replaces hundreds of sequential HEAD calls.
-        let remoteNames = await fetchRemoteChildFilenames(in: assetsDirURL, folderLeafName: "ThemeAssets")
-        let pendingItems = localItems.filter { item in
-            guard let remoteNames else { return true }
-            return !remoteNames.contains(item.name)
+        // One PROPFIND (Depth: 1) + local content fingerprints: skip unchanged files, upload new or modified ones.
+        let scopeKey = operationKey
+        let storedFingerprints = await versionStore.fileFingerprints(bucket: "themeAssets", for: scopeKey)
+        let remoteNames = forceReuploadAll ? nil : await fetchRemoteChildFilenames(in: assetsDirURL, folderLeafName: "ThemeAssets")
+        var pendingItems: [(name: String, url: URL, fingerprint: String, isModified: Bool)] = []
+        for item in localItems {
+            let existsRemotely = remoteNames?.contains(item.name) ?? false
+            let previousFP = storedFingerprints[item.name]
+            let isModified = (previousFP != nil && !item.fingerprint.isEmpty && previousFP != item.fingerprint)
+            if !forceReuploadAll && existsRemotely && !isModified {
+                if previousFP == nil && !item.fingerprint.isEmpty {
+                    await versionStore.setFileFingerprint(item.fingerprint, for: item.name, bucket: "themeAssets", scope: scopeKey)
+                }
+                continue
+            }
+            pendingItems.append((item.name, item.url, item.fingerprint, isModified))
         }
         let skipped = localItems.count - pendingItems.count
         guard !pendingItems.isEmpty, !Task.isCancelled else { return (0, skipped) }
 
         let total = pendingItems.count
-        let needHeadCheck = (remoteNames == nil)
+        let needHeadCheck = (!forceReuploadAll && remoteNames == nil)
         onProgress?("正在增量同步主题素材（0/\(total)）…")
 
         let maxConcurrent = 6
@@ -621,34 +720,34 @@ struct WebDAVSyncService: Sendable {
         var uploadedCount = 0
         var consecutiveFailures = 0
 
-        await withTaskGroup(of: (String, Bool).self) { group in
-            func enqueue(_ item: (name: String, url: URL)) {
+        await withTaskGroup(of: (String, String, Bool).self) { group in
+            func enqueue(_ item: (name: String, url: URL, fingerprint: String, isModified: Bool)) {
                 group.addTask {
-                    guard !Task.isCancelled else { return (item.name, false) }
+                    guard !Task.isCancelled else { return (item.name, item.fingerprint, false) }
                     if let fileSize = (try? item.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
                        fileSize > 12 * 1024 * 1024 {
-                        return (item.name, true)
+                        return (item.name, item.fingerprint, true)
                     }
                     guard let data = try? Data(contentsOf: item.url, options: .mappedIfSafe),
-                          data.count <= 12 * 1024 * 1024 else { return (item.name, true) }
+                          data.count <= 12 * 1024 * 1024 else { return (item.name, item.fingerprint, true) }
                     let remoteURL = assetsDirURL.appendingPathComponent(item.name)
-                    if needHeadCheck {
+                    if needHeadCheck && !item.isModified {
                         let headReq = authorizedRequest(url: remoteURL, method: "HEAD")
                         if let (_, headResp) = try? await session.data(for: headReq, delegate: SameOriginAuthRedirectDelegate()),
                            let http = headResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                            return (item.name, true)
+                            return (item.name, item.fingerprint, true)
                         }
                     }
-                    guard !Task.isCancelled else { return (item.name, false) }
+                    guard !Task.isCancelled else { return (item.name, item.fingerprint, false) }
                     var putReq = authorizedRequest(url: remoteURL, method: "PUT")
                     let ext = item.url.pathExtension.lowercased()
                     putReq.setValue((ext == "png") ? "image/png" : "image/jpeg", forHTTPHeaderField: "Content-Type")
                     putReq.httpBody = data
                     if let (_, putResp) = try? await session.data(for: putReq, delegate: SameOriginAuthRedirectDelegate()),
                        let http = putResp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                        return (item.name, true)
+                        return (item.name, item.fingerprint, true)
                     }
-                    return (item.name, false)
+                    return (item.name, item.fingerprint, false)
                 }
             }
 
@@ -657,11 +756,14 @@ struct WebDAVSyncService: Sendable {
                 nextIndex += 1
             }
 
-            while let (name, ok) = await group.next() {
+            while let (name, fp, ok) = await group.next() {
                 finished += 1
                 if ok {
                     uploadedCount += 1
                     consecutiveFailures = 0
+                    if !fp.isEmpty {
+                        await versionStore.setFileFingerprint(fp, for: name, bucket: "themeAssets", scope: scopeKey)
+                    }
                 } else {
                     consecutiveFailures += 1
                 }

@@ -239,7 +239,7 @@ final class BackgroundBackupCoordinator {
         modelContext: ModelContext,
         configStore: WebDAVConfigStore = .shared,
         mergeOnConflict: Bool = false,
-        forceOverwrite: Bool = false
+        forceOverwrite: Bool = true
     ) {
         guard !webdavIsBusy else { return }
         configStore.flushCredentials()
@@ -247,7 +247,7 @@ final class BackgroundBackupCoordinator {
         webdavIsBusy = true
         webdavAction = "backup"
         webdavHasConflictError = false
-        webdavProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "正在准备备份…", overallFraction: 0.02)
+        webdavProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "正在检查增量变更…", overallFraction: 0.02)
         webdavStatusMessage = nil
 
         let snapshot = configStore.snapshot
@@ -272,10 +272,13 @@ final class BackgroundBackupCoordinator {
                         onDetailedProgress: { [weak self] p in self?.webdavProgress = p }
                     )
                 } else {
+                    // Default manual backup: incremental upload with local overwriting cloud directly
+                    // (no forced cloud-to-local restore before upload).
                     payload = try await service.uploadCurrentSnapshot(
                         from: modelContext,
                         scope: scope,
                         forceOverwrite: forceOverwrite,
+                        incremental: true,
                         onDetailedProgress: { [weak self] p in self?.webdavProgress = p }
                     )
                 }

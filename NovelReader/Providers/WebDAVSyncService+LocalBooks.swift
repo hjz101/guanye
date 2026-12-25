@@ -44,6 +44,27 @@ extension WebDAVSyncService {
         return total
     }
 
+    static func directoryFingerprint(at url: URL) -> String {
+        guard let enumerator = FileManager.default.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return "0:0:0" }
+        var totalSize: Int64 = 0
+        var fileCount = 0
+        var maxMtime: TimeInterval = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                  values.isRegularFile == true else { continue }
+            fileCount += 1
+            totalSize += Int64(values.fileSize ?? 0)
+            if let mtime = values.contentModificationDate?.timeIntervalSince1970, mtime > maxMtime {
+                maxMtime = mtime
+            }
+        }
+        return "\(totalSize):\(fileCount):\(Int(maxMtime))"
+    }
+
     struct LocalBookSyncResult: Sendable {
         let uploadedCount: Int
         let skippedExistingCount: Int
@@ -78,6 +99,7 @@ extension WebDAVSyncService {
             let archiveName: String
             let dirURL: URL
             let sizeBytes: Int64
+            let fingerprint: String
         }
 
         var candidates: [LocalUploadCandidate] = []
@@ -101,7 +123,8 @@ extension WebDAVSyncService {
                 title: book.title,
                 archiveName: Self.localBookArchiveFilename(for: book.id),
                 dirURL: dir,
-                sizeBytes: size
+                sizeBytes: size,
+                fingerprint: Self.directoryFingerprint(at: dir)
             ))
         }
         guard !candidates.isEmpty else {
@@ -135,14 +158,22 @@ extension WebDAVSyncService {
             )
         }
 
+        let scopeKey = (try? backupFileURL()).map { $0.absoluteString + "\n" + config.username } ?? config.username
+        let storedFingerprints = await versionStore.fileFingerprints(bucket: "localBooks", for: scopeKey)
         let remoteFiles = forceOverwrite ? nil : await fetchRemoteChildFilenames(in: booksDirURL, folderLeafName: "LocalBooks")
-        var pending: [LocalUploadCandidate] = []
+        var pending: [(candidate: LocalUploadCandidate, isModified: Bool)] = []
         var skippedExisting = 0
         for item in candidates {
-            if !forceOverwrite, let remoteFiles, remoteFiles.contains(item.archiveName) {
+            let existsRemotely = remoteFiles?.contains(item.archiveName) ?? false
+            let previousFP = storedFingerprints[item.archiveName]
+            let isModified = (previousFP != nil && previousFP != item.fingerprint)
+            if !forceOverwrite && existsRemotely && !isModified {
+                if previousFP == nil {
+                    await versionStore.setFileFingerprint(item.fingerprint, for: item.archiveName, bucket: "localBooks", scope: scopeKey)
+                }
                 skippedExisting += 1
             } else {
-                pending.append(item)
+                pending.append((item, isModified))
             }
         }
         guard !pending.isEmpty else {
@@ -161,19 +192,21 @@ extension WebDAVSyncService {
         var failedTitles: [String] = []
         var consecutiveFailures = 0
 
-        for (idx, item) in pending.enumerated() {
+        for (idx, entry) in pending.enumerated() {
+            let item = entry.candidate
             if Task.isCancelled { break }
             if consecutiveFailures >= 4 {
                 let remaining = pending[idx...]
                 failed += remaining.count
-                failedTitles.append(contentsOf: remaining.map(\.title))
+                failedTitles.append(contentsOf: remaining.map(\.candidate.title))
                 break
             }
             let sizeDesc = ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file)
             let frac = baseFraction + spanFraction * (Double(idx) / Double(max(total, 1)))
+            let verb = (forceOverwrite || entry.isModified) ? "增量更新" : "增量上传"
             onProgress?(WebDAVSyncProgress(
                 phase: .syncingLocalBooks,
-                currentItem: "\(forceOverwrite ? "覆盖上传" : "上传")《\(item.title)》（\(sizeDesc)）",
+                currentItem: "\(verb)《\(item.title)》（\(sizeDesc)）",
                 overallFraction: min(0.99, frac),
                 stageCompleted: idx,
                 stageTotal: total,
@@ -183,11 +216,12 @@ extension WebDAVSyncService {
             let ok = await uploadSingleLocalBookArchive(
                 dirURL: item.dirURL,
                 remoteURL: booksDirURL.appendingPathComponent(item.archiveName),
-                needHeadCheck: !forceOverwrite && remoteFiles == nil
+                needHeadCheck: !forceOverwrite && !entry.isModified && remoteFiles == nil
             )
             if ok {
                 uploaded += 1
                 consecutiveFailures = 0
+                await versionStore.setFileFingerprint(item.fingerprint, for: item.archiveName, bucket: "localBooks", scope: scopeKey)
             } else {
                 failed += 1
                 failedTitles.append(item.title)

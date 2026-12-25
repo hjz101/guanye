@@ -254,10 +254,10 @@ struct WebDAVSettingsView: View {
                 Spacer(minLength: 4)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("双端无感接力")
+                    Text("自动增量备份")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
-                    Text(configStore.autoSyncEnabled ? "切后台上传 · 回前台自动合并" : "已关闭自动同步")
+                    Text(configStore.autoSyncEnabled ? "切后台增量上传 · 本地覆盖云端" : "已关闭自动备份")
                         .font(.caption2)
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)
@@ -604,7 +604,7 @@ struct WebDAVSettingsView: View {
             Button {
                 backupCoordinator.startWebDAVBackup(modelContext: modelContext, configStore: configStore)
             } label: {
-                Label("立即备份", systemImage: "icloud.and.arrow.up")
+                Label("增量备份", systemImage: "icloud.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.primaryButtonFg)
                     .frame(maxWidth: .infinity, minHeight: 46)

@@ -518,7 +518,9 @@ extension ReaderSettingsStore {
             singleColumnWidthMode: readerSingleColumnWidthMode,
             bionicReadingEnabled: ReadingEnhancementStore.shared.bionicReadingEnabled,
             bionicStrength: ReadingEnhancementStore.shared.bionicStrength,
-            verticalWritingEnabled: verticalWritingEnabled
+            verticalWritingEnabled: verticalWritingEnabled,
+            panguSpacingEnabled: panguSpacingEnabled,
+            punctuationCompressionEnabled: punctuationCompressionEnabled
         )
     }
 

@@ -47,6 +47,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
     let bionicReadingEnabled: Bool
     let bionicStrength: Double
     let verticalWritingEnabled: Bool
+    let panguSpacingEnabled: Bool
+    let punctuationCompressionEnabled: Bool
 
     init(
         fontFamily: ReaderFontFamily,
@@ -92,7 +94,9 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         singleColumnWidthMode: ReaderSingleColumnWidthMode = .comfortable,
         bionicReadingEnabled: Bool = false,
         bionicStrength: Double = 0.45,
-        verticalWritingEnabled: Bool = false
+        verticalWritingEnabled: Bool = false,
+        panguSpacingEnabled: Bool = true,
+        punctuationCompressionEnabled: Bool = true
     ) {
         self.fontFamily = fontFamily
         self.customFontPostScriptName = customFontPostScriptName
@@ -140,6 +144,8 @@ struct ReaderTypographyConfig: Equatable, Sendable {
         self.bionicReadingEnabled = bionicReadingEnabled
         self.bionicStrength = bionicStrength
         self.verticalWritingEnabled = verticalWritingEnabled
+        self.panguSpacingEnabled = panguSpacingEnabled
+        self.punctuationCompressionEnabled = punctuationCompressionEnabled
     }
 
     var resolvedBackgroundUIColor: UIColor {

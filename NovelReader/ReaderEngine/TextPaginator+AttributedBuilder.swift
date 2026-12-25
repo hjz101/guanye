@@ -436,6 +436,15 @@ extension TextPaginator {
             if !compiledHighlightRules.isEmpty {
                 applyCompiledHighlightRules(compiledHighlightRules, to: attributed, text: text)
             }
+            if config.panguSpacingEnabled || config.punctuationCompressionEnabled {
+                CJKTypographyKernEngine.applyEditorialKerning(
+                    to: attributed,
+                    baseLetterSpacing: config.letterSpacing,
+                    fontSize: config.fontSize,
+                    panguSpacing: config.panguSpacingEnabled,
+                    punctuationCompression: config.punctuationCompressionEnabled
+                )
+            }
             if useDropCap, let firstChar = text.first,
                !CharacterSet.punctuationCharacters.contains(firstChar.unicodeScalars.first!) {
                 let firstLen = String(firstChar).utf16.count

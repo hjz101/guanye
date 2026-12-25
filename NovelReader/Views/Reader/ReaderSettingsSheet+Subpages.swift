@@ -780,6 +780,36 @@ extension ReaderSettingsSheet {
 
                     Divider().opacity(0.35)
 
+                    Toggle(isOn: $settings.panguSpacingEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("中西文混排微距（盘古之白）")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("中文与英文数字间自动加微距，不改变原文定位")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .onChange(of: settings.panguSpacingEnabled) { _, _ in onTypographyChanged() }
+
+                    Divider().opacity(0.35)
+
+                    Toggle(isOn: $settings.punctuationCompressionEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("连续中文标点挤压")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("出版级精排，自动收紧「。”」「，“」等连续全角标点空隙")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .onChange(of: settings.punctuationCompressionEnabled) { _, _ in onTypographyChanged() }
+
+                    Divider().opacity(0.35)
+
                     Toggle(isOn: $settings.landscapeDualColumnEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("横屏双栏摊开排版")

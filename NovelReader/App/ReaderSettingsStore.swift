@@ -26,6 +26,8 @@ final class ReaderSettingsStore {
         static let rightMargin = "reader.rightMargin"
         static let letterSpacing = "reader.letterSpacing"
         static let firstLineIndent = "reader.firstLineIndent"
+        static let panguSpacing = "reader.panguSpacingEnabled"
+        static let punctuationCompression = "reader.punctuationCompressionEnabled"
         static let textAlignment = "reader.textAlignment"
         static let chineseScriptMode = "reader.chineseScriptMode"
         static let shelfIsGrid = "shelf.isGrid"
@@ -228,6 +230,12 @@ final class ReaderSettingsStore {
     var firstLineIndentEnabled: Bool {
         get { activeScopedProfile?.firstLineIndentEnabled ?? globalFirstLineIndentEnabled }
         set { mutateActiveOrGlobal({ $0.firstLineIndentEnabled = newValue }, globalFallback: { globalFirstLineIndentEnabled = newValue }) }
+    }
+    var panguSpacingEnabled: Bool {
+        didSet { defaults.set(panguSpacingEnabled, forKey: Keys.panguSpacing) }
+    }
+    var punctuationCompressionEnabled: Bool {
+        didSet { defaults.set(punctuationCompressionEnabled, forKey: Keys.punctuationCompression) }
     }
     var textAlignment: ReaderTextAlignment {
         get { activeScopedProfile?.textAlignment ?? globalTextAlignment }
@@ -490,6 +498,8 @@ final class ReaderSettingsStore {
         self.shelfShowcaseFullscreen = defaults.object(forKey: Keys.shelfShowcaseFullscreen) as? Bool ?? false
         self.shelfSortOrder = ShelfSortOrder(rawValue: defaults.string(forKey: Keys.shelfSortOrder) ?? "") ?? .recentRead
         self.shelfPrecacheLatestChapter = defaults.bool(forKey: Keys.shelfPrecacheLatestChapter)
+        self.panguSpacingEnabled = defaults.object(forKey: Keys.panguSpacing) as? Bool ?? true
+        self.punctuationCompressionEnabled = defaults.object(forKey: Keys.punctuationCompression) as? Bool ?? true
         self.volumeKeyPagingEnabled = defaults.object(forKey: Keys.volumeKeyPaging) as? Bool ?? false
         self.keepScreenAwake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? true
         self.brightnessGestureEnabled = defaults.object(forKey: Keys.brightnessGesture) as? Bool ?? true

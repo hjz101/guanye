@@ -314,3 +314,68 @@ test("sanitizePreviewManifest whitelists safe palette fields and rejects malform
   assert.equal(sanitizePreviewManifest("[]"), null);
   assert.equal(sanitizePreviewManifest("x".repeat(9000)), null);
 });
+
+test("GET /t/:id injects sanitized OpenGraph tags and POST /previews requires auth", async () => {
+  const { env } = createMockEnv();
+  env.ASSETS = {
+    fetch: async () =>
+      new Response(
+        "<!doctype html><html><head><title>观页主题广场</title></head><body><div id='app'></div></body></html>",
+        { headers: { "Content-Type": "text/html; charset=utf-8" } }
+      ),
+  } as unknown as Fetcher;
+
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    if (sql.includes("FROM themes WHERE id = ? AND status = 'published'")) {
+      return {
+        bind: (id: string) => ({
+          first: async () =>
+            id === "song-ink"
+              ? {
+                  id: "song-ink",
+                  author_id: "u1",
+                  author_name: "墨客",
+                  kind: "theme",
+                  file_ext: "qtheme",
+                  name: `绍宋<水墨>"典藏"`,
+                  tagline: "极净宣纸与朱砂批注",
+                  base_skin: "pureGlass",
+                  accent_hex: "#B43E32",
+                  canvas_light_hex: "#F7F5F0",
+                  canvas_dark_hex: "#141518",
+                  tags_json: '["古风"]',
+                  preview_keys_json: '["previews/song-ink/r1_1.webp"]',
+                  current_revision: 3,
+                  min_app_schema: 5,
+                  current_r2_key: "archives/song-ink/r3.qtheme",
+                  current_file_size: 12000,
+                  current_sha256: "abc",
+                  latest_changelog: "优化暗黑",
+                  downloads: 42,
+                  likes_count: 9,
+                  status: "published",
+                  takedown_reason: null,
+                  created_at: "2026-12-25T00:00:00Z",
+                  updated_at: "2026-12-25T00:00:00Z",
+                }
+              : null,
+        }),
+      };
+    }
+    return origPrepare(sql);
+  }) as typeof env.DB.prepare;
+
+  const ogRes = await app.fetch(new Request("https://themes.huaiju.xyz/t/song-ink"), env);
+  assert.equal(ogRes.status, 200);
+  const html = await ogRes.text();
+  assert.match(html, /<meta property="og:title" content="绍宋&lt;水墨&gt;&quot;典藏&quot; \(v3\) · 观页主题广场" \/>/);
+  assert.match(html, /<meta property="og:image" content="https:\/\/themes\.huaiju\.xyz\/files\/previews\/song-ink\/r1_1\.webp" \/>/);
+  assert.match(html, /<meta name="twitter:card" content="summary_large_image" \/>/);
+
+  const unauthPreviews = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/song-ink/previews", { method: "POST" }),
+    env
+  );
+  assert.equal(unauthPreviews.status, 401);
+});

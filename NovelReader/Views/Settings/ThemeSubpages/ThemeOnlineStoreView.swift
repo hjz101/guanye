@@ -748,6 +748,12 @@ private struct ThemeOnlineDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var revisions: [ThemeStoreRevisionEntry] = []
+    @State private var zoomedPreviewIndex: Int? = nil
+    @State private var shareCopiedNotice = false
+
+    private var shareURL: URL? {
+        ThemeStoreClient.sharePageURL(themeID: item.id, catalogURL: catalogURL)
+    }
 
     private var installedRev: Int? { installedPack?.remoteSource?.installedRevision }
     private var hasUpdate: Bool {
@@ -777,20 +783,40 @@ private struct ThemeOnlineDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if !item.previewImages.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(item.previewImages, id: \.self) { urlStr in
-                                    if let url = URL(string: urlStr) {
-                                        AsyncImage(url: url) { phase in
-                                            switch phase {
-                                            case .success(let image):
-                                                image.resizable().scaledToFill()
-                                            default:
-                                                palette.cardElevated
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("实景预览截图（\(item.previewImages.count) 张）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.inkSecondary)
+                                Spacer()
+                                Text("轻点查看大图")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.inkMuted)
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(Array(item.previewImages.enumerated()), id: \.offset) { idx, urlStr in
+                                        if let url = URL(string: urlStr) {
+                                            Button {
+                                                zoomedPreviewIndex = idx
+                                            } label: {
+                                                AsyncImage(url: url) { phase in
+                                                    switch phase {
+                                                    case .success(let image):
+                                                        image.resizable().scaledToFill()
+                                                    default:
+                                                        palette.cardElevated
+                                                    }
+                                                }
+                                                .frame(width: 170, height: 300)
+                                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                        .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                                                )
                                             }
+                                            .buttonStyle(.plain)
                                         }
-                                        .frame(width: 170, height: 300)
-                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                     }
                                 }
                             }
@@ -899,12 +925,105 @@ private struct ThemeOnlineDetailSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
+                if let shareURL {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button {
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            shareCopiedNotice = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                shareCopiedNotice = false
+                            }
+                        } label: {
+                            Image(systemName: shareCopiedNotice ? "checkmark" : "link")
+                        }
+                        .accessibilityLabel("复制分享链接")
+
+                        ShareLink(
+                            item: shareURL,
+                            subject: Text(item.name),
+                            message: Text("分享一套观页主题「\(item.name)」：\(item.tagline)")
+                        ) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
+            .fullScreenCover(isPresented: Binding(
+                get: { zoomedPreviewIndex != nil },
+                set: { if !$0 { zoomedPreviewIndex = nil } }
+            )) {
+                ThemePreviewZoomGallerySheet(
+                    imageURLs: item.previewImages,
+                    initialIndex: zoomedPreviewIndex ?? 0
+                ) {
+                    zoomedPreviewIndex = nil
+                }
             }
             .task {
                 if let detail = await ThemeStoreClient.shared.fetchThemeDetail(id: item.id, catalogURL: catalogURL) {
                     revisions = detail.revisions
                 }
             }
+        }
+    }
+}
+
+private struct ThemePreviewZoomGallerySheet: View {
+    let imageURLs: [String]
+    let initialIndex: Int
+    let onClose: () -> Void
+
+    @State private var currentIndex: Int = 0
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+
+            TabView(selection: $currentIndex) {
+                ForEach(Array(imageURLs.enumerated()), id: \.offset) { idx, urlStr in
+                    if let url = URL(string: urlStr) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFit()
+                                    .padding(16)
+                            case .failure:
+                                Text("图片加载失败")
+                                    .foregroundStyle(.white.opacity(0.7))
+                            default:
+                                ProgressView().tint(.white)
+                            }
+                        }
+                        .tag(idx)
+                    }
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+
+            HStack {
+                Text("\(min(currentIndex + 1, max(1, imageURLs.count))) / \(max(1, imageURLs.count))")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.5), in: Capsule())
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.5), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+        }
+        .onAppear {
+            currentIndex = min(max(0, initialIndex), max(0, imageURLs.count - 1))
         }
     }
 }

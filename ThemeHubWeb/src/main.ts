@@ -50,6 +50,8 @@ const state: {
         commentDraft: string;
         commentBusy: boolean;
         previewDark: boolean;
+        lightboxSrc?: string | null;
+        previewBusy?: boolean;
       }
     | { type: "author"; authorId: string; authorName: string; profile: AuthorProfile | null; themes: ThemeItem[]; loading: boolean }
     | { type: "editMeta"; theme: ThemeItem; name: string; tagline: string; tagsText: string; error: string | null; busy: boolean }
@@ -223,6 +225,11 @@ function openUploadModal(mode: "create" | "update", existing?: ThemeItem): void 
     busy: false,
   };
   render();
+}
+
+function shareThemeUrl(themeId: string): string {
+  const base = (state.config?.baseUrl || window.location.origin).replace(/\/+$/, "");
+  return `${base}/t/${encodeURIComponent(themeId)}`;
 }
 
 async function openDetailModal(theme: ThemeItem): Promise<void> {
@@ -677,8 +684,18 @@ function renderModal(): string {
           ${
             t.previewImages.length > 0
               ? `<div class="preview-strip" style="margin-bottom:14px">${t.previewImages
-                  .map((src, i) => `<img src="${esc(src)}" alt="${esc(t.name)} 预览 ${i + 1}" />`)
+                  .map(
+                    (src, i) =>
+                      `<img src="${esc(src)}" alt="${esc(t.name)} 预览 ${i + 1}" data-lightbox-src="${esc(src)}" style="cursor:zoom-in" />`
+                  )
                   .join("")}</div>`
+              : ""
+          }
+          ${
+            m.lightboxSrc
+              ? `<div id="preview-lightbox" style="position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.82);display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out">
+                   <img src="${esc(m.lightboxSrc)}" alt="预览大图" style="max-width:92vw;max-height:88vh;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,0.45)" />
+                 </div>`
               : ""
           }
           ${renderSandboxPreview(t, m.previewDark)}
@@ -688,6 +705,13 @@ function renderModal(): string {
             <a class="btn btn-primary" href="${esc(deepLink(t))}">在观页 App 中安装</a>
             <a class="btn" href="${esc(t.downloadURL)}">下载 .${esc(ext)}</a>
             <button class="btn ${t.likedByMe ? "btn-primary" : ""}" id="btn-like-theme">${t.likedByMe ? "♥ 已收藏" : "♡ 点赞收藏"} (${t.likesCount ?? 0})</button>
+            <button class="btn" id="btn-share-theme">复制分享链</button>
+            ${
+              state.user && (state.user.id === t.authorId || state.user.role === "admin")
+                ? `<button class="btn" id="btn-replace-previews" ${m.previewBusy ? "disabled" : ""}>${m.previewBusy ? "上传截图中…" : "更换预览图"}</button>
+                   <input id="replace-previews-input" type="file" accept="image/*" multiple style="display:none" />`
+                : ""
+            }
             <button class="btn" id="btn-report-theme">举报</button>
           </div>
           <div style="margin-bottom:18px">
@@ -1065,6 +1089,51 @@ function bindEvents(): void {
       m.previewDark = !m.previewDark;
       render();
     });
+    document.querySelectorAll<HTMLElement>("[data-lightbox-src]").forEach((el) => {
+      el.onclick = () => {
+        m.lightboxSrc = el.dataset.lightboxSrc || null;
+        render();
+      };
+    });
+    document.getElementById("preview-lightbox")?.addEventListener("click", () => {
+      m.lightboxSrc = null;
+      render();
+    });
+    document.getElementById("btn-share-theme")?.addEventListener("click", async () => {
+      const url = shareThemeUrl(m.theme.id);
+      await copyText(url);
+      state.banner = `已复制分享链接：${url}`;
+      render();
+    });
+    document.getElementById("btn-replace-previews")?.addEventListener("click", () => {
+      (document.getElementById("replace-previews-input") as HTMLInputElement | null)?.click();
+    });
+    (document.getElementById("replace-previews-input") as HTMLInputElement | null)?.addEventListener("change", async (e) => {
+      const picked = Array.from((e.target as HTMLInputElement).files ?? []).slice(0, 3);
+      if (picked.length === 0) return;
+      m.previewBusy = true;
+      render();
+      try {
+        const form = new FormData();
+        for (const f of picked) {
+          form.append("previews", await compressPreviewImage(f));
+        }
+        const res = await hubApi.updateThemePreviews(m.theme.id, form);
+        if (res.theme) {
+          m.theme = res.theme;
+          const idx = state.themes.findIndex((x) => x.id === res.theme.id);
+          if (idx >= 0) state.themes[idx] = res.theme;
+          const myIdx = state.myThemes.findIndex((x) => x.id === res.theme.id);
+          if (myIdx >= 0) state.myThemes[myIdx] = res.theme;
+        }
+        state.banner = `已更新「${m.theme.name}」的预览截图（${m.theme.previewImages.length} 张）`;
+      } catch (err) {
+        state.banner = err instanceof Error ? err.message : "上传预览图失败";
+      } finally {
+        m.previewBusy = false;
+        render();
+      }
+    });
     document.getElementById("btn-like-theme")?.addEventListener("click", async () => {
       if (!state.user) {
         openAuthModal();
@@ -1290,4 +1359,22 @@ if (initialHash) {
   void loadDoc(state.activeDoc);
 }
 
-void loadAll();
+void loadAll().then(async () => {
+  const pathMatch = window.location.pathname.match(/^\/t\/([^/?#]+)/);
+  const queryTheme = new URLSearchParams(window.location.search).get("theme");
+  const deepThemeId = pathMatch ? decodeURIComponent(pathMatch[1]) : queryTheme;
+  if (!deepThemeId) return;
+  const hit = state.themes.find((t) => t.id === deepThemeId);
+  if (hit) {
+    await openDetailModal(hit);
+    return;
+  }
+  try {
+    const detail = await hubApi.getThemeDetail(deepThemeId);
+    if (detail.theme) {
+      await openDetailModal(detail.theme);
+    }
+  } catch {
+    // theme not found; stay on gallery
+  }
+});

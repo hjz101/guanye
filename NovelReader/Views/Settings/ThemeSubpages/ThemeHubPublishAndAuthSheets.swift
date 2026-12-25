@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// Standalone Email OTP account sheet for Theme Hub (isolated `@State` for SwiftUI < 8 KB stack safety).
@@ -139,6 +140,8 @@ struct ThemeHubPublishSheet: View {
     @State private var tagsText: String = "清朗极简"
     @State private var changelog: String = ""
     @State private var includePosterPreview: Bool = true
+    @State private var pickedPhotoItems: [PhotosPickerItem] = []
+    @State private var extraPreviewJPEGs: [Data] = []
     @State private var isUploading: Bool = false
     @State private var errorMessage: String?
     @State private var showAuthSheet: Bool = false
@@ -211,6 +214,47 @@ struct ThemeHubPublishSheet: View {
                         )
                         .lineLimit(2...4)
                         Toggle("自动生成双模色卡预览图上传", isOn: $includePosterPreview)
+
+                        PhotosPicker(
+                            selection: $pickedPhotoItems,
+                            maxSelectionCount: 3,
+                            matching: .images
+                        ) {
+                            Label(
+                                extraPreviewJPEGs.isEmpty ? "附带真机实景截图（最多 3 张）" : "已选 \(extraPreviewJPEGs.count) 张实景截图（点击重选）",
+                                systemImage: "photo.on.rectangle.angled"
+                            )
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                        }
+
+                        if !extraPreviewJPEGs.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(Array(extraPreviewJPEGs.enumerated()), id: \.offset) { idx, data in
+                                        if let uiImg = UIImage(data: data) {
+                                            ZStack(alignment: .topTrailing) {
+                                                Image(uiImage: uiImg)
+                                                    .resizable()
+                                                    .scaledToFill()
+                                                    .frame(width: 68, height: 112)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                Button {
+                                                    extraPreviewJPEGs.remove(at: idx)
+                                                } label: {
+                                                    Image(systemName: "xmark.circle.fill")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.white, .black.opacity(0.65))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .padding(4)
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
                     }
 
                     if let errorMessage {
@@ -256,6 +300,9 @@ struct ThemeHubPublishSheet: View {
             .task {
                 await store.fetchHubCurrentUser(catalogURL: catalogURL)
             }
+            .onChange(of: pickedPhotoItems) { _, items in
+                Task { await loadPickedScreenshots(items) }
+            }
             .sheet(isPresented: $showAuthSheet) {
                 ThemeHubAuthSheet(catalogURL: catalogURL, palette: palette) { _ in }
             }
@@ -275,13 +322,40 @@ struct ThemeHubPublishSheet: View {
                 tags: tagsText,
                 changelog: changelog,
                 existingRemoteID: matchingRemoteID,
-                includePosterPreview: includePosterPreview
+                includePosterPreview: includePosterPreview,
+                extraPreviewImages: extraPreviewJPEGs
             )
             let action = matchingRemoteID != nil ? "已推送更新至 v\(published.revision)" : "v\(published.revision) 已发布上线"
             onPublished("主题「\(published.name)」\(action)！")
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadPickedScreenshots(_ items: [PhotosPickerItem]) async {
+        var out: [Data] = []
+        for item in items.prefix(3) {
+            guard let raw = try? await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: raw) else { continue }
+            let resized = Self.downscaledScreenshot(image, maxDimension: 1280)
+            if let jpeg = resized.jpegData(compressionQuality: 0.80), jpeg.count <= 2 * 1024 * 1024 {
+                out.append(jpeg)
+            }
+        }
+        extraPreviewJPEGs = out
+    }
+
+    private static func downscaledScreenshot(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension, longest > 0 else { return image }
+        let scale = maxDimension / longest
+        let target = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
         }
     }
 }

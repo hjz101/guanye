@@ -160,6 +160,11 @@ export const hubApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  updateThemePreviews: (id: string, form: FormData) =>
+    apiJson<{ ok: boolean; theme: ThemeItem }>(`/api/v1/themes/${encodeURIComponent(id)}/previews`, {
+      method: "POST",
+      body: form,
+    }),
   deleteTheme: (id: string) =>
     apiJson<{ ok: boolean }>(`/api/v1/themes/${encodeURIComponent(id)}`, { method: "DELETE" }),
   reportTheme: (id: string, reason: string) =>

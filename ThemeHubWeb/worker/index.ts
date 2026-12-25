@@ -1137,6 +1137,58 @@ app.patch("/api/v1/themes/:id", async (c) => {
   });
 });
 
+app.post("/api/v1/themes/:id/previews", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const existing = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  if (!existing) return c.json({ error: "主题不存在" }, 404);
+  if (existing.author_id !== auth.user.id && auth.user.role !== "admin") {
+    return c.json({ error: "仅原作者或管理员可更新预览截图" }, 403);
+  }
+  if (existing.status === "takedown" && auth.user.role !== "admin") {
+    return c.json({ error: "该作品已被下架，无法修改" }, 403);
+  }
+
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: "请使用 multipart/form-data 上传截图" }, 400);
+
+  const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
+  if (previewFields.length === 0) {
+    return c.json({ error: "请至少选择 1 张预览图（最多 3 张）" }, 400);
+  }
+
+  const uploaded = await uploadPreviewFiles(c.env, themeId, existing.current_revision, previewFields);
+  if (!uploaded.ok) {
+    return c.json({ error: uploaded.error }, 400);
+  }
+
+  let oldKeys: string[] = [];
+  try {
+    const parsed = JSON.parse(existing.preview_keys_json);
+    if (Array.isArray(parsed)) oldKeys = parsed.map(String);
+  } catch {
+    oldKeys = [];
+  }
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(`UPDATE themes SET preview_keys_json = ?, updated_at = ? WHERE id = ?`)
+    .bind(JSON.stringify(uploaded.keys), nowIso, themeId)
+    .run();
+
+  if (oldKeys.length > 0) {
+    scheduleBackground(c, blobStorage.deleteMany(c.env, oldKeys));
+  }
+
+  await rebuildAndPublishCatalog(c.env, c.req.url);
+  const updated = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  return c.json({
+    ok: true,
+    theme: updated ? rowToCatalogEntry(updated, resolvePublicBaseUrl(c.req.url, c.env)) : null,
+  });
+});
+
 app.delete("/api/v1/themes/:id", async (c) => {
   const auth = requireAuth(c.get("user"));
   if (!auth.ok) return c.json({ error: auth.message }, auth.status);
@@ -1242,6 +1294,74 @@ app.post("/api/v1/admin/themes/:id/takedown", async (c) => {
   await rebuildAndPublishCatalog(c.env, c.req.url);
 
   return c.json({ ok: true });
+});
+
+function escapeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+// Dynamic OpenGraph & Twitter Card share page for individual themes (/t/:id)
+app.get("/t/:id", async (c) => {
+  const themeId = c.req.param("id");
+  const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
+  const appName = c.env.APP_NAME || "观页主题广场";
+  const indexRes = await c.env.ASSETS.fetch(new Request(new URL("/", c.req.url)));
+  const html = await indexRes.text();
+
+  const row = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ? AND status = 'published'`)
+    .bind(themeId)
+    .first<ThemeRow>();
+  if (!row) {
+    return new Response(html, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=30",
+      },
+    });
+  }
+
+  const entry = rowToCatalogEntry(row, baseUrl);
+  const shareUrl = `${baseUrl}/t/${encodeURIComponent(entry.id)}`;
+  const titleText = `${entry.name} (v${entry.revision}) · ${appName}`;
+  const descText =
+    (entry.tagline && entry.tagline.trim()) ||
+    `${entry.author} 分享的观页主题 · 支持在观页 App 内一键下载安装`;
+  const coverImage = entry.previewImages[0] ?? null;
+
+  const ogBlock = [
+    `<meta name="description" content="${escapeHtmlAttr(descText)}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="${escapeHtmlAttr(appName)}" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(titleText)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(descText)}" />`,
+    `<meta property="og:url" content="${escapeHtmlAttr(shareUrl)}" />`,
+    coverImage ? `<meta property="og:image" content="${escapeHtmlAttr(coverImage)}" />` : "",
+    `<meta name="twitter:card" content="${coverImage ? "summary_large_image" : "summary"}" />`,
+    `<meta name="twitter:title" content="${escapeHtmlAttr(titleText)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlAttr(descText)}" />`,
+    coverImage ? `<meta name="twitter:image" content="${escapeHtmlAttr(coverImage)}" />` : "",
+  ]
+    .filter(Boolean)
+    .join("\n    ");
+
+  const withTitle = html.replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtmlAttr(titleText)}</title>`);
+  const injected = withTitle.includes("</head>")
+    ? withTitle.replace("</head>", `    ${ogBlock}\n  </head>`)
+    : `${withTitle}\n${ogBlock}`;
+
+  return new Response(injected, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+    },
+  });
 });
 
 // Fallback: serve React SPA static assets

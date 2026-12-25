@@ -247,6 +247,19 @@ extension ThemeStoreClient {
 
     // MARK: - Direct In-App Publish / Push Revision
 
+    /// Builds the public OpenGraph share page URL (`/t/<id>`) for a remote theme item.
+    nonisolated static func sharePageURL(themeID: String, catalogURL: String) -> URL? {
+        guard let normalized = normalizedCatalogURL(from: catalogURL),
+              let components = URLComponents(string: normalized),
+              let scheme = components.scheme,
+              let host = components.host,
+              let encoded = themeID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return nil
+        }
+        let portSuffix = components.port.map { ":\($0)" } ?? ""
+        return URL(string: "\(scheme)://\(host)\(portSuffix)/t/\(encoded)")
+    }
+
     nonisolated static func buildPreviewManifest(for pack: ThemePack) -> ThemeStorePreviewManifest {
         let lightPalette = AppSkinPalette.palette(for: pack, colorScheme: .light)
         let darkPalette = AppSkinPalette.palette(for: pack, colorScheme: .dark)
@@ -299,7 +312,8 @@ extension ThemeStoreClient {
         tags: String,
         changelog: String,
         existingRemoteID: String?,
-        includePosterPreview: Bool = true
+        includePosterPreview: Bool = true,
+        extraPreviewImages: [Data] = []
     ) async throws -> ThemeStoreCatalogItem {
         let archiveURL = try ThemeArchiveService.exportArchive(pack: pack, assetStore: themeManager.assetStore)
         defer { try? FileManager.default.removeItem(at: archiveURL) }
@@ -340,15 +354,23 @@ extension ThemeStoreClient {
             )
         ]
 
+        var previewPayloads: [Data] = []
+        for rawData in extraPreviewImages.prefix(3) where !rawData.isEmpty && rawData.count <= 2 * 1024 * 1024 {
+            previewPayloads.append(rawData)
+        }
         if includePosterPreview,
+           previewPayloads.count < 3,
            let poster = ThemePosterRenderer.renderPosterImage(for: pack, assetStore: themeManager.assetStore),
            let jpeg = poster.jpegData(compressionQuality: 0.84),
            jpeg.count <= 2 * 1024 * 1024 {
+            previewPayloads.append(jpeg)
+        }
+        for (idx, imgData) in previewPayloads.prefix(3).enumerated() {
             files.append(ThemeStoreMultipartFile(
                 fieldName: "previews",
-                fileName: "preview.jpg",
+                fileName: "preview_\(idx + 1).jpg",
                 mimeType: "image/jpeg",
-                data: jpeg
+                data: imgData
             ))
         }
 

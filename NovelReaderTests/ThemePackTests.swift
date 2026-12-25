@@ -2055,5 +2055,11 @@ struct ThemePackTests {
         #expect(text.contains("name=\"kind\"\r\n\r\ntheme"))
         #expect(text.contains("filename=\"test.qtheme\""))
         #expect(text.contains("--TestBoundary123--"))
+
+        let shareURL = ThemeStoreClient.sharePageURL(
+            themeID: "song-ink",
+            catalogURL: "https://themes.huaiju.xyz/catalog.json"
+        )
+        #expect(shareURL?.absoluteString == "https://themes.huaiju.xyz/t/song-ink")
     }
 }

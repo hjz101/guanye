@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isLocalDevRequest, validateResourcePayload } from "../worker/security";
 import { sanitizePreviewManifest } from "../worker/catalog";
+import { extractCloudSyncSummary } from "../worker/cloudAndBooklists";
 import app from "../worker/index";
 import type { Env } from "../worker/types";
 
@@ -378,4 +379,222 @@ test("GET /t/:id injects sanitized OpenGraph tags and POST /previews requires au
     env
   );
   assert.equal(unauthPreviews.status, 401);
+});
+
+test("extractCloudSyncSummary builds desktop shelf and notes overview safely", () => {
+  const summary = extractCloudSyncSummary({
+    books: [
+      { title: "绍宋", author: "榴弹怕水", currentChapterIndex: 120, totalChapters: 400 },
+      { title: "玄鉴仙族", author: "季越人", currentChapterIndex: 30, totalChapters: 600 },
+    ],
+    localNotes: [
+      { bookTitle: "绍宋", chapterTitle: "第121章", paragraphExcerpt: "山河破碎", content: "气节拉满" },
+    ],
+    bookmarks: [{ id: "bm1" }],
+    bookSources: [{ id: "src1" }, { id: "src2" }],
+    aiCompanionMemories: [{ bookID: "b1" }],
+  });
+
+  assert.equal(summary.booksCount, 2);
+  assert.equal(summary.notesCount, 1);
+  assert.equal(summary.bookmarksCount, 1);
+  assert.equal(summary.sourcesCount, 2);
+  assert.equal(summary.aiArchivesCount, 1);
+  assert.equal(summary.recentBooks[0]?.title, "绍宋");
+  assert.equal(summary.recentNotes[0]?.content, "气节拉满");
+});
+
+test("Cloud Space & Booklist Plaza enforce auth and support CRUD + likes", async () => {
+  const { env } = createMockEnv();
+  const cloudRows = new Map<string, Record<string, unknown>>();
+  const booklists = new Map<string, Record<string, unknown>>();
+  const booklistLikes = new Set<string>();
+  const authedUser = {
+    id: "u_cloud_1",
+    email: "reader@example.com",
+    github_id: null,
+    display_name: "观页书友",
+    avatar_url: null,
+    role: "user",
+    is_banned: 0,
+    created_at: "2026-12-25T00:00:00Z",
+  };
+
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  const runSingle = (sql: string, args: unknown[]) => {
+    if (sql.includes("INSERT INTO cloud_sync_snapshots")) {
+      cloudRows.set(String(args[0]), {
+        user_id: args[0],
+        r2_key: args[1],
+        device_name: args[2],
+        schema_version: args[3],
+        payload_bytes: args[4],
+        sha256: args[5],
+        summary_json: args[6],
+        updated_at: args[7],
+      });
+    } else if (sql.includes("DELETE FROM cloud_sync_snapshots")) {
+      cloudRows.delete(String(args[0]));
+    } else if (sql.includes("INSERT INTO booklists")) {
+      booklists.set(String(args[0]), {
+        id: args[0],
+        author_id: args[1],
+        author_name: args[2],
+        title: args[3],
+        tagline: args[4],
+        tags_json: args[5],
+        items_json: args[6],
+        books_count: args[7],
+        likes_count: 0,
+        imports_count: 0,
+        status: "published",
+        created_at: args[8],
+        updated_at: args[9],
+      });
+    } else if (sql.includes("INSERT OR IGNORE INTO booklist_likes")) {
+      booklistLikes.add(`${args[0]}:${args[1]}`);
+    } else if (sql.includes("DELETE FROM booklist_likes")) {
+      booklistLikes.delete(`${args[0]}:${args[1]}`);
+    } else if (sql.includes("UPDATE booklists SET likes_count = likes_count + 1")) {
+      const row = booklists.get(String(args[0]));
+      if (row) row.likes_count = Number(row.likes_count ?? 0) + 1;
+    } else if (sql.includes("UPDATE booklists SET likes_count = MAX(0, likes_count - 1)")) {
+      const row = booklists.get(String(args[0]));
+      if (row) row.likes_count = Math.max(0, Number(row.likes_count ?? 0) - 1);
+    } else if (sql.includes("UPDATE booklists SET imports_count = imports_count + 1")) {
+      const row = booklists.get(String(args[0]));
+      if (row) row.imports_count = Number(row.imports_count ?? 0) + 1;
+    } else if (sql.includes("DELETE FROM booklists WHERE id = ?")) {
+      booklists.delete(String(args[0]));
+    }
+  };
+
+  env.DB.prepare = ((sql: string) => {
+    let args: unknown[] = [];
+    const stmt = {
+      __sql: sql,
+      __args: () => args,
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        if (sql.includes("FROM sessions s")) {
+          return authedUser;
+        }
+        if (sql.includes("FROM cloud_sync_snapshots WHERE user_id = ?")) {
+          return cloudRows.get(String(args[0])) ?? null;
+        }
+        if (sql.includes("FROM booklists WHERE id = ?")) {
+          return booklists.get(String(args[0])) ?? null;
+        }
+        if (sql.includes("FROM booklist_likes WHERE booklist_id = ? AND user_id = ?")) {
+          return booklistLikes.has(`${args[0]}:${args[1]}`) ? { ok: 1 } : null;
+        }
+        return origPrepare(sql).bind(...args).first();
+      },
+      async all() {
+        if (sql.includes("FROM booklists WHERE status = 'published'")) {
+          return { results: Array.from(booklists.values()) };
+        }
+        if (sql.includes("SELECT booklist_id FROM booklist_likes WHERE user_id = ?")) {
+          const uid = String(args[0]);
+          const hits = Array.from(booklistLikes)
+            .filter((k) => k.endsWith(`:${uid}`))
+            .map((k) => ({ booklist_id: k.split(":")[0] }));
+          return { results: hits };
+        }
+        return { results: [] };
+      },
+      async run() {
+        runSingle(sql, args);
+        return { success: true };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof env.DB.prepare;
+
+  env.DB.batch = (async (stmts: Array<{ __sql: string; __args: () => unknown[] }>) => {
+    for (const s of stmts) runSingle(s.__sql, s.__args());
+    return [];
+  }) as unknown as typeof env.DB.batch;
+
+  // Unauthenticated cloud sync rejected
+  const unauthCloud = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/status"), env);
+  assert.equal(unauthCloud.status, 401);
+
+  const authHeaders = { Cookie: "guanye_hub_session=valid_test_token" };
+
+  // Upload cloud snapshot
+  const payload = JSON.stringify({
+    schemaVersion: 2,
+    books: [{ title: "绍宋", author: "榴弹怕水", currentChapterIndex: 10, totalChapters: 200 }],
+    localNotes: [{ bookTitle: "绍宋", chapterTitle: "第11章", excerpt: "测试", content: "好书" }],
+  });
+  const putRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", {
+      method: "PUT",
+      headers: { ...authHeaders, "Content-Type": "application/json", "X-Guanye-Device": "iPhone 17 Pro" },
+      body: payload,
+    }),
+    env
+  );
+  assert.equal(putRes.status, 200);
+  const putJson = (await putRes.json()) as { ok: boolean; summary: { booksCount: number; notesCount: number } };
+  assert.equal(putJson.ok, true);
+  assert.equal(putJson.summary.booksCount, 1);
+  assert.equal(putJson.summary.notesCount, 1);
+
+  // Download cloud snapshot back verbatim
+  const getSnap = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", { headers: authHeaders }),
+    env
+  );
+  assert.equal(getSnap.status, 200);
+  assert.equal(await getSnap.text(), payload);
+
+  // Publish booklist, list it, like it, and delete it
+  const createBl = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists", {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "历史穿越书荒急救单",
+        tagline: "口碑稳、文笔好",
+        tags: ["历史", "完结"],
+        items: [{ title: "绍宋", author: "榴弹怕水", rating: 5, review: "年度最佳历史文" }],
+      }),
+    }),
+    env
+  );
+  assert.equal(createBl.status, 201);
+  const blData = (await createBl.json()) as { booklist: { id: string; booksCount: number } };
+  assert.equal(blData.booklist.booksCount, 1);
+
+  const likeRes = await app.fetch(
+    new Request(`https://themes.huaiju.xyz/api/v1/booklists/${blData.booklist.id}/like`, {
+      method: "POST",
+      headers: authHeaders,
+    }),
+    env
+  );
+  assert.equal(likeRes.status, 200);
+  const likeJson = (await likeRes.json()) as { liked: boolean; likesCount: number };
+  assert.equal(likeJson.liked, true);
+  assert.equal(likeJson.likesCount, 1);
+
+  const listRes = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/booklists"), env);
+  assert.equal(listRes.status, 200);
+  const listJson = (await listRes.json()) as { booklists: Array<{ id: string; likesCount: number }> };
+  assert.equal(listJson.booklists.length, 1);
+  assert.equal(listJson.booklists[0]?.likesCount, 1);
+
+  const delRes = await app.fetch(
+    new Request(`https://themes.huaiju.xyz/api/v1/booklists/${blData.booklist.id}`, {
+      method: "DELETE",
+      headers: authHeaders,
+    }),
+    env
+  );
+  assert.equal(delRes.status, 200);
 });

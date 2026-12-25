@@ -126,6 +126,83 @@ export interface CatalogThemeEntry {
   updatedAt: string;
 }
 
+export interface CloudSyncBookPreview {
+  title: string;
+  author: string;
+  currentChapterIndex: number;
+  totalChapters: number;
+  lastReadAt?: string | null;
+}
+
+export interface CloudSyncNotePreview {
+  bookTitle: string;
+  chapterTitle: string;
+  excerpt: string;
+  content: string;
+  createdAt?: string | null;
+}
+
+export interface CloudSyncSummary {
+  booksCount: number;
+  notesCount: number;
+  bookmarksCount: number;
+  sourcesCount: number;
+  aiArchivesCount: number;
+  recentBooks: CloudSyncBookPreview[];
+  recentNotes: CloudSyncNotePreview[];
+}
+
+export interface CloudSyncSnapshotRow {
+  user_id: string;
+  r2_key: string;
+  device_name: string;
+  schema_version: number;
+  payload_bytes: number;
+  sha256: string;
+  summary_json: string;
+  updated_at: string;
+}
+
+export interface BooklistItemEntry {
+  title: string;
+  author: string;
+  rating: number;
+  review: string;
+  tags?: string[];
+}
+
+export interface BooklistRow {
+  id: string;
+  author_id: string;
+  author_name: string;
+  title: string;
+  tagline: string;
+  tags_json: string;
+  items_json: string;
+  books_count: number;
+  likes_count: number;
+  imports_count: number;
+  status: "published" | "takedown";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BooklistPublicEntry {
+  id: string;
+  authorId: string;
+  authorName: string;
+  title: string;
+  tagline: string;
+  tags: string[];
+  items: BooklistItemEntry[];
+  booksCount: number;
+  likesCount: number;
+  importsCount: number;
+  likedByMe?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ThemeCatalogPayload {
   catalogVersion: number;
   hubName: string;

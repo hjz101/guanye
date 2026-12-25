@@ -10,6 +10,7 @@ import {
 } from "./catalog";
 import { sendSmtpEmail } from "./smtp";
 import { blobStorage } from "./storage";
+import { registerCloudAndBooklistRoutes } from "./cloudAndBooklists";
 import {
   DAILY_UPLOAD_LIMIT,
   MAX_PREVIEW_BYTES,
@@ -1363,6 +1364,9 @@ app.get("/t/:id", async (c) => {
     },
   });
 });
+
+// Register Cloud Space Sync & Booklist Plaza routes
+registerCloudAndBooklistRoutes(app);
 
 // Fallback: serve React SPA static assets
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));

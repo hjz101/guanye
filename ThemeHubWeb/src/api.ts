@@ -180,4 +180,95 @@ export const hubApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason, banAuthor }),
     }),
+  getCloudSyncStatus: () => apiJson<CloudSyncStatusResponse>("/api/v1/cloud-sync/status"),
+  deleteCloudSyncSnapshot: () => apiJson<{ ok: boolean }>("/api/v1/cloud-sync/snapshot", { method: "DELETE" }),
+  listBooklists: (opts?: { sort?: "latest" | "liked" | "imported"; q?: string; tag?: string; mine?: boolean }) => {
+    const params = new URLSearchParams();
+    if (opts?.sort) params.set("sort", opts.sort);
+    if (opts?.q) params.set("q", opts.q);
+    if (opts?.tag) params.set("tag", opts.tag);
+    if (opts?.mine) params.set("mine", "1");
+    const qs = params.toString();
+    return apiJson<{ booklists: BooklistEntry[] }>(`/api/v1/booklists${qs ? `?${qs}` : ""}`);
+  },
+  createBooklist: (payload: {
+    title: string;
+    tagline: string;
+    tags: string[];
+    items: BooklistItemEntry[];
+  }) =>
+    apiJson<{ ok: boolean; booklist: BooklistEntry }>("/api/v1/booklists", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  toggleBooklistLike: (id: string) =>
+    apiJson<{ ok: boolean; liked: boolean; likesCount: number }>(
+      `/api/v1/booklists/${encodeURIComponent(id)}/like`,
+      { method: "POST" }
+    ),
+  recordBooklistImport: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/v1/booklists/${encodeURIComponent(id)}/import`, { method: "POST" }),
+  deleteBooklist: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/v1/booklists/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
+
+export interface CloudSyncBookPreview {
+  title: string;
+  author: string;
+  currentChapterIndex: number;
+  totalChapters: number;
+  lastReadAt?: string | null;
+}
+
+export interface CloudSyncNotePreview {
+  bookTitle: string;
+  chapterTitle: string;
+  excerpt: string;
+  content: string;
+  createdAt?: string | null;
+}
+
+export interface CloudSyncSummary {
+  booksCount: number;
+  notesCount: number;
+  bookmarksCount: number;
+  sourcesCount: number;
+  aiArchivesCount: number;
+  recentBooks: CloudSyncBookPreview[];
+  recentNotes: CloudSyncNotePreview[];
+}
+
+export interface CloudSyncStatusResponse {
+  hasSnapshot: boolean;
+  updatedAt: string | null;
+  deviceName: string | null;
+  schemaVersion: number;
+  payloadBytes: number;
+  sha256: string | null;
+  summary: CloudSyncSummary | null;
+}
+
+export interface BooklistItemEntry {
+  title: string;
+  author: string;
+  rating: number;
+  review: string;
+  tags?: string[];
+}
+
+export interface BooklistEntry {
+  id: string;
+  authorId: string;
+  authorName: string;
+  title: string;
+  tagline: string;
+  tags: string[];
+  items: BooklistItemEntry[];
+  booksCount: number;
+  likesCount: number;
+  importsCount: number;
+  likedByMe?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

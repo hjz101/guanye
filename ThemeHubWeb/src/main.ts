@@ -3,6 +3,8 @@ import {
   hubApi,
   type AdminReportRow,
   type AuthorProfile,
+  type BooklistEntry,
+  type CloudSyncStatusResponse,
   type HubConfig,
   type HubUser,
   type PreviewManifest,
@@ -13,8 +15,9 @@ import {
 } from "./api";
 import { RESOURCE_KINDS, compressPreviewImage, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
 import { AI_DOCS, extractFirstPromptBlock, getAiDoc, renderMarkdown } from "./docs";
+import { buildCloudNotesMarkdown, renderBooklistPlaza, renderCloudWorkspace } from "./workspaceAndBooklists";
 
-type TabKey = "gallery" | "docs" | "favorites" | "mine" | "admin";
+type TabKey = "gallery" | "booklists" | "cloud" | "docs" | "favorites" | "mine" | "admin";
 
 const PRESET_TAGS = ["国风", "清朗极简", "深色护眼", "二次元", "胶片复古", "含图标包"];
 
@@ -27,6 +30,13 @@ const state: {
   likedThemes: ThemeItem[];
   myThemes: ThemeItem[];
   reports: AdminReportRow[];
+  booklists: BooklistEntry[];
+  booklistsLoading: boolean;
+  booklistQuery: string;
+  booklistSort: "latest" | "liked" | "imported";
+  cloudStatus: CloudSyncStatusResponse | null;
+  cloudLoading: boolean;
+  cloudQuery: string;
   loading: boolean;
   banner: string | null;
   query: string;
@@ -55,6 +65,15 @@ const state: {
       }
     | { type: "author"; authorId: string; authorName: string; profile: AuthorProfile | null; themes: ThemeItem[]; loading: boolean }
     | { type: "editMeta"; theme: ThemeItem; name: string; tagline: string; tagsText: string; error: string | null; busy: boolean }
+    | {
+        type: "createBooklist";
+        title: string;
+        tagline: string;
+        tagsText: string;
+        rawBooksText: string;
+        error: string | null;
+        busy: boolean;
+      }
     | {
         type: "upload";
         mode: "create" | "update";
@@ -85,6 +104,13 @@ const state: {
   likedThemes: [],
   myThemes: [],
   reports: [],
+  booklists: [],
+  booklistsLoading: false,
+  booklistQuery: "",
+  booklistSort: "latest",
+  cloudStatus: null,
+  cloudLoading: false,
+  cloudQuery: "",
   loading: true,
   banner: null,
   query: "",
@@ -362,6 +388,8 @@ function render(): void {
         </div>
         <nav class="nav-pills">
           <button class="nav-pill ${state.tab === "gallery" ? "active" : ""}" data-tab="gallery">主题广场</button>
+          <button class="nav-pill ${state.tab === "booklists" ? "active" : ""}" data-tab="booklists">书荒书单</button>
+          <button class="nav-pill ${state.tab === "cloud" ? "active" : ""}" data-tab="cloud">云空间</button>
           <button class="nav-pill ${state.tab === "docs" ? "active" : ""}" data-tab="docs">AI 文档</button>
           ${state.user ? `<button class="nav-pill ${state.tab === "favorites" ? "active" : ""}" data-tab="favorites">收藏 (${state.likedThemes.length})</button>` : ""}
           ${state.user ? `<button class="nav-pill ${state.tab === "mine" ? "active" : ""}" data-tab="mine">我的发布 (${state.myThemes.length})</button>` : ""}
@@ -386,6 +414,27 @@ function render(): void {
       ${state.banner ? `<div class="notice-banner">${esc(state.banner)}</div>` : ""}
 
       ${state.tab === "gallery" ? renderGallery(filtered, allTags) : ""}
+      ${
+        state.tab === "booklists"
+          ? renderBooklistPlaza({
+              booklists: state.booklists,
+              loading: state.booklistsLoading,
+              query: state.booklistQuery,
+              sortBy: state.booklistSort,
+              user: state.user,
+            })
+          : ""
+      }
+      ${
+        state.tab === "cloud"
+          ? renderCloudWorkspace({
+              user: state.user,
+              status: state.cloudStatus,
+              loading: state.cloudLoading,
+              query: state.cloudQuery,
+            })
+          : ""
+      }
       ${state.tab === "docs" ? renderDocs() : ""}
       ${state.tab === "favorites" ? renderFavorites() : ""}
       ${state.tab === "mine" ? renderMine() : ""}
@@ -764,6 +813,32 @@ function renderModal(): string {
       </div>`;
   }
 
+  if (m.type === "createBooklist") {
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-panel" id="modal-inner">
+          <div class="modal-header">
+            <h2>发布私人书单</h2>
+            <button class="btn btn-icon" id="modal-close">✕</button>
+          </div>
+          <div class="form-stack">
+            <div class="field"><label>书单标题</label><input id="bl-title" value="${esc(m.title)}" maxlength="60" placeholder="例如：近三年最稳的历史穿越神作" /></div>
+            <div class="field"><label>一句话导语</label><input id="bl-tagline" value="${esc(m.tagline)}" maxlength="160" placeholder="适合书荒急救，节奏紧凑不水字数" /></div>
+            <div class="field"><label>标签（逗号分隔，最多 6 个）</label><input id="bl-tags" value="${esc(m.tagsText)}" placeholder="历史, 权谋, 完结" /></div>
+            <div class="field">
+              <label>推荐书籍列表（每行一本，格式：书名 | 作者 | 评分1-5 | 短评）</label>
+              <textarea id="bl-books" rows="6" placeholder="绍宋 | 榴弹怕水 | 5 | 历史文天花板，气节与细节拉满">${esc(m.rawBooksText)}</textarea>
+            </div>
+            ${m.error ? `<div class="notice-banner" style="margin-top:0;color:#d93829">${esc(m.error)}</div>` : ""}
+            <div class="actions-row" style="justify-content:flex-end">
+              <button class="btn" id="bl-cancel">取消</button>
+              <button class="btn btn-primary" id="bl-submit" ${m.busy ? "disabled" : ""}>${m.busy ? "发布中…" : "发布到书荒广场"}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
   if (m.type === "editMeta") {
     return `
       <div class="modal-backdrop" id="modal-backdrop">
@@ -843,11 +918,117 @@ function bindEvents(): void {
         return;
       }
       state.tab = next;
+      if (next === "booklists" && state.booklists.length === 0 && !state.booklistsLoading) {
+        void loadBooklists();
+      }
+      if (next === "cloud" && state.user && !state.cloudLoading) {
+        void loadCloudStatus();
+      }
       if (window.location.hash.startsWith("#docs")) {
         history.replaceState(null, "", window.location.pathname + window.location.search);
       }
       render();
     };
+  });
+
+  (document.getElementById("bl-search-input") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+    state.booklistQuery = (e.target as HTMLInputElement).value;
+    render();
+    const el = document.getElementById("bl-search-input") as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-bl-sort]").forEach((el) => {
+    el.onclick = () => {
+      state.booklistSort = (el.dataset.blSort as "latest" | "liked" | "imported") || "latest";
+      render();
+    };
+  });
+
+  document.getElementById("btn-new-booklist")?.addEventListener("click", () => {
+    if (!state.user) {
+      openAuthModal();
+      return;
+    }
+    state.modal = {
+      type: "createBooklist",
+      title: "",
+      tagline: "",
+      tagsText: "完结, 口碑",
+      rawBooksText: "",
+      error: null,
+      busy: false,
+    };
+    render();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-bl-like]").forEach((el) => {
+    el.onclick = async () => {
+      if (!state.user) {
+        openAuthModal();
+        return;
+      }
+      const id = el.dataset.blLike;
+      if (!id) return;
+      try {
+        const res = await hubApi.toggleBooklistLike(id);
+        state.booklists = state.booklists.map((b) =>
+          b.id === id ? { ...b, likedByMe: res.liked, likesCount: res.likesCount } : b
+        );
+        render();
+      } catch (err) {
+        state.banner = err instanceof Error ? err.message : "操作失败";
+        render();
+      }
+    };
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-bl-import]").forEach((el) => {
+    el.onclick = () => {
+      const id = el.dataset.blImport;
+      if (id) void hubApi.recordBooklistImport(id).catch(() => {});
+    };
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-bl-delete]").forEach((el) => {
+    el.onclick = async () => {
+      const id = el.dataset.blDelete;
+      if (!id || !confirm("确认删除这份书单？")) return;
+      try {
+        await hubApi.deleteBooklist(id);
+        state.booklists = state.booklists.filter((b) => b.id !== id);
+        render();
+      } catch (err) {
+        state.banner = err instanceof Error ? err.message : "删除失败";
+        render();
+      }
+    };
+  });
+
+  document.getElementById("btn-cloud-login")?.addEventListener("click", () => openAuthModal());
+  document.getElementById("btn-cloud-refresh")?.addEventListener("click", () => void loadCloudStatus());
+  document.getElementById("btn-cloud-export-md")?.addEventListener("click", () => {
+    if (!state.cloudStatus) return;
+    const md = buildCloudNotesMarkdown(state.cloudStatus);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "guanye-cloud-notes.md";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+  (document.getElementById("cloud-search-input") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+    state.cloudQuery = (e.target as HTMLInputElement).value;
+    render();
+    const el = document.getElementById("cloud-search-input") as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
   });
 
   document.querySelectorAll<HTMLElement>("[data-doc-kind]").forEach((el) => {
@@ -1234,6 +1415,62 @@ function bindEvents(): void {
         render();
       }
     });
+  } else if (m?.type === "createBooklist") {
+    document.getElementById("bl-cancel")?.addEventListener("click", () => {
+      state.modal = null;
+      render();
+    });
+    (document.getElementById("bl-title") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.title = (e.target as HTMLInputElement).value;
+    });
+    (document.getElementById("bl-tagline") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.tagline = (e.target as HTMLInputElement).value;
+    });
+    (document.getElementById("bl-tags") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.tagsText = (e.target as HTMLInputElement).value;
+    });
+    (document.getElementById("bl-books") as HTMLTextAreaElement | null)?.addEventListener("input", (e) => {
+      m.rawBooksText = (e.target as HTMLTextAreaElement).value;
+    });
+    document.getElementById("bl-submit")?.addEventListener("click", async () => {
+      const items = m.rawBooksText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [title = "", author = "", ratingRaw = "5", review = ""] = line.split("|").map((s) => s.trim());
+          return { title, author, rating: Number(ratingRaw) || 5, review };
+        })
+        .filter((i) => i.title.length > 0);
+      if (!m.title.trim() || items.length === 0) {
+        m.error = "请填写书单标题，并至少添加 1 本书籍";
+        render();
+        return;
+      }
+      m.busy = true;
+      m.error = null;
+      render();
+      try {
+        const res = await hubApi.createBooklist({
+          title: m.title.trim(),
+          tagline: m.tagline.trim(),
+          tags: m.tagsText
+            .split(/[,，]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 6),
+          items,
+        });
+        state.booklists = [res.booklist, ...state.booklists];
+        state.modal = null;
+        state.banner = `书单「${res.booklist.title}」已发布！`;
+        render();
+      } catch (err) {
+        m.error = err instanceof Error ? err.message : "发布失败";
+        m.busy = false;
+        render();
+      }
+    });
   } else if (m?.type === "upload") {
     document.getElementById("up-open-doc")?.addEventListener("click", (e) => {
       e.preventDefault();
@@ -1349,6 +1586,34 @@ function bindEvents(): void {
         render();
       }
     });
+  }
+}
+
+async function loadBooklists(): Promise<void> {
+  state.booklistsLoading = true;
+  render();
+  try {
+    const res = await hubApi.listBooklists({ sort: state.booklistSort });
+    state.booklists = res.booklists;
+  } catch (e) {
+    state.banner = e instanceof Error ? e.message : "加载书荒广场失败";
+  } finally {
+    state.booklistsLoading = false;
+    render();
+  }
+}
+
+async function loadCloudStatus(): Promise<void> {
+  if (!state.user) return;
+  state.cloudLoading = true;
+  render();
+  try {
+    state.cloudStatus = await hubApi.getCloudSyncStatus();
+  } catch (e) {
+    state.banner = e instanceof Error ? e.message : "加载云空间状态失败";
+  } finally {
+    state.cloudLoading = false;
+    render();
   }
 }
 

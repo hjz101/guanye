@@ -72,6 +72,7 @@ struct AICompanionBookMiniCover: View {
 struct BookAIArchiveDetailView: View {
     enum ArchiveSection: String, CaseIterable, Identifiable {
         case timeline = "时间线"
+        case mindMap = "脑图"
         case characters = "人物"
         case clues = "伏笔"
         case codex = "设定"
@@ -382,6 +383,22 @@ struct BookAIArchiveDetailView: View {
                     openCompanion(seed: "请帮我梳理「\(name)」截至目前的人物身份、立场变化和关键关系。")
                 }
             )
+        case .mindMap:
+            BookPlotMindMapView(
+                tree: PlotMindMapBuilder.build(
+                    bookTitle: book.title,
+                    digests: bookDigests,
+                    characters: characters,
+                    clues: bookClues,
+                    worldbuilding: bookCodex,
+                    ceilingChapterIndex: max(0, spoilerCeilingIndex)
+                ),
+                palette: palette,
+                onJumpToChapter: onJumpToChapter,
+                onAskAI: { prompt in
+                    openCompanion(seed: prompt)
+                }
+            )
         case .characters:
             BookArchiveCharactersSection(
                 book: book,
@@ -442,6 +459,7 @@ struct BookAIArchiveDetailView: View {
     private func count(for section: ArchiveSection) -> Int {
         switch section {
         case .timeline: return timelineStages.count
+        case .mindMap: return bookDigests.count + characters.count + bookClues.count + bookCodex.count
         case .characters: return characters.count
         case .clues: return bookClues.count
         case .codex: return bookCodex.count

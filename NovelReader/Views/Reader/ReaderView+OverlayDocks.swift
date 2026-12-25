@@ -317,6 +317,8 @@ extension ReaderView {
 
     func paragraphActionDock(para: SelectedParagraph, vm: ReaderViewModel) -> some View {
         ReaderParagraphActionDockView(
+            bookID: book.id,
+            currentChapterIndex: vm.currentChapterIndex,
             excerpt: para.text,
             activeHighlightHex: vm.paragraphHighlights[para.index],
             palette: palette,
@@ -358,6 +360,9 @@ extension ReaderView {
             },
             onCharacterLookup: {
                 openCharacterQuickLookup(for: para.text, vm: vm)
+            },
+            onInspectEntityTerm: { term in
+                openCharacterQuickLookup(for: term, vm: vm)
             },
             onForeshadowing: {
                 let excerpt = para.text
@@ -592,6 +597,8 @@ extension ReaderView {
 /// Compact bookshelf-long-press-style paragraph action sheet with a clean 2×4 circular orb grid
 /// and an optional expandable "更多" strip so zero labels truncate or overlap.
 private struct ReaderParagraphActionDockView: View {
+    let bookID: UUID
+    let currentChapterIndex: Int
     let excerpt: String
     let activeHighlightHex: String?
     let palette: AppSkinPalette
@@ -603,6 +610,7 @@ private struct ReaderParagraphActionDockView: View {
     let onComment: () -> Void
     let onCopy: () -> Void
     let onCharacterLookup: () -> Void
+    let onInspectEntityTerm: (String) -> Void
     let onForeshadowing: () -> Void
     let onTranslate: () -> Void
     let onAddToStudyNote: () -> Void
@@ -635,6 +643,14 @@ private struct ReaderParagraphActionDockView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("关闭段落工具栏")
                 }
+
+                ReaderParagraphEntityChipsStrip(
+                    bookID: bookID,
+                    currentChapterIndex: currentChapterIndex,
+                    paragraphText: excerpt,
+                    palette: palette,
+                    onTapEntity: onInspectEntityTerm
+                )
 
                 // 2. Highlight swatches + Quote Card capsule strip
                 HStack(spacing: 6) {

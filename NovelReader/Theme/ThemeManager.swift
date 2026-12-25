@@ -53,6 +53,7 @@ final class ThemeManager {
             routingRevision &+= 1
             defaults.set(activePackID, forKey: Keys.activePackID)
             prewarmActiveWallpapers()
+            syncWidgetThemePalette()
         }
     }
     /// Optional independent theme pack dedicated to the Reader (`nil` = follow global theme).
@@ -1131,5 +1132,37 @@ final class ThemeManager {
         if cleanedGroups.count != groupThemeBindings.count { groupThemeBindings = cleanedGroups }
         let cleanedPins = pinnedPackIDs.intersection(validIDs)
         if cleanedPins.count != pinnedPackIDs.count { pinnedPackIDs = cleanedPins }
+    }
+
+    /// Publishes the active theme's light/dark canvas, ink, and accent hexes into the App Group
+    /// so Home Screen & Lock Screen widgets match the user's current theme automatically.
+    func syncWidgetThemePalette() {
+        let light = resolvedPalette(colorScheme: .light)
+        let dark = resolvedPalette(colorScheme: .dark)
+        let snapshot = WidgetThemePaletteSnapshot(
+            lightCanvasHex: Self.hexRGB(from: light.canvasTop),
+            darkCanvasHex: Self.hexRGB(from: dark.canvasTop),
+            lightInkPrimaryHex: Self.hexRGB(from: light.inkPrimary),
+            darkInkPrimaryHex: Self.hexRGB(from: dark.inkPrimary),
+            lightInkMutedHex: Self.hexRGB(from: light.inkMuted),
+            darkInkMutedHex: Self.hexRGB(from: dark.inkMuted),
+            lightAccentHex: Self.hexRGB(from: light.accent),
+            darkAccentHex: Self.hexRGB(from: dark.accent)
+        )
+        WidgetThemePaletteStore.save(snapshot)
+    }
+
+    private static func hexRGB(from color: Color) -> String {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(
+            format: "#%02X%02X%02X",
+            Int((min(max(r, 0), 1) * 255).rounded()),
+            Int((min(max(g, 0), 1) * 255).rounded()),
+            Int((min(max(b, 0), 1) * 255).rounded())
+        )
     }
 }

@@ -1,7 +1,18 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import UIKit
 import WidgetKit
+
+extension Color {
+    init(widgetHex: String, fallback: Color) {
+        if let rgb = WidgetHexColorParser.rgb(from: widgetHex) {
+            self = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+        } else {
+            self = fallback
+        }
+    }
+}
 
 @main
 struct NovelReaderWidgetsBundle: WidgetBundle {
@@ -72,25 +83,29 @@ private struct ReadingShelfWidgetView: View {
 
     let entry: ReadingShelfEntry
 
+    private var theme: WidgetThemePaletteSnapshot {
+        WidgetThemePaletteStore.load()
+    }
+
     private var canvasBg: Color {
         colorScheme == .dark
-            ? Color(red: 0.11, green: 0.10, blue: 0.09)
-            : Color(red: 0.965, green: 0.945, blue: 0.90)
+            ? Color(widgetHex: theme.darkCanvasHex, fallback: Color(red: 0.11, green: 0.10, blue: 0.09))
+            : Color(widgetHex: theme.lightCanvasHex, fallback: Color(red: 0.965, green: 0.945, blue: 0.90))
     }
     private var inkPrimary: Color {
         colorScheme == .dark
-            ? Color(red: 0.94, green: 0.91, blue: 0.86)
-            : Color(red: 0.18, green: 0.14, blue: 0.10)
+            ? Color(widgetHex: theme.darkInkPrimaryHex, fallback: Color(red: 0.94, green: 0.91, blue: 0.86))
+            : Color(widgetHex: theme.lightInkPrimaryHex, fallback: Color(red: 0.18, green: 0.14, blue: 0.10))
     }
     private var inkMuted: Color {
         colorScheme == .dark
-            ? Color(red: 0.65, green: 0.60, blue: 0.54)
-            : Color(red: 0.50, green: 0.43, blue: 0.35)
+            ? Color(widgetHex: theme.darkInkMutedHex, fallback: Color(red: 0.65, green: 0.60, blue: 0.54))
+            : Color(widgetHex: theme.lightInkMutedHex, fallback: Color(red: 0.50, green: 0.43, blue: 0.35))
     }
     private var accent: Color {
         colorScheme == .dark
-            ? Color(red: 0.85, green: 0.44, blue: 0.30)
-            : Color(red: 0.72, green: 0.24, blue: 0.17)
+            ? Color(widgetHex: theme.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
+            : Color(widgetHex: theme.lightAccentHex, fallback: Color(red: 0.72, green: 0.24, blue: 0.17))
     }
 
     var body: some View {
@@ -250,15 +265,24 @@ private struct ReadingShelfWidgetView: View {
 // MARK: - Dynamic Island & Lock Screen Live Activity for Audiobook / TTS
 
 struct AudiobookLiveActivityWidget: Widget {
+    private var liveAccent: Color {
+        let theme = WidgetThemePaletteStore.load()
+        return Color(widgetHex: theme.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
+    }
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AudiobookActivityAttributes.self) { context in
-            // Lock Screen / Notification Center Banner
+            let tint = liveAccent
+            // Lock Screen / Notification Center Banner with direct Play/Pause & Blind-Quote actions
             HStack(spacing: 12) {
-                Image(systemName: context.state.isPlaying ? "waveform" : "headphones")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.85, green: 0.44, blue: 0.30))
-                    .frame(width: 40, height: 40)
-                    .background(Color(red: 0.85, green: 0.44, blue: 0.30).opacity(0.16), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                Button(intent: LiveActivityTogglePlayIntent()) {
+                    Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(tint)
+                        .frame(width: 40, height: 40)
+                        .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
@@ -279,8 +303,17 @@ struct AudiobookLiveActivityWidget: Widget {
                         .lineLimit(1)
 
                     ProgressView(value: context.state.progress)
-                        .tint(Color(red: 0.85, green: 0.44, blue: 0.30))
+                        .tint(tint)
                 }
+
+                Button(intent: LiveActivityCaptureQuoteIntent()) {
+                    Image(systemName: "quote.opening")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.94, green: 0.91, blue: 0.86))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(14)
             .environment(\.colorScheme, .dark)
@@ -288,11 +321,12 @@ struct AudiobookLiveActivityWidget: Widget {
             .activityBackgroundTint(Color(red: 0.13, green: 0.11, blue: 0.10))
             .activitySystemActionForegroundColor(Color(red: 0.94, green: 0.91, blue: 0.86))
         } dynamicIsland: { context in
-            DynamicIsland {
+            let tint = liveAccent
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: context.state.isPlaying ? "waveform" : "pause.circle.fill")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.85, green: 0.44, blue: 0.30))
+                        .foregroundStyle(tint)
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -313,13 +347,38 @@ struct AudiobookLiveActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 8) {
-                        ProgressView(value: context.state.progress)
-                            .tint(Color(red: 0.85, green: 0.44, blue: 0.30))
-                        if !context.state.sleepTimerLabel.isEmpty {
-                            Text(context.state.sleepTimerLabel)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ProgressView(value: context.state.progress)
+                                .tint(tint)
+                            if !context.state.sleepTimerLabel.isEmpty {
+                                Text(context.state.sleepTimerLabel)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            Button(intent: LiveActivityTogglePlayIntent()) {
+                                Label(context.state.isPlaying ? "暂停" : "播放", systemImage: context.state.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(tint, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button(intent: LiveActivityCaptureQuoteIntent()) {
+                                Label("摘金句", systemImage: "quote.opening")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color(red: 0.94, green: 0.91, blue: 0.86))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.14), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer(minLength: 0)
                         }
                     }
                     .padding(.horizontal, 4)
@@ -327,7 +386,7 @@ struct AudiobookLiveActivityWidget: Widget {
             } compactLeading: {
                 Image(systemName: context.state.isPlaying ? "waveform" : "headphones")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.85, green: 0.44, blue: 0.30))
+                    .foregroundStyle(tint)
             } compactTrailing: {
                 Text("\(Int(context.state.progress * 100))%")
                     .font(.caption2.monospacedDigit().weight(.semibold))
@@ -335,7 +394,7 @@ struct AudiobookLiveActivityWidget: Widget {
             } minimal: {
                 Image(systemName: "waveform")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.85, green: 0.44, blue: 0.30))
+                    .foregroundStyle(tint)
             }
             .widgetURL(URL(string: "guanye://audio"))
         }
@@ -401,25 +460,29 @@ private struct ReadingJournalWidgetView: View {
 
     let entry: ReadingJournalEntry
 
+    private var theme: WidgetThemePaletteSnapshot {
+        WidgetThemePaletteStore.load()
+    }
+
     private var canvasBg: Color {
         colorScheme == .dark
-            ? Color(red: 0.11, green: 0.10, blue: 0.09)
-            : Color(red: 0.965, green: 0.945, blue: 0.90)
+            ? Color(widgetHex: theme.darkCanvasHex, fallback: Color(red: 0.11, green: 0.10, blue: 0.09))
+            : Color(widgetHex: theme.lightCanvasHex, fallback: Color(red: 0.965, green: 0.945, blue: 0.90))
     }
     private var inkPrimary: Color {
         colorScheme == .dark
-            ? Color(red: 0.94, green: 0.91, blue: 0.86)
-            : Color(red: 0.18, green: 0.14, blue: 0.10)
+            ? Color(widgetHex: theme.darkInkPrimaryHex, fallback: Color(red: 0.94, green: 0.91, blue: 0.86))
+            : Color(widgetHex: theme.lightInkPrimaryHex, fallback: Color(red: 0.18, green: 0.14, blue: 0.10))
     }
     private var inkMuted: Color {
         colorScheme == .dark
-            ? Color(red: 0.65, green: 0.60, blue: 0.54)
-            : Color(red: 0.50, green: 0.43, blue: 0.35)
+            ? Color(widgetHex: theme.darkInkMutedHex, fallback: Color(red: 0.65, green: 0.60, blue: 0.54))
+            : Color(widgetHex: theme.lightInkMutedHex, fallback: Color(red: 0.50, green: 0.43, blue: 0.35))
     }
     private var accent: Color {
         colorScheme == .dark
-            ? Color(red: 0.85, green: 0.44, blue: 0.30)
-            : Color(red: 0.72, green: 0.24, blue: 0.17)
+            ? Color(widgetHex: theme.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
+            : Color(widgetHex: theme.lightAccentHex, fallback: Color(red: 0.72, green: 0.24, blue: 0.17))
     }
 
     var body: some View {

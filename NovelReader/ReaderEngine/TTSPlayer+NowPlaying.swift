@@ -150,6 +150,7 @@ extension TTSPlayer {
         center.likeCommand.removeTarget(nil)
 
         Self.registerRemoteCommandTargets(player: self, center: center)
+        Self.installLiveActivityDarwinBridge(for: self)
     }
 
     private nonisolated static func registerRemoteCommandTargets(
@@ -275,6 +276,7 @@ extension TTSPlayer {
     }
 
     func teardownRemoteCommands() {
+        Self.removeLiveActivityDarwinBridge(for: self)
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.removeTarget(nil)
         center.pauseCommand.removeTarget(nil)
@@ -287,5 +289,53 @@ extension TTSPlayer {
         center.bookmarkCommand.removeTarget(nil)
         center.likeCommand.removeTarget(nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private static func installLiveActivityDarwinBridge(for player: TTSPlayer) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(player).toOpaque()
+        CFNotificationCenterRemoveObserver(
+            center,
+            observer,
+            CFNotificationName(GuanyeControlActionBridge.darwinLiveActivityActionName as CFString),
+            nil
+        )
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, rawObserver, _, _, _ in
+                guard let rawObserver else { return }
+                let player = Unmanaged<TTSPlayer>.fromOpaque(rawObserver).takeUnretainedValue()
+                Task { @MainActor [weak player] in
+                    guard let player,
+                          let route = GuanyeControlActionBridge.consumePendingRoute(),
+                          route.host?.lowercased() == "audio" else { return }
+                    let action = URLComponents(url: route, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "action" })?.value?.lowercased()
+                    switch action {
+                    case "toggle":
+                        if player.isActive { player.togglePlayPause() }
+                    case "quote":
+                        if player.isActive { player.recordBlindListeningBookmark(asQuote: true) }
+                    default:
+                        break
+                    }
+                }
+            },
+            GuanyeControlActionBridge.darwinLiveActivityActionName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    private static func removeLiveActivityDarwinBridge(for player: TTSPlayer) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(player).toOpaque()
+        CFNotificationCenterRemoveObserver(
+            center,
+            observer,
+            CFNotificationName(GuanyeControlActionBridge.darwinLiveActivityActionName as CFString),
+            nil
+        )
     }
 }

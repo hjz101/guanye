@@ -1,10 +1,11 @@
 import AppIntents
 import Foundation
 
-/// Cross-target bridge delivering Control Center widget actions into the main app's privacy-guarded ingress.
+/// Cross-target bridge delivering Control Center & Live Activity actions into the main app's privacy-guarded ingress.
 enum GuanyeControlActionBridge {
     static let pendingRouteKey = "guanye.control.pendingRouteURL.v1"
     static let didEnqueueNotification = Notification.Name("NovelReader.ControlActionBridge.didEnqueue")
+    static let darwinLiveActivityActionName = "com.novelreader.liveActivity.action"
 
     private static func sharedDefaults() -> UserDefaults {
         UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
@@ -13,6 +14,7 @@ enum GuanyeControlActionBridge {
     static func enqueueRoute(_ urlString: String, defaults: UserDefaults? = nil) {
         (defaults ?? sharedDefaults()).set(urlString, forKey: pendingRouteKey)
         NotificationCenter.default.post(name: didEnqueueNotification, object: nil)
+        postDarwinActionPing()
     }
 
     static func consumePendingRoute(defaults: UserDefaults? = nil) -> URL? {
@@ -20,6 +22,37 @@ enum GuanyeControlActionBridge {
         guard let raw = store.string(forKey: pendingRouteKey), !raw.isEmpty else { return nil }
         store.removeObject(forKey: pendingRouteKey)
         return URL(string: raw)
+    }
+
+    static func postDarwinActionPing() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(
+            center,
+            CFNotificationName(darwinLiveActivityActionName as CFString),
+            nil,
+            nil,
+            true
+        )
+    }
+}
+
+struct LiveActivityTogglePlayIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "观页 · 播放或暂停听书"
+    static let description = IntentDescription("在灵动岛或锁屏直接切换听书播放与暂停")
+
+    func perform() async throws -> some IntentResult {
+        GuanyeControlActionBridge.enqueueRoute("guanye://audio?action=toggle")
+        return .result()
+    }
+}
+
+struct LiveActivityCaptureQuoteIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "观页 · 盲听摘录金句"
+    static let description = IntentDescription("在灵动岛或锁屏一键摘录当前朗读段落为金句")
+
+    func perform() async throws -> some IntentResult {
+        GuanyeControlActionBridge.enqueueRoute("guanye://audio?action=quote")
+        return .result()
     }
 }
 

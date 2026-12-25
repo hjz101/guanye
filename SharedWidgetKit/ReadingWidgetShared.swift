@@ -9,6 +9,71 @@ enum WidgetAppGroup {
     static let snapshotKey = "guanye.widget.recentBooks.v1"
     static let journalStatsKey = "guanye.widget.journalStats.v1"
     static let dailyQuoteKey = "guanye.widget.dailyQuote.v1"
+    static let themePaletteKey = "guanye.widget.themePalette.v1"
+}
+
+/// Active app theme colors mirrored into App Group so Home Screen & Lock Screen widgets
+/// match the user's chosen theme pack automatically.
+struct WidgetThemePaletteSnapshot: Codable, Hashable, Sendable {
+    let lightCanvasHex: String
+    let darkCanvasHex: String
+    let lightInkPrimaryHex: String
+    let darkInkPrimaryHex: String
+    let lightInkMutedHex: String
+    let darkInkMutedHex: String
+    let lightAccentHex: String
+    let darkAccentHex: String
+
+    static let fallback = WidgetThemePaletteSnapshot(
+        lightCanvasHex: "#F6F1E6",
+        darkCanvasHex: "#1C1A17",
+        lightInkPrimaryHex: "#2E241A",
+        darkInkPrimaryHex: "#F0E8DB",
+        lightInkMutedHex: "#806E59",
+        darkInkMutedHex: "#A6998A",
+        lightAccentHex: "#B83D2B",
+        darkAccentHex: "#D9704D"
+    )
+}
+
+enum WidgetHexColorParser {
+    static func rgb(from raw: String) -> (r: Double, g: Double, b: Double)? {
+        var hex = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        guard hex.count == 6, let value = UInt64(hex, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        return (r, g, b)
+    }
+}
+
+enum WidgetThemePaletteStore {
+    private static func sharedDefaults() -> UserDefaults {
+        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+    }
+
+    @discardableResult
+    static func save(
+        _ palette: WidgetThemePaletteSnapshot,
+        defaults: UserDefaults? = nil,
+        reload: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    ) -> Bool {
+        let store = defaults ?? sharedDefaults()
+        if load(defaults: store) == palette { return false }
+        guard let data = try? JSONEncoder().encode(palette) else { return false }
+        store.set(data, forKey: WidgetAppGroup.themePaletteKey)
+        reload()
+        return true
+    }
+
+    static func load(defaults: UserDefaults? = nil) -> WidgetThemePaletteSnapshot {
+        guard let data = (defaults ?? sharedDefaults()).data(forKey: WidgetAppGroup.themePaletteKey),
+              let decoded = try? JSONDecoder().decode(WidgetThemePaletteSnapshot.self, from: data) else {
+            return .fallback
+        }
+        return decoded
+    }
 }
 
 /// Daily highlight quote snapshot shared with `DailyQuoteWidget` on Home Screen & Lock Screen.

@@ -55,28 +55,32 @@ private struct DailyQuoteWidgetView: View {
 
     let entry: DailyQuoteEntryItem
 
+    private var theme: WidgetThemePaletteSnapshot {
+        WidgetThemePaletteStore.load()
+    }
+
     private var canvasBg: Color {
         colorScheme == .dark
-            ? Color(red: 0.11, green: 0.10, blue: 0.09)
-            : Color(red: 0.968, green: 0.950, blue: 0.910)
+            ? Color(widgetHex: theme.darkCanvasHex, fallback: Color(red: 0.11, green: 0.10, blue: 0.09))
+            : Color(widgetHex: theme.lightCanvasHex, fallback: Color(red: 0.968, green: 0.950, blue: 0.910))
     }
 
     private var inkPrimary: Color {
         colorScheme == .dark
-            ? Color(red: 0.94, green: 0.91, blue: 0.86)
-            : Color(red: 0.18, green: 0.14, blue: 0.10)
+            ? Color(widgetHex: theme.darkInkPrimaryHex, fallback: Color(red: 0.94, green: 0.91, blue: 0.86))
+            : Color(widgetHex: theme.lightInkPrimaryHex, fallback: Color(red: 0.18, green: 0.14, blue: 0.10))
     }
 
     private var inkMuted: Color {
         colorScheme == .dark
-            ? Color(red: 0.65, green: 0.60, blue: 0.54)
-            : Color(red: 0.48, green: 0.42, blue: 0.35)
+            ? Color(widgetHex: theme.darkInkMutedHex, fallback: Color(red: 0.65, green: 0.60, blue: 0.54))
+            : Color(widgetHex: theme.lightInkMutedHex, fallback: Color(red: 0.48, green: 0.42, blue: 0.35))
     }
 
     private var accent: Color {
         colorScheme == .dark
-            ? Color(red: 0.85, green: 0.44, blue: 0.30)
-            : Color(red: 0.72, green: 0.24, blue: 0.17)
+            ? Color(widgetHex: theme.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
+            : Color(widgetHex: theme.lightAccentHex, fallback: Color(red: 0.72, green: 0.24, blue: 0.17))
     }
 
     var body: some View {

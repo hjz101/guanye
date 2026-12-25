@@ -1027,8 +1027,17 @@ struct MainTabView: View {
             return
         }
         if host == "audio" {
-            let sleepMins = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "sleepMinutes" })?.value.flatMap(Int.init)
+            let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let action = queryItems.first(where: { $0.name == "action" })?.value?.lowercased()
+            if action == "toggle" {
+                if ttsPlayer.isActive { ttsPlayer.togglePlayPause() }
+                return
+            }
+            if action == "quote" {
+                if ttsPlayer.isActive { ttsPlayer.recordBlindListeningBookmark(asQuote: true) }
+                return
+            }
+            let sleepMins = queryItems.first(where: { $0.name == "sleepMinutes" })?.value.flatMap(Int.init)
             if ttsPlayer.isActive {
                 if let sleepMins, sleepMins > 0 { ttsPlayer.setSleepTimer(minutes: sleepMins) }
                 showAudioPlayer = true

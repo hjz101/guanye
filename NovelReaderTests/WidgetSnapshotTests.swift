@@ -120,6 +120,37 @@ struct WidgetSnapshotTests {
         #expect(publications.first?.first?.progress == 0.6)
         #expect(publications.first?.first?.coverJPEGData == nil)
     }
+
+    @Test func widgetThemePaletteSyncDeduplicatesReloadsAndParsesHex() {
+        let suite = "WidgetThemePaletteTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var reloads = 0
+        let sample = WidgetThemePaletteSnapshot(
+            lightCanvasHex: "#EEF4F0",
+            darkCanvasHex: "#101815",
+            lightInkPrimaryHex: "#1A241E",
+            darkInkPrimaryHex: "#E8F0EC",
+            lightInkMutedHex: "#55665C",
+            darkInkMutedHex: "#8EA096",
+            lightAccentHex: "#2A6F5B",
+            darkAccentHex: "#5AC4A4"
+        )
+        #expect(WidgetThemePaletteStore.save(sample, defaults: defaults, reload: { reloads += 1 }) == true)
+        #expect(WidgetThemePaletteStore.save(sample, defaults: defaults, reload: { reloads += 1 }) == false)
+        #expect(reloads == 1)
+        #expect(WidgetThemePaletteStore.load(defaults: defaults) == sample)
+
+        let rgb = WidgetHexColorParser.rgb(from: "#2A6F5B")
+        #expect(rgb != nil)
+        #expect(abs((rgb?.r ?? 0) - (42.0 / 255.0)) < 0.001)
+        #expect(WidgetHexColorParser.rgb(from: "invalid") == nil)
+
+        GuanyeControlActionBridge.enqueueRoute("guanye://audio?action=quote", defaults: defaults)
+        #expect(GuanyeControlActionBridge.consumePendingRoute(defaults: defaults)?.absoluteString == "guanye://audio?action=quote")
+        #expect(GuanyeControlActionBridge.consumePendingRoute(defaults: defaults) == nil)
+    }
 }
 
 private actor ManualWidgetDelay {

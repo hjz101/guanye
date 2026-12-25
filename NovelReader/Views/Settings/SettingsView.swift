@@ -560,7 +560,7 @@ struct SettingsView: View {
                 SettingsCompactRow(
                     palette: palette,
                     slot: .settingsTimeMachine,
-                    title: "本地时光机快照",
+                    title: "本地备份与时光机",
                     badge: ".guanyebackup"
                 )
             }

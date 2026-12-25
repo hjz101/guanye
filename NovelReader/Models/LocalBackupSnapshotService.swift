@@ -4,12 +4,37 @@ import Observation
 import SwiftData
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import ZIPFoundation
+
+extension UTType {
+    static let guanyeBackup = UTType(exportedAs: "com.novelreader.guanyebackup", conformingTo: .archive)
+}
+
+/// Streams an existing `.guanyebackup` archive on disk directly to iOS Files app via `.fileExporter`
+/// without loading multi-megabyte archives into RAM.
+struct LocalBackupFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.guanyeBackup, .zip, .data] }
+
+    let fileURL: URL
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        throw LocalBackupError.invalidArchive("仅支持导出备份文件")
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        try FileWrapper(url: fileURL, options: .immediate)
+    }
+}
 
 // MARK: - Snapshot Models
 
 struct BackupSnapshotManifest: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     let schemaVersion: Int
     let deviceName: String
@@ -18,6 +43,7 @@ struct BackupSnapshotManifest: Codable, Sendable, Equatable {
     let isEncrypted: Bool
     let moduleCounts: [String: Int]
     let sha256Checksums: [String: String]
+    var includedScope: WebDAVBackupScope? = nil
 }
 
 struct BackupBookProgressRecord: Codable, Sendable, Equatable {
@@ -94,9 +120,26 @@ struct BackupRestoreDiffPreview: Sendable, Equatable {
     let templatesToRestore: Int
     let replaceRulesToRestore: Int
     let highlightRulesToRestore: Int
+    var bookSourcesToRestore: Int = 0
+    var notesToRestore: Int = 0
+    var readingSessionsToRestore: Int = 0
+    var themesToRestore: Int = 0
+    var localBooksToRestore: Int = 0
+    var hasFullPayload: Bool = false
 
     var summaryText: String {
-        "将恢复 \(booksToRestore) 本书进度、\(bookmarksToRestore) 条书签、\(templatesToRestore) 个模板、\(replaceRulesToRestore) 条净化规则"
+        var parts: [String] = []
+        if booksToRestore > 0 || !hasFullPayload { parts.append("\(booksToRestore) 本书进度") }
+        if bookmarksToRestore > 0 { parts.append("\(bookmarksToRestore) 条书签") }
+        if bookSourcesToRestore > 0 { parts.append("\(bookSourcesToRestore) 条书源") }
+        if replaceRulesToRestore > 0 { parts.append("\(replaceRulesToRestore) 条净化规则") }
+        if notesToRestore > 0 { parts.append("\(notesToRestore) 条批注笔记") }
+        if readingSessionsToRestore > 0 { parts.append("\(readingSessionsToRestore) 条阅读记录") }
+        if themesToRestore > 0 { parts.append("\(themesToRestore) 套自定义主题") }
+        if templatesToRestore > 0 { parts.append("\(templatesToRestore) 个模板") }
+        if localBooksToRestore > 0 { parts.append("\(localBooksToRestore) 本本地书原文件") }
+        if parts.isEmpty { return "将恢复应用偏好与扩展配置" }
+        return "将恢复 " + parts.joined(separator: "、")
     }
 }
 
@@ -105,6 +148,38 @@ struct BackupRestoreSummary: Sendable, Equatable {
     let restoredBooksCount: Int
     let restoredBookmarksCount: Int
     let restoredReplaceRulesCount: Int
+    var restoredBookSourcesCount: Int = 0
+    var restoredNotesCount: Int = 0
+    var restoredSessionsCount: Int = 0
+    var restoredThemesCount: Int = 0
+    var restoredLocalBooksCount: Int = 0
+    var localBooksRequiringImport: [String] = []
+
+    var formattedMessage: String {
+        var parts: [String] = []
+        if restoredBooksCount > 0 { parts.append("\(restoredBooksCount) 本书进度") }
+        if restoredLocalBooksCount > 0 { parts.append("\(restoredLocalBooksCount) 本本地书原文件") }
+        if restoredBookmarksCount > 0 { parts.append("\(restoredBookmarksCount) 条书签") }
+        if restoredBookSourcesCount > 0 { parts.append("\(restoredBookSourcesCount) 条书源") }
+        if restoredReplaceRulesCount > 0 { parts.append("\(restoredReplaceRulesCount) 条净化规则") }
+        if restoredNotesCount > 0 { parts.append("\(restoredNotesCount) 条批注") }
+        if restoredSessionsCount > 0 { parts.append("\(restoredSessionsCount) 条阅读记录") }
+        if restoredThemesCount > 0 { parts.append("\(restoredThemesCount) 套自定义主题") }
+        var msg = parts.isEmpty
+            ? "恢复完成：已同步配置与扩展档案，并自动保存了安全点快照。"
+            : "恢复完成：已同步 \(parts.joined(separator: "、"))，并自动保存了安全点快照。"
+        if !localBooksRequiringImport.isEmpty {
+            msg += " 以下本地书未附带原文件，需手动导入：\(localBooksRequiringImport.joined(separator: "、"))。"
+        }
+        return msg
+    }
+}
+
+struct FullLocalBackupResult: Sendable, Equatable {
+    let fileURL: URL
+    let fileSizeBytes: Int64
+    let includedLocalBooksCount: Int
+    let skippedOversizedLocalBookTitles: [String]
 }
 
 enum LocalBackupError: LocalizedError {
@@ -716,12 +791,26 @@ final class LocalBackupSnapshotService {
         }
     }
 
-    /// Copies an externally shared `.guanyebackup` file into `Documents/Backups/` after validating safety.
+    /// Copies an externally shared or Files-picked `.guanyebackup` file into the local backups folder
+    /// after validating security-scoped access and archive header integrity.
     func importExternalBackupFile(
         from sourceURL: URL,
         backupsDirectory: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> URL {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        // Validate non-empty file with either encrypted envelope header or ZIP magic ("PK").
+        let head = (try? FileHandle(forReadingFrom: sourceURL))?.readData(ofLength: 32) ?? Data()
+        let isEncrypted = LocalBackupCrypto.isEncryptedEnvelope(head)
+        let isZip = head.count >= 2 && head[0] == 0x50 && head[1] == 0x4B
+        guard isEncrypted || isZip else {
+            throw LocalBackupError.invalidArchive("所选文件不是有效的 .guanyebackup 备份包")
+        }
+
         let dir = backupsDirectory ?? Self.defaultBackupsDirectory(fileManager: fileManager)
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         let cleanName = sourceURL.lastPathComponent
@@ -731,12 +820,322 @@ final class LocalBackupSnapshotService {
             ? cleanName
             : "\(cleanName).\(Self.fileExtension)"
         let destination = dir.appendingPathComponent(destName)
-        if fileManager.fileExists(atPath: destination.path) {
-            try fileManager.removeItem(at: destination)
+        if destination.standardizedFileURL.path != sourceURL.standardizedFileURL.path {
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.removeItem(at: destination)
+            }
+            try fileManager.copyItem(at: sourceURL, to: destination)
         }
-        try fileManager.copyItem(at: sourceURL, to: destination)
         refreshSnapshots(in: dir, fileManager: fileManager)
         return destination
+    }
+
+    /// Deletes a single local backup snapshot safely inside the backups directory.
+    func deleteSnapshot(
+        _ info: LocalBackupFileInfo,
+        backupsDirectory: URL? = nil,
+        fileManager: FileManager = .default
+    ) throws {
+        let dir = backupsDirectory ?? Self.defaultBackupsDirectory(fileManager: fileManager)
+        guard let validated = ShareInboxPathSafety.validatedFileURL(
+            baseDirectory: dir,
+            relativePath: info.fileName
+        ) else {
+            throw LocalBackupError.invalidArchive("无效的快照路径")
+        }
+        if fileManager.fileExists(atPath: validated.path) {
+            try fileManager.removeItem(at: validated)
+        }
+        refreshSnapshots(in: dir, fileManager: fileManager)
+    }
+
+    // MARK: - Full Scoped Local Backup (Off-Main Archive & Optional Local Book Files)
+
+    private struct LocalBookCandidate: Sendable {
+        let id: UUID
+        let title: String
+        let dirURL: URL
+        let sizeBytes: Int64
+    }
+
+    private struct FullBackupCapturedInputs: Sendable {
+        let label: String
+        let trimmedPassword: String
+        let deviceName: String
+        let scope: WebDAVBackupScope
+        let fullPayloadData: Data
+        let booksPayload: BackupBooksProgressPayload
+        let replaceRecords: [BackupReplaceRuleRecord]
+        let settingsPayload: BackupReaderSettingsPayload
+        let themeIndex: [BackupThemeIndexEntry]
+        let rawBlobs: [String: Data]
+        let templatesData: Data
+        let privateIDs: [String]
+        let bookSourcesCount: Int
+        let notesCount: Int
+        let sessionsCount: Int
+        let customThemesCount: Int
+        let localBookCandidates: [LocalBookCandidate]
+        let skippedOversizedTitles: [String]
+    }
+
+    /// Cap single & cumulative local book archives below `LocalArchiveSafety` (64 MB / 256 MB)
+    /// so every exported `.guanyebackup` passes strict safety preflight on restore.
+    nonisolated static let maxSingleLocalBookArchiveBytes: Int64 = 55 * 1024 * 1024
+    nonisolated static let maxTotalLocalBooksArchiveBytes: Int64 = 200 * 1024 * 1024
+
+    /// Builds a full scoped `.guanyebackup` archive asynchronously off `@MainActor`.
+    /// Reuses `WebDAVSyncService.buildPayload` (books, sources, notes, sessions, themes, settings,
+    /// templates, extended AI/TTS/cast/pronunciation) plus AI companion bundle, non-secret TTS configs,
+    /// and optional sandboxed local book archives (`TXT/EPUB/PDF/CBZ/Audio`).
+    func createFullBackupAsync(
+        scope: WebDAVBackupScope = .all,
+        label: String = "local_full",
+        password: String? = nil,
+        modelContext: ModelContext,
+        settings: ReaderSettingsStore,
+        themeManager: ThemeManager,
+        backupsDirectory: URL? = nil,
+        localBooksRoot: URL? = nil,
+        defaults: UserDefaults = .standard,
+        fileManager: FileManager = .default
+    ) async throws -> FullLocalBackupResult {
+        guard !scope.isEmpty else {
+            throw LocalBackupError.invalidArchive("请至少勾选一项备份内容")
+        }
+
+        let dir = backupsDirectory ?? Self.defaultBackupsDirectory(fileManager: fileManager)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        let payload = try WebDAVSyncService.buildPayload(
+            from: modelContext,
+            themeManager: themeManager,
+            defaults: defaults,
+            includeInlineThemeAssets: scope.themes,
+            scope: scope
+        )
+        let fullPayloadData = try encoder.encode(payload)
+
+        // Also include legacy lightweight JSON modules for cross-version inspection & AI companion bundle.
+        let lightweight = captureSnapshotInputs(
+            label: label,
+            password: password,
+            modelContext: modelContext,
+            settings: settings,
+            themeManager: themeManager
+        )
+        var scopedRawBlobs: [String: Data] = [:]
+        if scope.notesAndStudy {
+            scopedRawBlobs["worldbuilding_codex.json"] = lightweight.rawBlobs["worldbuilding_codex.json"]
+            scopedRawBlobs["chapter_dwell.json"] = lightweight.rawBlobs["chapter_dwell.json"]
+            scopedRawBlobs["study_notes_bundle.json"] = lightweight.rawBlobs["study_notes_bundle.json"]
+            scopedRawBlobs["ai_companion_bundle.json"] = lightweight.rawBlobs["ai_companion_bundle.json"]
+        }
+        if scope.sourcesAndRules {
+            scopedRawBlobs["highlight_rules.json"] = lightweight.rawBlobs["highlight_rules.json"]
+        }
+        if scope.readerPreferences {
+            scopedRawBlobs["feature_prefs.json"] = lightweight.rawBlobs["feature_prefs.json"]
+            scopedRawBlobs["tts_config.json"] = Self.exportNonSecretTTSConfigData(defaults: defaults)
+        }
+
+        var candidates: [LocalBookCandidate] = []
+        var skippedOversized: [String] = []
+        if scope.localBooks {
+            let shelfBooks = (try? modelContext.fetch(FetchDescriptor<Book>()))?.filter(\.isInBookshelf) ?? []
+            var runningBytes: Int64 = 0
+            for book in shelfBooks where WebDAVSyncService.isLocalBookSourceType(book.sourceTypeRaw) {
+                let bookDir = WebDAVSyncService.localBookDirectory(for: book.id, root: localBooksRoot)
+                var isDir: ObjCBool = false
+                guard fileManager.fileExists(atPath: bookDir.path, isDirectory: &isDir), isDir.boolValue else {
+                    continue
+                }
+                let size = WebDAVSyncService.directorySizeBytes(at: bookDir)
+                guard size > 0 else { continue }
+                if size > Self.maxSingleLocalBookArchiveBytes || runningBytes + size > Self.maxTotalLocalBooksArchiveBytes {
+                    skippedOversized.append(book.title)
+                    continue
+                }
+                candidates.append(LocalBookCandidate(id: book.id, title: book.title, dirURL: bookDir, sizeBytes: size))
+                runningBytes += size
+            }
+        }
+
+        let captured = FullBackupCapturedInputs(
+            label: label,
+            trimmedPassword: password?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            deviceName: UIDevice.current.name,
+            scope: scope,
+            fullPayloadData: fullPayloadData,
+            booksPayload: scope.booksAndProgress
+                ? lightweight.booksPayload
+                : BackupBooksProgressPayload(books: [], bookmarks: [], reviewMeta: [:]),
+            replaceRecords: scope.sourcesAndRules ? lightweight.replaceRecords : [],
+            settingsPayload: lightweight.settingsPayload,
+            themeIndex: scope.themes ? lightweight.themeIndex : [],
+            rawBlobs: scopedRawBlobs,
+            templatesData: scope.customTemplates ? lightweight.templatesData : Data("[]".utf8),
+            privateIDs: scope.booksAndProgress ? lightweight.privateIDs : [],
+            bookSourcesCount: payload.bookSources.count,
+            notesCount: payload.notes.count,
+            sessionsCount: payload.readingSessions.count,
+            customThemesCount: payload.themes?.customPacks.count ?? 0,
+            localBookCandidates: candidates,
+            skippedOversizedTitles: skippedOversized
+        )
+
+        let result = try await Task.detached(priority: .userInitiated) {
+            try Self.writeFullBackupArchive(from: captured, backupsDirectory: dir)
+        }.value
+
+        refreshSnapshots(in: dir, fileManager: fileManager)
+        lastStatusMessage = "已创建本地备份 \(result.fileURL.lastPathComponent)"
+        return result
+    }
+
+    private nonisolated static func writeFullBackupArchive(
+        from inputs: FullBackupCapturedInputs,
+        backupsDirectory dir: URL
+    ) throws -> FullLocalBackupResult {
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        var moduleFiles = inputs.rawBlobs
+        moduleFiles["full_payload.json"] = inputs.fullPayloadData
+        moduleFiles["books_progress.json"] = try encoder.encode(inputs.booksPayload)
+        moduleFiles["replace_rules.json"] = try encoder.encode(inputs.replaceRecords)
+        moduleFiles["reader_settings.json"] = try encoder.encode(inputs.settingsPayload)
+        moduleFiles["themes/index.json"] = try encoder.encode(inputs.themeIndex)
+        moduleFiles["book_detail_templates.json"] = inputs.templatesData
+        moduleFiles["private_bookshelf.json"] = (try? encoder.encode(inputs.privateIDs)) ?? Data("[]".utf8)
+
+        // Package eligible local book directories as stored `.zip` entries under `local_books/<uuid>.zip`.
+        let tempStageDir = fm.temporaryDirectory
+            .appendingPathComponent("guanye_full_bk_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempStageDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempStageDir) }
+
+        var localBookZipFiles: [(archivePath: String, fileURL: URL, sizeBytes: Int64)] = []
+        var skippedTitles = inputs.skippedOversizedTitles
+        var checksums: [String: String] = [:]
+
+        for (path, data) in moduleFiles {
+            checksums[path] = LocalBackupCrypto.sha256Hex(of: data)
+        }
+
+        var archivedLocalBytes: Int64 = 0
+        for candidate in inputs.localBookCandidates {
+            let bookZipURL = tempStageDir.appendingPathComponent("\(candidate.id.uuidString).zip")
+            do {
+                try fm.zipItem(at: candidate.dirURL, to: bookZipURL, shouldKeepParent: false)
+                let zipData = try Data(contentsOf: bookZipURL, options: [.mappedIfSafe])
+                let zipSize = Int64(zipData.count)
+                if zipSize > Self.maxSingleLocalBookArchiveBytes || archivedLocalBytes + zipSize > Self.maxTotalLocalBooksArchiveBytes {
+                    skippedTitles.append(candidate.title)
+                    try? fm.removeItem(at: bookZipURL)
+                    continue
+                }
+                let archivePath = "local_books/\(candidate.id.uuidString).zip"
+                checksums[archivePath] = LocalBackupCrypto.sha256Hex(of: zipData)
+                localBookZipFiles.append((archivePath, bookZipURL, zipSize))
+                archivedLocalBytes += zipSize
+            } catch {
+                skippedTitles.append(candidate.title)
+            }
+        }
+
+        let highlightData = moduleFiles["highlight_rules.json"] ?? Data("[]".utf8)
+        let templateCount = (try? JSONSerialization.jsonObject(with: inputs.templatesData) as? [Any])?.count ?? 0
+        let highlightCount = (try? JSONSerialization.jsonObject(with: highlightData) as? [Any])?.count ?? 0
+
+        let manifest = BackupSnapshotManifest(
+            schemaVersion: BackupSnapshotManifest.currentSchemaVersion,
+            deviceName: inputs.deviceName,
+            createdAt: Date(),
+            label: inputs.label,
+            isEncrypted: !inputs.trimmedPassword.isEmpty,
+            moduleCounts: [
+                "books": inputs.booksPayload.books.count,
+                "bookmarks": inputs.booksPayload.bookmarks.count,
+                "replaceRules": inputs.replaceRecords.count,
+                "templates": templateCount,
+                "highlightRules": highlightCount,
+                "themes": inputs.customThemesCount,
+                "bookSources": inputs.bookSourcesCount,
+                "notes": inputs.notesCount,
+                "readingSessions": inputs.sessionsCount,
+                "localBooks": localBookZipFiles.count
+            ],
+            sha256Checksums: checksums,
+            includedScope: inputs.scope
+        )
+        moduleFiles["manifest.json"] = try encoder.encode(manifest)
+
+        let tempZipURL = tempStageDir.appendingPathComponent("outer.zip")
+        let archive = try Archive(url: tempZipURL, accessMode: .create)
+
+        for path in moduleFiles.keys.sorted() {
+            guard let payload = moduleFiles[path] else { continue }
+            try archive.addEntry(
+                with: path,
+                type: .file,
+                uncompressedSize: Int64(payload.count),
+                compressionMethod: .deflate
+            ) { position, size in
+                let start = Int(position)
+                let end = min(start + size, payload.count)
+                return payload.subdata(in: start..<end)
+            }
+        }
+
+        for entry in localBookZipFiles {
+            let handle = try FileHandle(forReadingFrom: entry.fileURL)
+            defer { try? handle.close() }
+            try archive.addEntry(
+                with: entry.archivePath,
+                type: .file,
+                uncompressedSize: entry.sizeBytes,
+                compressionMethod: .none
+            ) { position, size in
+                try? handle.seek(toOffset: UInt64(position))
+                return (try? handle.read(upToCount: size)) ?? Data()
+            }
+        }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = formatter.string(from: manifest.createdAt)
+        let safeLabel = inputs.label.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+        let finalFileName = "guanye_\(safeLabel)_\(stamp)_\(UUID().uuidString.prefix(4)).\(Self.fileExtension)"
+        let finalURL = dir.appendingPathComponent(finalFileName)
+
+        let rawZipData = try Data(contentsOf: tempZipURL)
+        let outputData: Data
+        if !inputs.trimmedPassword.isEmpty {
+            outputData = try LocalBackupCrypto.encrypt(rawZipData, password: inputs.trimmedPassword)
+        } else {
+            outputData = rawZipData
+        }
+        try outputData.write(to: finalURL, options: .atomic)
+
+        Self.pruneOldSnapshots(
+            in: dir,
+            keepLast: Self.maxRollingSnapshots,
+            excludingURL: finalURL,
+            fileManager: fm
+        )
+        return FullLocalBackupResult(
+            fileURL: finalURL,
+            fileSizeBytes: Int64(outputData.count),
+            includedLocalBooksCount: localBookZipFiles.count,
+            skippedOversizedLocalBookTitles: skippedTitles
+        )
     }
 
     // MARK: - Preview & Verified Restore
@@ -748,19 +1147,32 @@ final class LocalBackupSnapshotService {
         password: String? = nil,
         fileManager: FileManager = .default
     ) throws -> BackupRestoreDiffPreview {
-        let extracted = try extractAndVerify(from: backupURL, password: password, fileManager: fileManager)
+        let extracted = try extractAndVerify(
+            from: backupURL,
+            password: password,
+            localBookStagingDir: nil,
+            fileManager: fileManager
+        )
+        let full = extracted.fullPayload
         return BackupRestoreDiffPreview(
             fileURL: backupURL,
             manifest: extracted.manifest,
-            booksToRestore: extracted.manifest.moduleCounts["books"] ?? extracted.booksPayload.books.count,
+            booksToRestore: extracted.manifest.moduleCounts["books"] ?? full?.books.count ?? extracted.booksPayload.books.count,
             bookmarksToRestore: extracted.manifest.moduleCounts["bookmarks"] ?? extracted.booksPayload.bookmarks.count,
             templatesToRestore: extracted.manifest.moduleCounts["templates"] ?? 0,
-            replaceRulesToRestore: extracted.manifest.moduleCounts["replaceRules"] ?? extracted.replaceRules.count,
-            highlightRulesToRestore: extracted.manifest.moduleCounts["highlightRules"] ?? 0
+            replaceRulesToRestore: extracted.manifest.moduleCounts["replaceRules"] ?? full?.replaceRules.count ?? extracted.replaceRules.count,
+            highlightRulesToRestore: extracted.manifest.moduleCounts["highlightRules"] ?? 0,
+            bookSourcesToRestore: extracted.manifest.moduleCounts["bookSources"] ?? full?.bookSources.count ?? 0,
+            notesToRestore: extracted.manifest.moduleCounts["notes"] ?? full?.notes.count ?? 0,
+            readingSessionsToRestore: extracted.manifest.moduleCounts["readingSessions"] ?? full?.readingSessions.count ?? 0,
+            themesToRestore: extracted.manifest.moduleCounts["themes"] ?? full?.themes?.customPacks.count ?? 0,
+            localBooksToRestore: extracted.manifest.moduleCounts["localBooks"] ?? extracted.localBookIDs.count,
+            hasFullPayload: full != nil
         )
     }
 
-    /// Restores a verified snapshot, automatically taking a pre-restore safety-point snapshot first.
+    /// Restores a verified snapshot (both v1 lightweight and v2 full scoped backups),
+    /// automatically taking a pre-restore safety-point snapshot first.
     func restoreSnapshot(
         from backupURL: URL,
         password: String? = nil,
@@ -768,9 +1180,20 @@ final class LocalBackupSnapshotService {
         settings: ReaderSettingsStore,
         themeManager: ThemeManager,
         backupsDirectory: URL? = nil,
+        localBooksRoot: URL? = nil,
+        defaults: UserDefaults = .standard,
         fileManager: FileManager = .default
     ) throws -> BackupRestoreSummary {
-        let extracted = try extractAndVerify(from: backupURL, password: password, fileManager: fileManager)
+        let localBookStagingDir = fileManager.temporaryDirectory
+            .appendingPathComponent("guanye_restore_books_\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: localBookStagingDir) }
+
+        let extracted = try extractAndVerify(
+            from: backupURL,
+            password: password,
+            localBookStagingDir: localBookStagingDir,
+            fileManager: fileManager
+        )
 
         // Mandatory safety-point snapshot before mutating current state (preserve encryption password & protect restore target from rolling prune)
         let safetyURL = try createSnapshot(
@@ -784,75 +1207,122 @@ final class LocalBackupSnapshotService {
             fileManager: fileManager
         )
 
-        // 1. Restore matching book progress & status
-        let existingBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
-        let booksByID = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.id, $0) })
+        let effectiveScope = extracted.manifest.includedScope ?? .all
         var restoredBooks = 0
-        for rec in extracted.booksPayload.books {
-            if let book = booksByID[rec.id] {
-                book.currentChapterIndex = rec.currentChapterIndex
-                book.currentCharOffset = rec.currentCharOffset
-                book.audioResumeSeconds = rec.audioResumeSeconds
-                book.readingStatusRaw = rec.readingStatusRaw
-                book.shelfGroup = rec.shelfGroup
-                book.isPinned = rec.isPinned
-                book.fattenTargetChapters = rec.fattenTargetChapters
-                book.lastReadAt = rec.lastReadAt
-                restoredBooks += 1
-            }
-        }
-
-        // 2. Restore bookmarks for existing books (deduped by ID)
-        let existingBookmarks = (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
-        let existingBookmarkIDs = Set(existingBookmarks.map(\.id))
         var restoredBookmarks = 0
-        for bm in extracted.booksPayload.bookmarks where !existingBookmarkIDs.contains(bm.id) {
-            if let book = booksByID[bm.bookID] {
-                modelContext.insert(Bookmark(
-                    id: bm.id,
-                    chapterIndex: bm.chapterIndex,
-                    chapterTitle: bm.chapterTitle,
-                    charOffset: bm.charOffset,
-                    excerpt: bm.excerpt,
-                    note: bm.note,
-                    createdAt: bm.createdAt,
-                    book: book
-                ))
-                restoredBookmarks += 1
-            }
-        }
-
-        // 3. Restore replace rules (deduped by ID)
-        let existingRules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
-        let existingRuleIDs = Set(existingRules.map(\.id))
         var restoredRules = 0
-        for rule in extracted.replaceRules where !existingRuleIDs.contains(rule.id) {
-            modelContext.insert(ReplaceRule(
-                id: rule.id,
-                name: rule.name,
-                pattern: rule.pattern,
-                replacement: rule.replacement,
-                isRegex: rule.isRegex,
-                isEnabled: rule.isEnabled,
-                scope: rule.scope
-            ))
-            restoredRules += 1
+        var restoredBookSources = 0
+        var restoredNotes = 0
+        var restoredSessions = 0
+        var restoredThemes = 0
+        var restoredLocalBooks = 0
+        var localBooksRequiringImport: [String] = []
+
+        // 0. Restore sandboxed local book archives first so WebDAVSyncService.mergeRestore sees them on disk.
+        var restoredLocalBookIDs = Set<UUID>()
+        if effectiveScope.localBooks, !extracted.stagedLocalBookZips.isEmpty {
+            for (bookID, zipURL) in extracted.stagedLocalBookZips {
+                let destDir: URL
+                if let localBooksRoot {
+                    destDir = WebDAVSyncService.localBookDirectory(for: bookID, root: localBooksRoot)
+                    try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+                } else {
+                    destDir = try LocalFileStorage.bookDirectory(for: bookID)
+                }
+                guard WebDAVSyncService.directorySizeBytes(at: destDir) == 0 else { continue }
+                let bookArchive = try Archive(url: zipURL, accessMode: .read)
+                try LocalArchiveSafety.preflight(bookArchive, destination: destDir)
+                try LocalArchiveSafety.extract(bookArchive, to: destDir)
+                restoredLocalBookIDs.insert(bookID)
+            }
+            restoredLocalBooks = restoredLocalBookIDs.count
         }
 
-        try modelContext.save()
+        if let fullPayload = extracted.fullPayload {
+            let webdavSummary = try WebDAVSyncService.mergeRestore(
+                fullPayload,
+                into: modelContext,
+                themeManager: themeManager,
+                defaults: defaults,
+                restoredLocalBookIDs: restoredLocalBookIDs,
+                scope: effectiveScope
+            )
+            restoredBooks = webdavSummary.booksUpdated + webdavSummary.booksAdded
+            restoredBookmarks = webdavSummary.bookmarksAdded
+            restoredRules = webdavSummary.rulesMerged
+            restoredBookSources = webdavSummary.sourcesMerged
+            restoredNotes = webdavSummary.notesAdded
+            restoredSessions = webdavSummary.sessionsAdded
+            restoredThemes = webdavSummary.themesMerged
+            restoredLocalBooks = max(restoredLocalBooks, webdavSummary.localBooksRestored)
+            localBooksRequiringImport = webdavSummary.localBooksRequiringImport
+        } else {
+            // Legacy v1 restore path
+            let existingBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+            let booksByID = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.id, $0) })
+            for rec in extracted.booksPayload.books {
+                if let book = booksByID[rec.id] {
+                    book.currentChapterIndex = rec.currentChapterIndex
+                    book.currentCharOffset = rec.currentCharOffset
+                    book.audioResumeSeconds = rec.audioResumeSeconds
+                    book.readingStatusRaw = rec.readingStatusRaw
+                    book.shelfGroup = rec.shelfGroup
+                    book.isPinned = rec.isPinned
+                    book.fattenTargetChapters = rec.fattenTargetChapters
+                    book.lastReadAt = rec.lastReadAt
+                    restoredBooks += 1
+                }
+            }
 
-        // 4. Restore review side-table, reader settings & auxiliary JSON stores (syncing live singletons)
-        BookReviewMetaStore.shared.replaceAll(extracted.booksPayload.reviewMeta)
-        let defaults = UserDefaults.standard
-        if let codexData = extracted.codexData {
+            let existingBookmarks = (try? modelContext.fetch(FetchDescriptor<Bookmark>())) ?? []
+            let existingBookmarkIDs = Set(existingBookmarks.map(\.id))
+            for bm in extracted.booksPayload.bookmarks where !existingBookmarkIDs.contains(bm.id) {
+                if let book = booksByID[bm.bookID] {
+                    modelContext.insert(Bookmark(
+                        id: bm.id,
+                        chapterIndex: bm.chapterIndex,
+                        chapterTitle: bm.chapterTitle,
+                        charOffset: bm.charOffset,
+                        excerpt: bm.excerpt,
+                        note: bm.note,
+                        createdAt: bm.createdAt,
+                        book: book
+                    ))
+                    restoredBookmarks += 1
+                }
+            }
+
+            let existingRules = (try? modelContext.fetch(FetchDescriptor<ReplaceRule>())) ?? []
+            let existingRuleIDs = Set(existingRules.map(\.id))
+            for rule in extracted.replaceRules where !existingRuleIDs.contains(rule.id) {
+                modelContext.insert(ReplaceRule(
+                    id: rule.id,
+                    name: rule.name,
+                    pattern: rule.pattern,
+                    replacement: rule.replacement,
+                    isRegex: rule.isRegex,
+                    isEnabled: rule.isEnabled,
+                    scope: rule.scope
+                ))
+                restoredRules += 1
+            }
+
+            try modelContext.save()
+        }
+
+        // Restore review side-table, reader settings & auxiliary JSON stores (syncing live singletons)
+        if effectiveScope.booksAndProgress, !extracted.booksPayload.reviewMeta.isEmpty {
+            BookReviewMetaStore.shared.replaceAll(extracted.booksPayload.reviewMeta)
+        }
+        if effectiveScope.notesAndStudy, let codexData = extracted.codexData {
             defaults.set(codexData, forKey: "worldbuilding.codex.entries.v1")
             WorldbuildingCodexStore.shared.reloadFromDefaults()
         }
-        if let highlightData = extracted.highlightData {
+        if effectiveScope.sourcesAndRules, let highlightData = extracted.highlightData {
             defaults.set(highlightData, forKey: "reader.highlightRules.v1")
             HighlightRuleStore.shared.reloadFromDefaults()
         }
-        if let templatesData = extracted.templatesData {
+        if effectiveScope.customTemplates, let templatesData = extracted.templatesData {
             let tplDecoder = JSONDecoder()
             tplDecoder.dateDecodingStrategy = .iso8601
             if let templates = try? tplDecoder.decode([BookDetailTemplate].self, from: templatesData),
@@ -863,7 +1333,8 @@ final class LocalBackupSnapshotService {
                 }
             }
         }
-        if let privateData = extracted.privateShelfData,
+        if effectiveScope.booksAndProgress,
+           let privateData = extracted.privateShelfData,
            let idStrings = try? JSONDecoder().decode([String].self, from: privateData) {
             for raw in idStrings {
                 if let uuid = UUID(uuidString: raw) {
@@ -871,19 +1342,22 @@ final class LocalBackupSnapshotService {
                 }
             }
         }
-        if let dwellData = extracted.chapterDwellData {
+        if effectiveScope.notesAndStudy, let dwellData = extracted.chapterDwellData {
             ChapterDwellHeatStore.shared.restoreFromBackupData(dwellData)
         }
-        if let studyNotesData = extracted.studyNotesBundleData {
+        if effectiveScope.notesAndStudy, let studyNotesData = extracted.studyNotesBundleData {
             ChapterStudyNotesStore.shared.restoreFromBackupBundleData(studyNotesData)
         }
-        if let featurePrefsData = extracted.featurePrefsData {
+        if effectiveScope.readerPreferences, let featurePrefsData = extracted.featurePrefsData {
             Self.restoreFeaturePrefsData(featurePrefsData, defaults: defaults)
         }
-        if let aiBundleData = extracted.aiCompanionBundleData {
+        if effectiveScope.notesAndStudy, let aiBundleData = extracted.aiCompanionBundleData {
             Self.restoreAICompanionBundleData(aiBundleData)
         }
-        if let s = extracted.readerSettings {
+        if effectiveScope.readerPreferences, let ttsConfigData = extracted.ttsConfigData {
+            Self.restoreNonSecretTTSConfigData(ttsConfigData, defaults: defaults)
+        }
+        if effectiveScope.readerPreferences, let s = extracted.readerSettings {
             settings.fontSize = s.fontSize
             settings.lineSpacing = s.lineSpacing
             settings.paragraphSpacing = s.paragraphSpacing
@@ -895,17 +1369,24 @@ final class LocalBackupSnapshotService {
             }
         }
 
-        lastStatusMessage = "已恢复快照（已自动留存安全点）"
+        lastStatusMessage = "已恢复本地备份（已自动留存安全点）"
         return BackupRestoreSummary(
             safetyPointURL: safetyURL,
             restoredBooksCount: restoredBooks,
             restoredBookmarksCount: restoredBookmarks,
-            restoredReplaceRulesCount: restoredRules
+            restoredReplaceRulesCount: restoredRules,
+            restoredBookSourcesCount: restoredBookSources,
+            restoredNotesCount: restoredNotes,
+            restoredSessionsCount: restoredSessions,
+            restoredThemesCount: restoredThemes,
+            restoredLocalBooksCount: restoredLocalBooks,
+            localBooksRequiringImport: localBooksRequiringImport
         )
     }
 
     private struct ExtractedSnapshot {
         let manifest: BackupSnapshotManifest
+        let fullPayload: NovelReaderBackupPayload?
         let booksPayload: BackupBooksProgressPayload
         let replaceRules: [BackupReplaceRuleRecord]
         let readerSettings: BackupReaderSettingsPayload?
@@ -917,6 +1398,95 @@ final class LocalBackupSnapshotService {
         let studyNotesBundleData: Data?
         let featurePrefsData: Data?
         let aiCompanionBundleData: Data?
+        let ttsConfigData: Data?
+        let localBookIDs: [UUID]
+        let stagedLocalBookZips: [UUID: URL]
+    }
+
+    private struct NonSecretTTSConfigBackup: Codable {
+        var activeEngineRaw: String? = nil
+        var edgeVoiceID: String? = nil
+        var openAIBaseURL: String? = nil
+        var openAIModel: String? = nil
+        var openAIVoice: String? = nil
+        var openAIResponseFormat: String? = nil
+        var autoFallback: Bool? = nil
+        var dualVoiceEnabled: Bool? = nil
+        var systemDialogueVoiceID: String? = nil
+        var edgeDialogueVoiceID: String? = nil
+        var openAIDialogueVoice: String? = nil
+        var dialogueRateScale: Double? = nil
+        var selectedCustomHTTPProfileID: String? = nil
+        var activeCustomHTTP: CustomHTTPTTSConfig? = nil
+        var savedCustomHTTPProfiles: [CustomHTTPTTSConfig] = []
+    }
+
+    private static func exportNonSecretTTSConfigData(defaults: UserDefaults) -> Data {
+        func sanitized(_ cfg: CustomHTTPTTSConfig) -> CustomHTTPTTSConfig {
+            var copy = cfg
+            copy.headersJSON = "" // Never write API keys / auth headers into backup files
+            return copy
+        }
+        let activeCustom: CustomHTTPTTSConfig? = defaults.data(forKey: "tts.engine.customHTTP")
+            .flatMap { try? JSONDecoder().decode(CustomHTTPTTSConfig.self, from: $0) }
+            .map(sanitized)
+        let savedProfiles: [CustomHTTPTTSConfig] = defaults.data(forKey: "tts.engine.customHTTP.profiles")
+            .flatMap { try? JSONDecoder().decode([CustomHTTPTTSConfig].self, from: $0) }?
+            .map(sanitized) ?? []
+
+        let blob = NonSecretTTSConfigBackup(
+            activeEngineRaw: defaults.string(forKey: "tts.engine.active"),
+            edgeVoiceID: defaults.string(forKey: "tts.engine.edgeVoiceID"),
+            openAIBaseURL: defaults.string(forKey: "tts.engine.openai.baseURL"),
+            openAIModel: defaults.string(forKey: "tts.engine.openai.model"),
+            openAIVoice: defaults.string(forKey: "tts.engine.openai.voice"),
+            openAIResponseFormat: defaults.string(forKey: "tts.engine.openai.format"),
+            autoFallback: defaults.object(forKey: "tts.engine.autoFallback") as? Bool,
+            dualVoiceEnabled: defaults.object(forKey: "tts.engine.dualVoice.enabled") as? Bool,
+            systemDialogueVoiceID: defaults.string(forKey: "tts.engine.dualVoice.systemVoiceID"),
+            edgeDialogueVoiceID: defaults.string(forKey: "tts.engine.dualVoice.edgeVoiceID"),
+            openAIDialogueVoice: defaults.string(forKey: "tts.engine.dualVoice.openAIVoice"),
+            dialogueRateScale: defaults.object(forKey: "tts.engine.dualVoice.rateScale") as? Double,
+            selectedCustomHTTPProfileID: defaults.string(forKey: "tts.engine.customHTTP.selectedID"),
+            activeCustomHTTP: activeCustom,
+            savedCustomHTTPProfiles: savedProfiles
+        )
+        return (try? JSONEncoder().encode(blob)) ?? Data("{}".utf8)
+    }
+
+    private static func restoreNonSecretTTSConfigData(_ data: Data, defaults: UserDefaults) {
+        guard let blob = try? JSONDecoder().decode(NonSecretTTSConfigBackup.self, from: data) else { return }
+        if let v = blob.activeEngineRaw { defaults.set(v, forKey: "tts.engine.active") }
+        if let v = blob.edgeVoiceID { defaults.set(v, forKey: "tts.engine.edgeVoiceID") }
+        if let v = blob.openAIBaseURL { defaults.set(v, forKey: "tts.engine.openai.baseURL") }
+        if let v = blob.openAIModel { defaults.set(v, forKey: "tts.engine.openai.model") }
+        if let v = blob.openAIVoice { defaults.set(v, forKey: "tts.engine.openai.voice") }
+        if let v = blob.openAIResponseFormat { defaults.set(v, forKey: "tts.engine.openai.format") }
+        if let v = blob.autoFallback { defaults.set(v, forKey: "tts.engine.autoFallback") }
+        if let v = blob.dualVoiceEnabled { defaults.set(v, forKey: "tts.engine.dualVoice.enabled") }
+        if let v = blob.systemDialogueVoiceID { defaults.set(v, forKey: "tts.engine.dualVoice.systemVoiceID") }
+        if let v = blob.edgeDialogueVoiceID { defaults.set(v, forKey: "tts.engine.dualVoice.edgeVoiceID") }
+        if let v = blob.openAIDialogueVoice { defaults.set(v, forKey: "tts.engine.dualVoice.openAIVoice") }
+        if let v = blob.dialogueRateScale { defaults.set(v, forKey: "tts.engine.dualVoice.rateScale") }
+        if let v = blob.selectedCustomHTTPProfileID { defaults.set(v, forKey: "tts.engine.customHTTP.selectedID") }
+        if var active = blob.activeCustomHTTP {
+            active.headersJSON = ""
+            if let encoded = try? JSONEncoder().encode(active) {
+                defaults.set(encoded, forKey: "tts.engine.customHTTP")
+            }
+        }
+        if !blob.savedCustomHTTPProfiles.isEmpty {
+            var existing: [CustomHTTPTTSConfig] = defaults.data(forKey: "tts.engine.customHTTP.profiles")
+                .flatMap { try? JSONDecoder().decode([CustomHTTPTTSConfig].self, from: $0) } ?? []
+            let existingIDs = Set(existing.map(\.id))
+            for var profile in blob.savedCustomHTTPProfiles where !existingIDs.contains(profile.id) {
+                profile.headersJSON = ""
+                existing.append(profile)
+            }
+            if let encoded = try? JSONEncoder().encode(existing) {
+                defaults.set(encoded, forKey: "tts.engine.customHTTP.profiles")
+            }
+        }
     }
 
     private struct AICompanionSnapshotBundle: Codable {
@@ -1057,6 +1627,7 @@ final class LocalBackupSnapshotService {
     private func extractAndVerify(
         from backupURL: URL,
         password: String?,
+        localBookStagingDir: URL?,
         fileManager: FileManager
     ) throws -> ExtractedSnapshot {
         let rawData = try Data(contentsOf: backupURL)
@@ -1102,13 +1673,22 @@ final class LocalBackupSnapshotService {
                 baseDirectory: extractDir,
                 relativePath: relPath
             ),
-            let fileData = try? Data(contentsOf: targetURL) else {
+            let fileData = try? Data(contentsOf: targetURL, options: [.mappedIfSafe]) else {
                 throw LocalBackupError.invalidArchive("校验清单路径无效：\(relPath)")
             }
             let actualHex = LocalBackupCrypto.sha256Hex(of: fileData)
             guard actualHex == expectedHex else {
                 throw LocalBackupError.checksumMismatch(relPath)
             }
+        }
+
+        let fullPayloadURL = extractDir.appendingPathComponent("full_payload.json")
+        let fullPayload: NovelReaderBackupPayload?
+        if fileManager.fileExists(atPath: fullPayloadURL.path) {
+            let fullData = try Data(contentsOf: fullPayloadURL)
+            fullPayload = try decoder.decode(NovelReaderBackupPayload.self, from: fullData)
+        } else {
+            fullPayload = nil
         }
 
         let booksURL = extractDir.appendingPathComponent("books_progress.json")
@@ -1131,9 +1711,30 @@ final class LocalBackupSnapshotService {
         let studyNotesBundleData = try? Data(contentsOf: extractDir.appendingPathComponent("study_notes_bundle.json"))
         let featurePrefsData = try? Data(contentsOf: extractDir.appendingPathComponent("feature_prefs.json"))
         let aiCompanionBundleData = try? Data(contentsOf: extractDir.appendingPathComponent("ai_companion_bundle.json"))
+        let ttsConfigData = try? Data(contentsOf: extractDir.appendingPathComponent("tts_config.json"))
+
+        var localBookIDs: [UUID] = []
+        var stagedLocalBookZips: [UUID: URL] = [:]
+        let localBooksDir = extractDir.appendingPathComponent("local_books", isDirectory: true)
+        if let entries = try? fileManager.contentsOfDirectory(at: localBooksDir, includingPropertiesForKeys: nil) {
+            if let localBookStagingDir, !entries.isEmpty {
+                try fileManager.createDirectory(at: localBookStagingDir, withIntermediateDirectories: true)
+            }
+            for url in entries where url.pathExtension.lowercased() == "zip" {
+                let stem = url.deletingPathExtension().lastPathComponent
+                guard let bookID = UUID(uuidString: stem) else { continue }
+                localBookIDs.append(bookID)
+                if let localBookStagingDir {
+                    let staged = localBookStagingDir.appendingPathComponent(url.lastPathComponent)
+                    try fileManager.copyItem(at: url, to: staged)
+                    stagedLocalBookZips[bookID] = staged
+                }
+            }
+        }
 
         return ExtractedSnapshot(
             manifest: manifest,
+            fullPayload: fullPayload,
             booksPayload: booksPayload,
             replaceRules: replaceRules,
             readerSettings: readerSettings,
@@ -1144,225 +1745,10 @@ final class LocalBackupSnapshotService {
             chapterDwellData: chapterDwellData,
             studyNotesBundleData: studyNotesBundleData,
             featurePrefsData: featurePrefsData,
-            aiCompanionBundleData: aiCompanionBundleData
+            aiCompanionBundleData: aiCompanionBundleData,
+            ttsConfigData: ttsConfigData,
+            localBookIDs: localBookIDs,
+            stagedLocalBookZips: stagedLocalBookZips
         )
-    }
-}
-
-// MARK: - Standalone Local Time Machine View
-
-struct LocalBackupTimeMachineView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(ReaderSettingsStore.self) private var settings
-    @Environment(ThemeManager.self) private var themeManager
-
-    @State private var service = LocalBackupSnapshotService.shared
-    @State private var backupPassword = ""
-    @State private var restorePassword = ""
-    @State private var pendingPreview: BackupRestoreDiffPreview?
-    @State private var passwordPromptTarget: LocalBackupFileInfo?
-    @State private var alertMessage: String?
-
-    private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                createSnapshotCard
-                snapshotListCard
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-        }
-        .groupedStudyCanvas(palette)
-        .navigationTitle("本地时光机快照")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            service.refreshSnapshots()
-        }
-        .alert("时光机提示", isPresented: Binding(
-            get: { alertMessage != nil },
-            set: { if !$0 { alertMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(alertMessage ?? "")
-        }
-        .alert("输入解密口令", isPresented: Binding(
-            get: { passwordPromptTarget != nil },
-            set: { if !$0 { passwordPromptTarget = nil; restorePassword = "" } }
-        )) {
-            SecureField("请输入备份口令", text: $restorePassword)
-            Button("取消", role: .cancel) {
-                passwordPromptTarget = nil
-                restorePassword = ""
-            }
-            Button("验证并预览") {
-                if let item = passwordPromptTarget {
-                    previewBackup(item, password: restorePassword)
-                }
-                passwordPromptTarget = nil
-            }
-        } message: {
-            Text("该 `.guanyebackup` 快照使用 AES-GCM 加密，请输入口令查看差异预览。")
-        }
-        .confirmationDialog(
-            "确认恢复时光机快照？",
-            isPresented: Binding(
-                get: { pendingPreview != nil },
-                set: { if !$0 { pendingPreview = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let preview = pendingPreview {
-                Button("创建安全点并立即恢复") {
-                    do {
-                        let summary = try service.restoreSnapshot(
-                            from: preview.fileURL,
-                            password: restorePassword.isEmpty ? nil : restorePassword,
-                            modelContext: modelContext,
-                            settings: settings,
-                            themeManager: themeManager
-                        )
-                        restorePassword = ""
-                        pendingPreview = nil
-                        alertMessage = "恢复完成：已同步 \(summary.restoredBooksCount) 本书进度、\(summary.restoredBookmarksCount) 条书签、\(summary.restoredReplaceRulesCount) 条净化规则，并自动保存了安全点快照。"
-                    } catch {
-                        alertMessage = error.localizedDescription
-                    }
-                }
-            }
-            Button("取消", role: .cancel) {
-                pendingPreview = nil
-                restorePassword = ""
-            }
-        } message: {
-            if let preview = pendingPreview {
-                Text("\(preview.summaryText)\n恢复前将自动为当前状态创建安全点快照。")
-            }
-        }
-    }
-
-    private var createSnapshotCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                Text("创建全量快照（.guanyebackup）")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.inkPrimary)
-            }
-
-            Text("打包书架进度、书签、评分短评、净化规则、高亮规则、详情页模板与排版设置，自动滚动保留最近 5 份。")
-                .font(.caption)
-                .foregroundStyle(palette.inkSecondary)
-
-            SecureField("可选：设置 AES-GCM 加密口令（留空不加密）", text: $backupPassword)
-                .font(.subheadline)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            Button {
-                do {
-                    let url = try service.createSnapshot(
-                        label: "manual",
-                        password: backupPassword.isEmpty ? nil : backupPassword,
-                        modelContext: modelContext,
-                        settings: settings,
-                        themeManager: themeManager
-                    )
-                    backupPassword = ""
-                    alertMessage = "已生成快照：\(url.lastPathComponent)"
-                } catch {
-                    alertMessage = error.localizedDescription
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "externaldrive.badge.plus")
-                    Text("立即创建快照")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .foregroundStyle(palette.primaryButtonFg)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(palette.primaryButtonBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(14)
-        .groupedStudyCard(palette)
-    }
-
-    private var snapshotListCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("本地快照列表（最多保留 5 份）")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.inkPrimary)
-                Spacer()
-                Text("\(service.snapshots.count) 份")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(palette.inkMuted)
-            }
-
-            if service.snapshots.isEmpty {
-                Text("暂无本地快照，点击上方按钮即可创建第一份时光机存档。")
-                    .font(.caption)
-                    .foregroundStyle(palette.inkMuted)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(service.snapshots) { item in
-                    HStack(spacing: 10) {
-                        Image(systemName: item.isEncrypted ? "lock.doc.fill" : "doc.zipper")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 28, height: 28)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.fileName)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                                .lineLimit(1)
-                            Text("\(item.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: item.fileSizeBytes, countStyle: .file))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(palette.inkSecondary)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button("预览恢复") {
-                            if item.isEncrypted {
-                                passwordPromptTarget = item
-                            } else {
-                                previewBackup(item, password: nil)
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(minWidth: 64, minHeight: 44)
-                        .contentShape(Rectangle())
-                        .buttonStyle(.plain)
-                    }
-                    if item.id != service.snapshots.last?.id {
-                        Divider().opacity(0.25)
-                    }
-                }
-            }
-        }
-        .padding(14)
-        .groupedStudyCard(palette)
-    }
-
-    private func previewBackup(_ item: LocalBackupFileInfo, password: String?) {
-        do {
-            pendingPreview = try service.previewRestore(from: item.url, password: password)
-        } catch {
-            alertMessage = error.localizedDescription
-        }
     }
 }

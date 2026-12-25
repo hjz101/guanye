@@ -284,7 +284,7 @@ enum AppFileImport {
 
         case "guanyebackup":
             let savedURL = try LocalBackupSnapshotService.shared.importExternalBackupFile(from: localURL)
-            return (.backup, "已收录时光机快照「\(savedURL.lastPathComponent)」，请前往 设置 → 本地时光机快照 预览差异并确认恢复")
+            return (.backup, "已收录本地备份「\(savedURL.lastPathComponent)」，请前往 设置 → 本地备份与时光机 预览差异并确认恢复")
 
         case "guanyearchive":
             let data = try Data(contentsOf: localURL, options: .mappedIfSafe)

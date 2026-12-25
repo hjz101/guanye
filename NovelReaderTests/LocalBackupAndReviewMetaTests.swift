@@ -153,4 +153,140 @@ struct LocalBackupAndReviewMetaTests {
             _ = try service.previewRestore(from: badBackupURL)
         }
     }
+
+    @Test("全量本地备份（含书源、笔记、本地书原文件、去敏 TTS）加密导出、校验恢复与删除")
+    @MainActor
+    func fullLocalBackupRoundTripWithLocalBookFilesAndDelete() async throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory
+            .appendingPathComponent("GuanyeFullLocalBackupTest_\(UUID().uuidString)", isDirectory: true)
+        let backupsDir = rootDir.appendingPathComponent("Backups", isDirectory: true)
+        let srcBooksRoot = rootDir.appendingPathComponent("SrcBooks", isDirectory: true)
+        let dstBooksRoot = rootDir.appendingPathComponent("DstBooks", isDirectory: true)
+        try fm.createDirectory(at: backupsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: srcBooksRoot, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstBooksRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        let suiteName = "FullLocalBackupTTS.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var ttsProfile = CustomHTTPTTSConfig(name: "测试语音源", urlTemplate: "https://example.com/tts")
+        ttsProfile.headersJSON = #"{"Authorization":"Bearer super-secret-key"}"#
+        defaults.set(try JSONEncoder().encode([ttsProfile]), forKey: "tts.engine.customHTTP.profiles")
+        defaults.set("edgeTTS", forKey: "tts.engine.active")
+
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, ReadingSession.self, LocalReaderNote.self,
+            PendingTXTRecovery.self, BookCharacterEntry.self
+        ])
+        let srcContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let srcCtx = srcContainer.mainContext
+
+        let book = Book(title: "诡秘之主", author: "爱潜水的乌贼", sourceType: .localTXT, currentChapterIndex: 5, currentCharOffset: 120)
+        srcCtx.insert(book)
+        srcCtx.insert(BookSourceRecord(
+            sourceURL: "https://source.example.com",
+            name: "测试书源",
+            groupName: "玄幻",
+            rawJSON: #"{"bookSourceUrl":"https://source.example.com","bookSourceName":"测试书源"}"#
+        ))
+        srcCtx.insert(LocalReaderNote(
+            bookID: book.id,
+            chapterIndex: 5,
+            paragraphIndex: 2,
+            paragraphExcerpt: "赞美愚者",
+            content: "重要伏笔",
+            bookTitle: book.title,
+            chapterTitle: "第五章"
+        ))
+        srcCtx.insert(ReplaceRule(name: "净化水印", pattern: "盗版网", replacement: ""))
+        try srcCtx.save()
+
+        // Create a real local book file under srcBooksRoot/<bookID>/novel.txt
+        let bookDir = srcBooksRoot.appendingPathComponent(book.id.uuidString, isDirectory: true)
+        try fm.createDirectory(at: bookDir, withIntermediateDirectories: true)
+        let originalContent = Data("第一章 绯红\n痛！好痛！\n".utf8)
+        try originalContent.write(to: bookDir.appendingPathComponent("novel.txt"))
+
+        let service = LocalBackupSnapshotService()
+        let settings = ReaderSettingsStore()
+        let themeManager = ThemeManager.shared
+
+        let result = try await service.createFullBackupAsync(
+            scope: .all,
+            label: "full_test",
+            password: "local-backup-pass",
+            modelContext: srcCtx,
+            settings: settings,
+            themeManager: themeManager,
+            backupsDirectory: backupsDir,
+            localBooksRoot: srcBooksRoot,
+            defaults: defaults
+        )
+        #expect(result.includedLocalBooksCount == 1)
+        #expect(result.fileSizeBytes > 0)
+
+        // Verify FileDocument streams from disk cleanly
+        let doc = LocalBackupFileDocument(fileURL: result.fileURL)
+        #expect(doc.fileURL == result.fileURL)
+
+        // Preview with right password
+        let preview = try service.previewRestore(from: result.fileURL, password: "local-backup-pass")
+        #expect(preview.hasFullPayload)
+        #expect(preview.booksToRestore == 1)
+        #expect(preview.bookSourcesToRestore == 1)
+        #expect(preview.notesToRestore == 1)
+        #expect(preview.localBooksToRestore == 1)
+
+        // Restore into a completely fresh ModelContainer + empty local books root
+        let dstContainer = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let dstCtx = dstContainer.mainContext
+
+        let dstSuiteName = "FullLocalBackupTTSRestore.\(UUID().uuidString)"
+        let dstDefaults = UserDefaults(suiteName: dstSuiteName)!
+        defer { dstDefaults.removePersistentDomain(forName: dstSuiteName) }
+
+        let summary = try service.restoreSnapshot(
+            from: result.fileURL,
+            password: "local-backup-pass",
+            modelContext: dstCtx,
+            settings: settings,
+            themeManager: themeManager,
+            backupsDirectory: backupsDir,
+            localBooksRoot: dstBooksRoot,
+            defaults: dstDefaults
+        )
+        #expect(summary.restoredBooksCount >= 1)
+        #expect(summary.restoredBookSourcesCount == 1)
+        #expect(summary.restoredNotesCount == 1)
+        #expect(summary.restoredLocalBooksCount == 1)
+
+        // Verify non-secret TTS profile restored and secret Authorization header was stripped
+        #expect(dstDefaults.string(forKey: "tts.engine.active") == "edgeTTS")
+        let restoredProfilesData = try #require(dstDefaults.data(forKey: "tts.engine.customHTTP.profiles"))
+        let restoredProfiles = try JSONDecoder().decode([CustomHTTPTTSConfig].self, from: restoredProfilesData)
+        #expect(restoredProfiles.count == 1)
+        #expect(restoredProfiles.first?.name == "测试语音源")
+        #expect(restoredProfiles.first?.headersJSON == "")
+
+        let restoredNovelURL = dstBooksRoot
+            .appendingPathComponent(book.id.uuidString, isDirectory: true)
+            .appendingPathComponent("novel.txt")
+        #expect((try? Data(contentsOf: restoredNovelURL)) == originalContent)
+
+        let restoredSources = try dstCtx.fetch(FetchDescriptor<BookSourceRecord>())
+        #expect(restoredSources.count == 1)
+        #expect(restoredSources.first?.name == "测试书源")
+
+        // Verify single snapshot deletion works cleanly
+        if let snapInfo = service.snapshots.first(where: { $0.fileName == result.fileURL.lastPathComponent }) {
+            try service.deleteSnapshot(snapInfo, backupsDirectory: backupsDir)
+            #expect(!fm.fileExists(atPath: result.fileURL.path))
+        } else {
+            Issue.record("Expected created backup snapshot to be listed")
+        }
+    }
 }

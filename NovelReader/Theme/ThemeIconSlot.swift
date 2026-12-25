@@ -220,7 +220,7 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsSmartFormat: return "网文智能排版"
         case .settingsICloud: return "iCloud 同步"
         case .settingsWebDAV: return "WebDAV 备份"
-        case .settingsTimeMachine: return "本地时光机快照"
+        case .settingsTimeMachine: return "本地备份与时光机"
         case .settingsWiFi: return "Wi-Fi 传书"
         case .settingsDownloads: return "离线下载"
         case .settingsChapterCache: return "章节缓存"

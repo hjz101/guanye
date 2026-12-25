@@ -8,6 +8,7 @@ struct GuanyeCloudSpaceView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     @State private var cloud = GuanyeCloudSpaceService.shared
+    @State private var backupCoordinator = BackgroundBackupCoordinator.shared
     @State private var themeStore = ThemeStoreClient.shared
     @State private var showAuthSheet = false
     @State private var showDeleteConfirm = false
@@ -25,10 +26,10 @@ struct GuanyeCloudSpaceView: View {
             copiedWorkspaceLink: copiedWorkspaceLink,
             onOpenAuth: { showAuthSheet = true },
             onUpload: {
-                Task { _ = try? await cloud.uploadCurrentSnapshot(modelContext: modelContext) }
+                backupCoordinator.startCloudSpaceUpload(modelContext: modelContext, cloud: cloud)
             },
             onDownloadMerge: {
-                Task { _ = try? await cloud.downloadAndMergeSnapshot(into: modelContext) }
+                backupCoordinator.startCloudSpaceDownloadMerge(modelContext: modelContext, cloud: cloud)
             },
             onCopyWorkspaceURL: {
                 if let url = GuanyeCloudSpaceService.workspaceWebURL(catalogURL: cloud.activeCatalogURL) {
@@ -41,6 +42,12 @@ struct GuanyeCloudSpaceView: View {
         .studyCanvas(palette)
         .navigationTitle("观页云空间")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            backupCoordinator.setChannelVisible(.cloudSpace, visible: true)
+        }
+        .onDisappear {
+            backupCoordinator.setChannelVisible(.cloudSpace, visible: false)
+        }
         .task {
             let catalogURL = cloud.activeCatalogURL
             await themeStore.fetchHubCurrentUser(catalogURL: catalogURL)

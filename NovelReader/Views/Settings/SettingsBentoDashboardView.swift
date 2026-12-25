@@ -1124,6 +1124,7 @@ struct SettingsCloudAndStorageHubView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
+    @State private var backupCoordinator = BackgroundBackupCoordinator.shared
     @State private var cacheBytes: Int64 = 0
 
     private let twoColumns = [
@@ -1151,9 +1152,11 @@ struct SettingsCloudAndStorageHubView: View {
                             palette: palette,
                             glaze: .skySlate,
                             title: "观页云空间",
-                            subtitle: ThemeStoreClient.shared.hubUser != nil ? "已登录 · 跨端同步" : "免配置邮箱验证码登录同步",
+                            subtitle: backupCoordinator.cloudSpaceIsBusy
+                                ? "后台同步中…"
+                                : (ThemeStoreClient.shared.hubUser != nil ? "已登录 · 跨端同步" : "免配置邮箱验证码登录同步"),
                             symbolName: ThemeStoreClient.shared.hubUser != nil ? "checkmark.icloud.fill" : "icloud.fill",
-                            statusActive: ThemeStoreClient.shared.hubUser != nil
+                            statusActive: backupCoordinator.cloudSpaceIsBusy || ThemeStoreClient.shared.hubUser != nil
                         )
                     }
                     .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
@@ -1168,9 +1171,9 @@ struct SettingsCloudAndStorageHubView: View {
                                 palette: palette,
                                 glaze: .skySlate,
                                 title: "iCloud",
-                                subtitle: CloudKitSyncService.shared.isEnabled ? "已开启" : "未开启",
+                                subtitle: backupCoordinator.iCloudIsBusy ? "后台同步中…" : (CloudKitSyncService.shared.isEnabled ? "已开启" : "未开启"),
                                 slot: .settingsICloud,
-                                isActive: CloudKitSyncService.shared.isEnabled
+                                isActive: backupCoordinator.iCloudIsBusy || CloudKitSyncService.shared.isEnabled
                             )
                         }
                         .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
@@ -1180,8 +1183,9 @@ struct SettingsCloudAndStorageHubView: View {
                                 palette: palette,
                                 glaze: .skySlate,
                                 title: "WebDAV",
-                                subtitle: "云备份",
-                                slot: .settingsWebDAV
+                                subtitle: backupCoordinator.webdavIsBusy ? "后台备份中…" : "云备份",
+                                slot: .settingsWebDAV,
+                                isActive: backupCoordinator.webdavIsBusy
                             )
                         }
                         .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
@@ -1191,8 +1195,9 @@ struct SettingsCloudAndStorageHubView: View {
                                 palette: palette,
                                 glaze: .skySlate,
                                 title: "时光机",
-                                subtitle: "本地备份",
-                                slot: .settingsTimeMachine
+                                subtitle: backupCoordinator.localIsBusy ? "后台备份中…" : "本地备份",
+                                slot: .settingsTimeMachine,
+                                isActive: backupCoordinator.localIsBusy
                             )
                         }
                         .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))

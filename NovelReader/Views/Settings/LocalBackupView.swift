@@ -11,15 +11,17 @@ struct LocalBackupTimeMachineView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     @State private var service = LocalBackupSnapshotService.shared
+    @State private var backupCoordinator = BackgroundBackupCoordinator.shared
     @State private var scope = WebDAVBackupScope.all
     @State private var isScopeExpanded = false
     @State private var backupPassword = ""
     @State private var restorePassword = ""
 
-    @State private var isWorking = false
-    @State private var workingStatus = ""
     @State private var localBooksCount = 0
     @State private var localBooksSizeText = ""
+
+    private var isWorking: Bool { backupCoordinator.localIsBusy }
+    private var workingStatus: String { backupCoordinator.localWorkingStatus }
 
     @State private var exportDocument: LocalBackupFileDocument?
     @State private var exportDefaultFilename = "guanye_backup.guanyebackup"
@@ -79,7 +81,21 @@ struct LocalBackupTimeMachineView: View {
         .navigationTitle("本地备份与时光机")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            backupCoordinator.setChannelVisible(.local, visible: true)
             service.refreshSnapshots()
+            presentPendingExportIfNeeded()
+        }
+        .onDisappear {
+            backupCoordinator.setChannelVisible(.local, visible: false)
+        }
+        .onChange(of: backupCoordinator.pendingLocalExportToken) { _, _ in
+            presentPendingExportIfNeeded()
+        }
+        .onChange(of: backupCoordinator.localAlertToken) { _, _ in
+            if let message = backupCoordinator.localLastAlertMessage {
+                alertMessage = message
+                backupCoordinator.clearLocalAlertMessage()
+            }
         }
         .task {
             await loadLocalBooksEstimate()
@@ -204,88 +220,41 @@ struct LocalBackupTimeMachineView: View {
             : ""
     }
 
+    private func presentPendingExportIfNeeded() {
+        guard let readyURL = backupCoordinator.consumePendingLocalExportURL() else { return }
+        exportDefaultFilename = readyURL.lastPathComponent
+        exportDocument = LocalBackupFileDocument(fileURL: readyURL)
+        showFileExporter = true
+    }
+
     private func startFullBackup(openFilesExporterAfter: Bool) {
         guard !isWorking else { return }
-        isWorking = true
-        workingStatus = scope.localBooks ? "正在打包全量数据与本地书…" : "正在打包本地备份…"
         let selectedScope = scope
         let pwd = backupPassword.isEmpty ? nil : backupPassword
-        Task { @MainActor in
-            defer {
-                isWorking = false
-                workingStatus = ""
-            }
-            do {
-                let result = try await service.createFullBackupAsync(
-                    scope: selectedScope,
-                    label: selectedScope.localBooks ? "full" : "lite",
-                    password: pwd,
-                    modelContext: modelContext,
-                    settings: settings,
-                    themeManager: themeManager
-                )
-                backupPassword = ""
-                if openFilesExporterAfter {
-                    exportDefaultFilename = result.fileURL.lastPathComponent
-                    exportDocument = LocalBackupFileDocument(fileURL: result.fileURL)
-                    showFileExporter = true
-                    if !result.skippedOversizedLocalBookTitles.isEmpty {
-                        alertMessage = "部分超大本地书（单本 > 55 MB 或累计 > 200 MB）已跳过：\(result.skippedOversizedLocalBookTitles.joined(separator: "、"))。其余内容已准备保存。"
-                    }
-                } else {
-                    let sizeText = ByteCountFormatter.string(fromByteCount: result.fileSizeBytes, countStyle: .file)
-                    var msg = "已创建应用内备份：\(result.fileURL.lastPathComponent)（\(sizeText)）"
-                    if result.mirroredToAuthorizedFolder {
-                        msg += "，并已自动同步到「\(service.authorizedFolderDisplayName)」"
-                    } else if let mirrorErr = result.mirrorErrorMessage {
-                        msg += "（自动同步到授权目录失败：\(mirrorErr)）"
-                    }
-                    if !result.skippedOversizedLocalBookTitles.isEmpty {
-                        msg += "。已跳过超大本地书：\(result.skippedOversizedLocalBookTitles.joined(separator: "、"))"
-                    }
-                    alertMessage = msg
-                }
-            } catch {
-                alertMessage = error.localizedDescription
-            }
-        }
+        backupPassword = ""
+        backupCoordinator.startLocalBackup(
+            scope: selectedScope,
+            password: pwd,
+            openFilesExporterAfter: openFilesExporterAfter,
+            modelContext: modelContext,
+            settings: settings,
+            themeManager: themeManager,
+            service: service
+        )
     }
 
     private func syncLatestToAuthorizedFolder() {
         guard !isWorking else { return }
-        isWorking = true
-        workingStatus = "正在同步到授权目录…"
         let selectedScope = scope
         let pwd = backupPassword.isEmpty ? nil : backupPassword
-        Task { @MainActor in
-            defer {
-                isWorking = false
-                workingStatus = ""
-            }
-            do {
-                if let latest = service.snapshots.first {
-                    let savedName = try await service.syncFileToAuthorizedFolderAsync(latest.url)
-                    alertMessage = "已将最新备份「\(savedName)」同步到「\(service.authorizedFolderDisplayName)」。"
-                } else {
-                    let result = try await service.createFullBackupAsync(
-                        scope: selectedScope,
-                        label: selectedScope.localBooks ? "full" : "lite",
-                        password: pwd,
-                        modelContext: modelContext,
-                        settings: settings,
-                        themeManager: themeManager
-                    )
-                    if result.mirroredToAuthorizedFolder {
-                        alertMessage = "已新建备份并同步到「\(service.authorizedFolderDisplayName)」：\(result.fileURL.lastPathComponent)"
-                    } else {
-                        let savedName = try await service.syncFileToAuthorizedFolderAsync(result.fileURL)
-                        alertMessage = "已新建备份并同步到「\(service.authorizedFolderDisplayName)」：\(savedName)"
-                    }
-                }
-            } catch {
-                alertMessage = "同步到授权目录失败：\(error.localizedDescription)"
-            }
-        }
+        backupCoordinator.startLocalAuthorizedFolderSync(
+            scope: selectedScope,
+            password: pwd,
+            modelContext: modelContext,
+            settings: settings,
+            themeManager: themeManager,
+            service: service
+        )
     }
 
     private func exportExistingSnapshot(_ item: LocalBackupFileInfo) {
@@ -451,6 +420,12 @@ private struct LocalBackupActionCard: View {
             }
             .buttonStyle(.plain)
             .disabled(scope.isEmpty || isWorking)
+
+            if isWorking {
+                Text("可随时返回其他页面阅读，本地备份会在后台继续打包")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+            }
 
             HStack(spacing: 10) {
                 Button(action: onImportFromFile) {

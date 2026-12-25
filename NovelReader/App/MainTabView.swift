@@ -725,6 +725,9 @@ struct MainTabView: View {
                 }
             }
         }
+        .overlay(alignment: .top) {
+            BackgroundBackupFloatingPillOverlay(palette: palette)
+        }
         .overlay(alignment: .bottom) {
             if uiBridge.suppressToastOverlayCount == 0, let toast = uiBridge.toastMessage {
                 let isMultiline = toast.contains("\n") || toast.count > 44

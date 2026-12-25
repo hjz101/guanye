@@ -15,19 +15,20 @@ struct WebDAVSettingsView: View {
     @Query private var allSources: [BookSourceRecord]
 
     @State private var configStore = WebDAVConfigStore.shared
-    @State private var isBusy = false
-    @State private var activeAction: String?
-    @State private var syncProgress: WebDAVSyncProgress?
-    @State private var activeTask: Task<Void, Never>?
-    @State private var statusMessage: String?
-    @State private var hasConflictError = false
-    @State private var lastTestPassed: Bool?
+    @State private var backupCoordinator = BackgroundBackupCoordinator.shared
     @State private var showAccountSheet = false
     @State private var showBackupScopeSheet = false
     @State private var localBooksBytesSummary: String = ""
     @State private var replaceRuleCount: Int = 0
     @State private var noteCount: Int = 0
     @State private var sessionCount: Int = 0
+
+    private var isBusy: Bool { backupCoordinator.webdavIsBusy }
+    private var activeAction: String? { backupCoordinator.webdavAction }
+    private var syncProgress: WebDAVSyncProgress? { backupCoordinator.webdavProgress }
+    private var statusMessage: String? { backupCoordinator.webdavStatusMessage }
+    private var hasConflictError: Bool { backupCoordinator.webdavHasConflictError }
+    private var lastTestPassed: Bool? { backupCoordinator.webdavLastTestPassed }
 
     private var backupScopeSubtitle: String {
         let count = configStore.backupScope.enabledCount
@@ -127,7 +128,13 @@ struct WebDAVSettingsView: View {
                 : ""
         }
         .onSubmit { configStore.flushCredentials() }
-        .onDisappear { configStore.flushCredentials() }
+        .onAppear {
+            backupCoordinator.setChannelVisible(.webdav, visible: true)
+        }
+        .onDisappear {
+            configStore.flushCredentials()
+            backupCoordinator.setChannelVisible(.webdav, visible: false)
+        }
     }
 
     // MARK: - 4H Liquid Glass Cloud Hero Card
@@ -214,7 +221,7 @@ struct WebDAVSettingsView: View {
 
             // 2. Test Connection
             Button {
-                startAction("test") { await runTest() }
+                backupCoordinator.startWebDAVTest(configStore: configStore)
             } label: {
                 bentoTile(
                     icon: "antenna.radiowaves.left.and.right",
@@ -504,13 +511,17 @@ struct WebDAVSettingsView: View {
                             .foregroundStyle(palette.accent)
                     }
                     Button("取消") {
-                        activeTask?.cancel()
+                        backupCoordinator.cancelWebDAVTask()
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.accent)
                     .buttonStyle(.plain)
                     .frame(minWidth: 44, minHeight: 32)
                 }
+
+                Text("可随时返回其他页面阅读，备份会在后台继续执行")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
 
                 if let p {
                     ProgressView(value: min(max(p.overallFraction, 0), 1))
@@ -542,7 +553,11 @@ struct WebDAVSettingsView: View {
             if hasConflictError && !isBusy {
                 HStack(spacing: 8) {
                     Button {
-                        startAction("backup") { await runBackup(mergeOnConflict: true) }
+                        backupCoordinator.startWebDAVBackup(
+                            modelContext: modelContext,
+                            configStore: configStore,
+                            mergeOnConflict: true
+                        )
                     } label: {
                         Text("先合并云端再备份")
                             .font(.caption.weight(.semibold))
@@ -555,7 +570,11 @@ struct WebDAVSettingsView: View {
 
                     Button {
                         configStore.compatSkipETagLock = true
-                        startAction("backup") { await runBackup(forceOverwrite: true) }
+                        backupCoordinator.startWebDAVBackup(
+                            modelContext: modelContext,
+                            configStore: configStore,
+                            forceOverwrite: true
+                        )
                     } label: {
                         Text("兼容模式覆盖备份")
                             .font(.caption.weight(.semibold))
@@ -583,7 +602,7 @@ struct WebDAVSettingsView: View {
     private var floatingBottomActionDock: some View {
         HStack(spacing: 10) {
             Button {
-                startAction("backup") { await runBackup() }
+                backupCoordinator.startWebDAVBackup(modelContext: modelContext, configStore: configStore)
             } label: {
                 Label("立即备份", systemImage: "icloud.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
@@ -595,7 +614,7 @@ struct WebDAVSettingsView: View {
             .disabled(isBusy)
 
             Button {
-                startAction("restore") { await runRestore() }
+                backupCoordinator.startWebDAVRestore(modelContext: modelContext, configStore: configStore)
             } label: {
                 Label("云端恢复", systemImage: "icloud.and.arrow.down")
                     .font(.subheadline.weight(.semibold))
@@ -734,127 +753,6 @@ struct WebDAVSettingsView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-    }
-
-    // MARK: - Sync Actions
-
-    private func startAction(_ action: String, work: @escaping @MainActor () async -> Void) {
-        activeTask?.cancel()
-        activeTask = Task {
-            await work()
-            activeTask = nil
-        }
-    }
-
-    private func runTest() async {
-        configStore.flushCredentials()
-        isBusy = true
-        activeAction = "test"
-        hasConflictError = false
-        syncProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "正在检测 WebDAV 连通性…", overallFraction: 0.4)
-        statusMessage = nil
-        defer {
-            isBusy = false
-            activeAction = nil
-            syncProgress = nil
-        }
-        let service = WebDAVSyncService(config: configStore.snapshot)
-        do {
-            statusMessage = try await service.testConnection()
-            lastTestPassed = true
-        } catch is CancellationError {
-            statusMessage = "已取消连接测试"
-        } catch {
-            lastTestPassed = false
-            statusMessage = "测试失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func runBackup(mergeOnConflict: Bool = false, forceOverwrite: Bool = false) async {
-        configStore.flushCredentials()
-        isBusy = true
-        activeAction = "backup"
-        hasConflictError = false
-        syncProgress = WebDAVSyncProgress(phase: .queuing, currentItem: "正在准备备份…", overallFraction: 0.02)
-        statusMessage = nil
-        defer {
-            isBusy = false
-            activeAction = nil
-            syncProgress = nil
-        }
-        let service = WebDAVSyncService(config: configStore.snapshot)
-        let scope = configStore.backupScope
-        do {
-            let payload: NovelReaderBackupPayload
-            if mergeOnConflict {
-                payload = try await service.syncCurrentSnapshotWithMerge(
-                    from: modelContext,
-                    scope: scope,
-                    onDetailedProgress: { p in syncProgress = p }
-                )
-            } else {
-                payload = try await service.uploadCurrentSnapshot(
-                    from: modelContext,
-                    scope: scope,
-                    forceOverwrite: forceOverwrite,
-                    onDetailedProgress: { p in syncProgress = p }
-                )
-            }
-            configStore.lastBackupDate = .now
-            let hadWarnings = syncProgress?.hasWarnings ?? false
-            lastTestPassed = !hadWarnings
-            let completed = syncProgress?.completedStages ?? []
-            if hadWarnings {
-                let headline = syncProgress?.currentItem ?? "备份未完整（存在跳过或失败的本地书籍）"
-                let details = completed.isEmpty ? "" : "\n" + completed.map { "• \($0)" }.joined(separator: "\n")
-                statusMessage = "\(headline)，请勿删除本地原文件：\(details)"
-            } else if !completed.isEmpty {
-                statusMessage = "备份成功：\n" + completed.map { "• \($0)" }.joined(separator: "\n")
-            } else {
-                statusMessage = "备份成功：已上传 \(payload.books.count) 本书进度、\(payload.notes.count) 条批注、\(payload.bookSources.count) 条书源、\(payload.themes?.customPacks.count ?? 0) 套主题。"
-            }
-        } catch is CancellationError {
-            statusMessage = "已取消本次备份"
-        } catch {
-            let msg = error.localizedDescription
-            hasConflictError = msg.contains("412") || msg.contains("云端") || msg.contains("变更")
-            statusMessage = "备份失败：\(msg)"
-        }
-    }
-
-    private func runRestore() async {
-        configStore.flushCredentials()
-        isBusy = true
-        activeAction = "restore"
-        hasConflictError = false
-        syncProgress = WebDAVSyncProgress(phase: .downloadingSnapshot, currentItem: "正在拉取云端备份…", overallFraction: 0.05)
-        statusMessage = nil
-        defer {
-            isBusy = false
-            activeAction = nil
-            syncProgress = nil
-        }
-        let service = WebDAVSyncService(config: configStore.snapshot)
-        do {
-            let summary = try await service.restoreBackup(
-                into: modelContext,
-                scope: configStore.backupScope,
-                onDetailedProgress: { p in syncProgress = p }
-            )
-            lastTestPassed = true
-            var msg = "恢复完成：更新 \(summary.booksUpdated) 本进度、新增 \(summary.booksAdded) 本书（含本地书原文件 \(summary.localBooksRestored) 本）、合并 \(summary.bookmarksAdded) 条书签、\(summary.notesAdded) 条批注、\(summary.sessionsAdded) 条阅读记录、\(summary.sourcesMerged) 条书源、\(summary.rulesMerged) 条净化规则、\(summary.themesMerged) 套自定义主题。"
-            if !summary.localBooksRequiringImport.isEmpty {
-                msg += " 以下本地书籍云端未存原文件，需手动导入：" + summary.localBooksRequiringImport.joined(separator: "、") + "。"
-            }
-            if summary.pendingTXTRecoveries > 0 {
-                msg += " \(summary.pendingTXTRecoveries) 份 TXT 定位已保留在待恢复定位中。"
-            }
-            statusMessage = msg
-        } catch is CancellationError {
-            statusMessage = "已取消本次恢复"
-        } catch {
-            statusMessage = "恢复失败：\(error.localizedDescription)"
         }
     }
 }

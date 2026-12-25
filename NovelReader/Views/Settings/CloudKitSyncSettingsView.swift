@@ -8,6 +8,7 @@ struct CloudKitSyncSettingsView: View {
     @Environment(ThemeManager.self) private var themeManager
 
     @State private var syncService = CloudKitSyncService.shared
+    @State private var backupCoordinator = BackgroundBackupCoordinator.shared
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -26,6 +27,12 @@ struct CloudKitSyncSettingsView: View {
         .navigationTitle("iCloud 跨设备同步")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onAppear {
+            backupCoordinator.setChannelVisible(.iCloud, visible: true)
+        }
+        .onDisappear {
+            backupCoordinator.setChannelVisible(.iCloud, visible: false)
+        }
         .task {
             await syncService.refreshAccountStatus()
         }
@@ -69,7 +76,7 @@ struct CloudKitSyncSettingsView: View {
 
             if syncService.hasCloudKitEntitlement {
                 Button {
-                    Task { await syncService.syncNow(modelContext: modelContext) }
+                    backupCoordinator.startICloudSync(modelContext: modelContext, syncService: syncService)
                 } label: {
                     HStack(spacing: 8) {
                         if syncService.isSyncing {

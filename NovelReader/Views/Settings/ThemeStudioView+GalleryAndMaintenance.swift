@@ -87,6 +87,17 @@ extension ThemeStudioView {
             Label("导出 .qtheme 主题包", systemImage: "square.and.arrow.up")
         }
 
+        if !pack.isBuiltIn {
+            Button {
+                packPendingPublish = pack
+            } label: {
+                Label(
+                    pack.remoteSource != nil ? "推送新版本到主题广场" : "发布到在线主题广场",
+                    systemImage: "icloud.and.arrow.up"
+                )
+            }
+        }
+
         Button {
             exportTypographyPreset(pack)
         } label: {

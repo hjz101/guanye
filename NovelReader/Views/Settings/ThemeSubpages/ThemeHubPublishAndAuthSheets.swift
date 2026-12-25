@@ -131,6 +131,7 @@ struct ThemeHubAuthSheet: View {
 struct ThemeHubPublishSheet: View {
     let catalogURL: String
     let palette: AppSkinPalette
+    var initialPackID: String? = nil
     let onPublished: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -293,8 +294,12 @@ struct ThemeHubPublishSheet: View {
                 }
             }
             .onAppear {
-                if selectedPackID.isEmpty, let first = customPacks.first {
-                    selectedPackID = first.id
+                if selectedPackID.isEmpty {
+                    if let initialPackID, customPacks.contains(where: { $0.id == initialPackID }) {
+                        selectedPackID = initialPackID
+                    } else if let first = customPacks.first {
+                        selectedPackID = first.id
+                    }
                 }
             }
             .task {

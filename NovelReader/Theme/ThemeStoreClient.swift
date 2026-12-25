@@ -473,6 +473,85 @@ final class ThemeStoreClient {
         }
     }
 
+    struct BatchUpdateOutcome: Sendable, Equatable {
+        let updatedCount: Int
+        let failedCount: Int
+        let skippedEditedCount: Int
+
+        var summaryMessage: String {
+            if updatedCount == 0 && failedCount == 0 && skippedEditedCount > 0 {
+                return "\(skippedEditedCount) 套主题含本地修改，请前往在线广场单独确认更新"
+            }
+            if failedCount > 0 {
+                return "已更新 \(updatedCount) 套，失败 \(failedCount) 套" + (skippedEditedCount > 0 ? "，\(skippedEditedCount) 套含本地修改" : "")
+            }
+            if skippedEditedCount > 0 {
+                return "已更新 \(updatedCount) 套主题，\(skippedEditedCount) 套含本地修改请单独确认"
+            }
+            return "已全部更新 \(updatedCount) 套主题"
+        }
+    }
+
+    /// Force-refreshes every catalog referenced by installed remote packs (plus active source)
+    /// and returns the list of available updates.
+    func checkAllInstalledUpdatesNow(installedPacks: [ThemePack]) async -> [ThemeStoreAvailableUpdate] {
+        var targetURLs = Set<String>()
+        for pack in installedPacks {
+            if let base = pack.remoteSource?.catalogBaseURL,
+               let normalized = Self.normalizedCatalogURL(from: base) {
+                targetURLs.insert(normalized)
+            }
+        }
+        if let activeURL = activeSource?.catalogURL,
+           let normalized = Self.normalizedCatalogURL(from: activeURL) {
+            targetURLs.insert(normalized)
+        } else if let normalized = Self.normalizedCatalogURL(from: Self.defaultOfficialSource.catalogURL) {
+            targetURLs.insert(normalized)
+        }
+        for url in targetURLs {
+            _ = try? await refreshCatalog(urlString: url)
+        }
+        return availableUpdates(for: installedPacks)
+    }
+
+    /// Updates all unmodified installed remote themes in place, preserving local pack IDs.
+    func batchUpdateCleanThemes(
+        themeManager: ThemeManager,
+        settings: ReaderSettingsStore
+    ) async -> BatchUpdateOutcome {
+        let updates = availableUpdates(for: themeManager.customPacks)
+        guard !updates.isEmpty else {
+            return BatchUpdateOutcome(updatedCount: 0, failedCount: 0, skippedEditedCount: 0)
+        }
+        var updatedCount = 0
+        var failedCount = 0
+        var skippedEdited = 0
+        for upd in updates {
+            if upd.hasLocalEdits {
+                skippedEdited += 1
+                continue
+            }
+            do {
+                _ = try await installResource(
+                    item: upd.remoteItem,
+                    catalogURL: upd.catalogURL,
+                    themeManager: themeManager,
+                    settings: settings,
+                    replaceExistingPackID: upd.localPack.id,
+                    activateGlobal: themeManager.activePackID == upd.localPack.id
+                )
+                updatedCount += 1
+            } catch {
+                failedCount += 1
+            }
+        }
+        return BatchUpdateOutcome(
+            updatedCount: updatedCount,
+            failedCount: failedCount,
+            skippedEditedCount: skippedEdited
+        )
+    }
+
     /// Downloads a `.qtheme` archive with a strict streaming 25 MB cap and mandatory SHA-256 verification.
     func downloadVerifiedArchive(for item: ThemeStoreCatalogItem) async throws -> URL {
         guard let url = URL(string: item.downloadURL),

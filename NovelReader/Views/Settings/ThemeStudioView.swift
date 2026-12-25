@@ -34,7 +34,10 @@ struct ThemeStudioView: View {
     @State var exportItem: ShareableURL?
     @State private var pendingExportItem: ShareableURL?
     @State var packPendingExport: ThemePack?
+    @State var packPendingPublish: ThemePack?
     @State var packPendingDelete: ThemePack?
+    @State var isCheckingUpdates: Bool = false
+    @State var isBatchUpdating: Bool = false
     @State var storageBytes: Int64 = 0
     @State private var themeStoreClient = ThemeStoreClient.shared
 
@@ -94,6 +97,15 @@ struct ThemeStudioView: View {
                         .padding(12)
                         .groupedStudyCard(palette)
                 }
+
+                ThemeStudioRemoteUpdatesBanner(
+                    updates: themeStoreClient.availableUpdates(for: themeManager.customPacks),
+                    isBatchUpdating: isBatchUpdating,
+                    palette: palette,
+                    onBatchUpdate: {
+                        Task { await runBatchThemeUpdates() }
+                    }
+                )
 
                 // Top Dual-Screen Specimen Hero -> Scheme D Direct-Manipulation Canvas
                 ThemeDirectoryHeroCard(
@@ -271,6 +283,18 @@ struct ThemeStudioView: View {
                     if exportItem?.id == item.id { exportItem = nil }
                 }
             }
+            .sheet(item: $packPendingPublish) { pack in
+                let catalogURL = pack.remoteSource?.catalogBaseURL
+                    ?? themeStoreClient.activeSource?.catalogURL
+                    ?? ThemeStoreClient.defaultOfficialSource.catalogURL
+                ThemeHubPublishSheet(
+                    catalogURL: catalogURL,
+                    palette: palette,
+                    initialPackID: pack.id
+                ) { message in
+                    statusBanner = message
+                }
+            }
             .onChange(of: exportItem) { previous, current in
                 if let previous, previous.id != current?.id {
                     ThemeArchiveService.cleanupExportedArchive(at: previous.url)
@@ -345,6 +369,68 @@ struct ThemeStudioView: View {
                 )
             }
             .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+
+            Divider().opacity(0.28).padding(.leading, 56)
+
+            Button {
+                Task { await checkInstalledThemeUpdates() }
+            } label: {
+                ThemeDirectoryNavRow(
+                    palette: palette,
+                    slot: .themeImportPack,
+                    title: "检查已装主题更新",
+                    summary: isCheckingUpdates
+                        ? "检查中…"
+                        : (updateCount > 0 ? "\(updateCount) 套可升级" : "一键检测"),
+                    accentSummary: updateCount > 0
+                )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+            .disabled(isCheckingUpdates || isBatchUpdating)
+
+            if !activeGlobalPack.isBuiltIn {
+                Divider().opacity(0.28).padding(.leading, 56)
+
+                Button {
+                    packPendingPublish = activeGlobalPack
+                } label: {
+                    ThemeDirectoryNavRow(
+                        palette: palette,
+                        slot: .themeImportPack,
+                        title: activeGlobalPack.remoteSource != nil ? "推送当前主题新版本" : "发布当前主题到广场",
+                        summary: activeGlobalPack.name,
+                        accentSummary: true
+                    )
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+            }
+        }
+    }
+
+    private func checkInstalledThemeUpdates() async {
+        guard !isCheckingUpdates else { return }
+        isCheckingUpdates = true
+        defer { isCheckingUpdates = false }
+        let updates = await themeStoreClient.checkAllInstalledUpdatesNow(installedPacks: themeManager.customPacks)
+        withAnimation(AppMotion.snappy) {
+            if updates.isEmpty {
+                statusBanner = "所有已安装的在线主题均已是最新版本"
+            } else {
+                statusBanner = "发现 \(updates.count) 套在线主题有新版本，点击顶部横幅即可一键更新"
+            }
+        }
+    }
+
+    private func runBatchThemeUpdates() async {
+        guard !isBatchUpdating else { return }
+        isBatchUpdating = true
+        defer { isBatchUpdating = false }
+        let outcome = await themeStoreClient.batchUpdateCleanThemes(
+            themeManager: themeManager,
+            settings: settings
+        )
+        withAnimation(AppMotion.snappy) {
+            statusBanner = outcome.summaryMessage
         }
     }
 
@@ -793,6 +879,52 @@ private struct ThemeStudioComponentsGroupSection: View {
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
             }
+        }
+    }
+}
+
+private struct ThemeStudioRemoteUpdatesBanner: View {
+    let updates: [ThemeStoreAvailableUpdate]
+    let isBatchUpdating: Bool
+    let palette: AppSkinPalette
+    let onBatchUpdate: () -> Void
+
+    var body: some View {
+        if !updates.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(palette.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("发现 \(updates.count) 套在线主题可更新")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(updates.map { "\($0.localPack.name) v\($0.installedRevision)→v\($0.remoteItem.revision)" }.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button(action: onBatchUpdate) {
+                    if isBatchUpdating {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(palette.primaryButtonFg)
+                            .frame(width: 64, height: 34)
+                    } else {
+                        Text("一键更新")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                    }
+                }
+                .background(palette.accent, in: Capsule())
+                .buttonStyle(StudyCardPressStyle())
+                .disabled(isBatchUpdating)
+            }
+            .padding(14)
+            .groupedStudyCard(palette)
         }
     }
 }

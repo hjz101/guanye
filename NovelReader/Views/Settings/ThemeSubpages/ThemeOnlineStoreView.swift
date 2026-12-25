@@ -698,41 +698,15 @@ struct ThemeOnlineStoreView: View {
     }
 
     private func updateAllCleanThemes() async {
-        let updates = availableUpdates
-        guard !updates.isEmpty else { return }
+        guard !availableUpdates.isEmpty else { return }
         isBatchUpdating = true
         defer { isBatchUpdating = false }
-
-        var updatedCount = 0
-        var failedCount = 0
-        var skippedEdited = 0
-        for upd in updates {
-            if upd.hasLocalEdits {
-                skippedEdited += 1
-                continue
-            }
-            do {
-                _ = try await store.installResource(
-                    item: upd.remoteItem,
-                    catalogURL: upd.catalogURL,
-                    themeManager: themeManager,
-                    settings: settings,
-                    replaceExistingPackID: upd.localPack.id,
-                    activateGlobal: themeManager.activePackID == upd.localPack.id
-                )
-                updatedCount += 1
-            } catch {
-                failedCount += 1
-            }
-        }
+        let outcome = await store.batchUpdateCleanThemes(
+            themeManager: themeManager,
+            settings: settings
+        )
         withAnimation(AppMotion.snappy) {
-            if failedCount > 0 {
-                statusBanner = "已更新 \(updatedCount) 套，失败 \(failedCount) 套" + (skippedEdited > 0 ? "，\(skippedEdited) 套含本地修改" : "")
-            } else if skippedEdited > 0 {
-                statusBanner = "已更新 \(updatedCount) 套主题，\(skippedEdited) 套含本地修改请单独确认"
-            } else {
-                statusBanner = "已全部更新 \(updatedCount) 套主题"
-            }
+            statusBanner = outcome.summaryMessage
         }
     }
 }

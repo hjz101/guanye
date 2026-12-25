@@ -1,7 +1,22 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct TXTTOCRepairView: View {
+    private enum ToolTab: Int, CaseIterable {
+        case rules = 0
+        case encoding = 1
+        case manualEdit = 2
+
+        var title: String {
+            switch self {
+            case .rules: return "分章规则"
+            case .encoding: return "编码重解码"
+            case .manualEdit: return "合并与拆分"
+            }
+        }
+    }
+
     let book: Book
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -9,6 +24,7 @@ struct TXTTOCRepairView: View {
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themes
     @Environment(TTSPlayer.self) private var player
+    @State private var activeTab: ToolTab = .rules
     @State private var selection = 0
     @State private var expression = ""
     @State private var preview: TXTRepairPreview?
@@ -32,7 +48,16 @@ struct TXTTOCRepairView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    StudyPageHeader(subtitle: book.title, title: "修复目录", palette: palette)
+                    StudyPageHeader(subtitle: book.title, title: "TXT 目录与编码修复", palette: palette)
+
+                    Picker("修复模式", selection: $activeTab) {
+                        ForEach(ToolTab.allCases, id: \.self) { tab in
+                            Text(tab.title).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if activeTab == .rules {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("分章规则").font(.bookSerif(size: 18, weight: .semibold))
                         Picker("分章规则", selection: $selection) {
@@ -76,6 +101,15 @@ struct TXTTOCRepairView: View {
                     } else if !isScanning {
                         Text("选择识别规则后预览完整目录；需要重新定位的旧标记会集中列出。")
                             .font(.subheadline).foregroundStyle(palette.inkSecondary).padding(18).studyCard(palette)
+                    }
+                    } else if activeTab == .encoding {
+                        TXTEncodingRepairPanel(book: book, palette: palette) { status in
+                            message = status
+                        }
+                    } else {
+                        TXTManualChapterEditorPanel(book: book, palette: palette) { status in
+                            message = status
+                        }
                     }
                 }
                 .padding(18)
@@ -266,4 +300,375 @@ struct TXTRepairResolutionView: View {
         }
     }
     private func select(_ anchor: TXTSourceAnchor) { onResolve(anchor); dismiss() }
+}
+
+// MARK: - TXT Encoding Re-Decode Panel
+
+private struct TXTEncodingRepairPanel: View {
+    let book: Book
+    let palette: AppSkinPalette
+    let onStatus: (String) -> Void
+
+    @Environment(\.modelContext) private var context
+    @Environment(TTSPlayer.self) private var player
+
+    @State private var selectedEncoding: TXTTextEncodingOption = .gb18030
+    @State private var previewSnippet: String = ""
+    @State private var pickedRawFileURL: URL? = nil
+    @State private var showRawFilePicker = false
+    @State private var statusBanner: String? = nil
+
+    private var hasOriginalRawFile: Bool {
+        pickedRawFileURL != nil || FileManager.default.fileExists(atPath: LocalFileStorage.originalTXTRawURL(for: book.id).path)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("乱码编码重解码")
+                .font(.bookSerif(size: 18, weight: .semibold))
+                .foregroundStyle(palette.inkPrimary)
+
+            Text(hasOriginalRawFile
+                 ? "切换下方编码可实时预览前 2 KB 正文，确认无乱码后点击应用，将自动重建目录。"
+                 : "该书导入时间较早，本地未保留原始字节流。请先点「选择原 TXT 文件」再切换编码重解码。")
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+
+            HStack(spacing: 10) {
+                Picker("目标编码", selection: $selectedEncoding) {
+                    ForEach(TXTTextEncodingOption.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(minHeight: 44)
+
+                Spacer()
+
+                Button {
+                    showRawFilePicker = true
+                } label: {
+                    Label(pickedRawFileURL == nil ? "选择原 TXT 文件" : "已选新原文件", systemImage: "doc.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("解码预览（前 2 KB）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                ScrollView {
+                    Text(previewSnippet.isEmpty ? "无法用当前编码预览，请尝试切换其他编码或重新选择原 TXT 文件。" : previewSnippet)
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 150)
+                .padding(10)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if let statusBanner {
+                Text(statusBanner)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+
+            Button("应用「\(selectedEncoding.displayName)」并重建目录") {
+                applyEncoding()
+            }
+            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+            .disabled(!hasOriginalRawFile && !FileManager.default.fileExists(atPath: LocalFileStorage.normalizedTXTURL(for: book.id).path))
+        }
+        .padding(18)
+        .studyCard(palette)
+        .onAppear { refreshPreview() }
+        .onChange(of: selectedEncoding) { _, _ in refreshPreview() }
+        .onChange(of: pickedRawFileURL) { _, _ in refreshPreview() }
+        .fileImporter(
+            isPresented: $showRawFilePicker,
+            allowedContentTypes: [.plainText, .text, .data],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                pickedRawFileURL = url
+            }
+        }
+    }
+
+    private func refreshPreview() {
+        if let picked = pickedRawFileURL {
+            let accessed = picked.startAccessingSecurityScopedResource()
+            defer { if accessed { picked.stopAccessingSecurityScopedResource() } }
+            previewSnippet = LocalTXTProvider.previewDecodedSnippet(from: picked, encoding: selectedEncoding) ?? ""
+            return
+        }
+        let raw = LocalFileStorage.originalTXTRawURL(for: book.id)
+        let target = FileManager.default.fileExists(atPath: raw.path)
+            ? raw
+            : LocalFileStorage.normalizedTXTURL(for: book.id)
+        previewSnippet = LocalTXTProvider.previewDecodedSnippet(from: target, encoding: selectedEncoding) ?? ""
+    }
+
+    private func applyEncoding() {
+        do {
+            let count = try LocalTXTProvider.redecodeTXTBook(
+                book,
+                encoding: selectedEncoding,
+                externalSourceURL: pickedRawFileURL,
+                modelContext: context,
+                player: player
+            )
+            let msg = "已使用 \(selectedEncoding.displayName) 重新解码并重建 \(count) 章目录。"
+            statusBanner = msg
+            onStatus(msg)
+        } catch {
+            statusBanner = "重解码失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - TXT Manual Chapter Merge & Split Panel
+
+private struct SplitChapterSheetItem: Identifiable {
+    var id: Int { chapter.index }
+    let chapter: ChapterMeta
+}
+
+private struct TXTManualChapterEditorPanel: View {
+    let book: Book
+    let palette: AppSkinPalette
+    let onStatus: (String) -> Void
+
+    @Environment(\.modelContext) private var context
+    @Environment(TTSPlayer.self) private var player
+
+    @State private var searchText = ""
+    @State private var splitTarget: SplitChapterSheetItem? = nil
+    @State private var statusBanner: String? = nil
+
+    private var sortedMetas: [ChapterMeta] {
+        book.chapters
+            .sorted { $0.index < $1.index }
+            .map { ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength) }
+    }
+
+    private var filteredMetas: [ChapterMeta] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return sortedMetas }
+        return sortedMetas.filter { $0.title.lowercased().contains(q) || "\($0.index + 1)".contains(q) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("手工合并与拆分章节")
+                    .font(.bookSerif(size: 18, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Text("共 \(sortedMetas.count) 章")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(palette.inkSecondary)
+            }
+
+            Text("遇到误分章可点「向上合并」归入上一章；遇到多章粘连可点「拆分」在指定段落处切分新章。")
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+
+            TextField("筛选章节名或序号…", text: $searchText)
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if let statusBanner {
+                Text(statusBanner)
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(filteredMetas, id: \.index) { chapter in
+                    HStack(spacing: 8) {
+                        Text(String(format: "%02d", chapter.index + 1))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 28, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(chapter.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                            Text("\(ByteCountFormatter.string(fromByteCount: Int64(chapter.byteLength), countStyle: .file))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(palette.inkMuted)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        if chapter.index > 0 {
+                            Button("向上合并") {
+                                mergeChapter(at: chapter.index)
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 40)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .buttonStyle(.plain)
+                        }
+
+                        Button("拆分") {
+                            splitTarget = SplitChapterSheetItem(chapter: chapter)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 6)
+                    Divider().opacity(0.2)
+                }
+            }
+        }
+        .padding(18)
+        .studyCard(palette)
+        .sheet(item: $splitTarget) { item in
+            TXTChapterSplitPickerSheet(
+                book: book,
+                chapter: item.chapter,
+                palette: palette
+            ) { utf8Offset, newTitle in
+                splitChapter(at: item.chapter.index, utf8Offset: utf8Offset, newTitle: newTitle)
+            }
+        }
+    }
+
+    private func mergeChapter(at index: Int) {
+        guard let merged = LocalTXTProvider.mergeChapterWithPrevious(in: sortedMetas, at: index) else { return }
+        do {
+            try LocalTXTProvider.applyManualChapterStructure(merged, to: book, modelContext: context, player: player)
+            let msg = "已将第 \(index + 1) 章合并至上一章，当前共 \(merged.count) 章。"
+            statusBanner = msg
+            onStatus(msg)
+        } catch {
+            statusBanner = "合并失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func splitChapter(at index: Int, utf8Offset: Int, newTitle: String) {
+        guard let split = LocalTXTProvider.splitChapter(
+            in: sortedMetas,
+            at: index,
+            utf8OffsetInChapter: utf8Offset,
+            newChapterTitle: newTitle
+        ) else { return }
+        do {
+            try LocalTXTProvider.applyManualChapterStructure(split, to: book, modelContext: context, player: player)
+            let msg = "已在第 \(index + 1) 章拆出新章「\(newTitle)」，当前共 \(split.count) 章。"
+            statusBanner = msg
+            onStatus(msg)
+        } catch {
+            statusBanner = "拆分失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+private struct TXTChapterSplitPickerSheet: View {
+    let book: Book
+    let chapter: ChapterMeta
+    let palette: AppSkinPalette
+    let onConfirmSplit: (Int, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var candidates: [TXTChapterSplitCandidate] = []
+    @State private var selectedOffset: Int? = nil
+    @State private var newChapterTitle: String = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("新章节标题（留空默认取所选首行）", text: $newChapterTitle)
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+
+                if candidates.isEmpty {
+                    Text("本章段落过少，无法拆分。")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(16)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(candidates) { cand in
+                                let isSelected = selectedOffset == cand.utf8OffsetInChapter
+                                Button {
+                                    selectedOffset = cand.utf8OffsetInChapter
+                                    if newChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        newChapterTitle = String(cand.preview.prefix(24))
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("从第 \(cand.paragraphIndex + 1) 段起拆为新章")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(palette.inkSecondary)
+                                            Text(cand.preview)
+                                                .font(.caption)
+                                                .foregroundStyle(palette.inkPrimary)
+                                                .lineLimit(2)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(12)
+                                    .background(
+                                        isSelected ? palette.accent.opacity(0.12) : palette.cardElevated,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+            }
+            .groupedStudyCanvas(palette)
+            .navigationTitle("拆分「\(chapter.title)」")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确认拆分") {
+                        if let offset = selectedOffset {
+                            let title = newChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                            onConfirmSplit(offset, title.isEmpty ? "第 \(chapter.index + 2) 章" : title)
+                            dismiss()
+                        }
+                    }
+                    .disabled(selectedOffset == nil)
+                }
+            }
+            .task {
+                candidates = LocalTXTProvider.paragraphSplitCandidates(for: chapter, bookID: book.id)
+            }
+        }
+    }
 }

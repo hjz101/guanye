@@ -1,4 +1,67 @@
 import Foundation
+import SwiftData
+
+enum TXTTextEncodingOption: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case utf8
+    case gb18030
+    case big5
+    case utf16LE
+    case utf16BE
+    case shiftJIS
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "自动识别"
+        case .utf8: return "UTF-8"
+        case .gb18030: return "GB18030 / GBK（简体）"
+        case .big5: return "Big5（繁体）"
+        case .utf16LE: return "UTF-16 LE"
+        case .utf16BE: return "UTF-16 BE"
+        case .shiftJIS: return "Shift-JIS（日文）"
+        }
+    }
+
+    func decode(_ data: Data) throws -> String {
+        if data.isEmpty { return "" }
+        switch self {
+        case .auto:
+            return try LocalTXTProvider.decodeText(from: data)
+        case .utf8:
+            let body = (data.count >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) ? data.dropFirst(3) : data[...]
+            if let s = String(data: body, encoding: .utf8) { return s }
+            return String(decoding: body, as: UTF8.self)
+        case .gb18030:
+            let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+            if let s = String(data: data, encoding: String.Encoding(rawValue: enc)) { return s }
+            throw BookProviderError.unsupportedEncoding
+        case .big5:
+            let enc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue))
+            if let s = String(data: data, encoding: String.Encoding(rawValue: enc)) { return s }
+            throw BookProviderError.unsupportedEncoding
+        case .utf16LE:
+            let body = (data.count >= 2 && data[0] == 0xFF && data[1] == 0xFE) ? data.dropFirst(2) : data[...]
+            if let s = String(data: body, encoding: .utf16LittleEndian) { return s }
+            throw BookProviderError.unsupportedEncoding
+        case .utf16BE:
+            let body = (data.count >= 2 && data[0] == 0xFE && data[1] == 0xFF) ? data.dropFirst(2) : data[...]
+            if let s = String(data: body, encoding: .utf16BigEndian) { return s }
+            throw BookProviderError.unsupportedEncoding
+        case .shiftJIS:
+            if let s = String(data: data, encoding: .shiftJIS) { return s }
+            throw BookProviderError.unsupportedEncoding
+        }
+    }
+}
+
+struct TXTChapterSplitCandidate: Identifiable, Sendable, Equatable {
+    let id: Int
+    let paragraphIndex: Int
+    let utf8OffsetInChapter: Int
+    let preview: String
+}
 
 struct ImportedLocalBook: Sendable {
     let bookID: UUID
@@ -112,6 +175,13 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         }()
 
         _ = try LocalFileStorage.bookDirectory(for: bookID, root: storageRoot)
+        // Preserve raw source bytes so users can switch GBK/Big5/UTF-16 encoding later without re-importing.
+        let rawBackupURL = LocalFileStorage.originalTXTRawURL(for: bookID, root: storageRoot)
+        if FileManager.default.fileExists(atPath: rawBackupURL.path) {
+            try? FileManager.default.removeItem(at: rawBackupURL)
+        }
+        try? FileManager.default.copyItem(at: sourceURL, to: rawBackupURL)
+
         let targetURL = LocalFileStorage.normalizedTXTURL(for: bookID, root: storageRoot)
         let writtenByteCount: Int64 = try {
             guard let utf8Data = normalized.data(using: .utf8) else {
@@ -264,5 +334,205 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
         return cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+    }
+
+    // MARK: - Encoding Re-decode & Manual Chapter Merge / Split
+
+    /// Decodes a short sample (first ~2 KB) of a TXT file with a chosen encoding for live mojibake preview.
+    static func previewDecodedSnippet(
+        from fileURL: URL,
+        encoding: TXTTextEncodingOption,
+        maxBytes: Int = 2048
+    ) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? handle.close() }
+        guard let sample = try? handle.read(upToCount: maxBytes), !sample.isEmpty else { return nil }
+        for trim in 0...min(3, max(0, sample.count - 1)) {
+            let slice = trim == 0 ? sample : sample.dropLast(trim)
+            if let decoded = try? encoding.decode(Data(slice)), !decoded.isEmpty {
+                return decoded
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+            }
+        }
+        return nil
+    }
+
+    /// Re-decodes a local TXT book from its preserved `original.raw` (or an explicitly picked source file)
+    /// using the selected encoding, writes normalized UTF-8 `book.txt`, and rebuilds chapters safely.
+    @MainActor
+    static func redecodeTXTBook(
+        _ book: Book,
+        encoding: TXTTextEncodingOption,
+        externalSourceURL: URL? = nil,
+        modelContext: ModelContext,
+        player: TTSPlayer? = nil,
+        storageRoot: URL? = nil
+    ) throws -> Int {
+        guard book.sourceType == .localTXT else { throw BookProviderError.unsupportedEncoding }
+        let fm = FileManager.default
+        let rawURL = LocalFileStorage.originalTXTRawURL(for: book.id, root: storageRoot)
+        let normalizedURL = LocalFileStorage.normalizedTXTURL(for: book.id, root: storageRoot)
+
+        let sourceURL: URL
+        if let external = externalSourceURL {
+            let accessed = external.startAccessingSecurityScopedResource()
+            defer { if accessed { external.stopAccessingSecurityScopedResource() } }
+            _ = try LocalFileStorage.bookDirectory(for: book.id, root: storageRoot)
+            if fm.fileExists(atPath: rawURL.path) {
+                try? fm.removeItem(at: rawURL)
+            }
+            try fm.copyItem(at: external, to: rawURL)
+            sourceURL = rawURL
+        } else if fm.fileExists(atPath: rawURL.path) {
+            sourceURL = rawURL
+        } else if fm.fileExists(atPath: normalizedURL.path) {
+            sourceURL = normalizedURL
+        } else {
+            throw BookProviderError.fileNotFound(normalizedURL.lastPathComponent)
+        }
+
+        let rawData = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
+        let decoded = try encoding.decode(rawData)
+        let normalized = decoded.contains("\r")
+            ? decoded.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            : decoded
+        guard let utf8Data = normalized.data(using: .utf8) else {
+            throw BookProviderError.unsupportedEncoding
+        }
+
+        try utf8Data.write(to: normalizedURL, options: .atomic)
+        let rule = book.txtChapterConfiguration?.rule ?? .automatic
+        let newMetas = try TXTChapterScanner.scan(normalized, rule: rule)
+        try applyManualChapterStructure(newMetas, to: book, modelContext: modelContext, player: player)
+        return newMetas.count
+    }
+
+    /// Pure helper: merges chapter at `index` into `index - 1`, preserving contiguous byte coverage.
+    static func mergeChapterWithPrevious(in chapters: [ChapterMeta], at index: Int) -> [ChapterMeta]? {
+        guard index > 0, index < chapters.count else { return nil }
+        var updated = chapters
+        let prev = updated[index - 1]
+        let curr = updated[index]
+        let mergedEnd = max(prev.byteOffset + Int64(prev.byteLength), curr.byteOffset + Int64(curr.byteLength))
+        let mergedLength = max(0, Int(mergedEnd - prev.byteOffset))
+        updated[index - 1] = ChapterMeta(
+            index: prev.index,
+            title: prev.title,
+            url: prev.url,
+            byteOffset: prev.byteOffset,
+            byteLength: mergedLength
+        )
+        updated.remove(at: index)
+        return updated.enumerated().map { idx, ch in
+            ChapterMeta(index: idx, title: ch.title, url: ch.url, byteOffset: ch.byteOffset, byteLength: ch.byteLength)
+        }
+    }
+
+    /// Pure helper: splits chapter at `chapterIndex` at `utf8OffsetInChapter` bytes from its start.
+    static func splitChapter(
+        in chapters: [ChapterMeta],
+        at chapterIndex: Int,
+        utf8OffsetInChapter: Int,
+        newChapterTitle: String
+    ) -> [ChapterMeta]? {
+        guard chapters.indices.contains(chapterIndex) else { return nil }
+        let target = chapters[chapterIndex]
+        guard utf8OffsetInChapter > 0, utf8OffsetInChapter < target.byteLength else { return nil }
+
+        let trimmedTitle = newChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = trimmedTitle.isEmpty ? "第 \(chapterIndex + 2) 章" : trimmedTitle
+
+        let firstHalf = ChapterMeta(
+            index: chapterIndex,
+            title: target.title,
+            url: target.url,
+            byteOffset: target.byteOffset,
+            byteLength: utf8OffsetInChapter
+        )
+        let secondHalf = ChapterMeta(
+            index: chapterIndex + 1,
+            title: finalTitle,
+            url: target.url,
+            byteOffset: target.byteOffset + Int64(utf8OffsetInChapter),
+            byteLength: target.byteLength - utf8OffsetInChapter
+        )
+
+        var updated = chapters
+        updated[chapterIndex] = firstHalf
+        updated.insert(secondHalf, at: chapterIndex + 1)
+        return updated.enumerated().map { idx, ch in
+            ChapterMeta(index: idx, title: ch.title, url: ch.url, byteOffset: ch.byteOffset, byteLength: ch.byteLength)
+        }
+    }
+
+    /// Extracts paragraph split candidates inside a single chapter along with exact UTF-8 byte offsets.
+    static func paragraphSplitCandidates(
+        for chapter: ChapterMeta,
+        bookID: UUID,
+        root: URL? = nil
+    ) -> [TXTChapterSplitCandidate] {
+        let fileURL = LocalFileStorage.normalizedTXTURL(for: bookID, root: root)
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return [] }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(max(0, chapter.byteOffset)))
+            guard let data = try handle.read(upToCount: max(0, chapter.byteLength)),
+                  let text = String(data: data, encoding: .utf8) else { return [] }
+            var results: [TXTChapterSplitCandidate] = []
+            var byteCursor = 0
+            var paraIdx = 0
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            for (lineIndex, rawLine) in lines.enumerated() {
+                let lineStr = String(rawLine)
+                let trimmed = lineStr.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    if byteCursor > 0 && byteCursor < data.count {
+                        results.append(TXTChapterSplitCandidate(
+                            id: byteCursor,
+                            paragraphIndex: paraIdx,
+                            utf8OffsetInChapter: byteCursor,
+                            preview: String(trimmed.prefix(48))
+                        ))
+                    }
+                    paraIdx += 1
+                }
+                byteCursor += lineStr.utf8.count
+                if lineIndex < lines.count - 1 {
+                    byteCursor += 1
+                }
+            }
+            return results
+        } catch {
+            return []
+        }
+    }
+
+    @MainActor
+    static func applyManualChapterStructure(
+        _ newMetas: [ChapterMeta],
+        to book: Book,
+        modelContext: ModelContext,
+        player: TTSPlayer? = nil
+    ) throws {
+        guard !newMetas.isEmpty else { throw TXTRepairError.invalidDirectory }
+        if player?.activeBook?.id == book.id { player?.stop() }
+        TXTReaderInvalidation.prepare(bookID: book.id)
+        defer { TXTReaderInvalidation.reload(bookID: book.id) }
+
+        let oldChapters = book.chapters
+        let replacement = newMetas.map {
+            Chapter(index: $0.index, title: $0.title, byteOffset: $0.byteOffset, byteLength: $0.byteLength, book: book)
+        }
+        replacement.forEach { modelContext.insert($0) }
+        book.chapters = replacement
+        oldChapters.forEach { modelContext.delete($0) }
+        book.totalChapters = replacement.count
+        book.currentChapterIndex = min(max(0, book.currentChapterIndex), max(0, replacement.count - 1))
+        let existingRule = book.txtChapterConfiguration?.rule ?? .automatic
+        book.txtChapterConfigurationData = try JSONEncoder().encode(
+            TXTChapterConfiguration(rule: existingRule, revision: UUID())
+        )
+        try modelContext.save()
     }
 }

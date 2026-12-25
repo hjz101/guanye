@@ -22,6 +22,13 @@ enum LocalFileStorage {
             .appendingPathComponent("book.txt")
     }
 
+    /// Raw unmodified source bytes of an imported TXT so the user can re-decode with another encoding later.
+    static func originalTXTRawURL(for bookID: UUID, root: URL? = nil) -> URL {
+        (root ?? booksRootDirectory)
+            .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            .appendingPathComponent("original.raw")
+    }
+
     static func epubExtractDirectory(for bookID: UUID, root: URL? = nil) -> URL {
         (root ?? booksRootDirectory)
             .appendingPathComponent(bookID.uuidString, isDirectory: true)

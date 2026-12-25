@@ -43,34 +43,40 @@ struct ThemeVibeBundleView: View {
         }
     }
 
+    private let twoColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     private var animationsAndSystemCard: some View {
-        ThemeDirectoryGroupCard(palette: palette) {
+        LazyVGrid(columns: twoColumns, spacing: 12) {
             NavigationLink {
                 LaunchAnimationSettingsView()
             } label: {
-                ThemeDirectoryNavRow(
+                PorcelainHubTileLabel(
                     palette: palette,
-                    systemImage: "sparkles.tv",
-                    title: "启动动画与加载动效",
-                    summary: launchStore.statusBadgeText(forThemePackID: activePack.id),
-                    accentSummary: launchStore.isEnabled
+                    glaze: .roseAccent,
+                    title: "启动与加载动效",
+                    subtitle: launchStore.statusBadgeText(forThemePackID: activePack.id),
+                    symbolName: "sparkles.tv",
+                    isActive: launchStore.isEnabled
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-            Divider().opacity(0.28).padding(.leading, 56)
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
             NavigationLink {
                 ThemePreferencesMaintenanceView(storageBytes: $storageBytes)
             } label: {
-                ThemeDirectoryNavRow(
+                PorcelainHubTileLabel(
                     palette: palette,
-                    systemImage: "app.badge",
-                    title: "桌面 App 图标与日夜定时",
-                    summary: themeManager.autoSwitchDayNightPacks ? "自动切换" : "默认"
+                    glaze: .roseAccent,
+                    title: "桌面图标与日夜",
+                    subtitle: themeManager.autoSwitchDayNightPacks ? "日夜自动切换" : "默认桌面图标",
+                    symbolName: "app.badge",
+                    isActive: themeManager.autoSwitchDayNightPacks ? true : nil
                 )
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
         }
     }
 
@@ -129,8 +135,8 @@ struct ThemeVibeBundleView: View {
                 }
             }
         }
-        .padding(14)
-        .groupedStudyCard(palette)
+        .padding(16)
+        .porcelainBentoCard(palette, glaze: .roseAccent)
     }
 
     private func ambientOptionRow(id: String?, item: AmbientSoundItem?, title: String, subtitle: String, isSelected: Bool) -> some View {

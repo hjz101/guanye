@@ -129,11 +129,7 @@ struct TTSEngineConfigView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                    .fill(palette.accent.opacity(colorScheme == .dark ? 0.14 : 0.08))
-            )
-            .groupedStudyCard(palette)
+            .porcelainBentoCard(palette, glaze: .twilightIndigo)
 
             // Right Bento: Safeguards & Quick Status Toggles
             VStack(alignment: .leading, spacing: 10) {
@@ -190,7 +186,7 @@ struct TTSEngineConfigView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
-            .groupedStudyCard(palette)
+            .porcelainBentoCard(palette, glaze: .twilightIndigo)
         }
     }
 
@@ -220,89 +216,109 @@ struct TTSEngineConfigView: View {
         .groupedStudyCard(palette)
     }
 
-    // MARK: - Grouped 4-Engine Directory
+    // MARK: - 2×2 Twilight-Indigo Porcelain Engine Bento Grid
 
     private var engineDirectorySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let twoColumns = [
+            GridItem(.flexible(), spacing: 12),
+            GridItem(.flexible(), spacing: 12)
+        ]
+
+        return VStack(alignment: .leading, spacing: 10) {
             Text("选择语音引擎")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
-                .padding(.leading, 6)
+                .padding(.leading, 4)
 
-            VStack(spacing: 0) {
-                ForEach(Array(TTSEngineKind.allCases.enumerated()), id: \.element.id) { idx, kind in
-                    if idx > 0 {
-                        Divider().opacity(0.28).padding(.leading, 56)
-                    }
-                    engineDirectoryRow(for: kind)
+            LazyVGrid(columns: twoColumns, spacing: 12) {
+                ForEach(TTSEngineKind.allCases) { kind in
+                    engineBentoCard(for: kind)
                 }
             }
-            .groupedStudyCard(palette)
 
-            Text("轻点左侧圆点切换当前启用引擎；点右侧条目进入专属配置页，浏览不会重置正在使用的接口。")
+            Text("点卡片右上圆圈切换当前启用引擎；点卡片正文进入专属配置页，浏览不会重置正在使用的接口。")
                 .font(.caption2)
                 .foregroundStyle(palette.inkMuted)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4)
         }
     }
 
-    private func engineDirectoryRow(for kind: TTSEngineKind) -> some View {
+    private func engineBentoCard(for kind: TTSEngineKind) -> some View {
         let isActive = (config.activeEngine == kind)
         let summary = engineSummary(for: kind)
 
-        return HStack(spacing: 4) {
-            // Left: Explicit radio activation button (44×44 hit target)
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(AppMotion.snappy) {
-                    config.activeEngine = kind
-                    testStatusMessage = nil
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                NavigationLink {
+                    TTSEngineDetailSubpage(engine: kind)
+                } label: {
+                    PorcelainHubMedallion(
+                        palette: palette,
+                        glaze: .twilightIndigo,
+                        symbolName: engineSymbol(for: kind),
+                        size: 42
+                    )
                 }
-                player.applyEngineSettingsChange()
-            } label: {
-                Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 21, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? palette.accent : palette.inkMuted.opacity(0.75))
-                    .frame(width: 44, height: 56)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("启用\(kind.displayName)")
+                .buttonStyle(.plain)
 
-            // Right: Drill-down to dedicated Level-2 config page without changing activeEngine
+                Spacer(minLength: 4)
+
+                // Explicit radio activation button (≥ 44×44 hit target)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(AppMotion.snappy) {
+                        config.activeEngine = kind
+                        testStatusMessage = nil
+                    }
+                    player.applyEngineSettingsChange()
+                } label: {
+                    Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? palette.accent : palette.inkMuted.opacity(0.75))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .offset(x: 8, y: -8)
+                .accessibilityLabel("启用\(kind.displayName)")
+            }
+
             NavigationLink {
                 TTSEngineDetailSubpage(engine: kind)
             } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(engineTitle(for: kind))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.settingsTitleColor)
-                            .lineLimit(1)
-                        Text(engineSubtitle(for: kind))
-                            .font(.caption)
-                            .foregroundStyle(palette.settingsSubtitleColor)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 6)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(engineTitle(for: kind))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.settingsTitleColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
 
                     Text(summary)
-                        .font(.caption.weight(isActive ? .semibold : .regular))
+                        .font(.caption2.weight(isActive ? .semibold : .regular))
                         .foregroundStyle(isActive ? palette.accent : palette.settingsSubtitleColor)
                         .lineLimit(1)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.settingsSubtitleColor.opacity(0.7))
                 }
-                .padding(.trailing, 14)
-                .frame(minHeight: 62)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.99))
+            .buttonStyle(.plain)
         }
-        .padding(.leading, 4)
+        .padding(15)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+        .porcelainBentoCard(palette, glaze: .twilightIndigo)
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(isActive ? palette.accent.opacity(0.65) : Color.clear, lineWidth: 1.3)
+        )
+    }
+
+    private func engineSymbol(for kind: TTSEngineKind) -> String {
+        switch kind {
+        case .system: return "speaker.wave.2.fill"
+        case .edgeTTS: return "globe"
+        case .openAICompat: return "sparkles"
+        case .customHTTP: return "network"
+        }
     }
 
     private func engineTitle(for kind: TTSEngineKind) -> String {
@@ -458,7 +474,7 @@ struct TTSEngineConfigView: View {
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.99))
             }
-            .groupedStudyCard(palette)
+            .porcelainBentoCard(palette, glaze: .twilightIndigo)
         }
     }
 

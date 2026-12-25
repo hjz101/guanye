@@ -448,3 +448,110 @@ struct ThemeHubSocialDetailSection: View {
         }
     }
 }
+
+/// Interactive pre-install Light/Dark theme color & typography specimen rendered from `previewManifest`.
+struct ThemeHubLivePreviewCard: View {
+    let item: ThemeStoreCatalogItem
+    let palette: AppSkinPalette
+
+    @State private var previewDark = false
+
+    private static func resolvedColor(_ hex: String, fallback: Color) -> Color {
+        UIColor(hexString: hex).map(Color.init(uiColor:)) ?? fallback
+    }
+
+    private var bgColor: Color {
+        let hex = previewDark
+            ? (item.previewManifest?.darkBg ?? item.canvasDarkHex ?? "#141518")
+            : (item.previewManifest?.lightBg ?? item.canvasLightHex ?? "#F7F5F0")
+        return Self.resolvedColor(hex, fallback: previewDark ? Color(white: 0.10) : Color(white: 0.96))
+    }
+
+    private var paperColor: Color {
+        let hex = previewDark
+            ? (item.previewManifest?.darkPaper ?? item.previewManifest?.darkBg ?? item.canvasDarkHex ?? "#1C1D21")
+            : (item.previewManifest?.lightPaper ?? item.previewManifest?.lightBg ?? item.canvasLightHex ?? "#FDFBF7")
+        return Self.resolvedColor(hex, fallback: bgColor)
+    }
+
+    private var inkColor: Color {
+        let hex = previewDark
+            ? (item.previewManifest?.darkInk ?? "#ECE7DF")
+            : (item.previewManifest?.lightInk ?? "#241E18")
+        return Self.resolvedColor(hex, fallback: previewDark ? .white : .black)
+    }
+
+    private var accentColor: Color {
+        let hex = previewDark
+            ? (item.previewManifest?.darkAccent ?? item.accentHex ?? "#D8704D")
+            : (item.previewManifest?.lightAccent ?? item.accentHex ?? "#B43E32")
+        return Self.resolvedColor(hex, fallback: palette.accent)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("安装前日 / 夜配色预览", systemImage: "eye")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Spacer()
+                Picker("模式", selection: $previewDark) {
+                    Text("浅色").tag(false)
+                    Text("深色").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 112)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(accentColor)
+                        .frame(width: 4, height: 18)
+                    Text("第十二章 · 夜雨听禅")
+                        .font(.bookSerif(size: 14, weight: .bold))
+                        .foregroundStyle(inkColor)
+                    Spacer()
+                    if let iconCount = item.previewManifest?.iconCount, iconCount > 0 {
+                        Text("\(iconCount) 枚图标")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(accentColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(accentColor.opacity(0.15), in: Capsule())
+                    }
+                }
+
+                Text("檐角雨滴顺着青瓦落下，案头一盏孤灯映出宣纸微暖的纹路。书页轻翻间，字距与留白都恰到好处。")
+                    .font(.bookSerif(size: 13))
+                    .foregroundStyle(inkColor.opacity(0.88))
+                    .lineSpacing(4)
+
+                HStack(spacing: 8) {
+                    Circle().fill(bgColor).frame(width: 14, height: 14)
+                        .overlay(Circle().strokeBorder(inkColor.opacity(0.25), lineWidth: 0.7))
+                    Circle().fill(paperColor).frame(width: 14, height: 14)
+                        .overlay(Circle().strokeBorder(inkColor.opacity(0.25), lineWidth: 0.7))
+                    Circle().fill(accentColor).frame(width: 14, height: 14)
+                    Spacer()
+                    Text(item.previewManifest?.hasWallpaper == true ? "含自定义壁纸" : "纯色清朗画布")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(inkColor.opacity(0.65))
+                }
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(paperColor)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(accentColor.opacity(0.25), lineWidth: 1)
+                    )
+            )
+            .padding(6)
+            .background(bgColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .padding(14)
+        .groupedStudyCard(palette)
+    }
+}

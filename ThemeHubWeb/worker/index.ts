@@ -1086,6 +1086,57 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   });
 });
 
+app.patch("/api/v1/themes/:id", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const existing = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  if (!existing) return c.json({ error: "主题不存在" }, 404);
+  if (existing.author_id !== auth.user.id && auth.user.role !== "admin") {
+    return c.json({ error: "仅原作者或管理员可编辑作品信息" }, 403);
+  }
+  if (existing.status === "takedown" && auth.user.role !== "admin") {
+    return c.json({ error: "该作品已被下架，无法修改" }, 403);
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as {
+    name?: string;
+    tagline?: string;
+    tags?: string | string[];
+  };
+  const nextName =
+    typeof body.name === "string" && body.name.trim().length > 0
+      ? body.name.trim().slice(0, 40)
+      : existing.name;
+  if (nextName.length < 2) {
+    return c.json({ error: "名称长度需在 2-40 字之间" }, 400);
+  }
+  const nextTagline =
+    typeof body.tagline === "string" ? body.tagline.trim().slice(0, 80) : existing.tagline;
+  const rawTags =
+    Array.isArray(body.tags)
+      ? body.tags.join(",")
+      : typeof body.tags === "string"
+        ? body.tags
+        : null;
+  const nextTagsJson = rawTags !== null ? JSON.stringify(sanitizeTags(rawTags)) : existing.tags_json;
+  const nowIso = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `UPDATE themes SET name = ?, tagline = ?, tags_json = ?, updated_at = ? WHERE id = ?`
+  )
+    .bind(nextName, nextTagline, nextTagsJson, nowIso, themeId)
+    .run();
+
+  await rebuildAndPublishCatalog(c.env, c.req.url);
+  const updated = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+  return c.json({
+    ok: true,
+    theme: updated ? rowToCatalogEntry(updated, resolvePublicBaseUrl(c.req.url, c.env)) : null,
+  });
+});
+
 app.delete("/api/v1/themes/:id", async (c) => {
   const auth = requireAuth(c.get("user"));
   if (!auth.ok) return c.json({ error: auth.message }, auth.status);

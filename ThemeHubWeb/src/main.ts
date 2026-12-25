@@ -52,6 +52,7 @@ const state: {
         previewDark: boolean;
       }
     | { type: "author"; authorId: string; authorName: string; profile: AuthorProfile | null; themes: ThemeItem[]; loading: boolean }
+    | { type: "editMeta"; theme: ThemeItem; name: string; tagline: string; tagsText: string; error: string | null; busy: boolean }
     | {
         type: "upload";
         mode: "create" | "update";
@@ -543,6 +544,7 @@ function renderMine(): string {
           <div class="card-meta"><span>${t.downloads} 次下载</span><span>${formatBytes(t.fileSizeBytes)}</span></div>
           <div class="actions-row" style="margin-top:10px">
             <button class="btn btn-primary" data-push-rev="${esc(t.id)}">推送新版本</button>
+            <button class="btn" data-edit-meta="${esc(t.id)}">编辑信息</button>
             <button class="btn btn-danger" data-delete-theme="${esc(t.id)}">删除</button>
           </div>
         </div>
@@ -732,6 +734,28 @@ function renderModal(): string {
                   </div>`
                 )
                 .join("")}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  if (m.type === "editMeta") {
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal">
+          <div class="modal-head">
+            <h2 class="modal-title">编辑作品信息 · ${esc(m.theme.name)}</h2>
+            <button class="btn" id="modal-close">关闭</button>
+          </div>
+          <div class="form-stack">
+            <div class="field"><label>作品名称</label><input id="em-name" value="${esc(m.name)}" maxlength="40" /></div>
+            <div class="field"><label>一句话简介</label><input id="em-tagline" value="${esc(m.tagline)}" maxlength="80" /></div>
+            <div class="field"><label>标签（逗号分隔，最多 6 个）</label><input id="em-tags" value="${esc(m.tagsText)}" /></div>
+            ${m.error ? `<div class="banner" style="border-color:rgba(217,56,41,.4);color:#d93829">${esc(m.error)}</div>` : ""}
+            <div class="actions-row" style="justify-content:flex-end">
+              <button class="btn" id="em-cancel">取消</button>
+              <button class="btn btn-primary" id="em-submit" ${m.busy ? "disabled" : ""}>${m.busy ? "保存中…" : "保存修改"}</button>
             </div>
           </div>
         </div>
@@ -939,6 +963,23 @@ function bindEvents(): void {
     };
   });
 
+  document.querySelectorAll<HTMLElement>("[data-edit-meta]").forEach((el) => {
+    el.onclick = () => {
+      const found = state.myThemes.find((t) => t.id === el.dataset.editMeta);
+      if (!found) return;
+      state.modal = {
+        type: "editMeta",
+        theme: found,
+        name: found.name,
+        tagline: found.tagline || "",
+        tagsText: (found.tags || []).join(", "),
+        error: null,
+        busy: false,
+      };
+      render();
+    };
+  });
+
   document.querySelectorAll<HTMLElement>("[data-delete-theme]").forEach((el) => {
     el.onclick = async () => {
       const found = state.myThemes.find((t) => t.id === el.dataset.deleteTheme);
@@ -1088,6 +1129,41 @@ function bindEvents(): void {
       const res = await hubApi.reportTheme(m.theme.id, reason.trim());
       state.banner = res.message;
       render();
+    });
+  } else if (m?.type === "editMeta") {
+    document.getElementById("em-cancel")?.addEventListener("click", closeModal);
+    (document.getElementById("em-name") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.name = (e.target as HTMLInputElement).value;
+    });
+    (document.getElementById("em-tagline") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.tagline = (e.target as HTMLInputElement).value;
+    });
+    (document.getElementById("em-tags") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.tagsText = (e.target as HTMLInputElement).value;
+    });
+    document.getElementById("em-submit")?.addEventListener("click", async () => {
+      if (m.name.trim().length < 2) {
+        m.error = "名称长度需在 2-40 字之间";
+        render();
+        return;
+      }
+      m.busy = true;
+      m.error = null;
+      render();
+      try {
+        const res = await hubApi.updateThemeMeta(m.theme.id, {
+          name: m.name.trim(),
+          tagline: m.tagline.trim(),
+          tags: m.tagsText,
+        });
+        state.modal = null;
+        state.banner = `已更新作品信息「${res.theme.name}」`;
+        await loadAll();
+      } catch (err) {
+        m.error = err instanceof Error ? err.message : "保存失败";
+        m.busy = false;
+        render();
+      }
     });
   } else if (m?.type === "upload") {
     document.getElementById("up-open-doc")?.addEventListener("click", (e) => {

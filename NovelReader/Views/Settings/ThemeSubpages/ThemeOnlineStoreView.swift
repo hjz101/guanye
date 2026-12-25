@@ -28,11 +28,19 @@ struct ThemeOnlineStoreView: View {
         }
     }
 
+    private enum SortOrder: String, CaseIterable {
+        case latest = "按最新"
+        case downloads = "按下载量"
+        case likes = "最多点赞"
+    }
+
     @State private var store = ThemeStoreClient.shared
     @State private var searchText: String = ""
     @State private var selectedKind: ThemeStoreResourceKind? = nil
     @State private var selectedTag: String? = nil
-    @State private var sortByDownloads: Bool = false
+    @State private var authorFilter: String? = nil
+    @State private var likedOnly: Bool = false
+    @State private var sortOrder: SortOrder = .latest
     @State private var activeHubSheet: ActiveHubSheet? = nil
     @State private var selectedItem: ThemeStoreCatalogItem? = nil
     @State private var statusBanner: String? = nil
@@ -72,6 +80,8 @@ struct ThemeOnlineStoreView: View {
     private var filteredItems: [ThemeStoreCatalogItem] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let list = kindFilteredItems.filter { item in
+            if likedOnly, item.likedByMe != true { return false }
+            if let authorFilter, item.author != authorFilter { return false }
             if let selectedTag, !item.tags.contains(selectedTag) { return false }
             if q.isEmpty { return true }
             return item.name.localizedCaseInsensitiveContains(q)
@@ -79,10 +89,14 @@ struct ThemeOnlineStoreView: View {
                 || item.author.localizedCaseInsensitiveContains(q)
                 || item.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) })
         }
-        if sortByDownloads {
+        switch sortOrder {
+        case .downloads:
             return list.sorted { $0.downloads > $1.downloads }
+        case .likes:
+            return list.sorted { ($0.likesCount ?? 0) > ($1.likesCount ?? 0) }
+        case .latest:
+            return list.sorted { $0.updatedAt > $1.updatedAt }
         }
-        return list.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     var body: some View {
@@ -267,6 +281,12 @@ struct ThemeOnlineStoreView: View {
                 installedPack: store.installedPack(for: item, catalogURL: activeCatalogURL, in: themeManager.customPacks),
                 isInstalling: store.installingThemeID == item.id,
                 palette: palette,
+                onFilterByAuthor: { author in
+                    selectedItem = nil
+                    withAnimation(AppMotion.snappy) {
+                        authorFilter = author
+                    }
+                },
                 onInstallOrUpdate: {
                     handleInstallOrUpdateTap(item: item, catalogURL: activeCatalogURL)
                 }
@@ -352,17 +372,26 @@ struct ThemeOnlineStoreView: View {
 
                 Spacer()
 
-                Button {
-                    withAnimation(AppMotion.snappy) { sortByDownloads.toggle() }
+                Menu {
+                    ForEach(SortOrder.allCases, id: \.self) { order in
+                        Button {
+                            withAnimation(AppMotion.snappy) { sortOrder = order }
+                        } label: {
+                            if sortOrder == order {
+                                Label(order.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(order.rawValue)
+                            }
+                        }
+                    }
                 } label: {
-                    Label(sortByDownloads ? "按下载量" : "按最新", systemImage: "arrow.up.arrow.down")
+                    Label(sortOrder.rawValue, systemImage: "arrow.up.arrow.down")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(palette.inkSecondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(palette.cardElevated, in: Capsule())
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
@@ -461,9 +490,20 @@ struct ThemeOnlineStoreView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    tagChip(title: "全部 (\(store.activeItems.count))", active: selectedKind == nil) {
+                    tagChip(title: "全部 (\(store.activeItems.count))", active: selectedKind == nil && !likedOnly) {
                         selectedKind = nil
                         selectedTag = nil
+                        likedOnly = false
+                    }
+                    if store.hubUser != nil {
+                        tagChip(title: "♥ 我的点赞", active: likedOnly) {
+                            likedOnly.toggle()
+                        }
+                    }
+                    if let authorFilter {
+                        tagChip(title: "作者：\(authorFilter) ×", active: true) {
+                            self.authorFilter = nil
+                        }
                     }
                     ForEach(ThemeStoreResourceKind.allCases) { kind in
                         let count = store.activeItems.filter { $0.resolvedKind == kind }.count
@@ -703,6 +743,7 @@ private struct ThemeOnlineDetailSheet: View {
     let installedPack: ThemePack?
     let isInstalling: Bool
     let palette: AppSkinPalette
+    var onFilterByAuthor: ((String) -> Void)? = nil
     let onInstallOrUpdate: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -756,6 +797,10 @@ private struct ThemeOnlineDetailSheet: View {
                         }
                     }
 
+                    if item.resolvedKind == .theme {
+                        ThemeHubLivePreviewCard(item: item, palette: palette)
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(item.name)
@@ -769,9 +814,19 @@ private struct ThemeOnlineDetailSheet: View {
                                 .padding(.vertical, 3)
                                 .background(palette.accent.opacity(0.12), in: Capsule())
                         }
-                        Text("作者：\(item.author) · \(item.downloads) 次下载")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkMuted)
+                        HStack(spacing: 6) {
+                            Button {
+                                onFilterByAuthor?(item.author)
+                            } label: {
+                                Text("作者：\(item.author) ↗")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                            Text("· \(item.downloads) 次下载")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
                         if !item.tagline.isEmpty {
                             Text(item.tagline)
                                 .font(.subheadline)

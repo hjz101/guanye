@@ -154,6 +154,12 @@ export const hubApi = {
       method: "POST",
       body: form,
     }),
+  updateThemeMeta: (id: string, payload: { name: string; tagline: string; tags: string }) =>
+    apiJson<{ ok: boolean; theme: ThemeItem }>(`/api/v1/themes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   deleteTheme: (id: string) =>
     apiJson<{ ok: boolean }>(`/api/v1/themes/${encodeURIComponent(id)}`, { method: "DELETE" }),
   reportTheme: (id: string, reason: string) =>

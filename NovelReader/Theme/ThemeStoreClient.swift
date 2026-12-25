@@ -77,6 +77,7 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
     let downloads: Int
     let likesCount: Int?
     let likedByMe: Bool?
+    let previewManifest: ThemeStorePreviewManifest?
     let updatedAt: String
 
     var resolvedKind: ThemeStoreResourceKind { kind ?? .theme }
@@ -111,6 +112,7 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
         downloads: Int,
         likesCount: Int? = nil,
         likedByMe: Bool? = nil,
+        previewManifest: ThemeStorePreviewManifest? = nil,
         updatedAt: String
     ) {
         self.id = id
@@ -135,6 +137,7 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
         self.downloads = downloads
         self.likesCount = likesCount
         self.likedByMe = likedByMe
+        self.previewManifest = previewManifest
         self.updatedAt = updatedAt
     }
 }

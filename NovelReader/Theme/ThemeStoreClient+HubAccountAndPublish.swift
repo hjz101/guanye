@@ -19,7 +19,7 @@ struct ThemeStoreComment: Identifiable, Codable, Equatable, Sendable {
     let createdAt: String
 }
 
-struct ThemeStorePreviewManifest: Codable, Equatable, Sendable {
+struct ThemeStorePreviewManifest: Codable, Equatable, Hashable, Sendable {
     var lightBg: String?
     var lightPaper: String?
     var lightInk: String?

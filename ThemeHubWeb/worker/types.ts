@@ -56,6 +56,8 @@ export interface ThemeRow {
   current_sha256: string;
   latest_changelog: string;
   downloads: number;
+  likes_count?: number;
+  preview_manifest_json?: string | null;
   status: "published" | "takedown";
   takedown_reason: string | null;
   created_at: string;
@@ -71,6 +73,30 @@ export interface ThemeRevisionRow {
   sha256: string;
   changelog: string;
   created_at: string;
+}
+
+export interface ThemeCommentRow {
+  id: string;
+  theme_id: string;
+  user_id: string;
+  author_name: string;
+  body: string;
+  created_at: string;
+}
+
+export interface PreviewManifest {
+  lightBg?: string;
+  lightPaper?: string;
+  lightInk?: string;
+  lightAccent?: string;
+  darkBg?: string;
+  darkPaper?: string;
+  darkInk?: string;
+  darkAccent?: string;
+  iconCount?: number;
+  hasWallpaper?: boolean;
+  sampleLine?: string;
+  bubbleStyle?: string;
 }
 
 export interface CatalogThemeEntry {
@@ -90,10 +116,13 @@ export interface CatalogThemeEntry {
   minAppSchema: number;
   changelog: string;
   previewImages: string[];
+  previewManifest?: PreviewManifest | null;
   downloadURL: string;
   fileSizeBytes: number;
   sha256: string;
   downloads: number;
+  likesCount: number;
+  likedByMe?: boolean;
   updatedAt: string;
 }
 

@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { cors } from "hono/cors";
-import { CATALOG_R2_KEY, rebuildAndPublishCatalog, resolvePublicBaseUrl, rowToCatalogEntry } from "./catalog";
+import {
+  CATALOG_R2_KEY,
+  rebuildAndPublishCatalog,
+  resolvePublicBaseUrl,
+  rowToCatalogEntry,
+  sanitizePreviewManifest,
+} from "./catalog";
 import { sendSmtpEmail } from "./smtp";
 import { blobStorage } from "./storage";
 import {
@@ -26,7 +32,7 @@ import {
   validateResourcePayload,
   verifyTurnstileIfConfigured,
 } from "./security";
-import type { Env, ThemeRevisionRow, ThemeRow, UserRow } from "./types";
+import type { Env, ThemeCommentRow, ThemeRevisionRow, ThemeRow, UserRow } from "./types";
 
 type Variables = {
   user: UserRow | null;
@@ -39,6 +45,8 @@ app.use("/catalog.json", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] })
 app.use("/files/*", cors({ origin: "*", allowMethods: ["GET", "HEAD", "OPTIONS"] }));
 app.use("/api/v1/themes/:id", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
 app.use("/api/v1/themes/:id/download", cors({ origin: "*", allowMethods: ["GET", "HEAD", "OPTIONS"] }));
+app.use("/api/v1/themes/:id/comments", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
+app.use("/api/v1/authors/:id", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
 
 // Reject cross-origin mutating API calls (defense-in-depth CSRF guard alongside SameSite=Lax)
 app.use("/api/*", async (c, next) => {
@@ -102,6 +110,17 @@ function requireAuth(user: UserRow | null): { ok: true; user: UserRow } | { ok: 
   if (!user) return { ok: false, status: 401, message: "请先登录账号后再操作" };
   if (user.is_banned) return { ok: false, status: 403, message: "当前账号已被限制发布，请联系管理员" };
   return { ok: true, user };
+}
+
+function scheduleBackground(
+  c: { executionCtx: { waitUntil(promise: Promise<unknown>): void } },
+  promise: Promise<unknown>
+): void {
+  try {
+    c.executionCtx.waitUntil(promise.catch(() => {}));
+  } catch {
+    void promise.catch(() => {});
+  }
 }
 
 // MARK: - Public Config & Static Catalog / Files
@@ -497,6 +516,7 @@ app.get("/api/v1/auth/github/callback", async (c) => {
 app.get("/api/v1/themes", async (c) => {
   const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
   const mine = c.req.query("mine") === "1";
+  const likedOnly = c.req.query("liked") === "1";
   const user = c.get("user");
 
   let rows: ThemeRow[] = [];
@@ -508,6 +528,17 @@ app.get("/api/v1/themes", async (c) => {
       .bind(user.id)
       .all<ThemeRow>();
     rows = res.results ?? [];
+  } else if (likedOnly) {
+    if (!user) return c.json({ error: "请先登录" }, 401);
+    const res = await c.env.DB.prepare(
+      `SELECT t.* FROM themes t
+       JOIN theme_likes l ON l.theme_id = t.id
+       WHERE l.user_id = ? AND t.status = 'published'
+       ORDER BY l.created_at DESC LIMIT 200`
+    )
+      .bind(user.id)
+      .all<ThemeRow>();
+    rows = res.results ?? [];
   } else {
     const res = await c.env.DB.prepare(
       `SELECT * FROM themes WHERE status = 'published' ORDER BY updated_at DESC LIMIT 500`
@@ -515,9 +546,18 @@ app.get("/api/v1/themes", async (c) => {
     rows = res.results ?? [];
   }
 
+  let likedIds = new Set<string>();
+  if (user && rows.length > 0) {
+    const likesRes = await c.env.DB.prepare(`SELECT theme_id FROM theme_likes WHERE user_id = ?`)
+      .bind(user.id)
+      .all<{ theme_id: string }>();
+    likedIds = new Set((likesRes.results ?? []).map((r) => r.theme_id));
+  }
+
   return c.json({
     themes: rows.map((row) => ({
       ...rowToCatalogEntry(row, baseUrl),
+      likedByMe: likedIds.has(row.id),
       status: row.status,
       takedownReason: row.takedown_reason,
     })),
@@ -527,7 +567,8 @@ app.get("/api/v1/themes", async (c) => {
 app.get("/api/v1/themes/:id", async (c) => {
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(id).first<ThemeRow>();
-  if (!row || (row.status !== "published" && c.get("user")?.id !== row.author_id && c.get("user")?.role !== "admin")) {
+  const user = c.get("user");
+  if (!row || (row.status !== "published" && user?.id !== row.author_id && user?.role !== "admin")) {
     return c.json({ error: "主题不存在或已下架" }, 404);
   }
   const revRes = await c.env.DB.prepare(
@@ -536,9 +577,20 @@ app.get("/api/v1/themes/:id", async (c) => {
     .bind(id)
     .all<ThemeRevisionRow>();
 
+  let likedByMe = false;
+  if (user) {
+    const likeRow = await c.env.DB.prepare(`SELECT 1 AS ok FROM theme_likes WHERE theme_id = ? AND user_id = ?`)
+      .bind(id, user.id)
+      .first();
+    likedByMe = Boolean(likeRow);
+  }
+
   const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
   return c.json({
-    theme: rowToCatalogEntry(row, baseUrl),
+    theme: {
+      ...rowToCatalogEntry(row, baseUrl),
+      likedByMe,
+    },
     revisions: (revRes.results ?? []).map((rev) => ({
       revision: rev.revision,
       fileSizeBytes: rev.file_size,
@@ -547,6 +599,176 @@ app.get("/api/v1/themes/:id", async (c) => {
       createdAt: rev.created_at,
     })),
   });
+});
+
+app.get("/api/v1/authors/:id", async (c) => {
+  const authorId = c.req.param("id");
+  const author = await c.env.DB.prepare(
+    `SELECT id, display_name, avatar_url, created_at FROM users WHERE id = ?`
+  )
+    .bind(authorId)
+    .first<{ id: string; display_name: string; avatar_url: string | null; created_at: string }>();
+  if (!author) return c.json({ error: "创作者不存在" }, 404);
+
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM themes WHERE author_id = ? AND status = 'published' ORDER BY updated_at DESC LIMIT 100`
+  )
+    .bind(authorId)
+    .all<ThemeRow>();
+  const rows = res.results ?? [];
+  const baseUrl = resolvePublicBaseUrl(c.req.url, c.env);
+  const totalDownloads = rows.reduce((sum, r) => sum + Number(r.downloads ?? 0), 0);
+  const totalLikes = rows.reduce((sum, r) => sum + Number(r.likes_count ?? 0), 0);
+
+  return c.json({
+    author: {
+      id: author.id,
+      displayName: author.display_name,
+      avatarUrl: author.avatar_url,
+      joinedAt: author.created_at,
+      worksCount: rows.length,
+      totalDownloads,
+      totalLikes,
+    },
+    themes: rows.map((row) => rowToCatalogEntry(row, baseUrl)),
+  });
+});
+
+// MARK: - Social: Likes & Comments
+
+app.post("/api/v1/themes/:id/like", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const theme = await c.env.DB.prepare(`SELECT id, status FROM themes WHERE id = ?`)
+    .bind(themeId)
+    .first<{ id: string; status: string }>();
+  if (!theme || theme.status !== "published") {
+    return c.json({ error: "主题不存在或已下架" }, 404);
+  }
+
+  const existingLike = await c.env.DB.prepare(
+    `SELECT 1 AS ok FROM theme_likes WHERE theme_id = ? AND user_id = ?`
+  )
+    .bind(themeId, auth.user.id)
+    .first();
+
+  let liked: boolean;
+  if (existingLike) {
+    await c.env.DB.prepare(`DELETE FROM theme_likes WHERE theme_id = ? AND user_id = ?`)
+      .bind(themeId, auth.user.id)
+      .run();
+    liked = false;
+  } else {
+    await c.env.DB.prepare(
+      `INSERT OR IGNORE INTO theme_likes (theme_id, user_id, created_at) VALUES (?, ?, ?)`
+    )
+      .bind(themeId, auth.user.id, new Date().toISOString())
+      .run();
+    liked = true;
+  }
+
+  const countRow = await c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM theme_likes WHERE theme_id = ?`)
+    .bind(themeId)
+    .first<{ cnt: number }>();
+  const likesCount = Number(countRow?.cnt ?? 0);
+  await c.env.DB.prepare(`UPDATE themes SET likes_count = ? WHERE id = ?`).bind(likesCount, themeId).run();
+  scheduleBackground(c, rebuildAndPublishCatalog(c.env, c.req.url));
+
+  return c.json({ ok: true, liked, likesCount });
+});
+
+app.get("/api/v1/themes/:id/comments", async (c) => {
+  const themeId = c.req.param("id");
+  const res = await c.env.DB.prepare(
+    `SELECT id, theme_id, user_id, author_name, body, created_at
+     FROM theme_comments WHERE theme_id = ? ORDER BY created_at DESC LIMIT 50`
+  )
+    .bind(themeId)
+    .all<ThemeCommentRow>();
+  return c.json({
+    comments: (res.results ?? []).map((row) => ({
+      id: row.id,
+      themeId: row.theme_id,
+      userId: row.user_id,
+      authorName: row.author_name,
+      body: row.body,
+      createdAt: row.created_at,
+    })),
+  });
+});
+
+app.post("/api/v1/themes/:id/comments", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const theme = await c.env.DB.prepare(`SELECT id, status FROM themes WHERE id = ?`)
+    .bind(themeId)
+    .first<{ id: string; status: string }>();
+  if (!theme || theme.status !== "published") {
+    return c.json({ error: "主题不存在或已下架" }, 404);
+  }
+
+  const payload = await c.req.json<{ body?: string }>().catch(() => ({} as { body?: string }));
+  const body = (payload.body ?? "").trim().replace(/\s+/g, " ").slice(0, 300);
+  if (body.length < 2) {
+    return c.json({ error: "评论内容至少需要 2 个字" }, 400);
+  }
+
+  const cutoff = new Date(Date.now() - 10_000).toISOString();
+  const recent = await c.env.DB.prepare(
+    `SELECT id FROM theme_comments WHERE user_id = ? AND created_at > ? LIMIT 1`
+  )
+    .bind(auth.user.id, cutoff)
+    .first();
+  if (recent) {
+    return c.json({ error: "发言太快了，请 10 秒后再试" }, 429);
+  }
+
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO theme_comments (id, theme_id, user_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, themeId, auth.user.id, auth.user.display_name, body, nowIso)
+    .run();
+
+  return c.json(
+    {
+      ok: true,
+      comment: {
+        id,
+        themeId,
+        userId: auth.user.id,
+        authorName: auth.user.display_name,
+        body,
+        createdAt: nowIso,
+      },
+    },
+    201
+  );
+});
+
+app.delete("/api/v1/themes/:id/comments/:commentId", async (c) => {
+  const auth = requireAuth(c.get("user"));
+  if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+  const themeId = c.req.param("id");
+  const commentId = c.req.param("commentId");
+  const existing = await c.env.DB.prepare(
+    `SELECT id, user_id FROM theme_comments WHERE id = ? AND theme_id = ?`
+  )
+    .bind(commentId, themeId)
+    .first<{ id: string; user_id: string }>();
+  if (!existing) return c.json({ error: "评论不存在" }, 404);
+  if (existing.user_id !== auth.user.id && auth.user.role !== "admin") {
+    return c.json({ error: "无权删除该评论" }, 403);
+  }
+
+  await c.env.DB.prepare(`DELETE FROM theme_comments WHERE id = ?`).bind(commentId).run();
+  return c.json({ ok: true });
 });
 
 app.get("/api/v1/themes/:id/download", async (c) => {
@@ -664,6 +886,10 @@ app.post("/api/v1/themes", async (c) => {
   const tags = sanitizeTags(String(form.get("tags") ?? ""));
   const changelog = String(form.get("changelog") ?? "首次发布").trim().slice(0, 240) || "首次发布";
   const minAppSchema = Math.max(1, Math.min(20, Number(form.get("minAppSchema") ?? 5) || 5));
+  const previewManifestObj = sanitizePreviewManifest(
+    form.get("previewManifest") !== null ? String(form.get("previewManifest")) : null
+  );
+  const previewManifestJson = previewManifestObj ? JSON.stringify(previewManifestObj) : null;
 
   const themeId = slugifyThemeId(name);
   const sha256 = await sha256Hex(archiveBytes);
@@ -686,9 +912,10 @@ app.post("/api/v1/themes", async (c) => {
       `INSERT INTO themes (
          id, author_id, author_name, kind, file_ext, name, tagline, base_skin,
          accent_hex, canvas_light_hex, canvas_dark_hex, tags_json, preview_keys_json,
-         current_revision, min_app_schema, current_r2_key, current_file_size, current_sha256,
-         latest_changelog, downloads, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 'published', ?, ?)`
+         preview_manifest_json, current_revision, min_app_schema, current_r2_key,
+         current_file_size, current_sha256, latest_changelog, downloads, likes_count,
+         status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 0, 'published', ?, ?)`
     ).bind(
       themeId,
       auth.user.id,
@@ -703,6 +930,7 @@ app.post("/api/v1/themes", async (c) => {
       canvasDarkHex,
       JSON.stringify(tags),
       JSON.stringify(uploadedPreviews.keys),
+      previewManifestJson,
       minAppSchema,
       r2Key,
       archiveBytes.byteLength,
@@ -786,6 +1014,11 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
     : existing.canvas_dark_hex;
   const tagsJson = form.get("tags") !== null ? JSON.stringify(sanitizeTags(String(form.get("tags")))) : existing.tags_json;
   const changelog = String(form.get("changelog") ?? "").trim().slice(0, 240) || `更新至 v${nextRevision}`;
+  const incomingManifest =
+    form.get("previewManifest") !== null ? sanitizePreviewManifest(String(form.get("previewManifest"))) : null;
+  const previewManifestJson = incomingManifest
+    ? JSON.stringify(incomingManifest)
+    : existing.preview_manifest_json ?? null;
 
   let previewKeysJson = existing.preview_keys_json;
   let replacedPreviewKeys: string[] = [];
@@ -812,7 +1045,7 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
     c.env.DB.prepare(
       `UPDATE themes SET
          file_ext = ?, name = ?, tagline = ?, accent_hex = ?, canvas_light_hex = ?, canvas_dark_hex = ?,
-         tags_json = ?, preview_keys_json = ?, current_revision = ?, current_r2_key = ?,
+         tags_json = ?, preview_keys_json = ?, preview_manifest_json = ?, current_revision = ?, current_r2_key = ?,
          current_file_size = ?, current_sha256 = ?, latest_changelog = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
@@ -824,6 +1057,7 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
       canvasDarkHex,
       tagsJson,
       previewKeysJson,
+      previewManifestJson,
       nextRevision,
       r2Key,
       archiveBytes.byteLength,

@@ -2,16 +2,19 @@ import "./styles.css";
 import {
   hubApi,
   type AdminReportRow,
+  type AuthorProfile,
   type HubConfig,
   type HubUser,
+  type PreviewManifest,
   type ResourceKind,
+  type ThemeCommentItem,
   type ThemeItem,
   type ThemeRevisionItem,
 } from "./api";
 import { RESOURCE_KINDS, compressPreviewImage, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
 import { AI_DOCS, extractFirstPromptBlock, getAiDoc, renderMarkdown } from "./docs";
 
-type TabKey = "gallery" | "docs" | "mine" | "admin";
+type TabKey = "gallery" | "docs" | "favorites" | "mine" | "admin";
 
 const PRESET_TAGS = ["国风", "清朗极简", "深色护眼", "二次元", "胶片复古", "含图标包"];
 
@@ -21,6 +24,7 @@ const state: {
   config: HubConfig | null;
   user: HubUser | null;
   themes: ThemeItem[];
+  likedThemes: ThemeItem[];
   myThemes: ThemeItem[];
   reports: AdminReportRow[];
   loading: boolean;
@@ -33,12 +37,21 @@ const state: {
   docsError: string | null;
   copiedDocMode: null | "full" | "prompt";
   activeTag: string | null;
-  sortBy: "latest" | "popular";
+  sortBy: "latest" | "popular" | "liked";
   copiedCatalog: boolean;
   modal:
     | null
     | { type: "auth"; step: "email" | "verify"; email: string; code: string; displayName: string; hint: string | null; busy: boolean }
-    | { type: "detail"; theme: ThemeItem; revisions: ThemeRevisionItem[] }
+    | {
+        type: "detail";
+        theme: ThemeItem;
+        revisions: ThemeRevisionItem[];
+        comments: ThemeCommentItem[];
+        commentDraft: string;
+        commentBusy: boolean;
+        previewDark: boolean;
+      }
+    | { type: "author"; authorId: string; authorName: string; profile: AuthorProfile | null; themes: ThemeItem[]; loading: boolean }
     | {
         type: "upload";
         mode: "create" | "update";
@@ -46,6 +59,7 @@ const state: {
         kind: ResourceKind;
         archiveFile: File | null;
         previewFiles: File[];
+        previewManifest?: PreviewManifest;
         name: string;
         tagline: string;
         tagsText: string;
@@ -65,6 +79,7 @@ const state: {
   config: null,
   user: null,
   themes: [],
+  likedThemes: [],
   myThemes: [],
   reports: [],
   loading: true,
@@ -155,14 +170,19 @@ async function loadAll(): Promise<void> {
     state.user = me.user;
     state.themes = list.themes;
     if (me.user) {
-      const mine = await hubApi.listThemes(true).catch(() => ({ themes: [] }));
+      const [mine, liked] = await Promise.all([
+        hubApi.listThemes(true).catch(() => ({ themes: [] })),
+        hubApi.listLikedThemes().catch(() => ({ themes: [] })),
+      ]);
       state.myThemes = mine.themes;
+      state.likedThemes = liked.themes;
       if (me.user.role === "admin") {
         const rep = await hubApi.listReports().catch(() => ({ reports: [] }));
         state.reports = rep.reports;
       }
     } else {
       state.myThemes = [];
+      state.likedThemes = [];
       state.reports = [];
     }
   } catch (e) {
@@ -205,17 +225,94 @@ function openUploadModal(mode: "create" | "update", existing?: ThemeItem): void 
 }
 
 async function openDetailModal(theme: ThemeItem): Promise<void> {
-  state.modal = { type: "detail", theme, revisions: [] };
+  state.modal = {
+    type: "detail",
+    theme,
+    revisions: [],
+    comments: [],
+    commentDraft: "",
+    commentBusy: false,
+    previewDark: state.dark,
+  };
   render();
   try {
-    const detail = await hubApi.getThemeDetail(theme.id);
+    const [detail, commentsRes] = await Promise.all([
+      hubApi.getThemeDetail(theme.id),
+      hubApi.listComments(theme.id).catch(() => ({ comments: [] })),
+    ]);
     if (state.modal?.type === "detail" && state.modal.theme.id === theme.id) {
-      state.modal = { type: "detail", theme: detail.theme, revisions: detail.revisions };
+      state.modal = {
+        ...state.modal,
+        theme: detail.theme,
+        revisions: detail.revisions,
+        comments: commentsRes.comments,
+      };
       render();
     }
   } catch {
     // keep summary
   }
+}
+
+async function openAuthorModal(authorId: string, authorName: string): Promise<void> {
+  state.modal = { type: "author", authorId, authorName, profile: null, themes: [], loading: true };
+  render();
+  try {
+    const res = await hubApi.getAuthorProfile(authorId);
+    if (state.modal?.type === "author" && state.modal.authorId === authorId) {
+      state.modal = { ...state.modal, profile: res.author, themes: res.themes, loading: false };
+      render();
+    }
+  } catch (e) {
+    if (state.modal?.type === "author" && state.modal.authorId === authorId) {
+      state.modal.loading = false;
+      state.banner = e instanceof Error ? e.message : "加载创作者主页失败";
+      render();
+    }
+  }
+}
+
+function renderSandboxPreview(t: ThemeItem, dark: boolean): string {
+  const pm = t.previewManifest;
+  const bg = dark ? pm?.darkBg || t.canvasDarkHex : pm?.lightBg || t.canvasLightHex;
+  const paper = dark ? pm?.darkPaper || t.canvasDarkHex : pm?.lightPaper || t.canvasLightHex;
+  const ink = dark ? pm?.darkInk || "#ECEAE4" : pm?.lightInk || "#1F1D1A";
+  const accent = dark ? pm?.darkAccent || t.accentHex : pm?.lightAccent || t.accentHex;
+  const cardBg = dark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.78)";
+  const border = dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.08)";
+  const kind = t.kind ?? "theme";
+  const kindHint =
+    kind === "bubble"
+      ? `<div class="sandbox-bubble" style="background:${esc(accent)}22;border-color:${esc(accent)}66;color:${esc(ink)}">“这一章伏笔埋得太绝了，前文那枚玉佩果然呼应上了！”</div>`
+      : kind === "widget"
+        ? `<div class="sandbox-widget" style="background:${cardBg};border-color:${border};color:${esc(ink)}"><div style="font-weight:700;color:${esc(accent)}">${esc(t.name)}</div><div style="font-size:11px;opacity:.75;margin-top:4px">今日已读 42 分钟 · 连续打卡 18 天</div></div>`
+        : `<div class="sandbox-reader" style="background:${esc(paper)};border-color:${border};color:${esc(ink)}">
+             <div style="font-size:10px;opacity:.6;display:flex;justify-content:space-between"><span>第一章 · 初见</span><span>68%</span></div>
+             <div style="margin-top:6px;font-size:12px;line-height:1.65">晚风掠过廊檐，案上青灯摇曳。翻开书页的一瞬，字句间似有墨香浮动。</div>
+             <span class="sandbox-pill" style="background:${esc(accent)};color:#fff">液态玻璃 HUD</span>
+           </div>`;
+
+  return `
+    <div class="sandbox-wrap">
+      <div class="sandbox-head">
+        <span style="font-size:12.5px;font-weight:600">交互式仿真预览${pm?.iconCount ? ` · 含 ${pm.iconCount} 个自定义图标` : ""}${pm?.hasWallpaper ? " · 含壁纸" : ""}</span>
+        <button type="button" class="tag-chip" id="btn-toggle-sandbox-mode">${dark ? "切浅色预览 ☀" : "切深色预览 ☾"}</button>
+      </div>
+      <div class="sandbox-stage" style="background:${esc(bg)};border-color:${border};color:${esc(ink)}">
+        <div class="sandbox-shelf" style="background:${cardBg};border-color:${border}">
+          <div style="font-size:12px;font-weight:700">书架 · ${esc(t.name)}</div>
+          <div class="sandbox-books">
+            <span class="sandbox-book" style="background:${esc(accent)}"></span>
+            <span class="sandbox-book" style="background:${esc(accent)}99"></span>
+            <span class="sandbox-book" style="background:${esc(accent)}55"></span>
+          </div>
+          <div class="sandbox-tabbar" style="background:${cardBg};border-color:${border}">
+            <span style="color:${esc(accent)};font-weight:700">书架</span><span>发现</span><span>伴读</span><span>手帐</span>
+          </div>
+        </div>
+        ${kindHint}
+      </div>
+    </div>`;
 }
 
 function render(): void {
@@ -237,7 +334,11 @@ function render(): void {
         t.tags.some((tag) => tag.toLowerCase().includes(q))
       );
     })
-    .sort((a, b) => (state.sortBy === "popular" ? b.downloads - a.downloads : b.updatedAt.localeCompare(a.updatedAt)));
+    .sort((a, b) => {
+      if (state.sortBy === "popular") return b.downloads - a.downloads;
+      if (state.sortBy === "liked") return (b.likesCount ?? 0) - (a.likesCount ?? 0) || b.downloads - a.downloads;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
 
   const openReportCount = state.reports.filter((r) => r.status === "open").length;
 
@@ -254,6 +355,7 @@ function render(): void {
         <nav class="nav-pills">
           <button class="nav-pill ${state.tab === "gallery" ? "active" : ""}" data-tab="gallery">主题广场</button>
           <button class="nav-pill ${state.tab === "docs" ? "active" : ""}" data-tab="docs">AI 文档</button>
+          ${state.user ? `<button class="nav-pill ${state.tab === "favorites" ? "active" : ""}" data-tab="favorites">收藏 (${state.likedThemes.length})</button>` : ""}
           ${state.user ? `<button class="nav-pill ${state.tab === "mine" ? "active" : ""}" data-tab="mine">我的发布 (${state.myThemes.length})</button>` : ""}
           ${state.user?.role === "admin" ? `<button class="nav-pill ${state.tab === "admin" ? "active" : ""}" data-tab="admin">治理 (${openReportCount})</button>` : ""}
         </nav>
@@ -277,6 +379,7 @@ function render(): void {
 
       ${state.tab === "gallery" ? renderGallery(filtered, allTags) : ""}
       ${state.tab === "docs" ? renderDocs() : ""}
+      ${state.tab === "favorites" ? renderFavorites() : ""}
       ${state.tab === "mine" ? renderMine() : ""}
       ${state.tab === "admin" ? renderAdmin() : ""}
       ${renderModal()}
@@ -316,8 +419,8 @@ function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
           </div>
           <p class="card-tagline">${esc(t.tagline || kInfo.taglinePlaceholder)}</p>
           <div class="card-meta">
-            <span>by ${esc(t.author)}</span>
-            <span>${t.downloads} 次下载 · ${formatBytes(t.fileSizeBytes)}</span>
+            <button type="button" class="author-link" data-open-author="${esc(t.authorId)}" data-author-name="${esc(t.author)}">by ${esc(t.author)}</button>
+            <span>♥ ${t.likesCount ?? 0} · ${t.downloads} 下载 · ${formatBytes(t.fileSizeBytes)}</span>
           </div>
         </div>
       </article>`;
@@ -338,6 +441,7 @@ function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
       </div>
       <div class="actions-row">
         <button class="tag-chip ${state.sortBy === "latest" ? "active" : ""}" data-sort="latest">最新更新</button>
+        <button class="tag-chip ${state.sortBy === "liked" ? "active" : ""}" data-sort="liked">最多点赞</button>
         <button class="tag-chip ${state.sortBy === "popular" ? "active" : ""}" data-sort="popular">最多下载</button>
         <button class="btn btn-icon" id="btn-refresh" title="刷新广场">↻</button>
       </div>
@@ -393,6 +497,32 @@ function renderDocs(): string {
           : `<article class="doc-article">${renderMarkdown(md)}</article>`
     }
   `;
+}
+
+function renderFavorites(): string {
+  if (!state.user) return "";
+  if (state.likedThemes.length === 0) {
+    return `<div class="empty-state">你还没有收藏主题，在主题广场点「♥ 点赞收藏」即可归档到这里。</div>`;
+  }
+  return `<div class="theme-grid" style="margin-top:20px">${state.likedThemes
+    .map((t) => {
+      const kInfo = resourceKindInfo(t.kind);
+      return `
+      <article class="theme-card" data-open-theme="${esc(t.id)}">
+        <div class="card-body">
+          <div class="card-title-row">
+            <h3 class="card-title">${esc(t.name)} <small style="color:var(--ink-muted)">${esc(kInfo.shortLabel)} · v${t.revision}</small></h3>
+            <span style="color:var(--accent);font-size:12.5px">♥ ${t.likesCount ?? 0}</span>
+          </div>
+          <p class="card-tagline">${esc(t.tagline || kInfo.taglinePlaceholder)}</p>
+          <div class="card-meta">
+            <span>by ${esc(t.author)}</span>
+            <span>${t.downloads} 下载 · ${formatBytes(t.fileSizeBytes)}</span>
+          </div>
+        </div>
+      </article>`;
+    })
+    .join("")}</div>`;
 }
 
 function renderMine(): string {
@@ -487,6 +617,43 @@ function renderModal(): string {
       </div>`;
   }
 
+  if (m.type === "author") {
+    const p = m.profile;
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-panel" id="modal-inner">
+          <div class="modal-header">
+            <div>
+              <h2>${esc(p?.displayName || m.authorName)}</h2>
+              <div class="brand-sub">${p ? `${p.worksCount} 件作品 · ${p.totalLikes} 次获赞 · ${p.totalDownloads} 次下载` : "创作者主页"}</div>
+            </div>
+            <button class="btn btn-icon" id="modal-close">✕</button>
+          </div>
+          ${
+            m.loading
+              ? `<div class="empty-state">正在载入创作者作品…</div>`
+              : m.themes.length === 0
+                ? `<div class="empty-state">该创作者暂未公开作品。</div>`
+                : `<div class="theme-grid" style="margin-top:8px">${m.themes
+                    .map(
+                      (t) => `
+                    <article class="theme-card" data-open-theme="${esc(t.id)}">
+                      <div class="card-body">
+                        <div class="card-title-row">
+                          <h3 class="card-title">${esc(t.name)}</h3>
+                          <span style="font-size:12px;color:var(--accent)">v${t.revision}</span>
+                        </div>
+                        <p class="card-tagline">${esc(t.tagline || resourceKindInfo(t.kind).taglinePlaceholder)}</p>
+                        <div class="card-meta"><span>♥ ${t.likesCount ?? 0}</span><span>${t.downloads} 下载</span></div>
+                      </div>
+                    </article>`
+                    )
+                    .join("")}</div>`
+          }
+        </div>
+      </div>`;
+  }
+
   if (m.type === "detail") {
     const t = m.theme;
     const kInfo = resourceKindInfo(t.kind);
@@ -501,23 +668,54 @@ function renderModal(): string {
           <div class="modal-header">
             <div>
               <h2>${esc(t.name)} <small style="color:var(--accent)">v${t.revision}</small></h2>
-              <div class="brand-sub">${esc(kInfo.label)} · 作者：${esc(t.author)} · ${formatBytes(t.fileSizeBytes)} · ${t.downloads} 次下载</div>
+              <div class="brand-sub">${esc(kInfo.label)} · 作者：<button type="button" class="author-link" data-open-author="${esc(t.authorId)}" data-author-name="${esc(t.author)}">${esc(t.author)}</button> · ${formatBytes(t.fileSizeBytes)} · ${t.downloads} 次下载</div>
             </div>
             <button class="btn btn-icon" id="modal-close">✕</button>
           </div>
           ${
             t.previewImages.length > 0
-              ? `<div class="preview-strip" style="margin-bottom:16px">${t.previewImages
+              ? `<div class="preview-strip" style="margin-bottom:14px">${t.previewImages
                   .map((src, i) => `<img src="${esc(src)}" alt="${esc(t.name)} 预览 ${i + 1}" />`)
                   .join("")}</div>`
               : ""
           }
-          <p style="margin-top:0;color:var(--ink-secondary);line-height:1.6">${esc(t.tagline || kInfo.taglinePlaceholder)}</p>
+          ${renderSandboxPreview(t, m.previewDark)}
+          <p style="margin-top:14px;color:var(--ink-secondary);line-height:1.6">${esc(t.tagline || kInfo.taglinePlaceholder)}</p>
           <div class="tags-strip" style="margin-bottom:16px">${t.tags.map((tag) => `<span class="tag-chip">${esc(tag)}</span>`).join("")}</div>
           <div class="actions-row" style="flex-wrap:wrap;margin-bottom:18px">
             <a class="btn btn-primary" href="${esc(deepLink(t))}">在观页 App 中安装</a>
             <a class="btn" href="${esc(t.downloadURL)}">下载 .${esc(ext)}</a>
+            <button class="btn ${t.likedByMe ? "btn-primary" : ""}" id="btn-like-theme">${t.likedByMe ? "♥ 已收藏" : "♡ 点赞收藏"} (${t.likesCount ?? 0})</button>
             <button class="btn" id="btn-report-theme">举报</button>
+          </div>
+          <div style="margin-bottom:18px">
+            <strong style="font-size:13.5px">评论讨论 (${m.comments.length})</strong>
+            <div class="comment-composer">
+              <input id="comment-input" value="${esc(m.commentDraft)}" maxlength="300" placeholder="${state.user ? "说说这套主题的配色或使用感受…" : "登录后可发表评论"}" ${state.user ? "" : "disabled"} />
+              <button class="btn btn-primary" id="btn-post-comment" ${!state.user || m.commentBusy ? "disabled" : ""}>${m.commentBusy ? "发送中…" : "发送"}</button>
+            </div>
+            <div class="form-stack" style="margin-top:10px">
+              ${
+                m.comments.length === 0
+                  ? `<div class="brand-sub">暂无评论，来抢第一个沙发。</div>`
+                  : m.comments
+                      .map(
+                        (c) => `
+                    <div class="comment-item">
+                      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+                        <strong>${esc(c.authorName)}</strong>
+                        <span style="color:var(--ink-muted)">${new Date(c.createdAt).toLocaleDateString("zh-CN")}${
+                          state.user && (state.user.id === c.userId || state.user.role === "admin")
+                            ? ` · <button type="button" class="author-link" data-del-comment="${esc(c.id)}" style="color:#d93829">删除</button>`
+                            : ""
+                        }</span>
+                      </div>
+                      <div style="margin-top:4px;font-size:13px;color:var(--ink-secondary)">${esc(c.body)}</div>
+                    </div>`
+                      )
+                      .join("")
+              }
+            </div>
           </div>
           <div>
             <strong style="font-size:13.5px">版本更新日志</strong>
@@ -693,7 +891,7 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLElement>("[data-sort]").forEach((el) => {
     el.onclick = () => {
-      state.sortBy = el.dataset.sort as "latest" | "popular";
+      state.sortBy = el.dataset.sort as "latest" | "popular" | "liked";
       render();
     };
   });
@@ -714,9 +912,22 @@ function bindEvents(): void {
     };
   });
 
+  document.querySelectorAll<HTMLElement>("[data-open-author]").forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const authorId = el.dataset.openAuthor;
+      const authorName = el.dataset.authorName || "创作者";
+      if (authorId) void openAuthorModal(authorId, authorName);
+    };
+  });
+
   document.querySelectorAll<HTMLElement>("[data-open-theme]").forEach((el) => {
     el.onclick = () => {
-      const found = state.themes.find((t) => t.id === el.dataset.openTheme);
+      const id = el.dataset.openTheme;
+      const found =
+        state.themes.find((t) => t.id === id) ||
+        state.likedThemes.find((t) => t.id === id) ||
+        (state.modal?.type === "author" ? state.modal.themes.find((t) => t.id === id) : undefined);
       if (found) void openDetailModal(found);
     };
   });
@@ -809,6 +1020,68 @@ function bindEvents(): void {
       }
     });
   } else if (m?.type === "detail") {
+    document.getElementById("btn-toggle-sandbox-mode")?.addEventListener("click", () => {
+      m.previewDark = !m.previewDark;
+      render();
+    });
+    document.getElementById("btn-like-theme")?.addEventListener("click", async () => {
+      if (!state.user) {
+        openAuthModal();
+        return;
+      }
+      try {
+        const res = await hubApi.toggleLike(m.theme.id);
+        m.theme.likedByMe = res.liked;
+        m.theme.likesCount = res.likesCount;
+        const inList = state.themes.find((x) => x.id === m.theme.id);
+        if (inList) {
+          inList.likedByMe = res.liked;
+          inList.likesCount = res.likesCount;
+        }
+        state.likedThemes = res.liked
+          ? [m.theme, ...state.likedThemes.filter((x) => x.id !== m.theme.id)]
+          : state.likedThemes.filter((x) => x.id !== m.theme.id);
+        render();
+      } catch (err) {
+        state.banner = err instanceof Error ? err.message : "操作失败";
+        render();
+      }
+    });
+    (document.getElementById("comment-input") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.commentDraft = (e.target as HTMLInputElement).value;
+    });
+    document.getElementById("btn-post-comment")?.addEventListener("click", async () => {
+      if (!state.user) {
+        openAuthModal();
+        return;
+      }
+      if (m.commentDraft.trim().length < 2) {
+        state.banner = "评论至少需要 2 个字";
+        render();
+        return;
+      }
+      m.commentBusy = true;
+      render();
+      try {
+        const res = await hubApi.postComment(m.theme.id, m.commentDraft.trim());
+        m.comments = [res.comment, ...m.comments];
+        m.commentDraft = "";
+      } catch (err) {
+        state.banner = err instanceof Error ? err.message : "发表评论失败";
+      } finally {
+        m.commentBusy = false;
+        render();
+      }
+    });
+    document.querySelectorAll<HTMLElement>("[data-del-comment]").forEach((el) => {
+      el.onclick = async () => {
+        const cid = el.dataset.delComment;
+        if (!cid) return;
+        await hubApi.deleteComment(m.theme.id, cid);
+        m.comments = m.comments.filter((c) => c.id !== cid);
+        render();
+      };
+    });
     document.getElementById("btn-report-theme")?.addEventListener("click", async () => {
       const reason = prompt("请简要说明举报原因（如侵权、违规图片、包损坏等）：");
       if (!reason || reason.trim().length < 2) return;
@@ -866,6 +1139,7 @@ function bindEvents(): void {
         m.canvasDarkHex = meta.canvasDarkHex;
         m.baseSkin = meta.baseSkin;
         m.minAppSchema = meta.schemaVersion;
+        m.previewManifest = meta.previewManifest;
         m.parseNote = meta.summaryNote;
       } catch (err) {
         m.archiveFile = null;
@@ -908,6 +1182,9 @@ function bindEvents(): void {
         form.append("canvasDarkHex", m.canvasDarkHex);
         form.append("baseSkin", m.baseSkin);
         form.append("minAppSchema", String(m.minAppSchema));
+        if (m.previewManifest) {
+          form.append("previewManifest", JSON.stringify(m.previewManifest));
+        }
         for (const p of m.previewFiles) form.append("previews", p);
 
         const res =

@@ -668,3 +668,120 @@ textarea {
     padding: 16px;
   }
 }
+
+.author-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  transition: text-decoration-color 0.15s ease, color 0.15s ease;
+}
+
+.author-link:hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+
+.sandbox-wrap {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+  background: var(--bg);
+}
+
+.sandbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sandbox-stage {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+}
+
+.sandbox-shelf,
+.sandbox-reader,
+.sandbox-widget {
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.sandbox-books {
+  display: flex;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.sandbox-book {
+  width: 24px;
+  height: 34px;
+  border-radius: 5px;
+  display: inline-block;
+}
+
+.sandbox-tabbar {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  opacity: 0.9;
+}
+
+.sandbox-pill {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.sandbox-bubble {
+  border: 1px solid transparent;
+  border-radius: 14px 14px 14px 4px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  align-self: center;
+}
+
+.comment-composer {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.comment-composer input {
+  flex: 1;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.comment-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .sandbox-stage {
+    grid-template-columns: 1fr;
+  }
+}

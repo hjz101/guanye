@@ -1,4 +1,4 @@
-import type { ResourceKind } from "./api";
+import type { PreviewManifest, ResourceKind } from "./api";
 
 export interface ResourceKindInfo {
   key: ResourceKind;
@@ -73,6 +73,7 @@ export interface ParsedResourceMetadata {
   schemaVersion: number;
   summaryNote: string;
   fileExt: string;
+  previewManifest?: PreviewManifest;
 }
 
 function stripMarkdownFences(raw: string): string {
@@ -167,16 +168,37 @@ function parseThemeObject(parsed: Record<string, unknown>, file: File, fileExt: 
   const readerPaper = (parsed.readerPaper ?? {}) as Record<string, unknown>;
   const iconOverrides = (parsed.iconOverrides ?? {}) as Record<string, unknown>;
   const iconCount = Object.keys(iconOverrides).length;
+  const assets = (parsed.assets ?? {}) as Record<string, unknown>;
+  const hasWallpaper = Boolean(
+    assets.lightHomeBackground || assets.darkHomeBackground || assets.globalBackground || assets.lightGlobalBackground
+  );
+
+  const accentHex = pickHex([chrome.lightAccentHex, chrome.accentHex, chrome.darkAccentHex], "#B43E32");
+  const canvasLightHex = pickHex([chrome.lightCanvasTopHex, readerPaper.lightBackgroundHex], "#F7F5F0");
+  const canvasDarkHex = pickHex([chrome.darkCanvasTopHex, readerPaper.darkBackgroundHex], "#141518");
+  const previewManifest: PreviewManifest = {
+    lightBg: canvasLightHex,
+    lightPaper: pickHex([readerPaper.lightBackgroundHex, chrome.lightCardSurfaceHex], canvasLightHex),
+    lightInk: pickHex([readerPaper.lightInkHex, chrome.lightInkPrimaryHex], "#1F1D1A"),
+    lightAccent: accentHex,
+    darkBg: canvasDarkHex,
+    darkPaper: pickHex([readerPaper.darkBackgroundHex, chrome.darkCardSurfaceHex], canvasDarkHex),
+    darkInk: pickHex([readerPaper.darkInkHex, chrome.darkInkPrimaryHex], "#ECEAE4"),
+    darkAccent: pickHex([chrome.darkAccentHex, accentHex], accentHex),
+    iconCount,
+    hasWallpaper,
+  };
 
   return {
     name,
     tagline,
     baseSkin,
-    accentHex: pickHex([chrome.lightAccentHex, chrome.accentHex, chrome.darkAccentHex], "#B43E32"),
-    canvasLightHex: pickHex([chrome.lightCanvasTopHex, readerPaper.lightBackgroundHex], "#F7F5F0"),
-    canvasDarkHex: pickHex([chrome.darkCanvasTopHex, readerPaper.darkBackgroundHex], "#141518"),
+    accentHex,
+    canvasLightHex,
+    canvasDarkHex,
     schemaVersion,
     fileExt,
+    previewManifest,
     summaryNote: `已解析 ${file.name}（${formatBytes(file.size)} · Schema v${schemaVersion} · ${iconCount} 个自定义图标槽位）`,
   };
 }

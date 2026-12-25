@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isLocalDevRequest, validateResourcePayload } from "../worker/security";
+import { sanitizePreviewManifest } from "../worker/catalog";
 import app from "../worker/index";
 import type { Env } from "../worker/types";
 
@@ -289,4 +290,27 @@ test("Worker blocks reflected CORS, blocks prod devCode OTP, enforces IP limit &
   assert.equal(okPreview.status, 200);
   assert.equal(okPreview.headers.get("X-Content-Type-Options"), "nosniff");
   assert.equal(okPreview.headers.get("Content-Security-Policy"), "default-src 'none'; sandbox");
+});
+
+test("sanitizePreviewManifest whitelists safe palette fields and rejects malformed payloads", () => {
+  const clean = sanitizePreviewManifest(
+    JSON.stringify({
+      lightBg: "#f7f5f0",
+      darkBg: "#141518",
+      lightAccent: "#b43e32ff",
+      iconCount: 14,
+      hasWallpaper: true,
+      evilScript: "<script>alert(1)</script>",
+    })
+  );
+  assert.deepEqual(clean, {
+    lightBg: "#F7F5F0",
+    darkBg: "#141518",
+    lightAccent: "#B43E32",
+    iconCount: 14,
+    hasWallpaper: true,
+  });
+  assert.equal(sanitizePreviewManifest("not-json"), null);
+  assert.equal(sanitizePreviewManifest("[]"), null);
+  assert.equal(sanitizePreviewManifest("x".repeat(9000)), null);
 });

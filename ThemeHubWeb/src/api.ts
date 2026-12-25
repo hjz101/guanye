@@ -17,6 +17,40 @@ export interface HubUser {
 
 export type ResourceKind = "theme" | "bubble" | "widget" | "bookDetail";
 
+export interface PreviewManifest {
+  lightBg?: string;
+  lightPaper?: string;
+  lightInk?: string;
+  lightAccent?: string;
+  darkBg?: string;
+  darkPaper?: string;
+  darkInk?: string;
+  darkAccent?: string;
+  iconCount?: number;
+  hasWallpaper?: boolean;
+  sampleLine?: string;
+  bubbleStyle?: string;
+}
+
+export interface ThemeCommentItem {
+  id: string;
+  themeId: string;
+  userId: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface AuthorProfile {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  joinedAt: string;
+  worksCount: number;
+  totalDownloads: number;
+  totalLikes: number;
+}
+
 export interface ThemeItem {
   id: string;
   kind?: ResourceKind;
@@ -34,10 +68,13 @@ export interface ThemeItem {
   minAppSchema: number;
   changelog: string;
   previewImages: string[];
+  previewManifest?: PreviewManifest | null;
   downloadURL: string;
   fileSizeBytes: number;
   sha256: string;
   downloads: number;
+  likesCount?: number;
+  likedByMe?: boolean;
   updatedAt: string;
   status?: "published" | "takedown";
   takedownReason?: string | null;
@@ -88,8 +125,28 @@ export const hubApi = {
       body: JSON.stringify({ email, code, displayName }),
     }),
   listThemes: (mine = false) => apiJson<{ themes: ThemeItem[] }>(`/api/v1/themes${mine ? "?mine=1" : ""}`),
+  listLikedThemes: () => apiJson<{ themes: ThemeItem[] }>("/api/v1/themes?liked=1"),
   getThemeDetail: (id: string) =>
     apiJson<{ theme: ThemeItem; revisions: ThemeRevisionItem[] }>(`/api/v1/themes/${encodeURIComponent(id)}`),
+  getAuthorProfile: (id: string) =>
+    apiJson<{ author: AuthorProfile; themes: ThemeItem[] }>(`/api/v1/authors/${encodeURIComponent(id)}`),
+  toggleLike: (id: string) =>
+    apiJson<{ ok: boolean; liked: boolean; likesCount: number }>(`/api/v1/themes/${encodeURIComponent(id)}/like`, {
+      method: "POST",
+    }),
+  listComments: (id: string) =>
+    apiJson<{ comments: ThemeCommentItem[] }>(`/api/v1/themes/${encodeURIComponent(id)}/comments`),
+  postComment: (id: string, body: string) =>
+    apiJson<{ ok: boolean; comment: ThemeCommentItem }>(`/api/v1/themes/${encodeURIComponent(id)}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body }),
+    }),
+  deleteComment: (themeId: string, commentId: string) =>
+    apiJson<{ ok: boolean }>(
+      `/api/v1/themes/${encodeURIComponent(themeId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: "DELETE" }
+    ),
   publishTheme: (form: FormData) =>
     apiJson<{ ok: boolean; theme: ThemeItem }>("/api/v1/themes", { method: "POST", body: form }),
   pushRevision: (id: string, form: FormData) =>

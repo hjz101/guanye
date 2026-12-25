@@ -598,3 +598,94 @@ test("Cloud Space & Booklist Plaza enforce auth and support CRUD + likes", async
   );
   assert.equal(delRes.status, 200);
 });
+
+test("Short Drama danmaku enforces auth on POST and lists by series + episode", async () => {
+  const { env } = createMockEnv();
+  const rows: Array<Record<string, unknown>> = [];
+  const authedUser = {
+    id: "u_dm_1",
+    email: "dm@example.com",
+    github_id: null,
+    display_name: "追剧党",
+    avatar_url: null,
+    role: "user",
+    is_banned: 0,
+    created_at: "2026-12-25T00:00:00Z",
+  };
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    let args: unknown[] = [];
+    const stmt = {
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        if (sql.includes("FROM sessions s")) return authedUser;
+        if (sql.includes("SELECT user_id FROM drama_danmaku")) {
+          return rows.find((r) => r.id === args[0]) ?? null;
+        }
+        return origPrepare(sql).bind(...args).first();
+      },
+      async all() {
+        if (sql.includes("FROM drama_danmaku")) {
+          return {
+            results: rows.filter((r) => r.series_key === args[0] && r.episode_index === args[1]),
+          };
+        }
+        return { results: [] };
+      },
+      async run() {
+        if (sql.includes("INSERT INTO drama_danmaku")) {
+          rows.push({
+            id: args[0],
+            series_key: args[1],
+            episode_index: args[2],
+            time_sec: args[3],
+            text: args[4],
+            color_hex: args[5],
+            user_id: args[6],
+            author_name: args[7],
+            created_at: args[8],
+          });
+        } else if (sql.includes("DELETE FROM drama_danmaku")) {
+          const idx = rows.findIndex((r) => r.id === args[0]);
+          if (idx >= 0) rows.splice(idx, 1);
+        }
+        return { success: true };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof env.DB.prepare;
+
+  const unauth = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/danmaku", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seriesKey: "庆余年", episodeIndex: 0, timeSec: 12.5, text: "前方高能" }),
+    }),
+    env
+  );
+  assert.equal(unauth.status, 401);
+
+  const post = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/danmaku", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok", "Content-Type": "application/json" },
+      body: JSON.stringify({ seriesKey: "庆余年", episodeIndex: 0, timeSec: 12.5, text: "前方高能！", colorHex: "#ffd54f" }),
+    }),
+    env
+  );
+  assert.equal(post.status, 201);
+  const created = (await post.json()) as { item: { id: string; colorHex: string } };
+  assert.equal(created.item.colorHex, "#FFD54F");
+
+  const get = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/danmaku?seriesKey=%E5%BA%86%E4%BD%99%E5%B9%B4&episode=0"),
+    env
+  );
+  assert.equal(get.status, 200);
+  const list = (await get.json()) as { items: Array<{ text: string }> };
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0]?.text, "前方高能！");
+});

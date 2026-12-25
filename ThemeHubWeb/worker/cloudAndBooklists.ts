@@ -148,6 +148,7 @@ export function registerCloudAndBooklistRoutes(
   // Public read CORS for iOS app
   app.use("/api/v1/booklists", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
   app.use("/api/v1/booklists/:id", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
+  app.use("/api/v1/danmaku", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
 
   // MARK: - Guanye Cloud Space (跨端同步 + 网页工作台)
 
@@ -504,6 +505,113 @@ export function registerCloudAndBooklistRoutes(
     }
 
     await c.env.DB.prepare(`DELETE FROM booklists WHERE id = ?`).bind(id).run();
+    return c.json({ ok: true });
+  });
+
+  // MARK: - Short Drama Timed Danmaku (短剧时间轴弹幕)
+
+  app.get("/api/v1/danmaku", async (c) => {
+    const seriesKey = asString(c.req.query("seriesKey"), 80);
+    const episodeIndex = asInt(c.req.query("episode"), -1);
+    if (!seriesKey || episodeIndex < 0) {
+      return c.json({ items: [] });
+    }
+    const res = await c.env.DB.prepare(
+      `SELECT id, series_key, episode_index, time_sec, text, color_hex, user_id, author_name, created_at
+       FROM drama_danmaku
+       WHERE series_key = ? AND episode_index = ?
+       ORDER BY time_sec ASC, created_at ASC
+       LIMIT 300`
+    )
+      .bind(seriesKey, episodeIndex)
+      .all<{
+        id: string;
+        series_key: string;
+        episode_index: number;
+        time_sec: number;
+        text: string;
+        color_hex: string;
+        user_id: string;
+        author_name: string;
+        created_at: string;
+      }>();
+
+    return c.json({
+      items: (res.results ?? []).map((r) => ({
+        id: r.id,
+        seriesKey: r.series_key,
+        episodeIndex: Number(r.episode_index),
+        timeSec: Number(r.time_sec),
+        text: r.text,
+        colorHex: r.color_hex,
+        userId: r.user_id,
+        authorName: r.author_name,
+        createdAt: r.created_at,
+      })),
+    });
+  });
+
+  app.post("/api/v1/danmaku", async (c) => {
+    const auth = requireSignedIn(c.get("user"));
+    if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+    const body = await c.req
+      .json<{ seriesKey?: string; episodeIndex?: number; timeSec?: number; text?: string; colorHex?: string }>()
+      .catch(() => ({} as Record<string, unknown>));
+
+    const seriesKey = asString(body.seriesKey, 80);
+    const episodeIndex = asInt(body.episodeIndex, 0);
+    const rawTime = Number(body.timeSec ?? 0);
+    const timeSec = Number.isFinite(rawTime) ? Math.max(0, Math.round(rawTime * 10) / 10) : 0;
+    const text = asString(body.text, 80);
+    const rawColor = asString(body.colorHex, 16);
+    const colorHex = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : "#FFFFFF";
+
+    if (!seriesKey || !text) {
+      return c.json({ error: "弹幕内容不能为空" }, 400);
+    }
+
+    const id = `dm_${randomTokenHex(8)}`;
+    const nowIso = new Date().toISOString();
+    await c.env.DB.prepare(
+      `INSERT INTO drama_danmaku (id, series_key, episode_index, time_sec, text, color_hex, user_id, author_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(id, seriesKey, episodeIndex, timeSec, text, colorHex, auth.user.id, auth.user.display_name, nowIso)
+      .run();
+
+    return c.json(
+      {
+        ok: true,
+        item: {
+          id,
+          seriesKey,
+          episodeIndex,
+          timeSec,
+          text,
+          colorHex,
+          userId: auth.user.id,
+          authorName: auth.user.display_name,
+          createdAt: nowIso,
+        },
+      },
+      201
+    );
+  });
+
+  app.delete("/api/v1/danmaku/:id", async (c) => {
+    const auth = requireSignedIn(c.get("user"));
+    if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+
+    const id = c.req.param("id");
+    const row = await c.env.DB.prepare(`SELECT user_id FROM drama_danmaku WHERE id = ?`)
+      .bind(id)
+      .first<{ user_id: string }>();
+    if (!row) return c.json({ error: "弹幕不存在" }, 404);
+    if (row.user_id !== auth.user.id && auth.user.role !== "admin") {
+      return c.json({ error: "仅发布者或管理员可删除" }, 403);
+    }
+    await c.env.DB.prepare(`DELETE FROM drama_danmaku WHERE id = ?`).bind(id).run();
     return c.json({ ok: true });
   });
 }

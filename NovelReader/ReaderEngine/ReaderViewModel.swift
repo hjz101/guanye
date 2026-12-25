@@ -52,6 +52,12 @@ final class ReaderViewModel {
         let finishedChapter: Bool
     }
 
+    struct ReaderJumpOrigin: Equatable, Sendable {
+        let chapterIndex: Int
+        let chapterTitle: String
+        let charOffset: Int
+    }
+
     struct ScrollAnchor: Equatable {
         let id = UUID()
         let chapterIndex: Int
@@ -134,6 +140,51 @@ final class ReaderViewModel {
     var hasNextChapter: Bool { currentChapterIndex + 1 < chapters.count }
     var reachedBookEndSignal: UUID? = nil
     @ObservationIgnored private var lastNotifiedBookEndChapterIndex: Int? = nil
+
+    /// Non-sequential jump-back history (TOC, search, bookmark, foreshadowing, etc.) capped at 8 entries.
+    private(set) var jumpBackStack: [ReaderJumpOrigin] = []
+    private(set) var jumpBackRevision: UInt64 = 0
+    var latestJumpBackOrigin: ReaderJumpOrigin? { jumpBackStack.last }
+
+    nonisolated static func shouldRecordJumpOrigin(
+        from previousChapter: Int,
+        to targetChapter: Int,
+        hasLoadedContent: Bool,
+        recordJumpOrigin: Bool
+    ) -> Bool {
+        recordJumpOrigin && hasLoadedContent && abs(targetChapter - previousChapter) > 1
+    }
+
+    func pushJumpBackOrigin(_ origin: ReaderJumpOrigin) {
+        if jumpBackStack.last?.chapterIndex == origin.chapterIndex
+            && jumpBackStack.last?.charOffset == origin.charOffset {
+            return
+        }
+        jumpBackStack.append(origin)
+        if jumpBackStack.count > 8 {
+            jumpBackStack.removeFirst(jumpBackStack.count - 8)
+        }
+        jumpBackRevision &+= 1
+    }
+
+    @discardableResult
+    func jumpBackToPreviousOrigin() async -> ReaderJumpOrigin? {
+        guard let origin = jumpBackStack.popLast() else { return nil }
+        jumpBackRevision &+= 1
+        _ = await loadChapter(
+            at: origin.chapterIndex,
+            targetCharOffset: origin.charOffset,
+            jumpToLastPage: false,
+            recordJumpOrigin: false
+        )
+        return origin
+    }
+
+    func dismissJumpBackHistory() {
+        guard !jumpBackStack.isEmpty else { return }
+        jumpBackStack.removeAll()
+        jumpBackRevision &+= 1
+    }
 
     func notifyReachedBookEnd() {
         guard !chapters.isEmpty, !hasNextChapter else { return }
@@ -532,7 +583,8 @@ final class ReaderViewModel {
         targetCharOffset: Int = 0,
         jumpToLastPage: Bool = false,
         searchMatch: InBookSearchMatch? = nil,
-        ignoreCache: Bool = false
+        ignoreCache: Bool = false,
+        recordJumpOrigin: Bool = true
     ) async -> UInt64? {
         let privacyEpoch = currentPrivacyGeneration()
         guard canContinue(privacyGeneration: privacyEpoch), chapters.indices.contains(index) else { return nil }
@@ -747,6 +799,20 @@ final class ReaderViewModel {
                 verticalStyling.update(text: text, config: config, accent: settings.readerPalette.accent)
             }
             let startsNewViewport = renderedChapterIndex != index
+            if Self.shouldRecordJumpOrigin(
+                from: currentChapterIndex,
+                to: index,
+                hasLoadedContent: renderedChapterIndex != nil && !currentChapterText.isEmpty,
+                recordJumpOrigin: recordJumpOrigin
+            ) {
+                pushJumpBackOrigin(
+                    ReaderJumpOrigin(
+                        chapterIndex: currentChapterIndex,
+                        chapterTitle: currentChapterTitle,
+                        charOffset: currentCharOffset
+                    )
+                )
+            }
             currentChapterIndex = index
             rawChapterTitle = rawTitle
             currentChapterTitle = title

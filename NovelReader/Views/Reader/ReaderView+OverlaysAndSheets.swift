@@ -73,6 +73,32 @@ extension ReaderView {
                     sheetRouter.present(.sourceSwitch(autoSwitchBest: true))
                 }
 
+                ReaderJumpBackCapsuleHostView(
+                    origin: vm.latestJumpBackOrigin,
+                    stackDepth: vm.jumpBackStack.count,
+                    revision: vm.jumpBackRevision,
+                    palette: palette,
+                    isHUDVisible: showHUD,
+                    isSuppressed: sheetRouter.isSettingsPresented
+                        || PanicScreenStore.shared.isActive
+                        || selectedText != nil
+                        || selectedParagraph != nil
+                        || inlineAIQuery != nil
+                        || characterLookupRequest != nil
+                        || inlineTranslationText != nil
+                        || showSerialEndBanner,
+                    onJumpBack: {
+                        Task {
+                            if let returned = await vm.jumpBackToPreviousOrigin() {
+                                showQuickToast("已回到第 \(returned.chapterIndex + 1) 章")
+                            }
+                        }
+                    },
+                    onDismiss: {
+                        vm.dismissJumpBackHistory()
+                    }
+                )
+
                 if book.sourceType == .localEPUB, vm.chapters.indices.contains(vm.currentChapterIndex) {
                     EPUBFootnoteFloatingHostView(
                         bookID: book.id,

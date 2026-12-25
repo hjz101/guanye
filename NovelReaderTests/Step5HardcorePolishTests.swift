@@ -137,4 +137,33 @@ struct Step5HardcorePolishTests {
         #expect(fetched.contains(where: { $0.note.contains("听书金句") && $0.positionKind == .ttsParagraph && $0.charOffset == 2 }))
         #expect(fetched.contains(where: { $0.note.contains("盲听书签") && $0.chapterIndex == 4 }))
     }
+
+    @Test @MainActor func readerJumpBackHistoryRecordsOnlyNonSequentialJumpsAndCapsStack() throws {
+        // Sequential chapter flips (±1), same chapter, initial load, or return jumps must NOT record
+        #expect(!ReaderViewModel.shouldRecordJumpOrigin(from: 10, to: 11, hasLoadedContent: true, recordJumpOrigin: true))
+        #expect(!ReaderViewModel.shouldRecordJumpOrigin(from: 10, to: 9, hasLoadedContent: true, recordJumpOrigin: true))
+        #expect(!ReaderViewModel.shouldRecordJumpOrigin(from: 10, to: 10, hasLoadedContent: true, recordJumpOrigin: true))
+        #expect(!ReaderViewModel.shouldRecordJumpOrigin(from: 0, to: 50, hasLoadedContent: false, recordJumpOrigin: true))
+        #expect(!ReaderViewModel.shouldRecordJumpOrigin(from: 50, to: 10, hasLoadedContent: true, recordJumpOrigin: false))
+        // Non-sequential jump (>1 chapter) MUST record
+        #expect(ReaderViewModel.shouldRecordJumpOrigin(from: 50, to: 12, hasLoadedContent: true, recordJumpOrigin: true))
+
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Book.self, Chapter.self, Bookmark.self, ReplaceRule.self, configurations: config)
+        let book = Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, sourceIdentifier: "jb1", bookURL: "jb1")
+        container.mainContext.insert(book)
+        let vm = ReaderViewModel(book: book, modelContext: container.mainContext, settings: ReaderSettingsStore())
+
+        // Deduplicates consecutive identical entries & caps at 8
+        for i in 0..<10 {
+            vm.pushJumpBackOrigin(.init(chapterIndex: i * 5, chapterTitle: "第\(i * 5 + 1)章", charOffset: 100))
+        }
+        vm.pushJumpBackOrigin(.init(chapterIndex: 45, chapterTitle: "第46章", charOffset: 100))
+        #expect(vm.jumpBackStack.count == 8)
+        #expect(vm.latestJumpBackOrigin?.chapterIndex == 45)
+
+        vm.dismissJumpBackHistory()
+        #expect(vm.jumpBackStack.isEmpty)
+        #expect(vm.latestJumpBackOrigin == nil)
+    }
 }

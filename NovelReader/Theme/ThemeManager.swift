@@ -235,9 +235,15 @@ final class ThemeManager {
     // MARK: - Asset & Wallpaper Helpers
 
     func prewarmActiveWallpapers() {
-        assetStore.prewarmWallpapers(for: activePack)
-        if let readerPack, readerPack.id != activePack.id {
-            assetStore.prewarmWallpapers(for: readerPack)
+        var seen = Set<String>()
+        let candidates: [ThemePack?] = [
+            activePack,
+            effectivePack(for: .light),
+            effectivePack(for: .dark),
+            readerPack
+        ]
+        for pack in candidates.compactMap({ $0 }) where seen.insert(pack.id).inserted {
+            assetStore.prewarmWallpapers(for: pack)
         }
     }
 

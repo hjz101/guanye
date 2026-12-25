@@ -158,7 +158,8 @@ struct ThemeBlurredBackdropView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            Color.clear
             if let uiImage = displayImage {
                 let fitMode = resolvedLandscapeFitMode
                 GeometryReader { geo in

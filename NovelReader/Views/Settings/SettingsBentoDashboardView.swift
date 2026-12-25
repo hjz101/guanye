@@ -15,6 +15,9 @@ enum SettingsBentoGlaze: String, CaseIterable, Sendable {
     /// Subtle translucent tint harmonized with `AppSkinPalette` & existing `HighlightInkColor` pigments
     /// so Light, Dark, and custom wallpaper themes stay high-contrast and cohesive.
     func tintColor(palette: AppSkinPalette) -> Color {
+        if palette.hasCustomWallpaper {
+            return palette.accent
+        }
         switch self {
         case .roseAccent:
             return palette.accent
@@ -66,7 +69,13 @@ private struct PorcelainBentoCardSurface: ViewModifier {
         let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
         let hasNineSlice = (compiled.nineSlice?.isEnabled == true && compiled.nineSlice?.hasAnyImage == true)
         let hasTexture = (compiled.backgroundImageFilename?.isEmpty == false)
-        let hasCustomCardSkin = hasNineSlice || hasTexture || compiled.customTintColor != nil
+        // Yield porcelain glaze completely whenever the active theme brings its own wallpaper,
+        // card CSS/ornament skin, nine-slice, texture, or custom card tint so custom themes stay pure.
+        let hasCustomCardSkin = hasNineSlice
+            || hasTexture
+            || compiled.customTintColor != nil
+            || compiled.hasVisualCustomization
+            || palette.hasCustomWallpaper
         let resolvedRadius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) }
             ?? palette.scaledCornerRadius(base: cornerRadius)
         let tint = glaze.tintColor(palette: palette)
@@ -297,44 +306,17 @@ struct SettingsBentoDashboardView: View {
         slot: ThemeIconSlot?,
         route: SettingsView.SettingsDetailRoute
     ) -> some View {
-        let tint = glaze.tintColor(palette: palette)
         return Button {
             onOpenRoute(route)
         } label: {
             VStack(alignment: .leading, spacing: 14) {
-                // Dimensional frosted circular medallion
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    tint.opacity(colorScheme == .dark ? 0.42 : 0.30),
-                                    tint.opacity(colorScheme == .dark ? 0.18 : 0.14)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(palette.cardElevated.opacity(colorScheme == .dark ? 0.38 : 0.85), lineWidth: 0.9)
-                        )
-
-                    if let emblemText {
-                        Text(emblemText)
-                            .font(.bookSerif(size: 19, weight: .bold))
-                            .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
-                    } else if let slot {
-                        ThemeSlotIconView(slot: slot, size: 19, weight: .semibold, customImageSize: 26)
-                            .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
-                    } else if let symbolName {
-                        Image(systemName: symbolName)
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .shadow(color: tint.opacity(colorScheme == .dark ? 0.25 : 0.14), radius: 8, y: 3)
+                PorcelainHubMedallion(
+                    palette: palette,
+                    glaze: glaze,
+                    symbolName: symbolName,
+                    slot: slot,
+                    emblemText: emblemText
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
@@ -358,29 +340,18 @@ struct SettingsBentoDashboardView: View {
     }
 
     private var cloudAndSecurityCard: some View {
-        let tint = SettingsBentoGlaze.skySlate.tintColor(palette: palette)
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center) {
                 Button {
                     onOpenRoute(.cloudStorageHub)
                 } label: {
-                    ZStack {
-                        Circle()
-                            .fill(tint.opacity(colorScheme == .dark ? 0.34 : 0.20))
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(palette.cardElevated.opacity(colorScheme == .dark ? 0.35 : 0.85), lineWidth: 0.8)
-                            )
-                        ThemeSlotIconView(
-                            slot: .settingsICloud,
-                            size: 18,
-                            weight: .semibold,
-                            customImageSize: 26,
-                            fallbackSymbol: data.cloudSignedIn ? "checkmark.icloud.fill" : "icloud.fill"
-                        )
-                        .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
-                    }
-                    .frame(width: 40, height: 40)
+                    PorcelainHubMedallion(
+                        palette: palette,
+                        glaze: .skySlate,
+                        symbolName: data.cloudSignedIn ? "checkmark.icloud.fill" : "icloud.fill",
+                        slot: .settingsICloud,
+                        size: 40
+                    )
                 }
                 .buttonStyle(.plain)
 
@@ -485,6 +456,7 @@ struct BentoThemeMiniThumbnail: View {
 
 struct PorcelainHubMedallion: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager
     let palette: AppSkinPalette
     let glaze: SettingsBentoGlaze
     var symbolName: String? = nil
@@ -493,40 +465,61 @@ struct PorcelainHubMedallion: View {
     var size: CGFloat = 44
 
     var body: some View {
-        let tint = glaze.tintColor(palette: palette)
         let isDark = colorScheme == .dark
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            tint.opacity(isDark ? 0.42 : 0.28),
-                            tint.opacity(isDark ? 0.16 : 0.12)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(palette.cardElevated.opacity(isDark ? 0.38 : 0.85), lineWidth: 0.9)
-                )
+        let pack = themeManager.effectivePack(for: colorScheme)
+        let hasCustomSlotIcon = slot.map { pack.iconOverrides[$0.rawValue] != nil } ?? false
+        let tint = glaze.tintColor(palette: palette)
 
-            if let emblemText {
-                Text(emblemText)
-                    .font(.bookSerif(size: size * 0.43, weight: .bold))
+        if hasCustomSlotIcon, let slot {
+            // Custom theme sticker icon: display cleanly without a foreign-colored porcelain disc behind it.
+            ThemeSlotIconView(
+                slot: slot,
+                size: size * 0.45,
+                weight: .semibold,
+                customImageSize: size * 0.78,
+                fallbackSymbol: symbolName
+            )
+            .frame(width: size, height: size)
+        } else {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                tint.opacity(isDark ? 0.38 : 0.26),
+                                tint.opacity(isDark ? 0.14 : 0.11)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(palette.cardElevated.opacity(isDark ? 0.36 : 0.85), lineWidth: 0.9)
+                    )
+
+                if let emblemText {
+                    Text(emblemText)
+                        .font(.bookSerif(size: size * 0.43, weight: .bold))
+                        .foregroundStyle(isDark ? palette.inkPrimary : tint)
+                } else if let slot {
+                    ThemeSlotIconView(
+                        slot: slot,
+                        size: size * 0.43,
+                        weight: .semibold,
+                        customImageSize: size * 0.62,
+                        fallbackSymbol: symbolName
+                    )
                     .foregroundStyle(isDark ? palette.inkPrimary : tint)
-            } else if let slot {
-                ThemeSlotIconView(slot: slot, size: size * 0.43, weight: .semibold, customImageSize: size * 0.58)
-                    .foregroundStyle(isDark ? palette.inkPrimary : tint)
-            } else if let symbolName {
-                Image(systemName: symbolName)
-                    .font(.system(size: size * 0.43, weight: .semibold))
-                    .foregroundStyle(isDark ? palette.inkPrimary : tint)
+                } else if let symbolName {
+                    Image(systemName: symbolName)
+                        .font(.system(size: size * 0.43, weight: .semibold))
+                        .foregroundStyle(isDark ? palette.inkPrimary : tint)
+                }
             }
+            .frame(width: size, height: size)
+            .shadow(color: tint.opacity(isDark ? 0.22 : 0.13), radius: 8, y: 3)
         }
-        .frame(width: size, height: size)
-        .shadow(color: tint.opacity(isDark ? 0.25 : 0.14), radius: 8, y: 3)
     }
 }
 

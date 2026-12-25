@@ -210,7 +210,8 @@ struct CardNineSliceBackgroundView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            Color.clear
             if let img = displayImage {
                 switch config.mode {
                 case .nineSlice:

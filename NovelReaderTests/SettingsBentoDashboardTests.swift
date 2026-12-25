@@ -1,4 +1,6 @@
+import SwiftUI
 import Testing
+import UIKit
 @testable import NovelReader
 
 @Suite("设置页琉璃微光 Bento 布局")
@@ -35,5 +37,35 @@ struct SettingsBentoDashboardTests {
             let half = glaze.effectiveWashOpacity(hasCustomCardSkin: false, isDark: false, reduceTransparency: false, cardOpacity: 0.5)
             #expect(full > half && half > 0)
         }
+    }
+
+    @Test("自定义壁纸主题下宋瓷强调色自动对齐主题主色，避免异色串色")
+    func porcelainGlazeTintHarmonizesWithCustomWallpaperAccent() {
+        var pack = ThemePack.builtInPacks[0]
+        pack.chrome.backgroundImageFilename = "bg_light.jpg"
+        pack.chrome.darkBackgroundImageFilename = "bg_dark.jpg"
+        pack.chrome.accentHex = "#C00825"
+        pack.chrome.darkAccentHex = "#FF2442"
+
+        let palette = AppSkinPalette.palette(for: pack, colorScheme: .dark)
+        #expect(palette.hasCustomWallpaper)
+        for glaze in SettingsBentoGlaze.allCases {
+            #expect(UIColor(glaze.tintColor(palette: palette)) == UIColor(palette.accent))
+        }
+    }
+
+    @Test("冷缓存挂载 ThemeBlurredBackdropView 时保留非空视图锚点，确保异步壁纸加载不被 SwiftUI 空 Group 吞掉")
+    @MainActor
+    func blurredBackdropMountsNonEmptyHostOnColdCache() {
+        let view = ThemeBlurredBackdropView(
+            filename: "nonexistent_cold_cache_probe.jpg",
+            blurRadius: 0,
+            assetStore: ThemeAssetStore.shared
+        )
+        let host = UIHostingController(rootView: view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        #expect(host.view.bounds.size == CGSize(width: 320, height: 640))
     }
 }

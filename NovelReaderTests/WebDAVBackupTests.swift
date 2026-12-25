@@ -291,6 +291,99 @@ final class WebDAVBackupTests: XCTestCase {
     }
 
     @MainActor
+    func testExtendedBackupRoundTripsTTSCastPronunciationThemeSourcesAndPreservesUnselectedCategories() throws {
+        let srcContainer = try container()
+        let dstContainer = try container()
+        let srcSuite = "test.ext.src.\(UUID().uuidString)"
+        let dstSuite = "test.ext.dst.\(UUID().uuidString)"
+        let srcDefaults = try XCTUnwrap(UserDefaults(suiteName: srcSuite))
+        let dstDefaults = try XCTUnwrap(UserDefaults(suiteName: dstSuite))
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+
+        let oldBookID = UUID()
+        let newBookID = UUID()
+
+        let srcCast = TTSMultiCharacterCastStore(defaults: srcDefaults)
+        srcCast.isEnabled = true
+        srcCast.isEmotionModulationEnabled = true
+        srcCast.setVoice("zh-CN-YunxiNeural", forCharacter: "岳飞", bookID: oldBookID)
+
+        let srcPron = TTSPronunciationStore(defaults: srcDefaults)
+        srcPron.upsertRule(source: "单于", spoken: "蝉于", bookID: nil, note: "全局")
+        srcPron.upsertRule(source: "赵玖", spoken: "赵九", bookID: oldBookID, note: "单书")
+
+        let srcEnhance = ReadingEnhancementStore(defaults: srcDefaults)
+        srcEnhance.sceneAmbienceAutoEnabled = true
+        srcDefaults.set(true, forKey: "tts.skipAuthorNotes.v1")
+
+        let srcThemeStore = ThemeStoreClient(defaults: srcDefaults)
+        let customHub = srcThemeStore.addOrSelectSource(name: "私人广场", rawURL: "https://myhub.example.com/catalog.json")
+        XCTAssertNotNil(customHub)
+
+        let exported = ExtendedUserBackupCoordinator.export(
+            from: srcContainer.mainContext,
+            scope: .all,
+            defaults: srcDefaults,
+            ttsCastStore: srcCast,
+            ttsPronunciationStore: srcPron,
+            readingEnhancement: srcEnhance,
+            themeStoreClient: srcThemeStore
+        )
+
+        // JSON round-trip check
+        let encoded = try JSONEncoder().encode(exported)
+        let decoded = try JSONDecoder().decode(ExtendedUserBackupDTO.self, from: encoded)
+
+        let dstCast = TTSMultiCharacterCastStore(defaults: dstDefaults)
+        let dstPron = TTSPronunciationStore(defaults: dstDefaults)
+        let dstEnhance = ReadingEnhancementStore(defaults: dstDefaults)
+        let dstThemeStore = ThemeStoreClient(defaults: dstDefaults)
+
+        ExtendedUserBackupCoordinator.mergeRestore(
+            decoded,
+            into: dstContainer.mainContext,
+            bookIDMapping: [oldBookID: newBookID],
+            scope: .all,
+            defaults: dstDefaults,
+            ttsCastStore: dstCast,
+            ttsPronunciationStore: dstPron,
+            readingEnhancement: dstEnhance,
+            themeStoreClient: dstThemeStore
+        )
+
+        XCTAssertTrue(dstCast.isEnabled)
+        XCTAssertEqual(dstCast.bookCastMap[newBookID.uuidString]?["岳飞"], "zh-CN-YunxiNeural")
+        XCTAssertTrue(dstDefaults.bool(forKey: "tts.skipAuthorNotes.v1"))
+        XCTAssertTrue(dstEnhance.sceneAmbienceAutoEnabled)
+        XCTAssertEqual(dstPron.apply(to: "单于与赵玖", bookID: newBookID), "蝉于与赵九")
+        XCTAssertEqual(dstThemeStore.exportCustomSourcesForBackup().count, 1)
+        XCTAssertEqual(dstThemeStore.activeSourceID, customHub?.id)
+
+        // Narrowed scope (books only) must NOT erase remote ttsExtended or themeStoreSources
+        let remotePayload = NovelReaderBackupPayload(
+            schemaVersion: 3, exportedAt: .now, books: [], bookSources: [], replaceRules: [],
+            extendedData: decoded
+        )
+        let narrowLocalPayload = NovelReaderBackupPayload(
+            schemaVersion: 3, exportedAt: .now, books: [], bookSources: [], replaceRules: [],
+            extendedData: ExtendedUserBackupDTO()
+        )
+        var booksOnlyScope = WebDAVBackupScope()
+        booksOnlyScope.booksAndProgress = true
+        booksOnlyScope.sourcesAndRules = false
+        booksOnlyScope.notesAndStudy = false
+        booksOnlyScope.readerPreferences = false
+        booksOnlyScope.customTemplates = false
+        booksOnlyScope.themes = false
+        let preserved = narrowLocalPayload.preservingUnselectedCategories(from: remotePayload, scope: booksOnlyScope)
+        XCTAssertNotNil(preserved.extendedData?.ttsExtended)
+        XCTAssertNotNil(preserved.extendedData?.themeStoreSources)
+    }
+
+    @MainActor
     func testLocalBookWithoutDirectoryProofKeepsNotesPendingAcrossReimport() throws {
         let source = try container()
         let suite = "test.backup.reimport.\(UUID().uuidString)"

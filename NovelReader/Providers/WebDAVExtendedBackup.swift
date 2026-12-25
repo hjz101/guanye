@@ -100,6 +100,20 @@ struct BookCharacterBackupDTO: Codable, Sendable, Equatable {
     var historyJSON: String? = nil
 }
 
+struct TTSExtendedBackupDTO: Codable, Sendable, Equatable {
+    var multiCharacterEnabled: Bool
+    var emotionModulationEnabled: Bool
+    var bookCastMap: [String: [String: String]]
+    var skipAuthorNotesEnabled: Bool
+    var sceneAmbienceAutoEnabled: Bool
+    var pronunciation: TTSPronunciationBackupDTO? = nil
+}
+
+struct ThemeStoreSourcesBackupDTO: Codable, Sendable, Equatable {
+    var customSources: [ThemeStoreSource]
+    var activeSourceID: String
+}
+
 /// Comprehensive non-secret user state synced alongside core bookshelf/notes/sources/themes.
 /// Every property is optional so legacy WebDAV snapshots decode cleanly.
 struct ExtendedUserBackupDTO: Codable, Sendable {
@@ -130,6 +144,8 @@ struct ExtendedUserBackupDTO: Codable, Sendable {
     var characterAvatarGlobalStyleRaw: String? = nil
     var characterAvatarBookStyles: [String: String]? = nil
     var aiMascotBackup: AIMascotBackupDTO? = nil
+    var ttsExtended: TTSExtendedBackupDTO? = nil
+    var themeStoreSources: ThemeStoreSourcesBackupDTO? = nil
 }
 
 // MARK: - Export & Non-Destructive Merge Coordinator
@@ -158,7 +174,11 @@ enum ExtendedUserBackupCoordinator {
         dwellHeat: ChapterDwellHeatStore = .shared,
         reviewMeta: BookReviewMetaStore = .shared,
         sceneAutomation: SceneAutomationStore = .shared,
-        themeAutoRules: ThemeAutoRuleStore = .shared
+        themeAutoRules: ThemeAutoRuleStore = .shared,
+        ttsCastStore: TTSMultiCharacterCastStore = .shared,
+        ttsPronunciationStore: TTSPronunciationStore = .shared,
+        readingEnhancement: ReadingEnhancementStore = .shared,
+        themeStoreClient: ThemeStoreClient = .shared
     ) -> ExtendedUserBackupDTO {
         let characterDTOs: [BookCharacterBackupDTO]
         if scope.notesAndStudy,
@@ -241,7 +261,19 @@ enum ExtendedUserBackupCoordinator {
             characterAvatarsBase64: (scope.notesAndStudy && !charAvatars.isEmpty) ? charAvatars : nil,
             characterAvatarGlobalStyleRaw: scope.notesAndStudy ? CharacterAvatarStore.shared.globalStyle.rawValue : nil,
             characterAvatarBookStyles: (scope.notesAndStudy && !charStyles.isEmpty) ? charStyles : nil,
-            aiMascotBackup: scope.readerPreferences ? AICompanionMascotStore.shared.exportBackupSnapshot() : nil
+            aiMascotBackup: scope.readerPreferences ? AICompanionMascotStore.shared.exportBackupSnapshot() : nil,
+            ttsExtended: scope.readerPreferences ? TTSExtendedBackupDTO(
+                multiCharacterEnabled: ttsCastStore.isEnabled,
+                emotionModulationEnabled: ttsCastStore.isEmotionModulationEnabled,
+                bookCastMap: ttsCastStore.bookCastMap,
+                skipAuthorNotesEnabled: defaults.bool(forKey: "tts.skipAuthorNotes.v1"),
+                sceneAmbienceAutoEnabled: readingEnhancement.sceneAmbienceAutoEnabled,
+                pronunciation: ttsPronunciationStore.exportBackup()
+            ) : nil,
+            themeStoreSources: scope.themes ? ThemeStoreSourcesBackupDTO(
+                customSources: themeStoreClient.exportCustomSourcesForBackup(),
+                activeSourceID: themeStoreClient.activeSourceID
+            ) : nil
         )
     }
 
@@ -268,7 +300,11 @@ enum ExtendedUserBackupCoordinator {
         dwellHeat: ChapterDwellHeatStore = .shared,
         reviewMeta: BookReviewMetaStore = .shared,
         sceneAutomation: SceneAutomationStore = .shared,
-        themeAutoRules: ThemeAutoRuleStore = .shared
+        themeAutoRules: ThemeAutoRuleStore = .shared,
+        ttsCastStore: TTSMultiCharacterCastStore = .shared,
+        ttsPronunciationStore: TTSPronunciationStore = .shared,
+        readingEnhancement: ReadingEnhancementStore = .shared,
+        themeStoreClient: ThemeStoreClient = .shared
     ) {
         // 1. Reader typography, page-turn feel & shelf layout
         if scope.readerPreferences, let rs = ext.readerSettings {
@@ -490,6 +526,27 @@ enum ExtendedUserBackupCoordinator {
         }
         if scope.readerPreferences, let mascotDTO = ext.aiMascotBackup {
             AICompanionMascotStore.shared.restoreFromBackup(mascotDTO)
+        }
+        // 11. TTS Multi-Character Cast, Pronunciation Dictionary, Author-PS Skip & Dynamic Ambience
+        if scope.readerPreferences, let ttsDTO = ext.ttsExtended {
+            ttsCastStore.mergeFromBackup(
+                isEnabled: ttsDTO.multiCharacterEnabled,
+                emotionModulationEnabled: ttsDTO.emotionModulationEnabled,
+                bookCastMap: ttsDTO.bookCastMap,
+                bookIDMapping: bookIDMapping
+            )
+            defaults.set(ttsDTO.skipAuthorNotesEnabled, forKey: "tts.skipAuthorNotes.v1")
+            readingEnhancement.sceneAmbienceAutoEnabled = ttsDTO.sceneAmbienceAutoEnabled
+            if let pron = ttsDTO.pronunciation {
+                ttsPronunciationStore.mergeBackup(pron, bookIDMapping: bookIDMapping)
+            }
+        }
+        // 12. Theme Store Custom Hub Sources
+        if scope.themes, let storeSources = ext.themeStoreSources {
+            themeStoreClient.mergeBackupSources(
+                storeSources.customSources,
+                activeSourceID: storeSources.activeSourceID
+            )
         }
     }
 }

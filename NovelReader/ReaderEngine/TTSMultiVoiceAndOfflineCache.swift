@@ -305,6 +305,31 @@ final class TTSMultiCharacterCastStore {
         persist()
     }
 
+    func mergeFromBackup(
+        isEnabled incomingEnabled: Bool,
+        emotionModulationEnabled incomingEmotion: Bool,
+        bookCastMap incomingCastMap: [String: [String: String]],
+        bookIDMapping: [UUID: UUID] = [:]
+    ) {
+        self.isEnabled = incomingEnabled
+        self.isEmotionModulationEnabled = incomingEmotion
+        guard !incomingCastMap.isEmpty else { return }
+        for (rawBookKey, roles) in incomingCastMap {
+            let mappedKey: String
+            if let uuid = UUID(uuidString: rawBookKey), let mapped = bookIDMapping[uuid] {
+                mappedKey = mapped.uuidString
+            } else {
+                mappedKey = rawBookKey
+            }
+            var existing = bookCastMap[mappedKey] ?? [:]
+            for (character, voiceID) in roles where existing[character] == nil {
+                existing[character] = voiceID
+            }
+            bookCastMap[mappedKey] = existing
+        }
+        persist()
+    }
+
     /// Merges known character names for a book from: (1) existing voice cast, (2) archived character
     /// entries, (3) book-scoped non-regex highlight rules, and (4) worldbuilding codex names.
     func resolvedKnownCharacters(

@@ -246,10 +246,14 @@ final class TTSPronunciationStore {
         TTSPronunciationBackupDTO(isEnabled: isEnabled, rules: rules)
     }
 
-    func mergeBackup(_ backup: TTSPronunciationBackupDTO) {
+    func mergeBackup(_ backup: TTSPronunciationBackupDTO, bookIDMapping: [UUID: UUID] = [:]) {
         isEnabled = backup.isEnabled
         var merged = rules
-        for incoming in backup.rules {
+        for incomingRaw in backup.rules {
+            var incoming = incomingRaw
+            if let oldBookID = incoming.bookID {
+                incoming.bookID = bookIDMapping[oldBookID] ?? oldBookID
+            }
             if let idx = merged.firstIndex(where: { $0.source == incoming.source && $0.bookID == incoming.bookID }) {
                 merged[idx] = incoming
             } else {

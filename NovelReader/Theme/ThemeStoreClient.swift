@@ -260,6 +260,26 @@ final class ThemeStoreClient {
         return catalogsByURL[source.catalogURL]?.themes ?? []
     }
 
+    func exportCustomSourcesForBackup() -> [ThemeStoreSource] {
+        sources.filter { !$0.isBuiltIn }
+    }
+
+    func mergeBackupSources(_ incoming: [ThemeStoreSource], activeSourceID incomingActiveID: String?) {
+        var merged = sources
+        for src in incoming where !src.isBuiltIn {
+            let duplicate = merged.contains {
+                $0.id == src.id || $0.catalogURL.caseInsensitiveCompare(src.catalogURL) == .orderedSame
+            }
+            if !duplicate {
+                merged.append(src)
+            }
+        }
+        sources = merged
+        if let incomingActiveID, merged.contains(where: { $0.id == incomingActiveID }) {
+            activeSourceID = incomingActiveID
+        }
+    }
+
     /// Normalizes a user-pasted hub domain (`https://themes.example.com`) into its `catalog.json` URL.
     nonisolated static func normalizedCatalogURL(from raw: String) -> String? {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

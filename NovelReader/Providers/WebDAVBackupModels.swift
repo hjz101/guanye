@@ -395,7 +395,14 @@ struct NovelReaderBackupPayload: Codable, Sendable {
                 bookReviewMeta: scope.notesAndStudy ? localExt.bookReviewMeta : remoteExt.bookReviewMeta,
                 sceneAutomation: scope.readerPreferences ? localExt.sceneAutomation : remoteExt.sceneAutomation,
                 themeAutoRulesEnabled: scope.themes ? localExt.themeAutoRulesEnabled : remoteExt.themeAutoRulesEnabled,
-                themeAutoRules: scope.themes ? localExt.themeAutoRules : remoteExt.themeAutoRules
+                themeAutoRules: scope.themes ? localExt.themeAutoRules : remoteExt.themeAutoRules,
+                aiCompanionMemories: scope.notesAndStudy ? localExt.aiCompanionMemories : remoteExt.aiCompanionMemories,
+                characterAvatarsBase64: scope.notesAndStudy ? localExt.characterAvatarsBase64 : remoteExt.characterAvatarsBase64,
+                characterAvatarGlobalStyleRaw: scope.notesAndStudy ? localExt.characterAvatarGlobalStyleRaw : remoteExt.characterAvatarGlobalStyleRaw,
+                characterAvatarBookStyles: scope.notesAndStudy ? localExt.characterAvatarBookStyles : remoteExt.characterAvatarBookStyles,
+                aiMascotBackup: scope.readerPreferences ? localExt.aiMascotBackup : remoteExt.aiMascotBackup,
+                ttsExtended: scope.readerPreferences ? localExt.ttsExtended : remoteExt.ttsExtended,
+                themeStoreSources: scope.themes ? localExt.themeStoreSources : remoteExt.themeStoreSources
             )
         } else {
             mergedExtended = extendedData ?? remote.extendedData

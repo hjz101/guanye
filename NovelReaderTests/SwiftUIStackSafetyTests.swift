@@ -71,6 +71,8 @@ struct SwiftUIStackSafetyTests {
             ("BooklistPlazaView", MemoryLayout<BooklistPlazaView.Body>.size),
             ("LocalBackupTimeMachineView", MemoryLayout<LocalBackupTimeMachineView.Body>.size),
             ("PDFReaderView", MemoryLayout<PDFReaderView.Body>.size),
+            ("MangaReaderView", MemoryLayout<MangaReaderView.Body>.size),
+            ("MangaPanelExcerptSheet", MemoryLayout<MangaPanelExcerptSheet.Body>.size),
             ("DiagnosticLogsView", MemoryLayout<DiagnosticLogsView.Body>.size)
         ]
 

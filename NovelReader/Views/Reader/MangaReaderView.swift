@@ -84,6 +84,9 @@ struct MangaReaderView: View {
     @State private var guidedPanelIndex: Int = 0
     @State private var isDetectingGuidedPanels = false
     @State private var guidedLoadTask: Task<Void, Never>? = nil
+    @State private var motionDrama = MangaMotionDramaEngine()
+    @State private var excerptCaptureImage: UIImage? = nil
+    @State private var excerptCapturePanels: [CGRect] = []
     @State private var scrubbingPageIndex: Double? = nil
     struct PageTarget: Hashable {
         let sectionID: UUID
@@ -173,9 +176,9 @@ struct MangaReaderView: View {
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                 }
             } else if isGuidedViewEnabled {
-                guidedMangaContent
+                AnyView(guidedMangaContent)
             } else if settings.mangaReadingMode.isPaged {
-                pagedMangaContent
+                AnyView(pagedMangaContent)
             } else {
                 GeometryReader { containerGeo in
                 let containerWidth = max(1, containerGeo.size.width)
@@ -368,13 +371,13 @@ struct MangaReaderView: View {
             // Floating Frosted Capsule HUD (outer VStack stays mounted so top/bottom edge slides fire cleanly)
             VStack {
                 if showHUD {
-                    topHUD
+                    AnyView(topHUD)
                         .adaptiveHUDWidth()
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer()
                 if showHUD {
-                    bottomHUD
+                    AnyView(bottomHUD)
                         .adaptiveHUDWidth()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -427,6 +430,23 @@ struct MangaReaderView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: Binding(
+            get: { excerptCaptureImage != nil },
+            set: { if !$0 { excerptCaptureImage = nil } }
+        )) {
+            if let img = excerptCaptureImage {
+                MangaPanelExcerptSheet(
+                    pageImage: img,
+                    detectedPanels: excerptCapturePanels,
+                    book: book,
+                    chapterIndex: currentChapterIndex,
+                    chapterTitle: currentChapterTitle,
+                    pageIndex: visiblePageIndex,
+                    palette: palette,
+                    onSaved: { showMangaToast($0) }
+                )
+            }
+        }
         .task {
             guard !Task.isCancelled else { return }
             isVisible = true
@@ -468,6 +488,7 @@ struct MangaReaderView: View {
         .onDisappear {
             isVisible = false
             stopAutoScroll()
+            motionDrama.stop()
             volumeMonitor.stop()
             brightnessHideTask?.cancel()
             toastTask?.cancel()
@@ -785,6 +806,7 @@ struct MangaReaderView: View {
                     loadGuidedPanelsForCurrentPage()
                     showMangaToast("已开启智能分镜阅读（点左右边缘切换分镜）")
                 } else {
+                    motionDrama.stop()
                     guidedLoadTask?.cancel()
                     showMangaToast("已退出智能分镜阅读")
                 }
@@ -797,6 +819,29 @@ struct MangaReaderView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isGuidedViewEnabled ? "关闭智能分镜" : "开启智能分镜")
+
+            Button {
+                toggleMotionDramaMode()
+            } label: {
+                Image(systemName: motionDrama.isActive ? "waveform.circle.fill" : "waveform.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(motionDrama.isActive ? palette.accent : palette.inkPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(motionDrama.isActive ? palette.accent.opacity(0.14) : Color.clear, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(motionDrama.isActive ? "退出有声漫剧模式" : "开启有声漫剧配音模式")
+
+            Button {
+                captureCurrentPageForExcerpt()
+            } label: {
+                Image(systemName: "scissors")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("截取名场面分镜入书房")
 
             Button {
                 showOfflineCache = true
@@ -967,6 +1012,17 @@ struct MangaReaderView: View {
                         Label(
                             "始终强制双页",
                             systemImage: settings.mangaDoublePageEnabled ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                    Divider()
+                    Button {
+                        MangaImageEnhancerStore.shared.preserveCoverSingle.toggle()
+                        let single = MangaImageEnhancerStore.shared.preserveCoverSingle
+                        showMangaToast(single ? "已启用跨页 +1 偏移（封面单页对齐）" : "已关闭跨页偏移（第 1-2 页直接配对）")
+                    } label: {
+                        Label(
+                            "双页跨页偏移 (+1 页对齐)",
+                            systemImage: MangaImageEnhancerStore.shared.preserveCoverSingle ? "checkmark.circle.fill" : "circle"
                         )
                     }
                 } label: {
@@ -1145,7 +1201,23 @@ struct MangaReaderView: View {
                         .onTapGesture { stepGuidedPanel(by: settings.mangaReadingMode == .rightToLeft ? -1 : 1) }
                 }
 
-                if !showHUD && !guidedPanels.isEmpty {
+                if motionDrama.isActive {
+                    VStack {
+                        Spacer()
+                        MangaMotionDramaControlPill(
+                            engine: motionDrama,
+                            panelIndex: guidedPanelIndex,
+                            panelCount: guidedPanels.count,
+                            palette: palette,
+                            onNextPanel: { stepGuidedPanel(by: 1) },
+                            onStop: {
+                                motionDrama.stop()
+                                showMangaToast("已退出有声漫剧模式")
+                            }
+                        )
+                        .padding(.bottom, showHUD ? 116 : 20)
+                    }
+                } else if !showHUD && !guidedPanels.isEmpty {
                     VStack {
                         Spacer()
                         HStack(spacing: 12) {
@@ -1188,6 +1260,65 @@ struct MangaReaderView: View {
         .onChange(of: currentChapterIndex) { _, _ in
             if isGuidedViewEnabled { loadGuidedPanelsForCurrentPage() }
         }
+        .onChange(of: guidedPanelIndex) { _, _ in
+            triggerMotionDramaForActivePanel()
+        }
+    }
+
+    private func toggleMotionDramaMode() {
+        if motionDrama.isActive {
+            motionDrama.stop()
+            showMangaToast("已退出有声漫剧模式")
+        } else {
+            if !isGuidedViewEnabled {
+                isGuidedViewEnabled = true
+                loadGuidedPanelsForCurrentPage()
+            }
+            motionDrama.activate {
+                stepGuidedPanel(by: 1)
+            }
+            showHUD = false
+            showMangaToast("已开启有声漫剧模式（自动运镜 + 气泡配音）")
+            triggerMotionDramaForActivePanel()
+        }
+    }
+
+    private func triggerMotionDramaForActivePanel() {
+        guard motionDrama.isActive,
+              let img = guidedImage,
+              guidedPanels.indices.contains(guidedPanelIndex),
+              let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) ?? loadedSections.first,
+              !section.images.isEmpty else { return }
+        let clampedPage = min(max(0, visiblePageIndex), section.images.count - 1)
+        let key = MangaImageCache.shared.cacheKey(for: section.images[clampedPage])
+        motionDrama.playPanel(
+            image: img,
+            cacheKey: key,
+            panelRect: guidedPanels[guidedPanelIndex],
+            rightToLeft: settings.mangaReadingMode == .rightToLeft
+        )
+    }
+
+    private func captureCurrentPageForExcerpt() {
+        guard let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) ?? loadedSections.first,
+              !section.images.isEmpty else {
+            showMangaToast("当前页尚未加载完成")
+            return
+        }
+        let clampedPage = min(max(0, visiblePageIndex), section.images.count - 1)
+        let item = section.images[clampedPage]
+        let isRTL = (settings.mangaReadingMode == .rightToLeft)
+        Task {
+            guard let img = try? await MangaImageCache.shared.fetchImage(item) else {
+                showMangaToast("未能获取当前页原图")
+                return
+            }
+            let panels = await Task.detached(priority: .userInitiated) {
+                MangaGuidedViewDetector.detectPanels(in: img, rightToLeft: isRTL)
+            }.value
+            excerptCapturePanels = panels
+            excerptCaptureImage = img
+        }
     }
 
     private func loadGuidedPanelsForCurrentPage() {
@@ -1212,6 +1343,7 @@ struct MangaReaderView: View {
             guidedImage = img
             guidedPanels = panels
             guidedPanelIndex = 0
+            triggerMotionDramaForActivePanel()
         }
     }
 

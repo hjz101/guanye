@@ -35,9 +35,23 @@ enum SettingsBentoGlaze: String, CaseIterable, Sendable {
         if reduceTransparency { return isDark ? 0.16 : 0.10 }
         return isDark ? 0.15 : 0.11
     }
+
+    /// Respects custom theme card skins (9-slice, texture, custom tint) and scales with
+    /// the user's `cardOpacity` so crystal-clear wallpaper themes never get an unwanted wash.
+    func effectiveWashOpacity(
+        hasCustomCardSkin: Bool,
+        isDark: Bool,
+        reduceTransparency: Bool,
+        cardOpacity: Double
+    ) -> Double {
+        guard !hasCustomCardSkin else { return 0 }
+        let clampedCardOpacity = min(max(cardOpacity, 0.0), 1.0)
+        guard clampedCardOpacity > 0.05 else { return 0 }
+        return washOpacity(isDark: isDark, reduceTransparency: reduceTransparency) * clampedCardOpacity
+    }
 }
 
-// MARK: - Porcelain Luminous Glass Bento Card Modifier
+// MARK: - Porcelain Luminous Glass Bento Card Modifier (Built on Top of studyCard Theme Engine)
 
 private struct PorcelainBentoCardSurface: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
@@ -49,48 +63,54 @@ private struct PorcelainBentoCardSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let isDark = colorScheme == .dark
+        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
+        let hasNineSlice = (compiled.nineSlice?.isEnabled == true && compiled.nineSlice?.hasAnyImage == true)
+        let hasTexture = (compiled.backgroundImageFilename?.isEmpty == false)
+        let hasCustomCardSkin = hasNineSlice || hasTexture || compiled.customTintColor != nil
+        let resolvedRadius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) }
+            ?? palette.scaledCornerRadius(base: cornerRadius)
         let tint = glaze.tintColor(palette: palette)
-        let wash = glaze.washOpacity(isDark: isDark, reduceTransparency: reduceTransparency)
-        let baseOpacity: Double = reduceTransparency ? 0.96 : (isDark ? 0.78 : 0.84)
+        let wash = glaze.effectiveWashOpacity(
+            hasCustomCardSkin: hasCustomCardSkin,
+            isDark: isDark,
+            reduceTransparency: reduceTransparency,
+            cardOpacity: compiled.effectiveOpacity
+        )
 
         content
             .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(palette.cardSurface.opacity(baseOpacity))
-
+                if wash > 0.002 {
                     LinearGradient(
                         colors: [
                             tint.opacity(wash * 1.25),
-                            tint.opacity(wash * 0.45),
-                            palette.cardElevated.opacity(isDark ? 0.18 : 0.28)
+                            tint.opacity(wash * 0.42),
+                            palette.cardElevated.opacity(isDark ? 0.10 * compiled.effectiveOpacity : 0.18 * compiled.effectiveOpacity)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous))
+                    .allowsHitTesting(false)
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                palette.cardElevated.opacity(isDark ? 0.36 : 0.90),
-                                palette.cardBorder.opacity(isDark ? 0.45 : 0.55)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-            )
-            .shadow(
-                color: palette.shelfShadow.opacity(isDark ? 0.30 : 0.09),
-                radius: 14,
-                x: 0,
-                y: 6
-            )
+            .studyCard(palette, cornerRadius: cornerRadius)
+            .overlay {
+                if !hasCustomCardSkin && compiled.specularHighlightEnabled && compiled.effectiveOpacity > 0.15 {
+                    RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    palette.cardElevated.opacity((isDark ? 0.32 : 0.82) * compiled.effectiveOpacity),
+                                    palette.cardBorder.opacity((isDark ? 0.35 : 0.45) * compiled.effectiveOpacity)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.85
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -142,13 +162,14 @@ struct SettingsBentoDashboardView: View {
             // 2. 2×2 Luminous Porcelain Bento Grid
             AnyView(
                 LazyVGrid(columns: gridColumns, spacing: 12) {
+                    let hasCustomTypographyIcon = themeManager.effectivePack(for: colorScheme).iconOverrides[ThemeIconSlot.settingsTypography.rawValue] != nil
                     bentoTileCard(
                         title: "阅读与排版",
                         subtitle: "\(data.fontDisplayName) \(data.fontSize) · \(data.eyeCareEnabled ? "护眼已开" : "护眼关闭")",
                         glaze: .parchmentAmber,
-                        emblemText: "Aa",
+                        emblemText: hasCustomTypographyIcon ? nil : "Aa",
                         symbolName: nil,
-                        slot: nil,
+                        slot: hasCustomTypographyIcon ? .settingsTypography : nil,
                         route: .readingLayoutHub
                     )
 
@@ -350,9 +371,14 @@ struct SettingsBentoDashboardView: View {
                                 Circle()
                                     .strokeBorder(palette.cardElevated.opacity(colorScheme == .dark ? 0.35 : 0.85), lineWidth: 0.8)
                             )
-                        Image(systemName: data.cloudSignedIn ? "checkmark.icloud.fill" : "icloud.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
+                        ThemeSlotIconView(
+                            slot: .settingsICloud,
+                            size: 18,
+                            weight: .semibold,
+                            customImageSize: 26,
+                            fallbackSymbol: data.cloudSignedIn ? "checkmark.icloud.fill" : "icloud.fill"
+                        )
+                        .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
                     }
                     .frame(width: 40, height: 40)
                 }

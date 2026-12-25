@@ -177,10 +177,30 @@ struct ThemeCardAppearanceView: View {
 
     private var liveCardPreview: some View {
         let livePalette = previewPalette
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("实时卡片预览")
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("实时卡片预览（Bento 与分组卡片联动）")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.inkSecondary)
+
+            HStack(spacing: 10) {
+                PorcelainHubTileLabel(
+                    palette: livePalette,
+                    glaze: .parchmentAmber,
+                    title: "阅读与排版",
+                    subtitle: displayedBackgroundMode.displayName,
+                    slot: .settingsTypography,
+                    trailingSymbol: "chevron.right"
+                )
+                PorcelainHubTileLabel(
+                    palette: livePalette,
+                    glaze: .celadonJade,
+                    title: "书源与书库",
+                    subtitle: "Bento 实时预览",
+                    slot: .settingsSources,
+                    trailingSymbol: "chevron.right"
+                )
+            }
+            .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 SettingsCompactRow(
@@ -195,7 +215,7 @@ struct ThemeCardAppearanceView: View {
                     palette: livePalette,
                     slot: .settingsSources,
                     title: "开源书源 3.0",
-                    badge: "预览样式"
+                    badge: "分组卡片样式"
                 )
             }
             .groupedStudyCard(livePalette)

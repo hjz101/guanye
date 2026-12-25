@@ -455,7 +455,235 @@ private struct BentoThemeMiniThumbnail: View {
     }
 }
 
-// MARK: - Level-2 Consolidated Hub Pages (100% Feature Parity, Zero Clutter)
+// MARK: - Shared Porcelain Bento Level-2 Building Blocks
+
+private struct PorcelainHubMedallion: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let palette: AppSkinPalette
+    let glaze: SettingsBentoGlaze
+    var symbolName: String? = nil
+    var slot: ThemeIconSlot? = nil
+    var emblemText: String? = nil
+    var size: CGFloat = 44
+
+    var body: some View {
+        let tint = glaze.tintColor(palette: palette)
+        let isDark = colorScheme == .dark
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(isDark ? 0.42 : 0.28),
+                            tint.opacity(isDark ? 0.16 : 0.12)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(palette.cardElevated.opacity(isDark ? 0.38 : 0.85), lineWidth: 0.9)
+                )
+
+            if let emblemText {
+                Text(emblemText)
+                    .font(.bookSerif(size: size * 0.43, weight: .bold))
+                    .foregroundStyle(isDark ? palette.inkPrimary : tint)
+            } else if let slot {
+                ThemeSlotIconView(slot: slot, size: size * 0.43, weight: .semibold, customImageSize: size * 0.58)
+                    .foregroundStyle(isDark ? palette.inkPrimary : tint)
+            } else if let symbolName {
+                Image(systemName: symbolName)
+                    .font(.system(size: size * 0.43, weight: .semibold))
+                    .foregroundStyle(isDark ? palette.inkPrimary : tint)
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: tint.opacity(isDark ? 0.25 : 0.14), radius: 8, y: 3)
+    }
+}
+
+private struct PorcelainHubStatusDot: View {
+    let palette: AppSkinPalette
+    let glaze: SettingsBentoGlaze
+    let isActive: Bool
+
+    var body: some View {
+        let tint = glaze.tintColor(palette: palette)
+        ZStack {
+            Circle()
+                .fill((isActive ? tint : palette.inkMuted).opacity(isActive ? 0.22 : 0.12))
+                .frame(width: 14, height: 14)
+            Circle()
+                .fill(isActive ? tint : palette.inkMuted.opacity(0.45))
+                .frame(width: 6, height: 6)
+        }
+    }
+}
+
+private struct PorcelainHubTileLabel: View {
+    let palette: AppSkinPalette
+    let glaze: SettingsBentoGlaze
+    let title: String
+    let subtitle: String
+    var symbolName: String? = nil
+    var slot: ThemeIconSlot? = nil
+    var isActive: Bool? = nil
+    var trailingSymbol: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                PorcelainHubMedallion(
+                    palette: palette,
+                    glaze: glaze,
+                    symbolName: symbolName,
+                    slot: slot
+                )
+                Spacer(minLength: 4)
+                if let isActive {
+                    PorcelainHubStatusDot(palette: palette, glaze: glaze, isActive: isActive)
+                        .padding(.top, 4)
+                } else if let trailingSymbol {
+                    Image(systemName: trailingSymbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.settingsSubtitleColor.opacity(0.7))
+                        .padding(.top, 6)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(palette.settingsTitleColor)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.settingsSubtitleColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .porcelainBentoCard(palette, glaze: glaze)
+    }
+}
+
+private struct PorcelainHubHeroLabel: View {
+    let palette: AppSkinPalette
+    let glaze: SettingsBentoGlaze
+    let title: String
+    let subtitle: String
+    var symbolName: String? = nil
+    var slot: ThemeIconSlot? = nil
+    var statusActive: Bool? = nil
+    var trailingBadge: String? = nil
+
+    var body: some View {
+        HStack(spacing: 14) {
+            PorcelainHubMedallion(
+                palette: palette,
+                glaze: glaze,
+                symbolName: symbolName,
+                slot: slot,
+                size: 46
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(palette.settingsTitleColor)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
+                    if let statusActive {
+                        Circle()
+                            .fill(statusActive ? glaze.tintColor(palette: palette) : palette.inkMuted.opacity(0.5))
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(palette.settingsSubtitleColor)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            if let trailingBadge {
+                Text(trailingBadge)
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(glaze.tintColor(palette: palette))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(glaze.tintColor(palette: palette).opacity(0.14), in: Capsule())
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(palette.settingsSubtitleColor.opacity(0.75))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .porcelainBentoCard(palette, glaze: glaze)
+    }
+}
+
+private struct PorcelainHubMiniTileLabel: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let palette: AppSkinPalette
+    let glaze: SettingsBentoGlaze
+    let title: String
+    let subtitle: String
+    var symbolName: String? = nil
+    var slot: ThemeIconSlot? = nil
+    var isActive: Bool = false
+
+    var body: some View {
+        let tint = glaze.tintColor(palette: palette)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if let slot {
+                    ThemeSlotIconView(slot: slot, size: 17, weight: .semibold, customImageSize: 22)
+                        .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
+                } else if let symbolName {
+                    Image(systemName: symbolName)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(colorScheme == .dark ? palette.inkPrimary : tint)
+                }
+                Spacer(minLength: 2)
+                if isActive {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 6, height: 6)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.settingsTitleColor)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(palette.settingsSubtitleColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .porcelainBentoCard(palette, glaze: glaze, cornerRadius: 20)
+    }
+}
+
+// MARK: - Level-2 Porcelain Bento Hub Pages (Cohesive with Level-1 新版卡 1)
 
 struct SettingsReadingAndLayoutHubView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -464,6 +692,11 @@ struct SettingsReadingAndLayoutHubView: View {
     @State private var eyeCare = EyeCareSettingsStore.shared
     @State private var showTypographySheet = false
 
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -471,62 +704,42 @@ struct SettingsReadingAndLayoutHubView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("正文与视觉")
-                VStack(spacing: 0) {
-                    Button {
-                        showTypographySheet = true
-                    } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsTypography,
-                            title: "默认正文排版与翻页",
-                            badge: "\(settings.activeFontDisplayName) \(Int(settings.fontSize))",
-                            accentBadge: true
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                // 1. Live Typography Specimen Hero Card (Warm Parchment-Amber Glaze)
+                AnyView(typographySpecimenHeroCard)
 
-                    Divider().opacity(0.28).padding(.leading, 44)
+                // 2. Eye-Care Inline-Toggle Card + Day/Night Automation Card
+                AnyView(
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
+                        eyeCareInteractiveCard
 
-                    NavigationLink { EyeCareSettingsView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsEyeCare,
-                            title: "护眼模式与墨水屏",
-                            badge: eyeCare.statusBadgeText,
-                            accentBadge: eyeCare.isEnabled
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                    Divider().opacity(0.28).padding(.leading, 44)
-
-                    NavigationLink { SceneAutomationSettingsView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsSceneAutomation,
-                            title: "昼夜自动换肤与布局",
-                            badge: SceneAutomationStore.shared.statusBadgeText,
-                            accentBadge: SceneAutomationStore.shared.isEnabled
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                    if UIDevice.current.userInterfaceIdiom == .pad {
-                        Divider().opacity(0.28).padding(.leading, 44)
-                        NavigationLink { IPadLayoutSettingsView() } label: {
-                            SettingsCompactRow(
+                        NavigationLink { SceneAutomationSettingsView() } label: {
+                            PorcelainHubTileLabel(
                                 palette: palette,
-                                systemImage: "ipad.landscape",
-                                title: "iPad 大屏布局与交互",
-                                badge: settings.ipadNavigationStyle.displayName
+                                glaze: .parchmentAmber,
+                                title: "昼夜自动换肤",
+                                subtitle: SceneAutomationStore.shared.statusBadgeText,
+                                slot: .settingsSceneAutomation,
+                                trailingSymbol: "chevron.right"
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
+                )
+
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    AnyView(
+                        NavigationLink { IPadLayoutSettingsView() } label: {
+                            PorcelainHubHeroLabel(
+                                palette: palette,
+                                glaze: .parchmentAmber,
+                                title: "iPad 大屏布局与交互",
+                                subtitle: settings.ipadNavigationStyle.displayName,
+                                symbolName: "ipad.landscape"
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+                    )
                 }
-                .padding(.horizontal, 14)
-                .groupedStudyCard(palette)
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
@@ -544,11 +757,86 @@ struct SettingsReadingAndLayoutHubView: View {
         }
     }
 
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(palette.inkMuted)
-            .padding(.horizontal, 4)
+    private var typographySpecimenHeroCard: some View {
+        Button {
+            showTypographySheet = true
+        } label: {
+            VStack(spacing: 14) {
+                HStack {
+                    Text("默认正文排版与翻页")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.settingsTitleColor)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.settingsSubtitleColor.opacity(0.75))
+                }
+
+                Text("初雪落京城")
+                    .font(.bookSerif(size: min(max(22, settings.fontSize + 6), 30), weight: .regular))
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.vertical, 6)
+
+                Text(
+                    String(
+                        format: "%@ %dpt · 行距 %.1f · 盘古之白",
+                        settings.activeFontDisplayName,
+                        Int(settings.fontSize),
+                        settings.lineSpacing
+                    )
+                )
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(palette.settingsSubtitleColor)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .porcelainBentoCard(palette, glaze: .parchmentAmber)
+        }
+        .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+    }
+
+    private var eyeCareInteractiveCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                NavigationLink { EyeCareSettingsView() } label: {
+                    PorcelainHubMedallion(
+                        palette: palette,
+                        glaze: .parchmentAmber,
+                        slot: .settingsEyeCare
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                Toggle("", isOn: Binding(
+                    get: { eyeCare.isEnabled },
+                    set: { eyeCare.isEnabled = $0 }
+                ))
+                .labelsHidden()
+                .tint(SettingsBentoGlaze.parchmentAmber.tintColor(palette: palette))
+            }
+
+            NavigationLink { EyeCareSettingsView() } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("护眼与墨水屏")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.settingsTitleColor)
+                        .lineLimit(1)
+                    Text(eyeCare.isEnabled ? eyeCare.statusBadgeText : "点击进入滤镜调节")
+                        .font(.caption2)
+                        .foregroundStyle(palette.settingsSubtitleColor)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+        .porcelainBentoCard(palette, glaze: .parchmentAmber)
     }
 }
 
@@ -557,6 +845,11 @@ struct SettingsSourcesHubView: View {
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Query private var bookSources: [BookSourceRecord]
+
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -569,46 +862,48 @@ struct SettingsSourcesHubView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("内容来源与接口")
-                VStack(spacing: 0) {
+                AnyView(
                     NavigationLink { BookSourceManagerView() } label: {
-                        SettingsCompactRow(
+                        PorcelainHubHeroLabel(
                             palette: palette,
-                            slot: .settingsSources,
+                            glaze: .celadonJade,
                             title: "开源书源 3.0",
-                            badge: "\(enabledSourcesCount) 启用",
-                            accentBadge: enabledSourcesCount > 0
+                            subtitle: "导入 Legado JSON、远程订阅、体检与调试",
+                            slot: .settingsSources,
+                            statusActive: enabledSourcesCount > 0,
+                            trailingBadge: "\(enabledSourcesCount) 启用"
                         )
                     }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+                )
 
-                    Divider().opacity(0.28).padding(.leading, 44)
+                AnyView(
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
+                        NavigationLink { OPDSCatalogListView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .celadonJade,
+                                title: "私有书库 OPDS",
+                                subtitle: "Calibre / Komga / HTTPS",
+                                slot: .settingsOPDS,
+                                trailingSymbol: "chevron.right"
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
-                    NavigationLink { OPDSCatalogListView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsOPDS,
-                            title: "私有书库 OPDS",
-                            badge: "HTTPS"
-                        )
+                        NavigationLink { CustomAPISettingsView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .celadonJade,
+                                title: "自有后端 API",
+                                subtitle: apiConfig.baseURL.isEmpty ? "未配置" : "已连接私有接口",
+                                slot: .settingsAPI,
+                                isActive: !apiConfig.baseURL.isEmpty
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                    Divider().opacity(0.28).padding(.leading, 44)
-
-                    NavigationLink { CustomAPISettingsView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsAPI,
-                            title: "自有后端 API",
-                            badge: apiConfig.baseURL.isEmpty ? "未配置" : "已连接",
-                            accentBadge: !apiConfig.baseURL.isEmpty
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-                }
-                .padding(.horizontal, 14)
-                .groupedStudyCard(palette)
+                )
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
@@ -619,13 +914,6 @@ struct SettingsSourcesHubView: View {
         .navigationTitle("书源与书库")
         .navigationBarTitleDisplayMode(.inline)
     }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(palette.inkMuted)
-            .padding(.horizontal, 4)
-    }
 }
 
 struct SettingsAudioAndCompanionHubView: View {
@@ -633,6 +921,11 @@ struct SettingsAudioAndCompanionHubView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
     @State private var aiCompanion = AIReadingCompanionStore.shared
+
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -644,60 +937,60 @@ struct SettingsAudioAndCompanionHubView: View {
             VStack(alignment: .leading, spacing: 14) {
                 sectionHeader("听书与智能伴读")
                 AnyView(
-                    VStack(spacing: 0) {
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
                         NavigationLink { TTSEngineConfigView() } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
+                                glaze: .twilightIndigo,
+                                title: "听书与 AI 语音",
+                                subtitle: ttsPlayer.selectedVoiceDisplayName,
                                 slot: .settingsTTS,
-                                title: "听书引擎与 AI 语音",
-                                badge: ttsPlayer.selectedVoiceDisplayName,
-                                accentBadge: ttsPlayer.engineConfig.activeEngine != .system
+                                isActive: ttsPlayer.engineConfig.activeEngine != .system
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
                         NavigationLink { AICompanionSettingsView() } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
-                                slot: .settingsAI,
+                                glaze: .twilightIndigo,
                                 title: "AI 伴读助手",
-                                badge: aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "未配置",
-                                accentBadge: aiCompanion.isConfigured
+                                subtitle: aiCompanion.isConfigured ? (modelBadge.isEmpty ? "已配置" : modelBadge) : "待配置模型",
+                                slot: .settingsAI,
+                                isActive: aiCompanion.isConfigured
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
-                    .padding(.horizontal, 14)
-                    .groupedStudyCard(palette)
                 )
 
                 sectionHeader("书房手账与摘录")
                 AnyView(
-                    VStack(spacing: 0) {
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
                         NavigationLink { ReadingStatsView() } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
-                                systemImage: "chart.bar.xaxis",
-                                title: "阅读手账与统计"
+                                glaze: .twilightIndigo,
+                                title: "阅读手账统计",
+                                subtitle: "月报 · 年报 · 时长",
+                                symbolName: "chart.bar.xaxis",
+                                trailingSymbol: "chevron.right"
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
                         NavigationLink { ReadingNotesLibraryView() } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
+                                glaze: .twilightIndigo,
+                                title: "书房摘录本",
+                                subtitle: "划线 · 声文 · 分镜",
                                 slot: .settingsNotes,
-                                title: "书房摘录与划线本"
+                                trailingSymbol: "chevron.right"
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
-                    .padding(.horizontal, 14)
-                    .groupedStudyCard(palette)
                 )
             }
             .padding(.horizontal, 18)
@@ -726,6 +1019,11 @@ struct SettingsRulesAndPurificationHubView: View {
     @State private var highlightRuleStore = HighlightRuleStore.shared
     @State private var contextualStore = ContextualTypesettingStore.shared
 
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -740,63 +1038,57 @@ struct SettingsRulesAndPurificationHubView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("文本净化与标注")
-                VStack(spacing: 0) {
-                    NavigationLink { ReplaceRulesView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsReplace,
-                            title: "正文净化规则",
-                            badge: "\(enabledReplaceCount) 启用",
-                            accentBadge: enabledReplaceCount > 0
-                        )
+                AnyView(
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
+                        NavigationLink { ReplaceRulesView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .plumLavender,
+                                title: "正文净化规则",
+                                subtitle: "\(enabledReplaceCount) 项启用",
+                                slot: .settingsReplace,
+                                isActive: enabledReplaceCount > 0
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
+
+                        NavigationLink { HighlightRulesView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .plumLavender,
+                                title: "正文高亮规则",
+                                subtitle: "\(highlightRuleStore.enabledCount) 项启用",
+                                slot: .settingsHighlight,
+                                isActive: highlightRuleStore.enabledCount > 0
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
+
+                        NavigationLink { ContextualTypesettingView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .plumLavender,
+                                title: "语境排版",
+                                subtitle: contextualStore.statusBadgeText(themePaper: readerPaper),
+                                slot: .settingsContextualTypesetting,
+                                isActive: activeContextual > 0
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
+
+                        NavigationLink { WebNovelSmartFormatSettingsView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .plumLavender,
+                                title: "网文智能排版",
+                                subtitle: WebNovelSmartFormatStore.shared.statusBadgeText,
+                                slot: .settingsSmartFormat,
+                                isActive: WebNovelSmartFormatStore.shared.isEnabled
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                    Divider().opacity(0.28).padding(.leading, 44)
-
-                    NavigationLink { HighlightRulesView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsHighlight,
-                            title: "正文高亮规则",
-                            badge: "\(highlightRuleStore.enabledCount) 启用",
-                            accentBadge: highlightRuleStore.enabledCount > 0
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-                }
-                .padding(.horizontal, 14)
-                .groupedStudyCard(palette)
-
-                sectionHeader("智能精排")
-                VStack(spacing: 0) {
-                    NavigationLink { ContextualTypesettingView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsContextualTypesetting,
-                            title: "语境排版",
-                            badge: contextualStore.statusBadgeText(themePaper: readerPaper),
-                            accentBadge: activeContextual > 0
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                    Divider().opacity(0.28).padding(.leading, 44)
-
-                    NavigationLink { WebNovelSmartFormatSettingsView() } label: {
-                        SettingsCompactRow(
-                            palette: palette,
-                            slot: .settingsSmartFormat,
-                            title: "网文智能排版净化",
-                            badge: WebNovelSmartFormatStore.shared.statusBadgeText,
-                            accentBadge: WebNovelSmartFormatStore.shared.isEnabled
-                        )
-                    }
-                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-                }
-                .padding(.horizontal, 14)
-                .groupedStudyCard(palette)
+                )
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
@@ -807,13 +1099,6 @@ struct SettingsRulesAndPurificationHubView: View {
         .navigationTitle("排版与净化")
         .navigationBarTitleDisplayMode(.inline)
     }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(palette.inkMuted)
-            .padding(.horizontal, 4)
-    }
 }
 
 struct SettingsCloudAndStorageHubView: View {
@@ -822,6 +1107,17 @@ struct SettingsCloudAndStorageHubView: View {
     @Environment(ThemeManager.self) private var themeManager
     @State private var cacheBytes: Int64 = 0
 
+    private let twoColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    private let threeColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
@@ -829,88 +1125,88 @@ struct SettingsCloudAndStorageHubView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("云同步与备份")
+                // 1. Guanye Cloud Space Hero Card (Ice-Sky Porcelain Glaze)
                 AnyView(
-                    VStack(spacing: 0) {
-                        NavigationLink { GuanyeCloudSpaceView() } label: {
-                            SettingsCompactRow(
-                                palette: palette,
-                                slot: .settingsICloud,
-                                title: "观页云空间",
-                                badge: ThemeStoreClient.shared.hubUser != nil ? "已登录" : "跨端同步",
-                                accentBadge: true
-                            )
-                        }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
-
-                        NavigationLink { CloudKitSyncSettingsView() } label: {
-                            SettingsCompactRow(
-                                palette: palette,
-                                slot: .settingsICloud,
-                                title: "iCloud 跨设备同步",
-                                badge: CloudKitSyncService.shared.isEnabled ? "已开启" : "未开启",
-                                accentBadge: CloudKitSyncService.shared.isEnabled
-                            )
-                        }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
-
-                        NavigationLink { WebDAVSettingsView() } label: {
-                            SettingsCompactRow(
-                                palette: palette,
-                                slot: .settingsWebDAV,
-                                title: "WebDAV 云备份",
-                                badge: "配置"
-                            )
-                        }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
-
-                        NavigationLink { LocalBackupTimeMachineView() } label: {
-                            SettingsCompactRow(
-                                palette: palette,
-                                slot: .settingsTimeMachine,
-                                title: "本地备份与时光机",
-                                badge: ".guanyebackup"
-                            )
-                        }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                    NavigationLink { GuanyeCloudSpaceView() } label: {
+                        PorcelainHubHeroLabel(
+                            palette: palette,
+                            glaze: .skySlate,
+                            title: "观页云空间",
+                            subtitle: ThemeStoreClient.shared.hubUser != nil ? "已登录 · 跨端同步" : "免配置邮箱验证码登录同步",
+                            symbolName: ThemeStoreClient.shared.hubUser != nil ? "checkmark.icloud.fill" : "icloud.fill",
+                            statusActive: ThemeStoreClient.shared.hubUser != nil
+                        )
                     }
-                    .padding(.horizontal, 14)
-                    .groupedStudyCard(palette)
+                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
                 )
 
-                sectionHeader("传书、下载与缓存")
+                // 2. 3-Column Other Backup Porcelain Mini-Cards
+                sectionHeader("其他备份")
                 AnyView(
-                    VStack(spacing: 0) {
-                        NavigationLink { WiFiTransferView() } label: {
-                            SettingsCompactRow(
+                    LazyVGrid(columns: threeColumns, spacing: 10) {
+                        NavigationLink { CloudKitSyncSettingsView() } label: {
+                            PorcelainHubMiniTileLabel(
                                 palette: palette,
-                                slot: .settingsWiFi,
-                                title: "局域网 Wi-Fi 传书",
-                                badge: "开启",
-                                accentBadge: true
+                                glaze: .skySlate,
+                                title: "iCloud",
+                                subtitle: CloudKitSyncService.shared.isEnabled ? "已开启" : "未开启",
+                                slot: .settingsICloud,
+                                isActive: CloudKitSyncService.shared.isEnabled
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
 
-                        Divider().opacity(0.28).padding(.leading, 44)
+                        NavigationLink { WebDAVSettingsView() } label: {
+                            PorcelainHubMiniTileLabel(
+                                palette: palette,
+                                glaze: .skySlate,
+                                title: "WebDAV",
+                                subtitle: "云备份",
+                                slot: .settingsWebDAV
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
+
+                        NavigationLink { LocalBackupTimeMachineView() } label: {
+                            PorcelainHubMiniTileLabel(
+                                palette: palette,
+                                glaze: .skySlate,
+                                title: "时光机",
+                                subtitle: "本地备份",
+                                slot: .settingsTimeMachine
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
+                    }
+                )
+
+                // 3. 2×2 Transfer, Offline & Cache Porcelain Bento Grid
+                sectionHeader("传书与缓存")
+                AnyView(
+                    LazyVGrid(columns: twoColumns, spacing: 12) {
+                        NavigationLink { WiFiTransferView() } label: {
+                            PorcelainHubTileLabel(
+                                palette: palette,
+                                glaze: .skySlate,
+                                title: "Wi-Fi 传书",
+                                subtitle: "局域网极速导书",
+                                slot: .settingsWiFi,
+                                trailingSymbol: "chevron.right"
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
                         NavigationLink { OfflineDownloadCenterView() } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
-                                slot: .settingsDownloads,
+                                glaze: .skySlate,
                                 title: "离线下载中心",
-                                badge: "队列"
+                                subtitle: "查看批量缓存队列",
+                                slot: .settingsDownloads,
+                                trailingSymbol: "chevron.right"
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
                         Menu {
                             ForEach(0...ReaderSettingsStore.maxChapterPreloadCount, id: \.self) { count in
@@ -926,32 +1222,29 @@ struct SettingsCloudAndStorageHubView: View {
                                 }
                             }
                         } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
+                                glaze: .skySlate,
+                                title: "章节预加载",
+                                subtitle: settings.chapterPreloadBadgeText,
                                 slot: .settingsChapterCache,
-                                title: "章节预加载缓存",
-                                badge: settings.chapterPreloadBadgeText,
-                                accentBadge: settings.chapterPreloadCount > 0,
-                                trailingIcon: "chevron.up.chevron.down",
-                                insideMenu: true
+                                trailingSymbol: "chevron.up.chevron.down"
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
-
-                        Divider().opacity(0.28).padding(.leading, 44)
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
 
                         NavigationLink { CacheStorageView() } label: {
-                            SettingsCompactRow(
+                            PorcelainHubTileLabel(
                                 palette: palette,
+                                glaze: .skySlate,
+                                title: "缓存与存储",
+                                subtitle: ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file),
                                 slot: .settingsStorage,
-                                title: "缓存与存储空间",
-                                badge: ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file)
+                                trailingSymbol: "chevron.right"
                             )
                         }
-                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.988))
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
-                    .padding(.horizontal, 14)
-                    .groupedStudyCard(palette)
                 )
             }
             .padding(.horizontal, 18)

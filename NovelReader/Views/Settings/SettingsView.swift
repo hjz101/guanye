@@ -59,6 +59,7 @@ struct SettingsView: View {
     @State private var cachedJournalStrip: JournalStripSummary?
     @State private var containerWidth: CGFloat = 390
     @State private var selectedSplitRoute: SettingsDetailRoute = .themeStudio
+    @State private var searchQuery: String = ""
 
     private var isSplitMode: Bool {
         AdaptiveLayoutMetrics.isWideSplitEligible(width: containerWidth)
@@ -233,15 +234,29 @@ struct SettingsView: View {
     }
 
     private func settingsScrollStage(journalStrip: JournalStripSummary) -> some View {
-        ScrollView {
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 11) {
-                headerAndBentoSection(journalStrip: journalStrip)
-                sourcesGroupSection
-                readingGroupSection
-                rulesGroupSection
-                syncStorageGroupSection
-                privacyGroupSection
-                colophonSection
+                headerAndBentoSection(journalStrip: journalStrip, showBentoCards: trimmedQuery.isEmpty)
+                if !trimmedQuery.isEmpty {
+                    SettingsSearchResultsList(
+                        query: trimmedQuery,
+                        palette: palette,
+                        onOpenTypographySheet: { showTypographySheet = true },
+                        routeLink: { route, item in
+                            settingsRouteLink(route) {
+                                SettingsSearchHitRow(item: item, palette: palette)
+                            }
+                        }
+                    )
+                } else {
+                    sourcesGroupSection
+                    readingGroupSection
+                    rulesGroupSection
+                    syncStorageGroupSection
+                    privacyGroupSection
+                    colophonSection
+                }
             }
             .animation(AppMotion.snappy, value: settings.chapterPreloadCount)
             .animation(AppMotion.snappy, value: eyeCare.isEnabled)
@@ -252,7 +267,7 @@ struct SettingsView: View {
         }
     }
 
-    private func headerAndBentoSection(journalStrip: JournalStripSummary) -> AnyView {
+    private func headerAndBentoSection(journalStrip: JournalStripSummary, showBentoCards: Bool) -> AnyView {
         AnyView(
             VStack(alignment: .leading, spacing: 11) {
                 // 1. Minimal Header + Quick Appearance Orb
@@ -297,6 +312,9 @@ struct SettingsView: View {
                 }
                 .padding(.top, 4)
 
+                SettingsInlineSearchBar(query: $searchQuery, palette: palette)
+
+                if showBentoCards {
                 // 2. Bento Top Strip: Reading Journal + 7-Day Mini Bar Chart (Direct to Stats)
                 settingsRouteLink(.readingStats) {
                     HStack(spacing: 12) {
@@ -330,6 +348,7 @@ struct SettingsView: View {
                 // 3. Unified Appearance & Theme Hero Card (consolidating Theme Studio, Asset Library & Launch Animations)
                 settingsRouteLink(.themeStudio) {
                     themeBentoTile
+                }
                 }
             }
         )

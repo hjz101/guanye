@@ -1493,7 +1493,10 @@ struct AICompanionChatWorkspaceView: View {
     }
 
     private func loadLinkedPrequelMemoryBlocks() -> [AIReadingContext.PrequelMemoryBlock] {
-        let linkedIDs = memoryStore.linkedPrequelBookIDs(for: book.id)
+        let linkedIDs = SeriesUniverseKnowledgeService.sharedSiblingBookIDs(
+            for: book.id,
+            memoryStore: memoryStore
+        )
         guard !linkedIDs.isEmpty else { return [] }
         let allBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
         let byID = Dictionary(uniqueKeysWithValues: allBooks.map { ($0.id, $0) })

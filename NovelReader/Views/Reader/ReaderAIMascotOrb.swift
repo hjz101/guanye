@@ -737,15 +737,18 @@ struct ReaderAIMascotOrbHostView: View {
               status.phase == .idle,
               activeReminder == nil else { return }
         let sample = currentChapterParagraphs.prefix(40).joined(separator: "\n")
-        if let hit = ForeshadowingStore.shared.matchingPendingClues(
+        let allBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        let booksByID = Dictionary(allBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let hit = SeriesUniverseKnowledgeService.matchingPendingCluesAcrossUniverse(
             for: book.id,
             inChapterText: sample,
-            currentChapterIndex: chapterIndex
+            currentChapterIndex: chapterIndex,
+            booksByID: booksByID
         ).first {
             shownEchoChapters.insert(chapterIndex)
             cancelIdleDock()
             isDockedHalfHidden = false
-            echoedClue = hit
+            echoedClue = hit.clue
         }
     }
 

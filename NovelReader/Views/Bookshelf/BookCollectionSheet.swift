@@ -71,7 +71,8 @@ struct BookCollectionSheet: View {
                             store.createCollection(
                                 name: updated.name,
                                 tagline: updated.tagline,
-                                memberBookIDs: updated.memberBookIDs
+                                memberBookIDs: updated.memberBookIDs,
+                                sharesCompanionKnowledge: updated.sharesCompanionKnowledge
                             )
                         } else {
                             store.updateCollection(updated)
@@ -158,6 +159,12 @@ struct BookCollectionSheet: View {
                     .padding(.vertical, 3)
                     .background(palette.accent.opacity(0.12), in: Capsule())
 
+                if collection.sharesCompanionKnowledge {
+                    Label("AI 宇宙互通", systemImage: "sparkles")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
                 Text("合集时长 \(summary.totalReadingMinutes) 分钟")
                     .font(.caption2)
                     .foregroundStyle(palette.inkSecondary)
@@ -231,6 +238,7 @@ private struct BookCollectionEditorSheet: View {
     @State private var name: String
     @State private var tagline: String
     @State private var selectedBookIDs: [UUID]
+    @State private var sharesCompanionKnowledge: Bool
 
     let originalID: UUID
     let isNew: Bool
@@ -245,6 +253,7 @@ private struct BookCollectionEditorSheet: View {
         _name = State(initialValue: collection.name)
         _tagline = State(initialValue: collection.tagline)
         _selectedBookIDs = State(initialValue: collection.memberBookIDs)
+        _sharesCompanionKnowledge = State(initialValue: collection.sharesCompanionKnowledge)
     }
 
     private var palette: AppSkinPalette {
@@ -259,6 +268,18 @@ private struct BookCollectionEditorSheet: View {
                         .studyListRow(palette)
                     TextField("时间线简介（可选）", text: $tagline)
                         .studyListRow(palette)
+                    Toggle(isOn: $sharesCompanionKnowledge) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("共享 AI 伴读宇宙知识库")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("系列书之间自动互通人物志、世界观设定与跨部伏笔回响（严格防剧透）")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                    .studyListRow(palette)
                 }
 
                 Section("勾选加入书架作品（按勾选顺序排时间线）") {
@@ -311,7 +332,8 @@ private struct BookCollectionEditorSheet: View {
                             id: originalID,
                             name: name,
                             tagline: tagline,
-                            memberBookIDs: selectedBookIDs
+                            memberBookIDs: selectedBookIDs,
+                            sharesCompanionKnowledge: sharesCompanionKnowledge
                         ))
                         dismiss()
                     }

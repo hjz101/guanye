@@ -180,6 +180,8 @@ struct BookAIArchiveDetailView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
+                SeriesUniverseSharedArchiveCard(book: book, palette: palette)
+
                 sectionTabBar
 
                 activeSectionContent

@@ -8,14 +8,20 @@ struct BookCollectionItem: Identifiable, Codable, Equatable, Sendable {
     var name: String
     var tagline: String
     var memberBookIDs: [UUID]
+    var sharesCompanionKnowledge: Bool
     var createdAt: Date
     var updatedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, tagline, memberBookIDs, sharesCompanionKnowledge, createdAt, updatedAt
+    }
 
     init(
         id: UUID = UUID(),
         name: String,
         tagline: String = "",
         memberBookIDs: [UUID] = [],
+        sharesCompanionKnowledge: Bool = true,
         createdAt: Date = .now,
         updatedAt: Date = .now
     ) {
@@ -23,8 +29,20 @@ struct BookCollectionItem: Identifiable, Codable, Equatable, Sendable {
         self.name = name
         self.tagline = tagline
         self.memberBookIDs = memberBookIDs
+        self.sharesCompanionKnowledge = sharesCompanionKnowledge
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        tagline = try c.decodeIfPresent(String.self, forKey: .tagline) ?? ""
+        memberBookIDs = try c.decodeIfPresent([UUID].self, forKey: .memberBookIDs) ?? []
+        sharesCompanionKnowledge = try c.decodeIfPresent(Bool.self, forKey: .sharesCompanionKnowledge) ?? true
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }
 }
 
@@ -59,7 +77,12 @@ final class BookCollectionStore {
     }
 
     @discardableResult
-    func createCollection(name: String, tagline: String = "", memberBookIDs: [UUID]) -> BookCollectionItem {
+    func createCollection(
+        name: String,
+        tagline: String = "",
+        memberBookIDs: [UUID],
+        sharesCompanionKnowledge: Bool = true
+    ) -> BookCollectionItem {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var deduped: [UUID] = []
         for id in memberBookIDs where !deduped.contains(id) {
@@ -68,7 +91,8 @@ final class BookCollectionStore {
         let item = BookCollectionItem(
             name: cleanName.isEmpty ? "未命名作品合集" : cleanName,
             tagline: tagline.trimmingCharacters(in: .whitespacesAndNewlines),
-            memberBookIDs: deduped
+            memberBookIDs: deduped,
+            sharesCompanionKnowledge: sharesCompanionKnowledge
         )
         collections.insert(item, at: 0)
         persist()
@@ -107,6 +131,19 @@ final class BookCollectionStore {
 
     func collections(containing bookID: UUID) -> [BookCollectionItem] {
         collections.filter { $0.memberBookIDs.contains(bookID) }
+    }
+
+    /// Returns deduplicated sibling book IDs in all shared-universe collections containing `bookID`.
+    func sharedUniverseBookIDs(for bookID: UUID) -> [UUID] {
+        var result: [UUID] = []
+        var seen: Set<UUID> = [bookID]
+        for col in collections where col.sharesCompanionKnowledge && col.memberBookIDs.contains(bookID) {
+            for memberID in col.memberBookIDs where !seen.contains(memberID) {
+                seen.insert(memberID)
+                result.append(memberID)
+            }
+        }
+        return result
     }
 
     /// Computes unified multi-media progress & combined reading minutes for a collection.

@@ -78,10 +78,15 @@ final class ForeshadowingStore {
     private let storageFileURL: URL
     private(set) var clues: [ForeshadowingClue] = []
 
-    private init() {
-        let baseDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = baseDir.appendingPathComponent("GuanyeStudyData", isDirectory: true)
+    init(storageDirectory: URL? = nil) {
+        let dir: URL
+        if let storageDirectory {
+            dir = storageDirectory
+        } else {
+            let baseDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            dir = baseDir.appendingPathComponent("GuanyeStudyData", isDirectory: true)
+        }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         storageFileURL = dir.appendingPathComponent("foreshadowing_clues.json")
         load()
@@ -141,9 +146,10 @@ final class ForeshadowingStore {
         ]
         let separators = CharacterSet.alphanumerics.inverted
 
-        func anchorTokens(for clue: ForeshadowingClue) -> [String] {
+        func anchorTokens(for clue: ForeshadowingClue) -> (all: [String], quoted: Set<String>) {
             var tokens: [String] = []
             var seen: Set<String> = []
+            var quoted: Set<String> = []
             // 1. Prefer explicitly quoted terms (「...」, 《...》, “...”) from note/excerpt.
             let combined = "\(clue.note) \(clue.excerpt)"
             if let quoteRegex = try? NSRegularExpression(pattern: #"[「『《“"【]([^」』》”"】]{2,8})[」』》”"】]"#) {
@@ -152,6 +158,7 @@ final class ForeshadowingStore {
                     let t = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
                     if t.count >= 2, !stopWords.contains(t), !seen.contains(t) {
                         seen.insert(t)
+                        quoted.insert(t)
                         tokens.append(t)
                     }
                 }
@@ -179,17 +186,17 @@ final class ForeshadowingStore {
                 }
                 if tokens.count >= 8 { break }
             }
-            return tokens
+            return (tokens, quoted)
         }
 
         return clues.filter { clue in
             guard clue.status == .pending, clue.chapterIndex < currentChapterIndex else { return false }
             let anchors = anchorTokens(for: clue)
-            guard !anchors.isEmpty else { return false }
+            guard !anchors.all.isEmpty else { return false }
             var strongHit = false
             var shortHits = 0
-            for token in anchors where chapterText.contains(token) {
-                if token.count >= 3 {
+            for token in anchors.all where chapterText.contains(token) {
+                if token.count >= 3 || anchors.quoted.contains(token) {
                     strongHit = true
                     break
                 } else {

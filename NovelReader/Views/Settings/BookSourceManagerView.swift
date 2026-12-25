@@ -309,6 +309,9 @@ struct BookSourceManagerView: View {
                 .disabled(isImporting)
             }
         }
+        .task {
+            await autoRefreshStaleSubscriptionsIfNeeded()
+        }
         .onDisappear {
             healthTask?.cancel()
         }
@@ -639,8 +642,16 @@ struct BookSourceManagerView: View {
                 }
                 .studyListRow(palette)
 
+                if !subscriptionStore.subscriptions.isEmpty {
+                    Toggle("进入时自动拉取超 24 小时订阅", isOn: $subscriptionStore.autoRefreshEnabled)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .tint(palette.accent)
+                        .studyListRow(palette)
+                }
+
                 ForEach(subscriptionStore.subscriptions) { sub in
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(sub.name)
                                 .font(.caption.weight(.semibold))
@@ -654,8 +665,27 @@ struct BookSourceManagerView: View {
                                     .font(.system(size: 10).monospacedDigit())
                                     .foregroundStyle(palette.inkSecondary)
                             }
+                            if let err = sub.lastErrorMessage, !err.isEmpty {
+                                Text("上次失败：\(err)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(palette.destructiveInk)
+                                    .lineLimit(2)
+                            }
                         }
                         Spacer(minLength: 4)
+                        Button {
+                            Task { await refreshSingleSubscription(sub) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.accent)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(subscriptionStore.isRefreshing)
+                        .accessibilityLabel("拉取更新订阅 \(sub.name)")
+
                         Button(role: .destructive) {
                             requestDeleteSubscription(sub)
                         } label: {

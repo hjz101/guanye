@@ -143,6 +143,27 @@ extension BookSourceManagerView {
         statusBanner = "订阅更新完成（成功 \(summary.updatedSubscriptions) / 失败 \(summary.failedSubscriptions)）：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条，保留本地修改 \(summary.skippedSources) 条。"
     }
 
+    func refreshSingleSubscription(_ sub: BookSourceSubscription) async {
+        let summary = await subscriptionStore.refreshOne(
+            subscriptionID: sub.id,
+            into: modelContext,
+            existingRecords: sources
+        )
+        if summary.failedSubscriptions > 0 {
+            let reason = subscriptionStore.subscriptions.first(where: { $0.id == sub.id })?.lastErrorMessage ?? "网络或格式错误"
+            statusBanner = "订阅「\(sub.name)」拉取失败：\(reason)"
+        } else {
+            statusBanner = "订阅「\(sub.name)」已更新：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条，保留本地修改 \(summary.skippedSources) 条。"
+        }
+    }
+
+    func autoRefreshStaleSubscriptionsIfNeeded() async {
+        let summary = await subscriptionStore.refreshStaleIfNeeded(into: modelContext, existingRecords: sources)
+        if summary.updatedSubscriptions > 0 && (summary.insertedSources > 0 || summary.updatedSources > 0) {
+            statusBanner = "已自动更新 \(summary.updatedSubscriptions) 个到期订阅：新增 \(summary.insertedSources) 条，更新 \(summary.updatedSources) 条。"
+        }
+    }
+
     func setAllEnabled(_ enabled: Bool) {
         for rec in filteredSources {
             rec.enabled = enabled

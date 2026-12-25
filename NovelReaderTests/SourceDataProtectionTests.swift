@@ -256,6 +256,53 @@ struct SourceDataProtectionTests {
         let remainingURLs = Set(try context.fetch(FetchDescriptor<BookSourceRecord>()).map(\.sourceURL))
         #expect(remainingURLs == ["https://shared.test", "https://local.test"])
     }
+
+    @Test func subscriptionRefreshOnePreservesLocalGroupAndTracksErrorsAndStaleAutoRefresh() async throws {
+        let sharedDefaults = defaults()
+        let context = try context()
+        let response = SubscriptionResponse(LegadoBookSource(bookSourceUrl: "https://keepgroup.test", bookSourceName: "V1", bookSourceGroup: "默认组"))
+        let store = BookSourceSubscriptionStore(defaults: sharedDefaults, fetch: { url in
+            if url.absoluteString.contains("broken") {
+                throw URLError(.notConnectedToInternet)
+            }
+            return try JSONEncoder().encode([response.source])
+        })
+        let goodSub = try #require(store.addSubscription(name: "好源", urlString: "https://good.test/sources.json"))
+        let badSub = try #require(store.addSubscription(name: "断网源", urlString: "https://broken.test/sources.json"))
+
+        // Initial pull of goodSub only
+        let s1 = await store.refreshOne(subscriptionID: goodSub.id, into: context, existingRecords: [])
+        #expect(s1.insertedSources == 1)
+        let record = try #require(try context.fetch(FetchDescriptor<BookSourceRecord>()).first)
+        record.groupName = "我的精选"
+        record.enabled = false
+        try context.save()
+
+        // Remote updates name & group; refreshOne preserves user's custom groupName & enabled state
+        response.source = LegadoBookSource(bookSourceUrl: "https://keepgroup.test", bookSourceName: "V2", bookSourceGroup: "远端新组")
+        let s2 = await store.refreshOne(subscriptionID: goodSub.id, into: context, existingRecords: [record])
+        #expect(s2.updatedSources == 1)
+        #expect(record.name == "V2")
+        #expect(record.groupName == "我的精选")
+        #expect(record.enabled == false)
+
+        // Broken subscription records lastErrorMessage
+        let sBad = await store.refreshOne(subscriptionID: badSub.id, into: context, existingRecords: [record])
+        #expect(sBad.failedSubscriptions == 1)
+        #expect(store.subscriptions.first(where: { $0.id == badSub.id })?.lastErrorMessage?.isEmpty == false)
+
+        // Stale auto-refresh skips when disabled, runs when enabled
+        let skipped = await store.refreshStaleIfNeeded(into: context, existingRecords: [record], maxAgeSeconds: 0)
+        #expect(skipped.updatedSubscriptions == 0)
+        store.autoRefreshEnabled = true
+        let ran = await store.refreshStaleIfNeeded(
+            into: context,
+            existingRecords: [record],
+            maxAgeSeconds: 60,
+            now: Date().addingTimeInterval(120)
+        )
+        #expect(ran.updatedSubscriptions == 1)
+    }
 }
 
 @MainActor

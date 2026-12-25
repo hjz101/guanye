@@ -10,19 +10,22 @@ struct BookSourceSubscription: Identifiable, Codable, Hashable, Sendable {
     var urlString: String
     var lastUpdatedAt: Date?
     var lastSourceCount: Int
+    var lastErrorMessage: String? = nil
 
     init(
         id: UUID = UUID(),
         name: String,
         urlString: String,
         lastUpdatedAt: Date? = nil,
-        lastSourceCount: Int = 0
+        lastSourceCount: Int = 0,
+        lastErrorMessage: String? = nil
     ) {
         self.id = id
         self.name = name
         self.urlString = urlString
         self.lastUpdatedAt = lastUpdatedAt
         self.lastSourceCount = lastSourceCount
+        self.lastErrorMessage = lastErrorMessage
     }
 }
 
@@ -35,6 +38,7 @@ final class BookSourceSubscriptionStore {
     private enum Keys {
         static let subscriptions = "legado.sourceSubscriptions.v1"
         static let appliedJSON = "legado.sourceSubscriptions.appliedJSON.v1"
+        static let autoRefresh = "legado.sourceSubscriptions.autoRefresh.v1"
     }
 
     struct RefreshSummary: Sendable {
@@ -60,6 +64,13 @@ final class BookSourceSubscriptionStore {
         }
     }
     var isRefreshing = false
+    var autoRefreshEnabled: Bool = false {
+        didSet {
+            if !isHydrating {
+                defaults.set(autoRefreshEnabled, forKey: Keys.autoRefresh)
+            }
+        }
+    }
 
     init(
         defaults: UserDefaults = .standard,
@@ -139,10 +150,43 @@ final class BookSourceSubscriptionStore {
 
     /// Fetches all saved subscriptions and merges decoded `LegadoBookSource` entries by `bookSourceUrl`.
     func refreshAll(into modelContext: ModelContext, existingRecords: [BookSourceRecord]) async -> RefreshSummary {
-        guard !isRefreshing, !subscriptions.isEmpty else { return .empty }
+        await refresh(subscriptions: subscriptions, into: modelContext, existingRecords: existingRecords)
+    }
+
+    /// Fetches a single saved subscription by ID and merges incrementally.
+    func refreshOne(
+        subscriptionID: UUID,
+        into modelContext: ModelContext,
+        existingRecords: [BookSourceRecord]
+    ) async -> RefreshSummary {
+        guard let target = subscriptions.first(where: { $0.id == subscriptionID }) else { return .empty }
+        return await refresh(subscriptions: [target], into: modelContext, existingRecords: existingRecords)
+    }
+
+    /// Automatically refreshes subscriptions older than `maxAgeSeconds` when `autoRefreshEnabled` is on.
+    func refreshStaleIfNeeded(
+        into modelContext: ModelContext,
+        existingRecords: [BookSourceRecord],
+        maxAgeSeconds: TimeInterval = 24 * 3600,
+        now: Date = .now
+    ) async -> RefreshSummary {
+        guard autoRefreshEnabled, !isRefreshing, !subscriptions.isEmpty else { return .empty }
+        let stale = subscriptions.filter { sub in
+            guard let last = sub.lastUpdatedAt else { return true }
+            return now.timeIntervalSince(last) >= maxAgeSeconds
+        }
+        guard !stale.isEmpty else { return .empty }
+        return await refresh(subscriptions: stale, into: modelContext, existingRecords: existingRecords)
+    }
+
+    private func refresh(
+        subscriptions requestedSubscriptions: [BookSourceSubscription],
+        into modelContext: ModelContext,
+        existingRecords: [BookSourceRecord]
+    ) async -> RefreshSummary {
+        guard !isRefreshing, !requestedSubscriptions.isEmpty else { return .empty }
         isRefreshing = true
         defer { isRefreshing = false }
-        let requestedSubscriptions = subscriptions
         var okSubs = 0
         var failSubs = 0
         var inserted = 0
@@ -153,6 +197,10 @@ final class BookSourceSubscriptionStore {
             guard !Task.isCancelled else { break }
             guard subscriptions.contains(where: { $0.id == subscription.id && $0.urlString == subscription.urlString }) else { continue }
             guard let url = URL(string: subscription.urlString) else {
+                if let idx = subscriptions.firstIndex(where: { $0.id == subscription.id }) {
+                    subscriptions[idx].lastErrorMessage = "无效的订阅链接"
+                    persist()
+                }
                 failSubs += 1
                 continue
             }
@@ -194,10 +242,14 @@ final class BookSourceSubscriptionStore {
                             continue
                         }
                         nextBaseline[src.bookSourceUrl] = rawDigest
-                        guard existing.rawJSON != rawJSON || existing.name != src.bookSourceName || existing.groupName != (src.bookSourceGroup ?? "") else { continue }
+                        // Preserve user-customized non-empty local groupName while updating remote fields.
+                        let preservedGroup = existing.groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? (src.bookSourceGroup ?? "")
+                            : existing.groupName
+                        guard existing.rawJSON != rawJSON || existing.name != src.bookSourceName || existing.groupName != preservedGroup else { continue }
                         previousValues.append((existing, existing.name, existing.groupName, existing.rawJSON, existing.updatedAt))
                         existing.name = src.bookSourceName
-                        existing.groupName = src.bookSourceGroup ?? ""
+                        existing.groupName = preservedGroup
                         existing.rawJSON = rawJSON
                         existing.updatedAt = .now
                         subscriptionUpdated += 1
@@ -234,12 +286,17 @@ final class BookSourceSubscriptionStore {
                 appliedJSON[subscription.id.uuidString] = nextBaseline
                 subscriptions[currentIndex].lastUpdatedAt = .now
                 subscriptions[currentIndex].lastSourceCount = uniqueSources.count
+                subscriptions[currentIndex].lastErrorMessage = nil
                 inserted += insertedRecords.count
                 updated += subscriptionUpdated
                 skipped += subscriptionSkipped
                 okSubs += 1
                 persist()
             } catch {
+                if let idx = subscriptions.firstIndex(where: { $0.id == subscription.id }) {
+                    subscriptions[idx].lastErrorMessage = error.localizedDescription
+                    persist()
+                }
                 failSubs += 1
             }
         }
@@ -258,6 +315,7 @@ final class BookSourceSubscriptionStore {
     }
 
     private func load() {
+        autoRefreshEnabled = defaults.bool(forKey: Keys.autoRefresh)
         var needsCompaction = false
         if let data = defaults.data(forKey: Keys.appliedJSON),
            var decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {

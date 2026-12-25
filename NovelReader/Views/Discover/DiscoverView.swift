@@ -450,8 +450,7 @@ struct DiscoverView: View {
                 NavigationLink {
                     BooklistPlazaView()
                 } label: {
-                    Image(systemName: "text.book.closed")
-                        .font(.system(size: 14, weight: .semibold))
+                    ThemeSlotIconView(slot: .discoverBooklistPlaza, size: 14, weight: .semibold, customImageSize: 20)
                         .foregroundStyle(palette.accent)
                         .frame(width: 40, height: 38)
                         .contentShape(Circle())

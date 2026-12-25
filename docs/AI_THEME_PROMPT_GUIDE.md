@@ -1,6 +1,6 @@
 # 观页（NovelReader）全量自定义主题 AI 生成与创作指南（Schema v5）
 
-> 本文档严格对照 **观页 v0.3.0+** 源码编写：`ThemePack` (**Schema v5**)、`ThemeSurfaceTokens`、`ThemeNineSlice`、`ReaderCSSStyleSheet`、`ReaderCSSBoxRenderer`、`ReaderSVGRenderer`、`ThemeIconSlot`（**74 槽位 / 5 分组 + 4 态 Tab 图标**）、`AmbientSoundStore`、`JournalWidgetDefinition`（手帐小组件）、`LaunchAnimationStore`（`.guanyesplash`）、`LoadingAnimationStore`（`.guanyeloader` / `customSticker`）、`ThemeArchiveService`（`.qtheme` / `.qthemeset` / `.qipreset`）与 `ExternalThemeImportAdapter`（`.red` / `.qitheme` / `.styles`）。
+> 本文档严格对照 **观页 v0.3.16+** 源码编写：`ThemePack` (**Schema v5**)、`ThemeSurfaceTokens`、`ThemeNineSlice`、`PorcelainBentoCardSurface`（设置中心 & 主题工坊琉璃微光 Bento 卡片引擎）、`ReaderCSSStyleSheet`、`ReaderCSSBoxRenderer`、`ReaderSVGRenderer`、`ThemeIconSlot`（**100 槽位 / 5 分组 + 4 态 Tab 图标**）、`AmbientSoundStore`、`JournalWidgetDefinition`（手帐小组件）、`LaunchAnimationStore`（`.guanyesplash`）、`LoadingAnimationStore`（`.guanyeloader` / `customSticker`）、`ThemeArchiveService`（`.qtheme` / `.qthemeset` / `.qipreset`）、`ThemeHubWeb`（在线主题广场 https://themes.huaiju.xyz）与 `ExternalThemeImportAdapter`（`.red` / `.qitheme` / `.styles`）。
 >
 > **核心视觉创作铁律：所有视觉部件必须深度贴合主题形象，绝不允许用单调线条、普通直角框或通用符号敷衍！**
 > 技术分工采用 **「CSS 为骨架与动效层（优先） × 透明底 PNG 贴纸为主题主体插画层 × 具象 SVG 为轻量辅助层」**：
@@ -29,7 +29,8 @@
 3. **「CSS 骨架 × 透明底 PNG 贴纸插画 × SVG 辅助」三维分工**：
    - **CSS 负责骨架与动效（优先）**：用原生 CSS 编写卡片盒模型、液态玻璃渐变、圆角阴影、字体排版、定位缩放、`.dark` / `@media (prefers-color-scheme: dark)` 日夜切换与 `@keyframes` 动画。
    - **透明底 PNG 贴纸负责主体形象（核心必选）**：围绕主题生成一整套**画风完全一致（线稿粗细、笔触质感、配色、光影统一）的真透明背景 PNG（RGBA 透明通道，严禁白底、灰底或假棋盘格底，主体占画布 80%–90%）**，并全部嵌入到以下 7 大视觉位：
-     1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 6 Tab + 书架/发现/手帐顶栏与书架菜单 + 阅读器 HUD + 伴读形象 + 听书控制台 + 设置高频入口，完整支持 90 槽位）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
+     1) **全站交互图标（`iconOverrides` + `assets/icon_*.png`）**：核心槽位（至少底部 6 Tab + 书架/发现/伴读/手帐顶栏与菜单 + 阅读器 HUD + 伴读形象 + 听书/播客/字幕控制台 + 设置中心与外观工坊高频入口，完整支持 **100 槽位**）均配透明底主题贴纸 PNG（`128×128` 或 `256×256`，设 `"useOriginalColors": true`）；未画图槽位填合法 iOS SF Symbols。
+     2) **琉璃微光 Bento 卡片自动让位与主题融合（v0.3.16+）**：设置页一级 Bento、5 个二级中心页与主题工坊全部基于 `.studyCard(palette)` 渲染。当主题自带全局壁纸（`backgroundImageFilename`/`darkBackgroundImageFilename`）、`settingsCard.customCSS`/`ornamentCSS`、九宫格或卡片底图时，默认宋瓷釉色自动让位、状态点与徽章对齐主题 `accent`，且命中自定义图标槽位的透明 PNG 贴纸**自动去除背后异色圆底**，确保主题视觉 100% 纯粹。
      2) **卡片角花 / 顶边装饰（`settingsCard.ornamentCSS`）**：在 `.card-ornament` 中通过 `background-image: url("data:image/png;base64,...")` 嵌入压缩后的透明底主题角标贴纸（如角色探头、云朵小杯、花枝印章、武器徽记；推荐 `96–160px`、`10–35 KB`，必须写 `background-size: contain; background-position: center; background-repeat: no-repeat;` 防止拉伸；可选为 `.dark .card-ornament` 替换深色版贴纸）。
      3) **图标底座（`settingsCard.iconBadgeCSS`）**：用 CSS 柔光渐变/描边或透明 PNG 主题徽章底座，烘托未替换为 PNG 的系统符号图标。
      4) **章节标题插画（`chapterTitleCSS`）**：CSS 控制眉题 `.chapter-kicker` 与主标题字体/间距，同时用 `background-image: url("data:image/png;base64,...")` + `background-size: 132px 114px; background-position: bottom center; background-repeat: no-repeat; padding-bottom: 122px;` 在标题下方/上方放置一张透明底主题插画贴纸（推荐 `240–320px`，`18–55 KB`）。
@@ -85,7 +86,7 @@
 | :--- | :--- | :--- | :--- |
 | **1. 卡片盒模型（底色/描边/阴影）** | 刺眼纯黑/纯白实色块 | **`settingsCard.customCSS`**（液态玻璃渐变、柔和描边、圆角、`.dark` 适配）；特殊边框可配 `nineSlice` 九宫格 | 同左（纯 CSS 零开销、120Hz） |
 | **2. 卡片角花 / 顶边装饰** | 只画 `border-top`+`border-right` 直角线或 `✦` | **`settingsCard.ornamentCSS`** 内嵌透明底主题角标/顶边贴纸 PNG（`background-image: url("data:image/png;base64,...")` + `background-size: contain`，支持 `.dark` 换图） | `ornamentCSS` 内嵌**具象主题多层彩色 SVG**（云朵/花枝/萌宠探头/古印，非折角线） |
-| **3. 图标底座 & 全站 90 图标** | 全部裸系统符号不换样式 | **全站核心槽位用透明底 PNG 贴纸**（`assets/icon_*.png`，`useOriginalColors: true`）；其余 SF Symbol 槽位用 **`settingsCard.iconBadgeCSS`**（柔和玻璃/渐变或透明 PNG 底座框） | `iconOverrides` 选贴合气质的 SF Symbol + `iconBadgeCSS` 定制主题色渐变/印章底座 |
+| **3. 图标底座 & 全站 100 图标** | 全部裸系统符号不换样式 | **全站核心槽位用透明底 PNG 贴纸**（`assets/icon_*.png`，`useOriginalColors: true`，Bento 卡片命中自定义图标时自动隐藏异色圆底）；其余 SF Symbol 槽位用 **`settingsCard.iconBadgeCSS`**（柔和玻璃/渐变或透明 PNG 底座框） | `iconOverrides` 选贴合气质的 SF Symbol + `iconBadgeCSS` 定制主题色渐变/印章底座 |
 | **4. 章节标题** | 仅一条 `border-bottom` 横线 | **`chapterTitleCSS`**：CSS 眉题/字体排版 + `background-image: url("data:image/png;base64,...")` 放置透明底主题插画（如角色礼盒、山水卷轴、花环，底部或顶部居中） | `chapterTitleCSS`：CSS 排版 + 具象主题多层 SVG 插画（非单调菱形线） |
 | **5. 段评气泡** | 单调单色椭圆胶囊 | **`commentBubbleCSS`**：浅/深双模透明底主题异形气泡 PNG（如云朵耳/花瓣/星月/竹简牌）+ `commentStyle` 固定宽高与文字偏移微调 | `commentBubbleCSS`：具象主题异形轮廓多层 SVG 气泡 + `svg-cap-insets` |
 | **6. 神评卡片 / 章末热评栏** | 仅一根左竖条 | **`godCommentCSS` / `chapterBar.customCSS`**：CSS 液态玻璃渐变卡片 + 右下/右上角透明底主题小角标 PNG | CSS 渐变卡片 + 具象主题角花 SVG（`chapterBar.decorationSVG` 或 CSS 嵌入） |
@@ -342,7 +343,9 @@
 - **`.qtheme` 透明贴纸主题包（强烈推荐）**：把统一手绘/插画风格的透明底 PNG 放进 `assets/` 并填纯文件名到 `imageFilename`（彩色贴纸必须设 **`"useOriginalColors": true`**，单色剪影随主题强调色才设 `false`）；底部 6 个 Tab 槽位（含新增 `tabAICompanion` 伴读）均支持 **4 态 PNG**（浅未选 / 浅选中 / 深未选 / 深选中），推荐 `128×128px` 或 `256×256px` 且图案占画布 `80%–90%`。
 - **纯 JSON / 未画图槽位**：填真实存在的 iOS SF Symbols `symbolName`（严禁编造不存在的符号名如 `compass`/`anchor`/`scroll`，填错会自动回退默认符号），图片字段置 `null` 或省略；**未填写的槽位自动保持默认图标，100% 兼容旧主题包**。
 
-### 全量 90 个精确 Key（按 5 大分组）
+### 全量 100 个精确 Key（按 5 大分组）
+
+> **旧主题包向下兼容兜底（v0.3.16+）**：`settingsCloudSpace` 未填时自动继承 `settingsICloud`，`settingsReadingStats` / `tabJournal` 继承 `bookshelfStats`，`themeOnlineStore` 继承 `themeImportPack`，`themeVibeBundle` 继承 `settingsLaunchAnimation`。新创作主题建议 100 个槽位独立配置。
 
 | 分组 | 精确 Key | 界面位置 | 默认 SF Symbol |
 | :--- | :--- | :--- | :--- |
@@ -352,7 +355,7 @@
 | | `tabJournal` | 手账 | `chart.bar.xaxis` |
 | | `tabSettings` | 设置 | `gearshape` |
 | | `tabSearch` | 搜索 | `magnifyingglass` |
-| **2. 书架·发现·手帐（27）** | `bookshelfImport` | 书架顶部导入菜单按钮 | `plus` |
+| **2. 书架·发现·手帐（30）** | `bookshelfImport` | 书架顶部导入菜单按钮 | `plus` |
 | | `bookshelfImportFile` | 书架 `+` 菜单 · 从文件导入书籍/主题/书源 | `folder.badge.plus` |
 | | `bookshelfWebArticle` | 书架 `+` 菜单 · 收录网页长文 | `globe.badge.chevron.backward` |
 | | `bookshelfRadar` | 书架菜单 · 追更雷达 | `dot.radiowaves.left.and.right` |
@@ -375,11 +378,14 @@
 | | `discoverTasteFilter` | 发现页口味画像与防雷 | `slider.horizontal.3` |
 | | `discoverSort` | 发现页聚合书源排序 | `arrow.up.arrow.down` |
 | | `discoverManage` | 发现页管理书源 | `slider.horizontal.3` |
+| | `discoverBooklistPlaza` | 发现页顶栏 · 书荒广场社区书单 | `text.book.closed` |
+| | `companionKnowledgeBrain` | AI 伴读顶栏 · 全库 AI 知识大脑与语义检索 | `brain.head.profile` |
+| | `companionAddBook` | AI 伴读顶栏 · 为书架书籍新建 AI 档案 | `plus` |
 | | `journalAddWidget` | 手帐添加小组件 | `plus` |
 | | `journalEditLayout` | 手帐编辑布局 | `square.grid.2x2` |
 | | `journalTools` | 手帐工具箱菜单 | `sparkles.rectangle.stack` |
 | | `journalCalendar` | 手帐阅读日历开关 | `calendar` |
-| **3. 阅读与听书（21）** | `readerBack` | 阅读页返回 | `chevron.left` |
+| **3. 阅读与听书（23）** | `readerBack` | 阅读页返回 | `chevron.left` |
 | | `readerAutoPage` | 自动翻页 | `play.circle` |
 | | `readerSearch` | 书内搜索 | `magnifyingglass` |
 | | `readerSourceSwitch` | 切换书源 | `arrow.triangle.2.circlepath` |
@@ -400,36 +406,43 @@
 | | `audioAmbient` | 听书控制台 · 伴读白噪音 | `waveform` |
 | | `audioSleepTimer` | 听书控制台 · 睡眠定时 | `moon.zzz` |
 | | `audioTOC` | 听书控制台 · 剧集/目录 | `list.bullet` |
-| **4. 设置功能入口（24）** | `settingsTheme` | 外观与主题 | `paintpalette` |
+| | `audioPodcast` | AI 档案 / 听书 · 双人 AI 播客导读 | `mic.and.signal.meter.fill` |
+| | `audioSubtitles` | 短剧 / 听书 · 端侧语音实时字幕 | `captions.bubble` |
+| **4. 设置功能入口（27）** | `settingsTheme` | 外观与主题 | `paintpalette` |
 | | `settingsSources` | 开源书源 3.0 | `doc.text.magnifyingglass` |
 | | `settingsAPI` | 自有后端 API | `server.rack` |
 | | `settingsOPDS` | 私有书库 OPDS | `books.vertical.circle` |
 | | `settingsTypography` | 默认正文排版与翻页 | `textformat.size` |
-| | `settingsEyeCare` | 护眼模式 | `eye.circle` |
+| | `settingsEyeCare` | 护眼与墨水屏 | `eye.circle` |
+| | `settingsIPadLayout` | iPad 大屏布局与交互 | `ipad.landscape` |
 | | `settingsSceneAutomation` | 昼夜自动换肤与布局 | `sun.and.horizon.fill` |
 | | `settingsLaunchAnimation` | 启动、加载与白噪音 | `sparkles.tv` |
 | | `settingsTTS` | 听书引擎与 AI 语音 | `headphones` |
 | | `settingsAI` | AI 伴读助手 | `sparkles` |
-| | `settingsNotes` | 书房摘录与划线本 | `quote.opening` |
+| | `settingsReadingStats` | 阅读手账统计（月报/年报/时长） | `chart.bar.xaxis` |
+| | `settingsNotes` | 书房摘录本（划线/声文/分镜） | `quote.opening` |
 | | `settingsReplace` | 正文净化规则 | `wand.and.stars` |
 | | `settingsHighlight` | 正文高亮规则 | `highlighter` |
 | | `settingsContextualTypesetting` | 语境排版 | `sparkles.rectangle.stack` |
 | | `settingsSmartFormat` | 网文智能排版净化 | `text.alignleft` |
+| | `settingsCloudSpace` | 观页云空间跨端同步 | `icloud.and.arrow.up` |
 | | `settingsICloud` | iCloud 跨设备同步 | `icloud.fill` |
-| | `settingsWebDAV` | WebDAV 云备份 | `externaldrive.badge.icloud` |
-| | `settingsTimeMachine` | 本地时光机快照 | `clock.arrow.circlepath` |
+| | `settingsWebDAV` | WebDAV 增量云备份 | `externaldrive.badge.icloud` |
+| | `settingsTimeMachine` | 本地备份与时光机 | `clock.arrow.circlepath` |
 | | `settingsWiFi` | 局域网 Wi-Fi 传书 | `wifi` |
 | | `settingsDownloads` | 离线下载中心 | `arrow.down.circle` |
-| | `settingsChapterCache` | 章节缓存 | `square.stack.3d.down.right` |
+| | `settingsChapterCache` | 章节预加载与缓存 | `square.stack.3d.down.right` |
 | | `settingsStorage` | 缓存与存储空间 | `internaldrive` |
 | | `settingsPrivacy` | 书房隐私锁 | `faceid` |
 | | `settingsLogs` | 诊断与运行日志 | `stethoscope` |
-| **5. 外观与主题目录（12）** | `themeSwitcher` | 主题切换 | `square.grid.2x2.fill` |
+| **5. 外观与主题目录（14）** | `themeSwitcher` | 主题切换 | `square.grid.2x2.fill` |
+| | `themeOnlineStore` | 在线主题广场（https://themes.huaiju.xyz） | `sparkles.rectangle.stack` |
 | | `themeReaderStyle` | 阅读界面 | `book.pages` |
 | | `themeTabIcons` | Tab 栏与全站图标 | `app.badge.checkmark` |
+| | `themeVibeBundle` | 启动、加载与白噪音氛围套件 | `waveform.and.mic` |
 | | `themeBookshelfCover` | 书架与默认封面 | `books.vertical` |
 | | `themePageWallpaper` | 页面壁纸与混色光晕 | `photo.on.rectangle.angled` |
-| | `themeCardAppearance` | 卡片背景与九宫格 | `rectangle.3.group` |
+| | `themeCardAppearance` | 卡片背景与九宫格（含 Bento 实时预览） | `rectangle.3.group` |
 | | `themeGlobalFont` | 全局字体 | `textformat` |
 | | `themeAssetLibrary` | 主题素材库 | `photo.stack` |
 | | `themePhotoWizard` | 照片一键生成主题 | `wand.and.stars` |
@@ -726,7 +739,7 @@
 
 ## 八、完整参考模板（Schema v5 · 主题具象装饰全量示例）
 
-> 以下 `theme.json` 为 100% 合法可直接粘贴导入的 Schema v5 示例（示范**云朵晴空主题**如何用 CSS 骨架搭配具象云朵星芒角花、云朵异形段评气泡、晴空章节标题插画与 90 全槽位；在制作全量 `.qtheme` 压缩包时，将下例 CSS 中的 `data:image/svg+xml,...` 替换为压缩后的**透明底主题 PNG** `data:image/png;base64,...`，并将 `iconOverrides.*.imageFilename` 指向 `assets/icon_*.png` 且设 `"useOriginalColors": true` 即可）：
+> 以下 `theme.json` 为 100% 合法可直接粘贴导入的 Schema v5 示例（示范**云朵晴空主题**如何用 CSS 骨架搭配具象云朵星芒角花、云朵异形段评气泡、晴空章节标题插画与 100 全槽位；在制作全量 `.qtheme` 压缩包时，将下例 CSS 中的 `data:image/svg+xml,...` 替换为压缩后的**透明底主题 PNG** `data:image/png;base64,...`，并将 `iconOverrides.*.imageFilename` 指向 `assets/icon_*.png` 且设 `"useOriginalColors": true` 即可）：
 
 ```json
 {
@@ -920,6 +933,9 @@
     "discoverTasteFilter": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
     "discoverSort": { "symbolName": "arrow.up.arrow.down", "imageFilename": null, "useOriginalColors": false },
     "discoverManage": { "symbolName": "slider.horizontal.3", "imageFilename": null, "useOriginalColors": false },
+    "discoverBooklistPlaza": { "symbolName": "text.book.closed", "imageFilename": null, "useOriginalColors": false },
+    "companionKnowledgeBrain": { "symbolName": "brain.head.profile", "imageFilename": null, "useOriginalColors": false },
+    "companionAddBook": { "symbolName": "plus", "imageFilename": null, "useOriginalColors": false },
     "journalAddWidget": { "symbolName": "plus.circle.fill", "imageFilename": null, "useOriginalColors": false },
     "journalEditLayout": { "symbolName": "square.grid.2x2", "imageFilename": null, "useOriginalColors": false },
     "journalTools": { "symbolName": "sparkles.rectangle.stack", "imageFilename": null, "useOriginalColors": false },
@@ -945,21 +961,26 @@
     "audioAmbient": { "symbolName": "waveform", "imageFilename": null, "useOriginalColors": false },
     "audioSleepTimer": { "symbolName": "moon.zzz", "imageFilename": null, "useOriginalColors": false },
     "audioTOC": { "symbolName": "list.bullet", "imageFilename": null, "useOriginalColors": false },
+    "audioPodcast": { "symbolName": "mic.and.signal.meter.fill", "imageFilename": null, "useOriginalColors": false },
+    "audioSubtitles": { "symbolName": "captions.bubble", "imageFilename": null, "useOriginalColors": false },
     "settingsTheme": { "symbolName": "paintpalette.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsSources": { "symbolName": "doc.text.magnifyingglass", "imageFilename": null, "useOriginalColors": false },
     "settingsAPI": { "symbolName": "server.rack", "imageFilename": null, "useOriginalColors": false },
     "settingsOPDS": { "symbolName": "books.vertical.circle", "imageFilename": null, "useOriginalColors": false },
     "settingsTypography": { "symbolName": "character.book.closed.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsEyeCare": { "symbolName": "eye.circle.fill", "imageFilename": null, "useOriginalColors": false },
+    "settingsIPadLayout": { "symbolName": "ipad.landscape", "imageFilename": null, "useOriginalColors": false },
     "settingsSceneAutomation": { "symbolName": "sun.and.horizon.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsLaunchAnimation": { "symbolName": "sparkles.tv", "imageFilename": null, "useOriginalColors": false },
     "settingsTTS": { "symbolName": "headphones.circle.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsAI": { "symbolName": "sparkles", "imageFilename": null, "useOriginalColors": false },
+    "settingsReadingStats": { "symbolName": "chart.bar.xaxis", "imageFilename": null, "useOriginalColors": false },
     "settingsNotes": { "symbolName": "quote.opening", "imageFilename": null, "useOriginalColors": false },
     "settingsReplace": { "symbolName": "wand.and.stars", "imageFilename": null, "useOriginalColors": false },
     "settingsHighlight": { "symbolName": "highlighter", "imageFilename": null, "useOriginalColors": false },
     "settingsContextualTypesetting": { "symbolName": "sparkles.rectangle.stack", "imageFilename": null, "useOriginalColors": false },
     "settingsSmartFormat": { "symbolName": "text.alignleft", "imageFilename": null, "useOriginalColors": false },
+    "settingsCloudSpace": { "symbolName": "icloud.and.arrow.up", "imageFilename": null, "useOriginalColors": false },
     "settingsICloud": { "symbolName": "icloud.fill", "imageFilename": null, "useOriginalColors": false },
     "settingsWebDAV": { "symbolName": "externaldrive.badge.icloud", "imageFilename": null, "useOriginalColors": false },
     "settingsTimeMachine": { "symbolName": "clock.arrow.circlepath", "imageFilename": null, "useOriginalColors": false },
@@ -970,8 +991,10 @@
     "settingsPrivacy": { "symbolName": "faceid", "imageFilename": null, "useOriginalColors": false },
     "settingsLogs": { "symbolName": "stethoscope", "imageFilename": null, "useOriginalColors": false },
     "themeSwitcher": { "symbolName": "square.grid.2x2.fill", "imageFilename": null, "useOriginalColors": false },
+    "themeOnlineStore": { "symbolName": "sparkles.rectangle.stack", "imageFilename": null, "useOriginalColors": false },
     "themeReaderStyle": { "symbolName": "book.pages", "imageFilename": null, "useOriginalColors": false },
     "themeTabIcons": { "symbolName": "app.badge.checkmark", "imageFilename": null, "useOriginalColors": false },
+    "themeVibeBundle": { "symbolName": "waveform.and.mic", "imageFilename": null, "useOriginalColors": false },
     "themeBookshelfCover": { "symbolName": "books.vertical", "imageFilename": null, "useOriginalColors": false },
     "themePageWallpaper": { "symbolName": "photo.on.rectangle.angled", "imageFilename": null, "useOriginalColors": false },
     "themeCardAppearance": { "symbolName": "rectangle.3.group", "imageFilename": null, "useOriginalColors": false },

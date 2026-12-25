@@ -348,8 +348,8 @@ struct SettingsBentoDashboardView: View {
                     PorcelainHubMedallion(
                         palette: palette,
                         glaze: .skySlate,
-                        symbolName: data.cloudSignedIn ? "checkmark.icloud.fill" : "icloud.fill",
-                        slot: .settingsICloud,
+                        symbolName: data.cloudSignedIn ? "checkmark.icloud.fill" : "icloud.and.arrow.up",
+                        slot: .settingsCloudSpace,
                         size: 40
                     )
                 }
@@ -467,7 +467,7 @@ struct PorcelainHubMedallion: View {
     var body: some View {
         let isDark = colorScheme == .dark
         let pack = themeManager.effectivePack(for: colorScheme)
-        let hasCustomSlotIcon = slot.map { pack.iconOverrides[$0.rawValue] != nil } ?? false
+        let hasCustomSlotIcon = slot?.resolvedOverride(in: pack) != nil
         let tint = glaze.tintColor(palette: palette)
 
         if hasCustomSlotIcon, let slot {
@@ -753,7 +753,7 @@ struct SettingsReadingAndLayoutHubView: View {
                                 glaze: .parchmentAmber,
                                 title: "iPad 大屏布局与交互",
                                 subtitle: settings.ipadNavigationStyle.displayName,
-                                symbolName: "ipad.landscape"
+                                slot: .settingsIPadLayout
                             )
                         }
                         .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
@@ -992,7 +992,7 @@ struct SettingsAudioAndCompanionHubView: View {
                                 glaze: .twilightIndigo,
                                 title: "阅读手账统计",
                                 subtitle: "月报 · 年报 · 时长",
-                                symbolName: "chart.bar.xaxis",
+                                slot: .settingsReadingStats,
                                 trailingSymbol: "chevron.right"
                             )
                         }
@@ -1155,7 +1155,8 @@ struct SettingsCloudAndStorageHubView: View {
                             subtitle: backupCoordinator.cloudSpaceIsBusy
                                 ? "后台同步中…"
                                 : (ThemeStoreClient.shared.hubUser != nil ? "已登录 · 跨端同步" : "免配置邮箱验证码登录同步"),
-                            symbolName: ThemeStoreClient.shared.hubUser != nil ? "checkmark.icloud.fill" : "icloud.fill",
+                            symbolName: ThemeStoreClient.shared.hubUser != nil ? "checkmark.icloud.fill" : "icloud.and.arrow.up",
+                            slot: .settingsCloudSpace,
                             statusActive: backupCoordinator.cloudSpaceIsBusy || ThemeStoreClient.shared.hubUser != nil
                         )
                     }

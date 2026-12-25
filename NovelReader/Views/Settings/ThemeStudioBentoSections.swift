@@ -235,7 +235,7 @@ struct ThemeStudioBentoBodyView: View {
                             glaze: .roseAccent,
                             title: "在线主题广场",
                             subtitle: storeSummary,
-                            slot: .themeImportPack,
+                            slot: .themeOnlineStore,
                             isActive: hasStoreUpdates ? true : nil
                         )
                     }
@@ -601,7 +601,7 @@ struct ThemeStudioIconsMotionHubView: View {
                                 glaze: .roseAccent,
                                 title: "启动、加载与白噪音",
                                 subtitle: LaunchAnimationStore.shared.statusBadgeText(forThemePackID: pack.id),
-                                slot: .settingsLaunchAnimation,
+                                slot: .themeVibeBundle,
                                 isActive: LaunchAnimationStore.shared.isEnabled
                             )
                         }

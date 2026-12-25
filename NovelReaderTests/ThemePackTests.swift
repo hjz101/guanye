@@ -652,8 +652,8 @@ struct ThemePackTests {
         #expect(reloaded.readerPackID == "builtin.warmIvoryGlass")
         #expect(reloaded.effectiveReaderPack(for: .light).id == "builtin.warmIvoryGlass")
 
-        // All 90 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
-        #expect(ThemeIconSlot.allCases.count == 90)
+        // All 100 app-wide icon slots are registered across 5 groups and every default SF Symbol is valid
+        #expect(ThemeIconSlot.allCases.count == 100)
         for group in ThemeIconGroup.allCases {
             #expect(!ThemeIconSlot.slots(in: group).isEmpty)
         }
@@ -665,10 +665,17 @@ struct ThemePackTests {
             #expect(bundledGuide.contains("`\(slot.rawValue)`"), "AI_THEME_PROMPT_GUIDE.md missing icon slot \(slot.rawValue)")
         }
 
-        // Verify tabJournal falls back to legacy bookshelfStats and invalid AI-hallucinated SF Symbols never go blank
+        // Verify newer slots fall back to matching legacy slots and invalid AI-hallucinated SF Symbols never go blank
         var legacyPack = ThemePack(name: "旧主题兜底")
         legacyPack.iconOverrides[ThemeIconSlot.bookshelfStats.rawValue] = ThemeIconOverride(symbolName: "calendar")
+        legacyPack.iconOverrides[ThemeIconSlot.settingsICloud.rawValue] = ThemeIconOverride(symbolName: "cloud.fill")
+        legacyPack.iconOverrides[ThemeIconSlot.themeImportPack.rawValue] = ThemeIconOverride(symbolName: "tray.and.arrow.down")
+        legacyPack.iconOverrides[ThemeIconSlot.settingsLaunchAnimation.rawValue] = ThemeIconOverride(symbolName: "film.fill")
         #expect(ThemeIconSlot.tabJournal.resolvedSymbolName(in: legacyPack) == "calendar")
+        #expect(ThemeIconSlot.settingsReadingStats.resolvedSymbolName(in: legacyPack) == "calendar")
+        #expect(ThemeIconSlot.settingsCloudSpace.resolvedSymbolName(in: legacyPack) == "cloud.fill")
+        #expect(ThemeIconSlot.themeOnlineStore.resolvedSymbolName(in: legacyPack) == "tray.and.arrow.down")
+        #expect(ThemeIconSlot.themeVibeBundle.resolvedSymbolName(in: legacyPack) == "film.fill")
 
         var invalidPack = ThemePack(name: "AI错名兜底")
         invalidPack.iconOverrides[ThemeIconSlot.tabJournal.rawValue] = ThemeIconOverride(symbolName: "not.a.real.sf.symbol.xyz")

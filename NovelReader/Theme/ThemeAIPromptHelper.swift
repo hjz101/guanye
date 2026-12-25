@@ -16,7 +16,8 @@ enum ThemeAIPromptHelper {
 1. **禁止简单线条应付**：卡片角花（`ornamentCSS`）、顶边装饰、章节标题（`chapterTitleCSS`）、段评气泡（`commentBubbleCSS`）、神评卡片（`godCommentCSS`）、启幕启动动画与加载动画**一律禁止**只用普通直角折线、单调横线、空白圆圈或通用字符（如 `✦`）敷衍！所有装饰必须围绕我指定的主题形象/IP/意象定制；**严禁在主题包中附带阅读手帐小组件（不要生成 `widgets/*.guanyewidget.json`）**。
 2. **分工原则（CSS 为骨架与动效 × 透明底 PNG 贴纸为主体插画 × 具象 SVG 为兜底）**：
    - **若你支持生图/抠图/打包 `.qtheme` 压缩包（强烈推荐）**：请生成一整套统一画风的**真透明背景 PNG 贴纸（RGBA 透明通道，无白底/假棋盘格，主体占画布 80%–90%）**，并全部落地：
-     * 全站 \(slotCount) 个图标槽位中核心图标放 `assets/icon_*.png`（`useOriginalColors: true`）；
+     * 全站 \(slotCount) 个图标槽位（含书荒广场 `discoverBooklistPlaza`、AI 知识大脑 `companionKnowledgeBrain`、双人播客 `audioPodcast`、实时字幕 `audioSubtitles`、观页云空间 `settingsCloudSpace`、在线主题广场 `themeOnlineStore`、动效氛围套件 `themeVibeBundle` 等）中核心图标放 `assets/icon_*.png`（`useOriginalColors: true`，设置 Bento 卡片命中自定义图标时会自动去掉异色圆底）；
+     * `settingsCard` 支持琉璃微光 Bento 卡片皮肤：主题自带全局壁纸、九宫格、贴图或 `settingsCard.customCSS`/`ornamentCSS` 时，系统宋瓷釉色自动让位、徽章对齐主题主色；
      * `ornamentCSS` / `iconBadgeCSS` / `chapterTitleCSS` / `commentBubbleCSS`（浅深双模）/ `godCommentCSS` 均支持 `background-image: url("data:image/png;base64,..."); background-size: contain; background-repeat: no-repeat;`（气泡可配 `commentStyle.bubbleWidth`/`bubbleHeight`/`bubbleTextOffsetX`/`bubbleTextOffsetY` 精调数字居中）；
      * 启幕动画（`splash/*.guanyesplash`）支持 `<img src="data:image/png;base64,...">` + CSS `@keyframes`；
      * 加载动画（`loader/*.guanyeloader`）首选 `kind: "customSticker"`（透明 PNG `mediaBase64` + `stickerMotion: "bounce"|"pulse"|"spin"`）或 `animatedImage` 透明动图。

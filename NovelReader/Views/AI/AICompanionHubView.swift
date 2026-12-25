@@ -258,8 +258,7 @@ struct AICompanionHubView: View {
                 Button {
                     showKnowledgeBrain = true
                 } label: {
-                    Image(systemName: "brain.head.profile")
-                        .font(.system(size: 15, weight: .semibold))
+                    ThemeSlotIconView(slot: .companionKnowledgeBrain, size: 15, weight: .semibold, customImageSize: 21)
                         .foregroundStyle(palette.accent)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())
@@ -270,8 +269,7 @@ struct AICompanionHubView: View {
                 Button {
                     showAddBookSheet = true
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
+                    ThemeSlotIconView(slot: .companionAddBook, size: 16, weight: .semibold, customImageSize: 21)
                         .foregroundStyle(palette.inkPrimary)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())

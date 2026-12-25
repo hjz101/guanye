@@ -252,7 +252,11 @@ struct BookAIArchiveDetailView: View {
                     Button {
                         showPodcastSheet = true
                     } label: {
-                        Label("双人 AI 播客导读（可听音频）", systemImage: "mic.and.signal.meter.fill")
+                        Label {
+                            Text("双人 AI 播客导读（可听音频）")
+                        } icon: {
+                            ThemeSlotIconView(slot: .audioPodcast, size: 15, weight: .semibold, customImageSize: 18)
+                        }
                     }
 
                     Divider()

@@ -864,8 +864,7 @@ struct VideoPlayerView: View {
                     showSubtitleAndCacheSheet = true
                     scheduleHUDAutoHide()
                 } label: {
-                    Image(systemName: "captions.bubble")
-                        .font(.system(size: 16, weight: .semibold))
+                    ThemeSlotIconView(slot: .audioSubtitles, size: 16, weight: .semibold, customImageSize: 22)
                         .foregroundStyle(AppSkinPalette.media.ink)
                 }
                 .accessibilityLabel("外挂字幕与离线缓存")

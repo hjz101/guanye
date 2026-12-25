@@ -45,6 +45,9 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case discoverTasteFilter
     case discoverSort
     case discoverManage
+    case discoverBooklistPlaza
+    case companionKnowledgeBrain
+    case companionAddBook
     case journalAddWidget
     case journalEditLayout
     case journalTools
@@ -72,23 +75,28 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case audioAmbient
     case audioSleepTimer
     case audioTOC
+    case audioPodcast
+    case audioSubtitles
 
-    // Settings Rows (all Level-1 entries independently themeable, 24)
+    // Settings Rows (all Level-1 & Level-2 entries independently themeable, 27)
     case settingsTheme
     case settingsSources
     case settingsAPI
     case settingsOPDS
     case settingsTypography
     case settingsEyeCare
+    case settingsIPadLayout
     case settingsSceneAutomation
     case settingsLaunchAnimation
     case settingsTTS
     case settingsAI
+    case settingsReadingStats
     case settingsNotes
     case settingsReplace
     case settingsHighlight
     case settingsContextualTypesetting
     case settingsSmartFormat
+    case settingsCloudSpace
     case settingsICloud
     case settingsWebDAV
     case settingsTimeMachine
@@ -99,10 +107,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
     case settingsPrivacy
     case settingsLogs
 
-    // Theme Studio Directory Rows (12)
+    // Theme Studio Directory Rows (14)
     case themeSwitcher
+    case themeOnlineStore
     case themeReaderStyle
     case themeTabIcons
+    case themeVibeBundle
     case themeBookshelfCover
     case themePageWallpaper
     case themeCardAppearance
@@ -126,21 +136,23 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
              .bookshelfBlindBox, .bookshelfHealthCheck, .bookshelfBatchCover,
              .bookshelfFattenGoal, .bookshelfBatchManage, .bookshelfPrivateVault,
              .discoverFilter, .discoverTasteFilter, .discoverSort, .discoverManage,
+             .discoverBooklistPlaza, .companionKnowledgeBrain, .companionAddBook,
              .journalAddWidget, .journalEditLayout, .journalTools, .journalCalendar:
             return .bookshelf
         case .readerBack, .readerAutoPage, .readerSearch, .readerSourceSwitch, .readerBookmark,
              .readerTOC, .readerComments, .readerTTS, .readerNight, .readerTypography,
              .readerAI, .aiMascotAvatar, .readerHighlight, .readerMore, .readerSplitCompanion, .readerRefresh,
-             .audioVoiceEngine, .audioEnhance, .audioAmbient, .audioSleepTimer, .audioTOC:
+             .audioVoiceEngine, .audioEnhance, .audioAmbient, .audioSleepTimer, .audioTOC,
+             .audioPodcast, .audioSubtitles:
             return .readerHUD
         case .settingsTheme, .settingsSources, .settingsAPI, .settingsOPDS,
-             .settingsTypography, .settingsEyeCare, .settingsSceneAutomation, .settingsLaunchAnimation,
-             .settingsTTS, .settingsAI, .settingsNotes,
+             .settingsTypography, .settingsEyeCare, .settingsIPadLayout, .settingsSceneAutomation, .settingsLaunchAnimation,
+             .settingsTTS, .settingsAI, .settingsReadingStats, .settingsNotes,
              .settingsReplace, .settingsHighlight, .settingsContextualTypesetting, .settingsSmartFormat,
-             .settingsICloud, .settingsWebDAV, .settingsTimeMachine, .settingsWiFi,
+             .settingsCloudSpace, .settingsICloud, .settingsWebDAV, .settingsTimeMachine, .settingsWiFi,
              .settingsDownloads, .settingsChapterCache, .settingsStorage, .settingsPrivacy, .settingsLogs:
             return .settings
-        case .themeSwitcher, .themeReaderStyle, .themeTabIcons, .themeBookshelfCover,
+        case .themeSwitcher, .themeOnlineStore, .themeReaderStyle, .themeTabIcons, .themeVibeBundle, .themeBookshelfCover,
              .themePageWallpaper, .themeCardAppearance, .themeGlobalFont, .themeAssetLibrary,
              .themePhotoWizard, .themeImportPack, .themeLiveBridge, .themeAIGuide:
             return .themeStudio
@@ -178,6 +190,9 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .discoverTasteFilter: return "口味防雷"
         case .discoverSort: return "书源排序"
         case .discoverManage: return "发现管理"
+        case .discoverBooklistPlaza: return "书荒广场"
+        case .companionKnowledgeBrain: return "AI 知识大脑"
+        case .companionAddBook: return "新建 AI 档案"
         case .journalAddWidget: return "添加组件"
         case .journalEditLayout: return "编辑手账"
         case .journalTools: return "手账工具箱"
@@ -203,21 +218,26 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .audioAmbient: return "伴读白噪音"
         case .audioSleepTimer: return "睡眠定时"
         case .audioTOC: return "听书目录"
+        case .audioPodcast: return "双人 AI 播客"
+        case .audioSubtitles: return "实时语音字幕"
         case .settingsTheme: return "主题工坊"
         case .settingsSources: return "开源书源"
         case .settingsAPI: return "自有 API"
         case .settingsOPDS: return "私有书库 OPDS"
         case .settingsTypography: return "默认排版"
         case .settingsEyeCare: return "护眼模式"
+        case .settingsIPadLayout: return "iPad 大屏布局"
         case .settingsSceneAutomation: return "昼夜自动换肤"
         case .settingsLaunchAnimation: return "启动动画"
         case .settingsTTS: return "听书语音"
         case .settingsAI: return "AI 伴读"
+        case .settingsReadingStats: return "阅读手账统计"
         case .settingsNotes: return "摘录划线"
         case .settingsReplace: return "净化规则"
         case .settingsHighlight: return "高亮规则"
         case .settingsContextualTypesetting: return "语境排版"
         case .settingsSmartFormat: return "网文智能排版"
+        case .settingsCloudSpace: return "观页云空间"
         case .settingsICloud: return "iCloud 同步"
         case .settingsWebDAV: return "WebDAV 备份"
         case .settingsTimeMachine: return "本地备份与时光机"
@@ -228,8 +248,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsPrivacy: return "隐私锁"
         case .settingsLogs: return "诊断日志"
         case .themeSwitcher: return "主题切换"
+        case .themeOnlineStore: return "在线主题广场"
         case .themeReaderStyle: return "阅读界面"
         case .themeTabIcons: return "底栏与图标"
+        case .themeVibeBundle: return "启动加载与白噪音"
         case .themeBookshelfCover: return "书架与封面"
         case .themePageWallpaper: return "页面壁纸"
         case .themeCardAppearance: return "卡片九宫格"
@@ -273,6 +295,9 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .discoverTasteFilter: return "slider.horizontal.3"
         case .discoverSort: return "arrow.up.arrow.down"
         case .discoverManage: return "slider.horizontal.3"
+        case .discoverBooklistPlaza: return "text.book.closed"
+        case .companionKnowledgeBrain: return "brain.head.profile"
+        case .companionAddBook: return "plus"
         case .journalAddWidget: return "plus"
         case .journalEditLayout: return "square.grid.2x2"
         case .journalTools: return "sparkles.rectangle.stack"
@@ -298,21 +323,26 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .audioAmbient: return "waveform"
         case .audioSleepTimer: return "moon.zzz"
         case .audioTOC: return "list.bullet"
+        case .audioPodcast: return "mic.and.signal.meter.fill"
+        case .audioSubtitles: return "captions.bubble"
         case .settingsTheme: return "paintpalette"
         case .settingsSources: return "doc.text.magnifyingglass"
         case .settingsAPI: return "server.rack"
         case .settingsOPDS: return "books.vertical.circle"
         case .settingsTypography: return "textformat.size"
         case .settingsEyeCare: return "eye.circle"
+        case .settingsIPadLayout: return "ipad.landscape"
         case .settingsSceneAutomation: return "sun.and.horizon.fill"
         case .settingsLaunchAnimation: return "sparkles.tv"
         case .settingsTTS: return "headphones"
         case .settingsAI: return "sparkles"
+        case .settingsReadingStats: return "chart.bar.xaxis"
         case .settingsNotes: return "quote.opening"
         case .settingsReplace: return "wand.and.stars"
         case .settingsHighlight: return "highlighter"
         case .settingsContextualTypesetting: return "sparkles.rectangle.stack"
         case .settingsSmartFormat: return "text.alignleft"
+        case .settingsCloudSpace: return "icloud.and.arrow.up"
         case .settingsICloud: return "icloud.fill"
         case .settingsWebDAV: return "externaldrive.badge.icloud"
         case .settingsTimeMachine: return "clock.arrow.circlepath"
@@ -323,8 +353,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
         case .settingsPrivacy: return "faceid"
         case .settingsLogs: return "stethoscope"
         case .themeSwitcher: return "square.grid.2x2.fill"
+        case .themeOnlineStore: return "sparkles.rectangle.stack"
         case .themeReaderStyle: return "book.pages"
         case .themeTabIcons: return "app.badge.checkmark"
+        case .themeVibeBundle: return "waveform.and.mic"
         case .themeBookshelfCover: return "books.vertical"
         case .themePageWallpaper: return "photo.on.rectangle.angled"
         case .themeCardAppearance: return "rectangle.3.group"
@@ -397,6 +429,12 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["arrow.up.arrow.down", "arrow.up.arrow.down.circle", "list.number", "line.3.horizontal.decrease"]
         case .discoverManage:
             return ["slider.horizontal.3", "switch.2", "gearshape", "ellipsis.circle"]
+        case .discoverBooklistPlaza:
+            return ["text.book.closed", "text.book.closed.fill", "books.vertical.fill", "star.bubble.fill", "sparkles"]
+        case .companionKnowledgeBrain:
+            return ["brain.head.profile", "sparkles.rectangle.stack", "magnifyingglass.circle.fill", "cpu"]
+        case .companionAddBook:
+            return ["plus", "plus.circle.fill", "book.badge.plus", "sparkles"]
         case .journalAddWidget:
             return ["plus", "plus.circle.fill", "plus.square.on.square", "rectangle.badge.plus"]
         case .journalEditLayout:
@@ -447,6 +485,10 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["moon.zzz", "timer", "bed.double.fill", "clock"]
         case .audioTOC:
             return ["list.bullet", "list.bullet.indent", "music.note.list", "text.alignleft"]
+        case .audioPodcast:
+            return ["mic.and.signal.meter.fill", "waveform.badge.mic", "headphones", "bubble.left.and.bubble.right.fill"]
+        case .audioSubtitles:
+            return ["captions.bubble", "captions.bubble.fill", "text.bubble", "waveform"]
         case .settingsTheme:
             return ["paintpalette", "paintpalette.fill", "swatchpalette", "drop.fill", "sparkles"]
         case .settingsSources:
@@ -459,6 +501,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["textformat.size", "textformat", "character.book.closed.fill", "a.circle.fill", "slider.horizontal.3"]
         case .settingsEyeCare:
             return ["eye.circle", "eye.fill", "sun.haze.fill", "book.pages.fill", "sparkles.rectangle.stack"]
+        case .settingsIPadLayout:
+            return ["ipad.landscape", "sidebar.left", "rectangle.split.2x1", "rectangle.3.group"]
         case .settingsSceneAutomation:
             return ["sun.and.horizon.fill", "sun.max.fill", "moon.stars.fill", "clock.arrow.2.circlepath"]
         case .settingsLaunchAnimation:
@@ -467,6 +511,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["headphones", "headphones.circle.fill", "waveform", "speaker.wave.2.fill", "mic.fill"]
         case .settingsAI:
             return ["sparkles", "wand.and.stars", "brain.head.profile", "bubble.left.and.text.bubble.right.fill", "cpu"]
+        case .settingsReadingStats:
+            return ["chart.bar.xaxis", "calendar", "flame.fill", "book.pages.fill", "clock.fill"]
         case .settingsNotes:
             return ["quote.opening", "quote.bubble.fill", "bookmark.fill", "note.text", "pencil.and.outline"]
         case .settingsReplace:
@@ -477,6 +523,8 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["sparkles.rectangle.stack", "text.quote", "paragraphsign", "wand.and.stars"]
         case .settingsSmartFormat:
             return ["text.alignleft", "text.justify.left", "doc.plaintext", "wand.and.rays"]
+        case .settingsCloudSpace:
+            return ["icloud.and.arrow.up", "checkmark.icloud.fill", "icloud.fill", "cloud.fill", "desktopcomputer"]
         case .settingsICloud:
             return ["icloud.fill", "icloud", "arrow.triangle.2.circlepath.icloud.fill", "cloud.fill"]
         case .settingsWebDAV:
@@ -497,10 +545,14 @@ enum ThemeIconSlot: String, CaseIterable, Identifiable, Codable, Sendable {
             return ["stethoscope", "doc.text.magnifyingglass", "terminal", "waveform.path.ecg"]
         case .themeSwitcher:
             return ["square.grid.2x2.fill", "paintpalette.fill", "swatchpalette", "sparkles"]
+        case .themeOnlineStore:
+            return ["sparkles.rectangle.stack", "globe", "arrow.down.circle.fill", "bag.fill", "paintpalette.fill"]
         case .themeReaderStyle:
             return ["book.pages", "book.closed", "textformat.size", "doc.richtext"]
         case .themeTabIcons:
             return ["app.badge.checkmark", "square.grid.3x3", "app.dashed", "sparkles"]
+        case .themeVibeBundle:
+            return ["waveform.and.mic", "sparkles.tv", "waveform", "wand.and.stars"]
         case .themeBookshelfCover:
             return ["books.vertical", "books.vertical.fill", "book.closed.fill", "photo.artframe"]
         case .themePageWallpaper:
@@ -600,16 +652,24 @@ extension ThemeIconSlot {
         return valid
     }
 
-    /// Resolves the active `ThemeIconOverride` for this slot, allowing `tabJournal` to
-    /// fall back seamlessly to legacy `bookshelfStats` overrides on older theme packs.
+    /// Resolves the active `ThemeIconOverride` for this slot, allowing newer slots to fall back
+    /// seamlessly to matching legacy slots on older 74/90-slot theme packs.
     func resolvedOverride(in pack: ThemePack) -> ThemeIconOverride? {
         if let direct = pack.iconOverrides[rawValue] {
             return direct
         }
-        if self == .tabJournal {
+        switch self {
+        case .tabJournal, .settingsReadingStats:
             return pack.iconOverrides[ThemeIconSlot.bookshelfStats.rawValue]
+        case .settingsCloudSpace:
+            return pack.iconOverrides[ThemeIconSlot.settingsICloud.rawValue]
+        case .themeOnlineStore:
+            return pack.iconOverrides[ThemeIconSlot.themeImportPack.rawValue]
+        case .themeVibeBundle:
+            return pack.iconOverrides[ThemeIconSlot.settingsLaunchAnimation.rawValue]
+        default:
+            return nil
         }
-        return nil
     }
 
     /// Resolves a guaranteed-valid SF Symbol name for this slot (falling back to `fallback`

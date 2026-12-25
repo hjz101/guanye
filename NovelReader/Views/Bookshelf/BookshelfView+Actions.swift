@@ -312,6 +312,7 @@ extension BookshelfView {
             ChapterStudyNotesStore.shared.removeBook(bookID)
             AICompanionMemoryStore.shared.clearBookMemory(bookID: bookID)
             AICompanionSimulatedCommentsStore.shared.clearBook(bookID: bookID)
+            CrossMediaSentenceSyncStore.shared.clearBook(bookID)
             for cid in item.characterIDs {
                 CharacterAvatarStore.shared.deleteAvatar(for: cid)
             }

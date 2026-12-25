@@ -13,9 +13,9 @@ final class Chapter {
     /// Byte length inside normalized UTF-8 book.txt (for TXT files).
     var byteLength: Int
     /// Cached chapter plain text for online books (nil if not yet fetched).
-    var cachedContent: String?
+    @Attribute(.externalStorage) var cachedContent: String?
     /// Cached serialized `ChapterCommentsBundle` JSON for paragraph/god/chapter comments.
-    var cachedCommentsJSON: String?
+    @Attribute(.externalStorage) var cachedCommentsJSON: String?
 
     var book: Book?
 

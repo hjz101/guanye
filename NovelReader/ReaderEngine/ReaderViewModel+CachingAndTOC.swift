@@ -253,7 +253,10 @@ extension ReaderViewModel {
             return (preview, entry)
         }.value
 
-        guard canContinue(privacyGeneration: generation), let built,
+        guard !Task.isCancelled,
+              canContinue(privacyGeneration: generation),
+              let built,
+              targetIndex == (isNext ? currentChapterIndex + 1 : currentChapterIndex - 1),
               isCurrentChapterRequest(chapterID: chapterID, meta: meta, sourceGeneration: sourceEpoch,
                                       directoryGeneration: directoryEpoch) else { return }
         // Retain at most the 2 immediate neighbor layouts so cross-chapter page turns hit 0ms without unbounded memory growth.

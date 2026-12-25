@@ -39,9 +39,13 @@ extension DiscoverView {
                     // Refresh classifications too: JS filters can change both URLs and options.
                     var activeKind = kind
                     if forceRefresh || !DiscoverExploreCache.shared.isFreshKinds(for: source.bookSourceUrl, interval: settings.discoverRefreshInterval) {
+                        let gen = UUID()
+                        loadGeneration = gen
                         do {
                             let kinds = try await LegadoProvider(source: source).fetchExploreKinds()
-                            guard !Task.isCancelled else { return }
+                            guard !Task.isCancelled,
+                                  loadGeneration == gen,
+                                  activeSingleSource?.bookSourceUrl == source.bookSourceUrl else { return }
                             singleSourceKinds = kinds
                             DiscoverExploreCache.shared.storeKinds(kinds, for: source.bookSourceUrl)
                             guard let refreshed = kinds.first(where: { $0.id == kind.id || $0.title == kind.title }) else {
@@ -52,7 +56,9 @@ extension DiscoverView {
                             activeKind = refreshed
                             focusedKind = refreshed
                         } catch {
-                            guard !Task.isCancelled else { return }
+                            guard !Task.isCancelled,
+                                  loadGeneration == gen,
+                                  activeSingleSource?.bookSourceUrl == source.bookSourceUrl else { return }
                             focusedError = error.localizedDescription
                             return
                         }
@@ -502,7 +508,18 @@ extension DiscoverView {
         isLoadingCustomAPI = true
         defer { isLoadingCustomAPI = false }
         let provider = CustomAPIProvider(config: apiConfig.snapshot)
-        customAPIBooks = (try? await provider.search(keyword: "")) ?? []
+        do {
+            let fetched = try await provider.search(keyword: "")
+            guard !Task.isCancelled else { return }
+            customAPIBooks = fetched
+        } catch is CancellationError {
+            return
+        } catch {
+            if let urlErr = error as? URLError, urlErr.code == .cancelled { return }
+            if customAPIBooks.isEmpty {
+                customAPIBooks = []
+            }
+        }
     }
 
     // MARK: - Helpers

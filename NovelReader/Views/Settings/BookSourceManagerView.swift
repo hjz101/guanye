@@ -18,7 +18,6 @@ struct BookSourceManagerView: View {
 
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) var colorScheme
-    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \BookSourceRecord.updatedAt, order: .reverse)
     var sources: [BookSourceRecord]
@@ -27,6 +26,8 @@ struct BookSourceManagerView: View {
     @State private var selectedGroup = "全部"
     @State private var selectedMediaCategory: BookMediaCategory? = nil
     @State var healthFilter: HealthFilter = .all
+    @State private var cachedFilteredSources: [BookSourceRecord] = []
+    @State private var hasHydratedFilteredSources = false
     @State private var showPasteSheet = false
     @State private var showAIGenerateSheet = false
     @State private var showURLAlert = false
@@ -78,7 +79,22 @@ struct BookSourceManagerView: View {
         }.count
     }
 
+    private var filterCacheKey: String {
+        let firstURL = sources.first?.sourceURL ?? ""
+        let firstStamp = sources.first?.updatedAt.timeIntervalSince1970 ?? 0
+        return "\(sources.count)|\(firstURL)|\(firstStamp)|\(selectedMediaCategory?.rawValue ?? "")|\(selectedGroup)|\(healthFilter)|\(searchText)|\(sortByLatency)|\(healthResults.count)"
+    }
+
     var filteredSources: [BookSourceRecord] {
+        hasHydratedFilteredSources ? cachedFilteredSources : computeFilteredSources()
+    }
+
+    private func recomputeFilteredSources() {
+        cachedFilteredSources = computeFilteredSources()
+        hasHydratedFilteredSources = true
+    }
+
+    private func computeFilteredSources() -> [BookSourceRecord] {
         var list = sources
         if let mediaFilter = selectedMediaCategory {
             list = list.filter { record in
@@ -178,6 +194,9 @@ struct BookSourceManagerView: View {
             }
         )
         .navigationTitle("书源 3.0 管理")
+        .task(id: filterCacheKey) {
+            recomputeFilteredSources()
+        }
         .hidesMainDock()
         .alert("彻底清理失效书源？", isPresented: $showDeleteFailedConfirm) {
             Button("取消", role: .cancel) {}

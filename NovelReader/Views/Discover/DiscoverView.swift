@@ -106,13 +106,19 @@ struct DiscoverView: View {
     @State var focusedLoadGeneration = UUID()
     @State var lazyShelfTasks: [String: Task<Void, Never>] = [:]
     @State var exploreCache = DiscoverExploreCache.shared
+    @State private var cachedExploreSources: [LegadoBookSource] = []
+    @State private var cachedSearchOnlySourcesCount: Int = 0
+    @State private var hasHydratedExploreSources = false
 
     var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
     var exploreSources: [LegadoBookSource] {
-        settings.sortSourcesForDiscover(
+        if hasHydratedExploreSources {
+            return cachedExploreSources
+        }
+        return settings.sortSourcesForDiscover(
             enabledBookSources
                 .compactMap(\.parsedSource)
                 .filter(\.hasExploreRules)
@@ -120,10 +126,20 @@ struct DiscoverView: View {
     }
 
     private var searchOnlySourcesCount: Int {
-        enabledBookSources
+        if hasHydratedExploreSources {
+            return cachedSearchOnlySourcesCount
+        }
+        return enabledBookSources
             .compactMap(\.parsedSource)
             .filter { !$0.hasExploreRules }
             .count
+    }
+
+    private func rebuildExploreSourcesCache() {
+        let parsed = enabledBookSources.compactMap(\.parsedSource)
+        cachedExploreSources = settings.sortSourcesForDiscover(parsed.filter(\.hasExploreRules))
+        cachedSearchOnlySourcesCount = parsed.filter { !$0.hasExploreRules }.count
+        hasHydratedExploreSources = true
     }
 
     /// Only include Custom API when the user explicitly configured a real non-mock backend URL
@@ -215,9 +231,11 @@ struct DiscoverView: View {
                 TasteProfileStore.shared.rebuildIfNeeded(modelContext: modelContext)
             }
             .onChange(of: settings.discoverSourceOrder) { _, _ in
+                rebuildExploreSourcesCache()
                 applyDiscoverSourceOrderingToLoadedShelves()
             }
             .task(id: loadTaskSignature) {
+                rebuildExploreSourcesCache()
                 guard !appPrivacyLocked else { return }
                 let changedSources = exploreCache.synchronizeSources(loadTaskSignature.sources)
                 if case .singleSource(let url) = selection, changedSources.contains(url) {

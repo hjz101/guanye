@@ -447,13 +447,34 @@ final class CrossMediaSentenceSyncStore {
     }
 
     private let defaults: UserDefaults
+    private let fileDirectoryURL: URL?
     /// Keyed by `"<bookID>_<chapterIndex>"`.
     private(set) var cuesByChapterKey: [String: [AudioTextSyncCue]] = [:]
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, directoryURL: URL? = nil) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Keys.cuesByKey),
-           let decoded = try? JSONDecoder().decode([String: [AudioTextSyncCue]].self, from: data) {
+        if let directoryURL {
+            self.fileDirectoryURL = directoryURL
+        } else if defaults === UserDefaults.standard {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.fileDirectoryURL = base.appendingPathComponent("NovelReader/CrossMediaSync", isDirectory: true)
+        } else {
+            self.fileDirectoryURL = nil
+        }
+
+        if let dir = self.fileDirectoryURL {
+            // Migrate legacy UserDefaults blob to per-book files so UserDefaults never hits the 4 MB plist ceiling.
+            if let legacyData = defaults.data(forKey: Keys.cuesByKey),
+               let legacyDecoded = try? JSONDecoder().decode([String: [AudioTextSyncCue]].self, from: legacyData) {
+                self.cuesByChapterKey = legacyDecoded
+                persistAllBooksToDisk(in: dir)
+                defaults.removeObject(forKey: Keys.cuesByKey)
+            } else {
+                loadAllBooksFromDisk(in: dir)
+            }
+        } else if let data = defaults.data(forKey: Keys.cuesByKey),
+                  let decoded = try? JSONDecoder().decode([String: [AudioTextSyncCue]].self, from: data) {
             self.cuesByChapterKey = decoded
         }
     }
@@ -477,16 +498,75 @@ final class CrossMediaSentenceSyncStore {
         let parsed = SubtitleCueParser.parse(rawText, fileExtension: fileExtension)
         let aligned = SentenceTextMatcher.alignCues(parsed, to: chapterText)
         cuesByChapterKey[storageKey(bookID: bookID, chapterIndex: chapterIndex)] = aligned
-        persist()
+        persist(bookID: bookID)
         return aligned
     }
 
     func clearCues(for bookID: UUID, chapterIndex: Int) {
         cuesByChapterKey.removeValue(forKey: storageKey(bookID: bookID, chapterIndex: chapterIndex))
-        persist()
+        persist(bookID: bookID)
     }
 
-    private func persist() {
+    func clearBook(_ bookID: UUID) {
+        let prefix = "\(bookID.uuidString)_"
+        cuesByChapterKey = cuesByChapterKey.filter { !$0.key.hasPrefix(prefix) }
+        if let dir = fileDirectoryURL {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(bookID.uuidString).json"))
+        } else {
+            persistDefaults()
+        }
+    }
+
+    private func persist(bookID: UUID) {
+        guard let dir = fileDirectoryURL else {
+            persistDefaults()
+            return
+        }
+        let prefix = "\(bookID.uuidString)_"
+        let subset = cuesByChapterKey.filter { $0.key.hasPrefix(prefix) }
+        let fileURL = dir.appendingPathComponent("\(bookID.uuidString).json")
+        if subset.isEmpty {
+            try? FileManager.default.removeItem(at: fileURL)
+            return
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(subset) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    private func persistAllBooksToDisk(in dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var byBook: [String: [String: [AudioTextSyncCue]]] = [:]
+        for (k, v) in cuesByChapterKey {
+            if let sep = k.firstIndex(of: "_") {
+                let bookKey = String(k[..<sep])
+                byBook[bookKey, default: [:]][k] = v
+            }
+        }
+        for (bookKey, dict) in byBook {
+            let fileURL = dir.appendingPathComponent("\(bookKey).json")
+            if let data = try? JSONEncoder().encode(dict) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+        }
+    }
+
+    private func loadAllBooksFromDisk(in dir: URL) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        var loaded: [String: [AudioTextSyncCue]] = [:]
+        for url in files where url.pathExtension.lowercased() == "json" {
+            if let data = try? Data(contentsOf: url),
+               let dict = try? JSONDecoder().decode([String: [AudioTextSyncCue]].self, from: data) {
+                for (k, v) in dict { loaded[k] = v }
+            }
+        }
+        self.cuesByChapterKey = loaded
+    }
+
+    private func persistDefaults() {
         if let data = try? JSONEncoder().encode(cuesByChapterKey) {
             defaults.set(data, forKey: Keys.cuesByKey)
         }

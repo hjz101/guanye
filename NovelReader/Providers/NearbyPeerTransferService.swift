@@ -1,6 +1,7 @@
 import Foundation
 import MultipeerConnectivity
 import Observation
+import SwiftData
 import UIKit
 
 private final class SendableInvitationHandlerBox: @unchecked Sendable {
@@ -438,5 +439,148 @@ extension NearbyPeerTransferService: MCNearbyServiceBrowserDelegate {
             self.peerMap.removeValue(forKey: key)
             self.refreshDiscoveredList()
         }
+    }
+}
+
+// MARK: - Zero-Config LAN Reading Progress Snapshot
+
+struct NearbyReadingProgressEntry: Codable, Equatable, Sendable {
+    let bookTitle: String
+    let author: String
+    let chapterIndex: Int
+    let charOffset: Int
+    let totalChapters: Int
+    let lastReadAt: Date
+}
+
+struct NearbyReadingProgressSnapshot: Codable, Equatable, Sendable {
+    let version: Int
+    let deviceName: String
+    let exportedAt: Date
+    let entries: [NearbyReadingProgressEntry]
+
+    init(
+        version: Int = 1,
+        deviceName: String,
+        exportedAt: Date = .now,
+        entries: [NearbyReadingProgressEntry]
+    ) {
+        self.version = version
+        self.deviceName = deviceName
+        self.exportedAt = exportedAt
+        self.entries = entries
+    }
+}
+
+enum NearbyProgressSyncEngine {
+    nonisolated static let snapshotFileSuffix = ".guanyeprogress.json"
+
+    nonisolated static func isProgressSnapshotFile(_ url: URL) -> Bool {
+        url.lastPathComponent.lowercased().hasSuffix(snapshotFileSuffix)
+    }
+
+    nonisolated static func normalizedMatchKey(title: String, author: String) -> String {
+        let normTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(normTitle)|\(normAuthor)"
+    }
+
+    @MainActor
+    static func exportSnapshot(
+        books: [Book],
+        deviceName: String = UIDevice.current.name,
+        excludePrivateBooks: Bool = true,
+        outputDirectory: URL? = nil
+    ) throws -> URL {
+        let entries: [NearbyReadingProgressEntry] = books.compactMap { book in
+            guard book.isInBookshelf else { return nil }
+            if excludePrivateBooks, PrivateBookshelfStore.shared.isPrivate(book.id) { return nil }
+            return NearbyReadingProgressEntry(
+                bookTitle: book.title,
+                author: book.author,
+                chapterIndex: book.currentChapterIndex,
+                charOffset: book.currentCharOffset,
+                totalChapters: book.totalChapters,
+                lastReadAt: book.lastReadAt
+            )
+        }
+        let snapshot = NearbyReadingProgressSnapshot(deviceName: deviceName, entries: entries)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(snapshot)
+
+        let dir = outputDirectory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("NearbyShareOutbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let safeDevice = NearbyTransferSecurity.sanitizeFileName(deviceName)
+            .replacingOccurrences(of: " ", with: "_")
+        let dest = dir.appendingPathComponent("进度同步_\(safeDevice)\(snapshotFileSuffix)")
+        try data.write(to: dest, options: .atomic)
+        return dest
+    }
+
+    /// Merges incoming reading progress entries strictly forward (newer timestamp OR further ahead)
+    /// so LAN sync never rolls back local reading progress.
+    @MainActor
+    @discardableResult
+    static func mergeSnapshot(
+        from url: URL,
+        into books: [Book],
+        modelContext: ModelContext
+    ) throws -> (updatedBooks: Int, skippedBooks: Int, deviceName: String) {
+        let data = try Data(contentsOf: url)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let snapshot = try decoder.decode(NearbyReadingProgressSnapshot.self, from: data)
+
+        var byExactKey: [String: Book] = [:]
+        var byTitleOnly: [String: [Book]] = [:]
+        for book in books where book.isInBookshelf {
+            let key = normalizedMatchKey(title: book.title, author: book.author)
+            byExactKey[key] = book
+            let titleKey = book.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            byTitleOnly[titleKey, default: []].append(book)
+        }
+
+        var updated = 0
+        var skipped = 0
+        for entry in snapshot.entries {
+            let exactKey = normalizedMatchKey(title: entry.bookTitle, author: entry.author)
+            let titleKey = entry.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let targetBook: Book? = byExactKey[exactKey] ?? {
+                let candidates = byTitleOnly[titleKey] ?? []
+                return candidates.count == 1 ? candidates.first : nil
+            }()
+            guard let book = targetBook else {
+                skipped += 1
+                continue
+            }
+
+            let maxChapter = max(0, max(book.totalChapters, entry.totalChapters) - 1)
+            let incomingChapter = min(max(0, entry.chapterIndex), maxChapter)
+            let incomingOffset = max(0, entry.charOffset)
+
+            let isFurtherAhead = incomingChapter > book.currentChapterIndex
+                || (incomingChapter == book.currentChapterIndex && incomingOffset > book.currentCharOffset)
+            let isNewerWithDifferentPosition = entry.lastReadAt > book.lastReadAt
+                && (incomingChapter != book.currentChapterIndex || incomingOffset != book.currentCharOffset)
+
+            if isFurtherAhead || isNewerWithDifferentPosition {
+                book.currentChapterIndex = incomingChapter
+                book.currentCharOffset = incomingOffset
+                if entry.lastReadAt > book.lastReadAt {
+                    book.lastReadAt = entry.lastReadAt
+                }
+                updated += 1
+            } else {
+                skipped += 1
+            }
+        }
+
+        if updated > 0 {
+            try? modelContext.save()
+        }
+        return (updated, skipped, snapshot.deviceName)
     }
 }

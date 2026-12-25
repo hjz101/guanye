@@ -83,6 +83,98 @@ enum SilentFailoverPolicy {
     }
 }
 
+/// Pure character-bigram paragraph aligner that preserves the reader's exact sentence/paragraph
+/// position across book source switches or failover replacements even when chapter splits differ.
+enum ParagraphFingerprintAligner {
+    nonisolated static func extractAnchorSnippet(
+        from text: String,
+        aroundUTF16Offset utf16Offset: Int,
+        maxChars: Int = 90
+    ) -> String {
+        guard !text.isEmpty else { return "" }
+        let utf16 = text.utf16
+        let clampedOffset = min(max(0, utf16Offset), utf16.count)
+        let targetUTF16Idx = utf16.index(utf16.startIndex, offsetBy: clampedOffset)
+        let targetIdx = targetUTF16Idx.samePosition(in: text) ?? text.startIndex
+
+        // Expand to the enclosing paragraph bounded by newlines.
+        let lineStart = text[..<targetIdx].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+        let lineEnd = text[targetIdx...].firstIndex(of: "\n") ?? text.endIndex
+        let line = String(text[lineStart..<lineEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.count >= 12 {
+            return String(line.prefix(maxChars))
+        }
+        // Fallback: grab a forward window starting near targetIdx if the cursor landed on a blank line.
+        let windowEnd = text.index(targetIdx, offsetBy: maxChars, limitedBy: text.endIndex) ?? text.endIndex
+        let forward = String(text[targetIdx..<windowEnd])
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(forward.prefix(maxChars))
+    }
+
+    nonisolated static func characterBigrams(of raw: String) -> Set<String> {
+        let scalars = raw.lowercased().unicodeScalars.filter { scalar in
+            CharacterSet.alphanumerics.contains(scalar)
+                || (scalar.value >= 0x4E00 && scalar.value <= 0x9FFF)
+        }
+        let chars = Array(String(String.UnicodeScalarView(scalars)))
+        guard chars.count >= 2 else { return [] }
+        var bigrams: Set<String> = []
+        bigrams.reserveCapacity(chars.count)
+        for i in 0..<(chars.count - 1) {
+            bigrams.insert("\(chars[i])\(chars[i + 1])")
+        }
+        return bigrams
+    }
+
+    nonisolated static func similarity(between lhs: Set<String>, and rhs: Set<String>) -> Double {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
+        let intersection = lhs.intersection(rhs).count
+        guard intersection > 0 else { return 0 }
+        let union = lhs.count + rhs.count - intersection
+        let jaccard = Double(intersection) / Double(max(1, union))
+        let overlap = Double(intersection) / Double(max(1, min(lhs.count, rhs.count)))
+        return 0.6 * overlap + 0.4 * jaccard
+    }
+
+    /// Returns the UTF-16 offset in `candidateText` of the paragraph that best matches `anchorSnippet`,
+    /// or `nil` when no paragraph reaches `minScore`.
+    nonisolated static func bestUTF16Offset(
+        forAnchorSnippet anchorSnippet: String,
+        in candidateText: String,
+        minScore: Double = 0.32
+    ) -> Int? {
+        let anchorBigrams = characterBigrams(of: anchorSnippet)
+        guard anchorBigrams.count >= 4, !candidateText.isEmpty else { return nil }
+
+        var bestScore = 0.0
+        var bestOffset: Int? = nil
+        var utf16Cursor = 0
+        let nsText = candidateText as NSString
+        let totalLen = nsText.length
+
+        while utf16Cursor < totalLen {
+            let searchRange = NSRange(location: utf16Cursor, length: totalLen - utf16Cursor)
+            let nlRange = nsText.range(of: "\n", options: [], range: searchRange)
+            let lineEnd = (nlRange.location == NSNotFound) ? totalLen : nlRange.location
+            let lineLen = lineEnd - utf16Cursor
+            if lineLen >= 8 {
+                let line = nsText.substring(with: NSRange(location: utf16Cursor, length: lineLen))
+                let lineBigrams = characterBigrams(of: line)
+                let score = similarity(between: anchorBigrams, and: lineBigrams)
+                if score > bestScore {
+                    bestScore = score
+                    bestOffset = utf16Cursor
+                }
+            }
+            if nlRange.location == NSNotFound { break }
+            utf16Cursor = nlRange.location + nlRange.length
+        }
+
+        return bestScore >= minScore ? bestOffset : nil
+    }
+}
+
 /// Session-scoped circuit breaker: guarantees at most 1 automatic failover probe per chapter.
 @MainActor
 final class SilentFailoverTracker {

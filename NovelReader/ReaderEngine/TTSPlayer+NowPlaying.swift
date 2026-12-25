@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import SwiftData
 import UIKit
 
 extension TTSPlayer {
@@ -128,10 +129,14 @@ extension TTSPlayer {
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = isAudioStreamMode
-        center.skipForwardCommand.isEnabled = isAudioStreamMode
-        center.skipBackwardCommand.isEnabled = isAudioStreamMode
-        center.skipForwardCommand.preferredIntervals = [15]
-        center.skipBackwardCommand.preferredIntervals = [15]
+        center.skipForwardCommand.isEnabled = true
+        center.skipBackwardCommand.isEnabled = true
+        center.skipForwardCommand.preferredIntervals = [isAudioStreamMode ? 15 : 3]
+        center.skipBackwardCommand.preferredIntervals = [isAudioStreamMode ? 15 : 3]
+        center.bookmarkCommand.isEnabled = true
+        center.bookmarkCommand.localizedTitle = "盲听书签"
+        center.likeCommand.isEnabled = true
+        center.likeCommand.localizedTitle = "摘录金句"
 
         center.playCommand.removeTarget(nil)
         center.pauseCommand.removeTarget(nil)
@@ -141,6 +146,8 @@ extension TTSPlayer {
         center.changePlaybackPositionCommand.removeTarget(nil)
         center.skipForwardCommand.removeTarget(nil)
         center.skipBackwardCommand.removeTarget(nil)
+        center.bookmarkCommand.removeTarget(nil)
+        center.likeCommand.removeTarget(nil)
 
         Self.registerRemoteCommandTargets(player: self, center: center)
     }
@@ -182,13 +189,89 @@ extension TTSPlayer {
             return .success
         }
         center.skipForwardCommand.addTarget { [weak player] _ in
-            Task { @MainActor [weak player] in player?.skipAudio(by: 15) }
+            Task { @MainActor [weak player] in
+                guard let player else { return }
+                if player.isAudioStreamMode {
+                    player.skipAudio(by: 15)
+                } else {
+                    player.skipParagraphs(by: 3)
+                }
+            }
             return .success
         }
         center.skipBackwardCommand.addTarget { [weak player] _ in
-            Task { @MainActor [weak player] in player?.skipAudio(by: -15) }
+            Task { @MainActor [weak player] in
+                guard let player else { return }
+                if player.isAudioStreamMode {
+                    player.skipAudio(by: -15)
+                } else {
+                    player.skipParagraphs(by: -3)
+                }
+            }
             return .success
         }
+        center.bookmarkCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in
+                player?.recordBlindListeningBookmark(asQuote: false)
+            }
+            return .success
+        }
+        center.likeCommand.addTarget { [weak player] _ in
+            Task { @MainActor [weak player] in
+                player?.recordBlindListeningBookmark(asQuote: true)
+            }
+            return .success
+        }
+    }
+
+    /// Jumps forward or backward by `delta` paragraphs in TTS mode (used by lockscreen/headphone skip controls).
+    func skipParagraphs(by delta: Int) {
+        guard isActive, !isAudioStreamMode, !paragraphs.isEmpty else { return }
+        let rawTarget = currentParagraphIndex + delta
+        if rawTarget >= paragraphs.count {
+            if canGoNextChapter {
+                nextChapter()
+            } else {
+                speakParagraph(at: paragraphs.count - 1)
+            }
+            return
+        }
+        if rawTarget < 0 {
+            if canGoPreviousChapter {
+                previousChapter()
+            } else {
+                speakParagraph(at: 0)
+            }
+            return
+        }
+        speakParagraph(at: rawTarget)
+    }
+
+    /// Captures the currently spoken paragraph/timestamp directly from lockscreen or headphones.
+    @discardableResult
+    func recordBlindListeningBookmark(asQuote: Bool) -> Bool {
+        guard isActive, let book = activeBook, let modelContext = boundModelContext else { return false }
+        let spoken = paragraphs.indices.contains(currentParagraphIndex)
+            ? paragraphs[currentParagraphIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+            : currentExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stamp = isAudioStreamMode ? formattedAudioCurrentTime : "第 \(currentParagraphIndex + 1) 段"
+        let excerpt = spoken.isEmpty ? (asQuote ? "听书金句 · \(stamp)" : "盲听书签 · \(stamp)") : String(spoken.prefix(160))
+        let note = asQuote ? "【听书金句】\(stamp)" : "【盲听书签】\(stamp)"
+        let offsetValue = isAudioStreamMode ? Int(max(0, audioCurrentTime)) : currentParagraphIndex
+        let bookmark = Bookmark(
+            chapterIndex: currentChapterIndex,
+            chapterTitle: currentChapterTitle,
+            charOffset: offsetValue,
+            excerpt: excerpt,
+            note: note,
+            book: book,
+            positionKind: isAudioStreamMode ? .audioSeconds : .ttsParagraph
+        )
+        modelContext.insert(bookmark)
+        try? modelContext.save()
+        audioNotesRevision = UUID()
+        statusNotice = asQuote ? "已盲听摘录金句（\(stamp)）" : "已打下盲听书签（\(stamp)）"
+        return true
     }
 
     func teardownRemoteCommands() {
@@ -201,6 +284,8 @@ extension TTSPlayer {
         center.changePlaybackPositionCommand.removeTarget(nil)
         center.skipForwardCommand.removeTarget(nil)
         center.skipBackwardCommand.removeTarget(nil)
+        center.bookmarkCommand.removeTarget(nil)
+        center.likeCommand.removeTarget(nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 }

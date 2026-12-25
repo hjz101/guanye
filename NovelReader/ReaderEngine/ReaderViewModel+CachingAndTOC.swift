@@ -557,12 +557,27 @@ extension ReaderViewModel {
 
     func reloadAfterSourceSwitch() async {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()) else { return }
+        let previousText = currentChapterText
+        let previousOffset = currentCharOffset
+        let anchorSnippet = previousOffset > 0
+            ? ParagraphFingerprintAligner.extractAnchorSnippet(from: previousText, aroundUTF16Offset: previousOffset)
+            : ""
+
         // 新源会把每个 Chapter 实体全部替换掉：作废进行中的批量缓存及其迟到结果。
         sourceGeneration &+= 1
         invalidateDirectoryWork()
         chapters = book.sortedChapters
         let targetIndex = min(max(0, book.currentChapterIndex), max(0, chapters.count - 1))
         await loadChapter(at: targetIndex, targetCharOffset: 0, jumpToLastPage: false)
+
+        if !anchorSnippet.isEmpty,
+           let alignedOffset = ParagraphFingerprintAligner.bestUTF16Offset(
+               forAnchorSnippet: anchorSnippet,
+               in: currentChapterText
+           ),
+           alignedOffset > 0 {
+            await loadChapter(at: targetIndex, targetCharOffset: alignedOffset, jumpToLastPage: false)
+        }
     }
 
     private func decodeCachedComments(from json: String?) -> ChapterCommentsBundle {

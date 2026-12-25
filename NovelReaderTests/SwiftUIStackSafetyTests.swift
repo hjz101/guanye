@@ -19,6 +19,7 @@ struct SwiftUIStackSafetyTests {
             ("DiscoverView", MemoryLayout<DiscoverView.Body>.size),
             ("AICompanionHubView", MemoryLayout<AICompanionHubView.Body>.size),
             ("GlobalAIKnowledgeBrainSheet", MemoryLayout<GlobalAIKnowledgeBrainSheet.Body>.size),
+            ("AIDualHostPodcastSheet", MemoryLayout<AIDualHostPodcastSheet.Body>.size),
             ("BookAIArchiveDetailView", MemoryLayout<BookAIArchiveDetailView.Body>.size),
             ("ReaderAIMascotOrbHostView", MemoryLayout<ReaderAIMascotOrbHostView.Body>.size),
             ("AIMascotPickerSheet", MemoryLayout<AIMascotPickerSheet.Body>.size),

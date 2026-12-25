@@ -97,6 +97,7 @@ struct BookAIArchiveDetailView: View {
     @State private var selectedSection: ArchiveSection = .characters
     @State private var characters: [BookCharacterEntry] = []
     @State private var showCharacterGraph = false
+    @State private var showPodcastSheet = false
     @State private var companionSheetSeed: CompanionSheetSeed? = nil
     @State private var inspectingSession: AICompanionSessionRecord? = nil
     @State private var exportedMarkdownURL: URL? = nil
@@ -248,6 +249,12 @@ struct BookAIArchiveDetailView: View {
                         }
                     }
 
+                    Button {
+                        showPodcastSheet = true
+                    } label: {
+                        Label("双人 AI 播客导读（可听音频）", systemImage: "mic.and.signal.meter.fill")
+                    }
+
                     Divider()
 
                     Button {
@@ -283,6 +290,9 @@ struct BookAIArchiveDetailView: View {
         .onAppear { reloadCharacters() }
         .onChange(of: memoryStore.revision) { _, _ in reloadCharacters() }
         .onChange(of: collectionStatus.phase) { _, _ in reloadCharacters() }
+        .sheet(isPresented: $showPodcastSheet) {
+            AIDualHostPodcastSheet(book: book)
+        }
         .sheet(isPresented: $showCharacterGraph) {
             CharacterRelationGraphSheet(
                 book: book,

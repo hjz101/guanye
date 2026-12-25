@@ -1,8 +1,106 @@
+import CryptoKit
 import SwiftData
 import SwiftUI
 
-/// Bookshelf Health Check: detects duplicate books (same title across local/online sources),
-/// merges reading progress + highlights + bookmarks cleanly, and auto-categorizes ungrouped books.
+struct LocalBookHashDuplicateGroup: Identifiable, Sendable, Equatable {
+    let sha256: String
+    let bookIDs: [UUID]
+    let singleCopyBytes: Int64
+
+    var id: String { sha256 }
+    var reclaimableBytes: Int64 {
+        singleCopyBytes * Int64(max(0, bookIDs.count - 1))
+    }
+}
+
+/// Computes streaming SHA-256 hashes over local book content files (TXT/EPUB/PDF/CBZ/Audio)
+/// to catch identical duplicate imports even when book titles or filenames differ.
+enum LocalBookHashDeduplicator {
+    static func computeContentHash(
+        for bookID: UUID,
+        sourceType: BookSourceType,
+        root: URL? = nil
+    ) -> (sha256: String, sizeBytes: Int64)? {
+        let fm = FileManager.default
+        let filesToHash: [URL]
+        switch sourceType {
+        case .localTXT:
+            let url = LocalFileStorage.normalizedTXTURL(for: bookID, root: root)
+            guard fm.fileExists(atPath: url.path) else { return nil }
+            filesToHash = [url]
+        case .localPDF:
+            let url = LocalFileStorage.pdfCopyURL(for: bookID, root: root)
+            guard fm.fileExists(atPath: url.path) else { return nil }
+            filesToHash = [url]
+        case .localEPUB, .localCBZ, .localAudio:
+            let dir = (root ?? LocalFileStorage.booksRootDirectory)
+                .appendingPathComponent(bookID.uuidString, isDirectory: true)
+            guard let enumerator = fm.enumerator(
+                at: dir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { return nil }
+            var collected: [URL] = []
+            for case let fileURL as URL in enumerator {
+                let name = fileURL.lastPathComponent
+                if name.hasPrefix("custom_cover_") { continue }
+                if (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    collected.append(fileURL)
+                }
+            }
+            guard !collected.isEmpty else { return nil }
+            filesToHash = collected.sorted { $0.path < $1.path }
+        default:
+            return nil
+        }
+
+        var hasher = SHA256()
+        var totalBytes: Int64 = 0
+        for fileURL in filesToHash {
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+            defer { try? handle.close() }
+            while let chunk = try? handle.read(upToCount: 65_536), !chunk.isEmpty {
+                hasher.update(data: chunk)
+                totalBytes += Int64(chunk.count)
+            }
+        }
+        guard totalBytes > 0 else { return nil }
+        let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return (hex, totalBytes)
+    }
+
+    static func findDuplicateGroups(
+        candidates: [(id: UUID, sourceType: BookSourceType)],
+        root: URL? = nil
+    ) -> [LocalBookHashDuplicateGroup] {
+        var byHash: [String: (ids: [UUID], singleBytes: Int64)] = [:]
+        for item in candidates {
+            guard let hashed = computeContentHash(for: item.id, sourceType: item.sourceType, root: root) else {
+                continue
+            }
+            if var existing = byHash[hashed.sha256] {
+                existing.ids.append(item.id)
+                byHash[hashed.sha256] = existing
+            } else {
+                byHash[hashed.sha256] = ([item.id], hashed.sizeBytes)
+            }
+        }
+        return byHash
+            .filter { $0.value.ids.count > 1 }
+            .map { hash, entry in
+                LocalBookHashDuplicateGroup(
+                    sha256: hash,
+                    bookIDs: entry.ids,
+                    singleCopyBytes: entry.singleBytes
+                )
+            }
+            .sorted { $0.reclaimableBytes > $1.reclaimableBytes }
+    }
+}
+
+/// Bookshelf Health Check: detects duplicate books (same title across local/online sources,
+/// plus SHA-256 identical local file duplicates), merges reading progress + highlights + bookmarks cleanly,
+/// and auto-categorizes ungrouped books.
 struct BookshelfHealthCheckSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -12,6 +110,8 @@ struct BookshelfHealthCheckSheet: View {
     let books: [Book]
 
     @State private var statusBanner: String? = nil
+    @State private var hashDuplicateGroups: [LocalBookHashDuplicateGroup] = []
+    @State private var isHashingLocalBooks: Bool = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -79,6 +179,7 @@ struct BookshelfHealthCheckSheet: View {
                     }
 
                     duplicatesSection
+                    localHashDuplicatesSection
                     autoGroupingSection
                 }
                 .padding(16)
@@ -90,6 +191,9 @@ struct BookshelfHealthCheckSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { dismiss() }
                 }
+            }
+            .task {
+                await scanLocalFileHashes()
             }
         }
     }
@@ -178,6 +282,119 @@ struct BookshelfHealthCheckSheet: View {
                     .studyCard(palette, cornerRadius: 14)
                 }
             }
+        }
+    }
+
+    private var resolvedHashClusters: [(group: LocalBookHashDuplicateGroup, cluster: DuplicateCluster)] {
+        let byID = Dictionary(shelfBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return hashDuplicateGroups.compactMap { group in
+            let found = group.bookIDs.compactMap { byID[$0] }
+            guard found.count > 1 else { return nil }
+            let sorted = found.sorted { lhs, rhs in
+                if lhs.currentChapterIndex != rhs.currentChapterIndex {
+                    return lhs.currentChapterIndex > rhs.currentChapterIndex
+                }
+                return lhs.totalChapters > rhs.totalChapters
+            }
+            return (group, DuplicateCluster(key: "hash:\(group.sha256)", books: sorted))
+        }
+    }
+
+    private var localHashDuplicatesSection: some View {
+        let clusters = resolvedHashClusters
+        let totalReclaimable = clusters.reduce(Int64(0)) { $0 + $1.group.reclaimableBytes }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("本地文件 SHA-256 哈希查重", systemImage: "number.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                if isHashingLocalBooks {
+                    ProgressView().controlSize(.mini).tint(palette.accent)
+                } else if !clusters.isEmpty {
+                    Text("可释放 \(ByteCountFormatter.string(fromByteCount: totalReclaimable, countStyle: .file))")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                }
+            }
+
+            if isHashingLocalBooks {
+                Text("正在后台计算本地书文件内容哈希（即使改名重复导入也能识别）…")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .studyCard(palette, cornerRadius: 14)
+            } else if clusters.isEmpty {
+                Text("本地书库无内容完全相同的重复文件。")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .studyCard(palette, cornerRadius: 14)
+            } else {
+                ForEach(clusters, id: \.group.id) { entry in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("内容完全相同 · \(entry.cluster.books.count) 份")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("SHA-256: \(entry.group.sha256.prefix(12))… · 可释放 \(ByteCountFormatter.string(fromByteCount: entry.group.reclaimableBytes, countStyle: .file))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            Spacer()
+                            Button("合并释放空间") {
+                                mergeCluster(entry.cluster)
+                                Task { await scanLocalFileHashes() }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.primaryButtonFg)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.primaryButtonBg, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(Array(entry.cluster.books.enumerated()), id: \.element.id) { idx, book in
+                            HStack(spacing: 8) {
+                                Text(idx == 0 ? "保留" : "清理")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(idx == 0 ? palette.accent : palette.inkMuted)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(idx == 0 ? palette.accent.opacity(0.14) : palette.cardElevated, in: Capsule())
+                                Text("《\(book.title)》· 第 \(book.currentChapterIndex + 1)/\(max(1, book.totalChapters)) 章")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .studyCard(palette, cornerRadius: 14)
+                }
+            }
+        }
+    }
+
+    private func scanLocalFileHashes() async {
+        let localCandidates = shelfBooks
+            .filter { WebDAVSyncService.isLocalBookSourceType($0.sourceTypeRaw) }
+            .map { ($0.id, $0.sourceType) }
+        guard localCandidates.count >= 2 else {
+            hashDuplicateGroups = []
+            return
+        }
+        isHashingLocalBooks = true
+        defer { isHashingLocalBooks = false }
+        let groups = await Task.detached(priority: .utility) {
+            LocalBookHashDeduplicator.findDuplicateGroups(candidates: localCandidates)
+        }.value
+        if !Task.isCancelled {
+            hashDuplicateGroups = groups
         }
     }
 

@@ -15,12 +15,25 @@ struct ThemeOnlineStoreView: View {
     var initialThemeID: String? = nil
     var isPresentedAsSheet: Bool = false
 
+    private enum ActiveHubSheet: Identifiable {
+        case sources
+        case auth
+        case publish
+        var id: String {
+            switch self {
+            case .sources: return "sources"
+            case .auth: return "auth"
+            case .publish: return "publish"
+            }
+        }
+    }
+
     @State private var store = ThemeStoreClient.shared
     @State private var searchText: String = ""
     @State private var selectedKind: ThemeStoreResourceKind? = nil
     @State private var selectedTag: String? = nil
     @State private var sortByDownloads: Bool = false
-    @State private var showSourceSheet: Bool = false
+    @State private var activeHubSheet: ActiveHubSheet? = nil
     @State private var selectedItem: ThemeStoreCatalogItem? = nil
     @State private var statusBanner: String? = nil
     @State private var conflictTarget: (item: ThemeStoreCatalogItem, localPack: ThemePack, catalogURL: String)? = nil
@@ -157,7 +170,21 @@ struct ThemeOnlineStoreView: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    showSourceSheet = true
+                    activeHubSheet = .publish
+                } label: {
+                    Image(systemName: "arrow.up.circle")
+                }
+                .accessibilityLabel("发布本地主题到广场")
+
+                Button {
+                    activeHubSheet = .auth
+                } label: {
+                    Image(systemName: store.hubUser != nil ? "person.crop.circle.fill" : "person.crop.circle")
+                }
+                .accessibilityLabel("创作者账号")
+
+                Button {
+                    activeHubSheet = .sources
                 } label: {
                     Image(systemName: "server.rack")
                 }
@@ -217,9 +244,20 @@ struct ThemeOnlineStoreView: View {
         } message: {
             Text("检测到外部链接请求订阅第三方主题源：\n\(pendingExternalCatalogURL ?? "")\n请确认来源可信后再添加。")
         }
-        .sheet(isPresented: $showSourceSheet) {
-            ThemeStoreSourceManagerSheet(store: store, palette: palette) {
-                Task { await store.refreshActiveCatalog() }
+        .sheet(item: $activeHubSheet) { sheet in
+            switch sheet {
+            case .sources:
+                ThemeStoreSourceManagerSheet(store: store, palette: palette) {
+                    Task { await store.refreshActiveCatalog() }
+                }
+            case .auth:
+                ThemeHubAuthSheet(catalogURL: activeCatalogURL, palette: palette) { user in
+                    statusBanner = "已登录广场账号：\(user.displayName)"
+                }
+            case .publish:
+                ThemeHubPublishSheet(catalogURL: activeCatalogURL, palette: palette) { message in
+                    statusBanner = message
+                }
             }
         }
         .sheet(item: $selectedItem) { item in
@@ -270,7 +308,7 @@ struct ThemeOnlineStoreView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkSecondary)
                 Spacer()
-                Button("添加源地址") { showSourceSheet = true }
+                Button("添加源地址") { activeHubSheet = .sources }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.primaryButtonFg)
                     .padding(.horizontal, 12)
@@ -293,7 +331,7 @@ struct ThemeOnlineStoreView: View {
                     }
                     Divider()
                     Button {
-                        showSourceSheet = true
+                        activeHubSheet = .sources
                     } label: {
                         Label("添加或管理主题源…", systemImage: "plus.circle")
                     }
@@ -390,7 +428,7 @@ struct ThemeOnlineStoreView: View {
                 .foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center)
             Button("添加主题源域名") {
-                showSourceSheet = true
+                activeHubSheet = .sources
             }
             .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
             .padding(.top, 4)
@@ -527,11 +565,16 @@ struct ThemeOnlineStoreView: View {
                         .lineLimit(1)
                 }
 
-                HStack {
+                HStack(spacing: 4) {
                     Text(item.author)
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.inkMuted)
                         .lineLimit(1)
+                    if let likes = item.likesCount, likes > 0 {
+                        Text("♥\(likes)")
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            .foregroundStyle(palette.accent.opacity(0.85))
+                    }
                     Spacer()
                     if isInstalling {
                         ProgressView().controlSize(.mini).tint(palette.accent)
@@ -753,6 +796,12 @@ private struct ThemeOnlineDetailSheet: View {
                     }
                     .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
                     .disabled(isInstalling)
+
+                    ThemeHubSocialDetailSection(
+                        item: item,
+                        catalogURL: catalogURL,
+                        palette: palette
+                    )
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("版本更新日志")

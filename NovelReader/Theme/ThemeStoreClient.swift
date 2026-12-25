@@ -75,6 +75,8 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
     let fileSizeBytes: Int
     let sha256: String
     let downloads: Int
+    let likesCount: Int?
+    let likedByMe: Bool?
     let updatedAt: String
 
     var resolvedKind: ThemeStoreResourceKind { kind ?? .theme }
@@ -107,6 +109,8 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
         fileSizeBytes: Int,
         sha256: String,
         downloads: Int,
+        likesCount: Int? = nil,
+        likedByMe: Bool? = nil,
         updatedAt: String
     ) {
         self.id = id
@@ -129,6 +133,8 @@ struct ThemeStoreCatalogItem: Identifiable, Codable, Hashable, Sendable {
         self.fileSizeBytes = fileSizeBytes
         self.sha256 = sha256
         self.downloads = downloads
+        self.likesCount = likesCount
+        self.likedByMe = likedByMe
         self.updatedAt = updatedAt
     }
 }
@@ -163,6 +169,7 @@ enum ThemeStoreError: LocalizedError {
     case archiveTooLarge
     case sha256Mismatch(expected: String, actual: String)
     case emptyCatalog
+    case serverMessage(String)
 
     var errorDescription: String? {
         switch self {
@@ -171,6 +178,7 @@ enum ThemeStoreError: LocalizedError {
         case .archiveTooLarge: return "远端主题包超过 25 MB 安全上限"
         case .sha256Mismatch: return "主题包校验失败（SHA-256 不一致），已中止安装"
         case .emptyCatalog: return "主题源返回空列表"
+        case .serverMessage(let msg): return msg
         }
     }
 }
@@ -193,10 +201,12 @@ final class ThemeStoreClient {
         static let sources = "themeStore.sources.v1"
         static let activeSourceID = "themeStore.activeSourceID.v1"
         static let cachedCatalogs = "themeStore.cachedCatalogs.v1"
+        static let lastSilentCheckAt = "themeStore.lastSilentCheckAt.v1"
     }
 
     private let defaults: UserDefaults
     private let session: URLSession
+    var apiSession: URLSession { session }
 
     var sources: [ThemeStoreSource] = [] {
         didSet { persistSources() }
@@ -207,6 +217,7 @@ final class ThemeStoreClient {
 
     /// Cached catalog items keyed by normalized catalog URL.
     var catalogsByURL: [String: ThemeStoreCatalogPayload] = [:]
+    var hubUser: ThemeStoreHubUser? = nil
     var isRefreshing: Bool = false
     var installingThemeID: String? = nil
     var lastErrorMessage: String? = nil
@@ -338,6 +349,16 @@ final class ThemeStoreClient {
         for url in urls {
             await fetchCatalogSilently(urlString: url)
         }
+        defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSilentCheckAt)
+    }
+
+    /// Throttled silent update check (default 6h interval) so Theme Studio surfaces update badges without spamming network.
+    func refreshUpdatesSilentlyIfStale(installedPacks: [ThemePack], minIntervalSeconds: TimeInterval = 6 * 3600) async {
+        let lastTs = defaults.double(forKey: Keys.lastSilentCheckAt)
+        if lastTs > 0 && Date().timeIntervalSince1970 - lastTs < minIntervalSeconds && !catalogsByURL.isEmpty {
+            return
+        }
+        await refreshAllSubscribedCatalogs(installedPacks: installedPacks)
     }
 
     func refreshCatalog(urlString: String) async {

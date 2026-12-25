@@ -154,7 +154,7 @@ struct ThemeStudioView: View {
             if !Task.isCancelled { storageBytes = bytes }
         }
         .task {
-            await themeStoreClient.refreshAllSubscribedCatalogs(installedPacks: themeManager.customPacks)
+            await themeStoreClient.refreshUpdatesSilentlyIfStale(installedPacks: themeManager.customPacks)
         }
     }
 

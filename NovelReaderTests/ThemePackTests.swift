@@ -2024,4 +2024,36 @@ struct ThemePackTests {
         let guide = ThemeAIPromptHelper.loadBundledFullGuide()
         #expect(guide.count > 10_000)
     }
+
+    @Test @MainActor func hubAccountCookieParsingPreviewManifestAndMultipartPublishBuilder() {
+        let token = ThemeStoreClient.extractSessionToken(
+            fromSetCookie: "guanye_hub_session=abc123token; Path=/; HttpOnly; Secure; SameSite=Lax"
+        )
+        #expect(token == "abc123token")
+        #expect(ThemeStoreClient.extractSessionToken(fromSetCookie: "other=1") == nil)
+
+        let pack = ThemePack.builtInPacks[0]
+        let manifest = ThemeStoreClient.buildPreviewManifest(for: pack)
+        #expect(manifest.lightBg?.hasPrefix("#") == true)
+        #expect(manifest.darkBg?.hasPrefix("#") == true)
+        #expect(manifest.lightAccent?.hasPrefix("#") == true)
+
+        let body = ThemeStoreClient.buildMultipartBody(
+            fields: [("kind", "theme"), ("name", "测试主题")],
+            files: [
+                ThemeStoreMultipartFile(
+                    fieldName: "archive",
+                    fileName: "test.qtheme",
+                    mimeType: "application/octet-stream",
+                    data: Data("PK\u{03}\u{04}".utf8)
+                )
+            ],
+            boundary: "TestBoundary123"
+        )
+        let text = String(decoding: body, as: UTF8.self)
+        #expect(text.contains("--TestBoundary123"))
+        #expect(text.contains("name=\"kind\"\r\n\r\ntheme"))
+        #expect(text.contains("filename=\"test.qtheme\""))
+        #expect(text.contains("--TestBoundary123--"))
+    }
 }

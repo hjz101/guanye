@@ -44,6 +44,7 @@ final class TTSPlayer: NSObject {
         static let tonePreset = "audio.tonePreset"
         static let skipStepSeconds = "audio.skipStepSeconds"
         static let perBookRateEnabled = "tts.perBookRateEnabled"
+        static let skipAuthorNotes = "tts.skipAuthorNotes.v1"
         static let prefetchLookaheadCount = "tts.prefetchLookaheadCount"
         static let offlinePreloadChapterCount = "tts.offlinePreloadChapterCount"
         static func bookRate(_ bookID: UUID) -> String { "tts.bookRate.\(bookID.uuidString)" }
@@ -180,6 +181,12 @@ final class TTSPlayer: NSObject {
     /// Remembers playback speed separately per book when enabled.
     var perBookRateEnabled: Bool {
         didSet { defaults.set(perBookRateEnabled, forKey: Keys.perBookRateEnabled) }
+    }
+
+    /// Skips web-novel author PS / vote-begging / promo lines during TTS playback & `.m4b` export
+    /// without altering the visible prose in `ReaderView`.
+    var skipAuthorNotesEnabled: Bool {
+        didSet { defaults.set(skipAuthorNotesEnabled, forKey: Keys.skipAuthorNotes) }
     }
 
     /// Most recent position before a scrub/chapter jump so accidental drags can be undone in 1 tap.
@@ -447,6 +454,7 @@ final class TTSPlayer: NSObject {
         let savedStep = UserDefaults.standard.integer(forKey: Keys.skipStepSeconds)
         self.audioSkipStepSeconds = [10, 15, 30].contains(savedStep) ? savedStep : 15
         self.perBookRateEnabled = UserDefaults.standard.object(forKey: Keys.perBookRateEnabled) as? Bool ?? true
+        self.skipAuthorNotesEnabled = UserDefaults.standard.bool(forKey: Keys.skipAuthorNotes)
         let savedLookahead = UserDefaults.standard.object(forKey: Keys.prefetchLookaheadCount) as? Int ?? 4
         self.prefetchLookaheadCount = min(max(savedLookahead, 1), 12)
         let savedOfflineChapters = UserDefaults.standard.object(forKey: Keys.offlinePreloadChapterCount) as? Int ?? 3

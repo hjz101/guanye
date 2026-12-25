@@ -309,7 +309,7 @@ enum TTSRemoteSynthesizer {
     // MARK: - Edge Helpers
 
     private static let edgeDateLock = NSLock()
-    private nonisolated(unsafe) static let edgeDateFormatter: DateFormatter = {
+    private static let edgeDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)

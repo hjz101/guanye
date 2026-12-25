@@ -193,14 +193,14 @@ final class AmbientSoundPlayer {
     private var secondaryLoadTask: Task<Void, Never>?
     private var fadeStopTask: Task<Void, Never>?
     private var previewStopTask: Task<Void, Never>?
-    nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
 
     init(store: AmbientSoundStore = .shared) {
         self.store = store
         installAudioSessionInterruptionObserver()
     }
 
-    deinit {
+    isolated deinit {
         if let observer = interruptionObserver {
             NotificationCenter.default.removeObserver(observer)
         }

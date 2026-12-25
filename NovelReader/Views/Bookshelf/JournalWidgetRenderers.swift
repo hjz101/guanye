@@ -479,23 +479,31 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
         }
     }
 
+    private final class SendableImageCacheBox: @unchecked Sendable {
+        let storage: NSCache<NSString, UIImage>
+        init(_ storage: NSCache<NSString, UIImage>) {
+            self.storage = storage
+        }
+    }
+
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 24
         c.totalCostLimit = 24 * 1024 * 1024
+        let box = SendableImageCacheBox(c)
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: nil
         ) { _ in
-            c.removeAllObjects()
+            box.storage.removeAllObjects()
         }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: nil
         ) { _ in
-            c.removeAllObjects()
+            box.storage.removeAllObjects()
         }
         return c
     }()

@@ -306,8 +306,8 @@ final class ShortDramaPlayerEngine {
     private var isAudioSessionConfigured = false
 
     // Audio session & PiP observers
-    private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
-    private nonisolated(unsafe) var routeChangeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
     private var pipController: AVPictureInPictureController?
     private var pipDelegateProxy: PiPDelegateProxy?
     private weak var boundPiPLayer: AVPlayerLayer?
@@ -334,7 +334,7 @@ final class ShortDramaPlayerEngine {
         installAudioSessionObservers()
     }
 
-    deinit {
+    isolated deinit {
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }

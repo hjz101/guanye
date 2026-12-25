@@ -68,6 +68,26 @@ struct TTSAudioDramaAndExportTests {
         #expect(size > 1_000)
     }
 
+    @Test @MainActor func splitSpeakableChunksSkipsAuthorPSAndVoteBoilerplateWhenEnabledWithoutTouchingStoryProse() {
+        let chapter = """
+        暮色渐浓，建康城头鼓角齐鸣，岳飞亲自巡视江防。
+        城中百姓听说前线捷报，无不欢呼雀跃，纷纷拿出家藏米粮犒军，这番景象让人想起昔日开封旧事，足足热闹了大半宿。
+        （本章完）
+        PS：感谢各位大佬的打赏，明天继续加更！
+        顺手求一波双倍月票和推荐票，谢谢大家！
+        """
+
+        let kept = TTSPlayer.splitSpeakableChunks(title: "第十章 捷报", text: chapter, skipAuthorNotes: false)
+        #expect(kept.count == 6)
+
+        let skipped = TTSPlayer.splitSpeakableChunks(title: "第十章 捷报", text: chapter, skipAuthorNotes: true)
+        #expect(skipped.count == 3)
+        #expect(skipped[0] == "第十章 捷报")
+        #expect(skipped[1].contains("建康城头"))
+        #expect(skipped[2].contains("开封旧事"))
+        #expect(!skipped.joined().contains("求一波双倍月票"))
+    }
+
     private static func makeSilentWAV(durationSeconds: Double, sampleRate: Int) -> Data {
         let sampleCount = Int(durationSeconds * Double(sampleRate))
         let dataBytes = UInt32(sampleCount * 2)

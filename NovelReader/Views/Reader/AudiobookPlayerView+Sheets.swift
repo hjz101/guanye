@@ -227,6 +227,26 @@ extension AudiobookPlayerView {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
+                // TTS Author PS / Promo Skip Card
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: Binding(
+                        get: { player.skipAuthorNotesEnabled },
+                        set: { player.skipAuthorNotesEnabled = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("朗读自动跳过作者 PS / 求票段")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("正文保留不变，听书与 .m4b 导出自动略过章尾求月票、推书与 PS 附言")
+                                .font(.caption2)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                    .tint(palette.accent)
+                }
+                .padding(14)
+                .studyCard(palette, cornerRadius: 16)
+
                 // Skip Intro / Outro Card (per book, 0...180s)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {

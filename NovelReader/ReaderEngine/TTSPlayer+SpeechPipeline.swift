@@ -124,18 +124,85 @@ extension TTSPlayer {
 
     // MARK: - Text Chunking & Rate Mapping
 
-    static func splitSpeakableChunks(title: String, text: String) -> [String] {
+    /// Detects unmistakable web-novel author PS / vote-begging / site-watermark lines while
+    /// preserving normal story prose (never matches long narrative paragraphs).
+    nonisolated static func isSkippableAuthorNoteParagraph(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 160 else { return false }
+        let lowered = trimmed.lowercased()
+
+        let prefixMarkers = [
+            "ps:", "ps：", "p.s.", "p.s:", "p.s：", "ps.", "ps ", "附言：", "附言:",
+            "作者有话说", "作者的话", "作者感言", "题外话：", "题外话:", "推书：", "推书:",
+            "（ps", "(ps", "【ps", "[ps"
+        ]
+        if prefixMarkers.contains(where: { lowered.hasPrefix($0) }) {
+            return true
+        }
+
+        let exactShortMarkers: Set<String> = [
+            "本章完", "（本章完）", "(本章完)", "未完待续", "（未完待续）", "(未完待续)"
+        ]
+        if exactShortMarkers.contains(trimmed) {
+            return true
+        }
+
+        let promoKeywords = [
+            "求月票", "求推荐票", "求订阅", "求收藏", "求打赏", "求追读", "求票", "投月票",
+            "保底月票", "双倍月票", "推一本", "请记住本书首发域名", "手机版阅读网址",
+            "请收藏本站", "天才一秒记住", "无弹窗小说网", "最新章节请访问"
+        ]
+        if trimmed.count <= 95, promoKeywords.contains(where: { trimmed.contains($0) }) {
+            return true
+        }
+        return false
+    }
+
+    nonisolated private static func isAuthorNoteSectionHeader(_ line: String) -> Bool {
+        let lowered = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let headers = ["ps:", "ps：", "p.s.", "作者有话说", "作者的话", "作者感言", "题外话"]
+        return headers.contains(where: { lowered.hasPrefix($0) })
+    }
+
+    static func splitSpeakableChunks(
+        title: String,
+        text: String,
+        skipAuthorNotes: Bool? = nil
+    ) -> [String] {
         var chunks: [String] = []
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanTitle.isEmpty {
             chunks.append(cleanTitle)
         }
-        let lines = text
+        let rawLines = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        chunks.append(contentsOf: lines)
+
+        let shouldSkip = skipAuthorNotes ?? UserDefaults.standard.bool(forKey: Keys.skipAuthorNotes)
+        if shouldSkip && rawLines.count > 1 {
+            let tailThreshold = max(1, Int(Double(rawLines.count) * 0.70))
+            var filtered: [String] = []
+            filtered.reserveCapacity(rawLines.count)
+            var inTrailingAuthorPS = false
+            for (idx, line) in rawLines.enumerated() {
+                if idx >= tailThreshold && isAuthorNoteSectionHeader(line) {
+                    inTrailingAuthorPS = true
+                    continue
+                }
+                if inTrailingAuthorPS && line.count <= 160 {
+                    continue
+                }
+                if isSkippableAuthorNoteParagraph(line) {
+                    continue
+                }
+                filtered.append(line)
+            }
+            chunks.append(contentsOf: filtered.isEmpty ? rawLines : filtered)
+        } else {
+            chunks.append(contentsOf: rawLines)
+        }
         return chunks
     }
 

@@ -49,6 +49,8 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
     private let handler: RequestHandler
     private let maxHeaderBytes = 16 * 1024
     private let maxBodyBytes = 16 * 1024 * 1024
+    private let maxFailedAuthAttempts = 5
+    private var failedAuthAttempts = 0
     private let maxConcurrentConnections = 8
     private let connectionTimeout: TimeInterval = 25
 
@@ -91,6 +93,7 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
     func start(preferredPort: UInt16 = 8765, onReady: @escaping @Sendable (Result<(url: String, token: String), Error>) -> Void) {
         onQueue {
             stopOnQueue()
+            failedAuthAttempts = 0
             sessionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
             advertisedHost = Self.localWiFiIPv4Address() ?? "127.0.0.1"
             listen(preferredPort: preferredPort, session: generation, onReady: onReady)
@@ -209,10 +212,23 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
                         self.send(Response.error("无效 HTTP 请求", status: "400 Bad Request"), on: state)
                         return
                     }
-                    guard self.isAuthorized(parsed) else {
-                        self.send(Response.error("配对码无效或缺失", status: "401 Unauthorized"), on: state)
+                    guard parsed.fields["origin"] == nil else {
+                        self.send(Response.error("禁止浏览器跨域访问", status: "403 Forbidden"), on: state)
                         return
                     }
+                    guard self.isAuthorized(parsed) else {
+                        self.failedAuthAttempts += 1
+                        let lockedOut = self.failedAuthAttempts >= self.maxFailedAuthAttempts
+                        self.send(
+                            Response.error(lockedOut ? "错误次数过多，联调服务已自动关闭" : "配对码无效或缺失", status: "401 Unauthorized"),
+                            on: state
+                        )
+                        if lockedOut {
+                            self.stopOnQueue()
+                        }
+                        return
+                    }
+                    self.failedAuthAttempts = 0
                     guard self.isAllowedHost(parsed.fields["host"]) else {
                         self.send(Response.error("禁止的 Host", status: "403 Forbidden"), on: state)
                         return
@@ -354,7 +370,7 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
             let ip = String(cString: host)
             let name = String(cString: current.pointee.ifa_name)
             if name == "en0" { return ip }
-            if fallback == nil { fallback = ip }
+            if name == "en1", fallback == nil { fallback = ip }
         }
         return fallback
     }

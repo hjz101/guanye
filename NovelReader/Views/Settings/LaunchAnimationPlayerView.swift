@@ -1,5 +1,6 @@
 import AVFoundation
 import ImageIO
+import SwiftSoup
 import SwiftUI
 import UIKit
 import WebKit
@@ -734,8 +735,16 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
     var onReady: (() -> Void)? = nil
 
     @MainActor private static var cachedOfflineRuleList: WKContentRuleList?
-    private static let offlineRuleIdentifier = "com.novelreader.splash.offline"
-    private static let offlineRulesJSON = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#
+    private static let offlineRuleIdentifier = "com.novelreader.splash.offline.v2"
+    private static let offlineRulesJSON = """
+    [
+      {"trigger":{"url-filter":"^http://.*"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^https://.*"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^ws://.*"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^wss://.*"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^ftp://.*"},"action":{"type":"block"}}
+    ]
+    """
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onReady: onReady)
@@ -749,8 +758,6 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = .all
         if let cached = Self.cachedOfflineRuleList {
             config.userContentController.add(cached)
-        } else {
-            Self.warmOfflineRuleListInBackground()
         }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -765,30 +772,36 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         webView.isUserInteractionEnabled = false
         context.coordinator.attach(webView: webView)
 
-        // Strict CSP (`default-src 'none'`) + `decidePolicyFor` enforce offline isolation synchronously,
-        // so start loading immediately on frame 0 without blocking on async WKContentRuleList IPC.
         let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
-        webView.loadHTMLString(wrapped, baseURL: nil)
+        if Self.cachedOfflineRuleList != nil {
+            webView.loadHTMLString(wrapped, baseURL: nil)
+        } else {
+            Task { @MainActor in
+                if let ruleList = await Self.ensureOfflineRuleList() {
+                    webView.configuration.userContentController.add(ruleList)
+                }
+                webView.loadHTMLString(wrapped, baseURL: nil)
+            }
+        }
         return webView
     }
 
     @MainActor
-    private static func warmOfflineRuleListInBackground() {
-        guard cachedOfflineRuleList == nil, let store = WKContentRuleListStore.default() else { return }
-        store.lookUpContentRuleList(forIdentifier: offlineRuleIdentifier) { existing, _ in
-            if let existing {
-                cachedOfflineRuleList = existing
-            } else {
-                store.compileContentRuleList(
-                    forIdentifier: offlineRuleIdentifier,
-                    encodedContentRuleList: offlineRulesJSON
-                ) { compiled, _ in
-                    if let compiled {
-                        cachedOfflineRuleList = compiled
-                    }
-                }
-            }
+    private static func ensureOfflineRuleList() async -> WKContentRuleList? {
+        if let cached = cachedOfflineRuleList { return cached }
+        guard let store = WKContentRuleListStore.default() else { return nil }
+        if let existing = try? await store.contentRuleList(forIdentifier: offlineRuleIdentifier) {
+            cachedOfflineRuleList = existing
+            return existing
         }
+        if let compiled = try? await store.compileContentRuleList(
+            forIdentifier: offlineRuleIdentifier,
+            encodedContentRuleList: offlineRulesJSON
+        ) {
+            cachedOfflineRuleList = compiled
+            return compiled
+        }
+        return nil
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -961,43 +974,23 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         // instead of nesting `<html>` inside `<body>`, so the animation fills under status bar & home indicator.
         let lower = resolvedBody.lowercased()
         if lower.contains("<html") || lower.contains("<!doctype") {
-            var doc = resolvedBody
-            // Strip HTML comments before locating `<head>` / `<html>` so a comment like `<!-- <head> -->`
-            // cannot trap our CSP & viewport tags inside a comment and bypass sandbox isolation.
-            if let commentRegex = try? NSRegularExpression(pattern: #"<!--[\s\S]*?-->"#, options: []) {
-                doc = commentRegex.stringByReplacingMatches(
-                    in: doc,
-                    range: NSRange(doc.startIndex..<doc.endIndex, in: doc),
-                    withTemplate: ""
-                )
-            }
-            if let viewportRegex = try? NSRegularExpression(
-                pattern: #"<meta\b[^>]*name\s*=\s*["']?viewport["']?[^>]*>"#,
-                options: [.caseInsensitive]
-            ) {
-                doc = viewportRegex.stringByReplacingMatches(
-                    in: doc,
-                    range: NSRange(doc.startIndex..<doc.endIndex, in: doc),
-                    withTemplate: ""
-                )
-            }
-            if let cspRegex = try? NSRegularExpression(
-                pattern: #"<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>"#,
-                options: [.caseInsensitive]
-            ) {
-                doc = cspRegex.stringByReplacingMatches(
-                    in: doc,
-                    range: NSRange(doc.startIndex..<doc.endIndex, in: doc),
-                    withTemplate: ""
-                )
-            }
-            if let headOpen = doc.range(of: #"<head\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-                doc.insert(contentsOf: "\n" + injectedHeadTags + "\n", at: headOpen.upperBound)
-                return doc
-            }
-            if let htmlOpen = doc.range(of: #"<html\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-                doc.insert(contentsOf: "\n<head>\n" + injectedHeadTags + "\n</head>\n", at: htmlOpen.upperBound)
-                return doc
+            // Parse with HTML5 DOM parser so tricks like `<title><head></title>` cannot trap CSP outside `<head>`.
+            if let parsed = try? SwiftSoup.parse(resolvedBody) {
+                if let metas = try? parsed.select("meta") {
+                    for meta in metas.array() {
+                        let httpEquiv = ((try? meta.attr("http-equiv")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let nameAttr = ((try? meta.attr("name")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if httpEquiv == "content-security-policy" || nameAttr == "viewport" {
+                            try? meta.remove()
+                        }
+                    }
+                }
+                if let head = parsed.head() {
+                    _ = try? head.prepend(injectedHeadTags)
+                    if let html = try? parsed.outerHtml() {
+                        return "<!doctype html>\n" + html
+                    }
+                }
             }
         }
 

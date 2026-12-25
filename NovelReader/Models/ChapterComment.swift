@@ -1202,7 +1202,9 @@ private enum HeadlessCommentWebExtractor {
         sourceKey: String?,
         limit: Int
     ) async -> [ChapterCommentItem] {
-        guard let url = URL(string: urlString) else { return [] }
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return [] }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(

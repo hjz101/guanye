@@ -173,6 +173,10 @@ final class LegadoBackstageWebView: NSObject, WKNavigationDelegate {
     }
 
     private func run(request: URLRequest, timeoutSeconds: Double) async throws -> LegadoHTTPResponse {
+        guard let reqScheme = request.url?.scheme?.lowercased(),
+              reqScheme == "http" || reqScheme == "https" else {
+            throw BookProviderError.networkError("已拦截不安全的非 HTTP(S) 后台网页请求")
+        }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -206,6 +210,19 @@ final class LegadoBackstageWebView: NSObject, WKNavigationDelegate {
             Task { @MainActor [weak self] in
                 self?.completeWithFailure(CancellationError())
             }
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+        if scheme == "http" || scheme == "https" || scheme == "about" {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
         }
     }
 

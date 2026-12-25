@@ -171,14 +171,25 @@ struct LegadoWebViewSheet: View {
             let data: Data
             switch target {
             case .remoteURL(let url):
+                guard WebArticleImporter.isSafePublicURL(url) else {
+                    throw BookProviderError.parseError("出于安全考虑，禁止从本地或私网地址在线导入书源")
+                }
                 var urlRequest = URLRequest(url: url, timeoutInterval: 25)
                 urlRequest.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
-                let (downloaded, response) = try await URLSession.shared.data(for: urlRequest)
+                let maxImportBytes = 10 * 1024 * 1024
+                let (bytes, response) = try await URLSession.shared.bytes(for: urlRequest)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw BookProviderError.parseError("服务器返回状态码 \(http.statusCode)")
                 }
-                if downloaded.count > 10 * 1024 * 1024 {
-                    throw BookProviderError.parseError("书源文件超过 10 MB 限制")
+                if let finalURL = response.url, !WebArticleImporter.isSafePublicURL(finalURL) {
+                    throw BookProviderError.parseError("书源地址重定向至不安全的本地或私网目标")
+                }
+                var downloaded = Data()
+                for try await chunk in bytes {
+                    downloaded.append(chunk)
+                    if downloaded.count > maxImportBytes {
+                        throw BookProviderError.parseError("书源文件超过 10 MB 限制")
+                    }
                 }
                 data = downloaded
             case .inlineJSON(let raw):
@@ -235,7 +246,9 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
                     return u
                 }()
                 webView.loadHTMLString(html, baseURL: validBaseURL)
-            } else if let url = parsed.url {
+            } else if let url = parsed.url,
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https" {
                 var urlRequest = URLRequest(url: url)
                 for (key, value) in parsed.headers {
                     urlRequest.setValue(value, forHTTPHeaderField: key)
@@ -286,7 +299,12 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            decisionHandler(.allow)
+            let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+            if scheme == "http" || scheme == "https" || scheme == "about" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
         }
 
         func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {

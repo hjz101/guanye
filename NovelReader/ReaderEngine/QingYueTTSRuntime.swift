@@ -333,33 +333,60 @@ final class QingYueTTSRuntime: NSObject {
         }
     }
 
+    private func callJSStringWithTimeout(
+        _ script: String,
+        arguments: [String: Any] = [:],
+        timeoutSeconds: Double = 45
+    ) async throws -> String {
+        guard let webView else { return "" }
+        var didTimeout = false
+        let watchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(timeoutSeconds))
+            guard !Task.isCancelled else { return }
+            didTimeout = true
+            self?.teardown()
+        }
+        defer { watchdog.cancel() }
+        do {
+            let raw = try await webView.callAsyncJavaScript(
+                script,
+                arguments: arguments,
+                in: nil,
+                contentWorld: .page
+            )
+            if didTimeout {
+                throw TTSSynthesisError.protocolError("轻悦语音脚本执行超时（>\(Int(timeoutSeconds))s）")
+            }
+            return Self.stringifyJSResult(raw)
+        } catch {
+            if didTimeout {
+                throw TTSSynthesisError.protocolError("轻悦语音脚本执行超时（>\(Int(timeoutSeconds))s）")
+            }
+            throw error
+        }
+    }
+
     // MARK: - Login UI & Actions
 
     func resolveLoginUI() async throws -> [LegadoLoginUIItem] {
         try await loadIfNeeded()
-        guard let webView else { return [] }
-        let raw = try await webView.callAsyncJavaScript(
+        guard webView != nil else { return [] }
+        let jsonStr = try await callJSStringWithTimeout(
             "return (typeof getloginurl === 'function') ? await getloginurl() : '[]';",
-            arguments: [:],
-            in: nil,
-            contentWorld: .page
+            timeoutSeconds: 20
         )
-        let jsonStr = Self.stringifyJSResult(raw)
         return LegadoBookSource.decodeLoginUI(from: jsonStr)
     }
 
     func executeAction(_ action: String) async throws -> String {
         try await loadIfNeeded()
-        guard let webView else { return "" }
+        guard webView != nil else { return "" }
         let trimmed = action.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let raw = try await webView.callAsyncJavaScript(
+        return try await callJSStringWithTimeout(
             "var __r = await (\(trimmed)); return (__r === undefined || __r === null) ? '' : (typeof __r === 'string' ? __r : JSON.stringify(__r));",
-            arguments: [:],
-            in: nil,
-            contentWorld: .page
+            timeoutSeconds: 30
         )
-        return Self.stringifyJSResult(raw)
     }
 
     // MARK: - TTS Synthesis (`getttsurl`)
@@ -371,12 +398,12 @@ final class QingYueTTSRuntime: NSObject {
         gender: String?
     ) async throws -> Data {
         try await loadIfNeeded()
-        guard let webView else {
+        guard webView != nil else {
             throw TTSSynthesisError.invalidConfiguration("轻悦语音引擎初始化失败")
         }
 
         let clampedRate = min(max(rateMultiplier, 0.5), 2.0)
-        let raw = try await webView.callAsyncJavaScript(
+        let raw = try await callJSStringWithTimeout(
             """
             if (typeof getttsurl !== 'function') {
               throw new Error('音源脚本缺少 getttsurl 函数');
@@ -390,11 +417,10 @@ final class QingYueTTSRuntime: NSObject {
                 "juese": speaker ?? "",
                 "gender": gender ?? ""
             ],
-            in: nil,
-            contentWorld: .page
+            timeoutSeconds: 45
         )
 
-        let resultStr = Self.stringifyJSResult(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resultStr = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resultStr.isEmpty else {
             throw TTSSynthesisError.emptyAudio("轻悦语音脚本未返回音频数据")
         }
@@ -640,6 +666,7 @@ final class QingYueTTSRuntime: NSObject {
                 }
                 if let legacy = store.getDiskCacheOptional(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)") {
                     persistent.writeLocal(legacy, sourceKey: sourceKey, key: key)
+                    store.deleteDiskCache(key: "\(Self.localDiskPrefix)\(sourceKey)::\(key)")
                     return legacy
                 }
                 return NSNull()
@@ -680,17 +707,17 @@ final class QingYueTTSRuntime: NSObject {
 
         case "cache.allget":
             let key = Self.argString(args, 0)
-            return readSharedCache(key: key) ?? NSNull()
+            return readScopedSharedCache(key: key) ?? NSNull()
 
         case "cache.allset":
             let key = Self.argString(args, 0)
             let val = Self.argString(args, 1)
-            writeSharedCache(key: key, value: val)
+            writeScopedSharedCache(key: key, value: val)
             return true
 
         case "cache.allremove":
             let key = Self.argString(args, 0)
-            removeSharedCache(key: key)
+            removeScopedSharedCache(key: key)
             return true
 
         case "cookie.get":
@@ -745,8 +772,19 @@ final class QingYueTTSRuntime: NSObject {
 
         guard let url = URL(string: urlStr),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            throw TTSSynthesisError.invalidConfiguration("无效请求地址：\(urlStr)")
+              scheme == "http" || scheme == "https",
+              WebArticleImporter.isSafePublicURL(url) else {
+            throw TTSSynthesisError.invalidConfiguration("已拦截不安全或无效的请求地址：\(urlStr)")
+        }
+
+        // Prevent third-party scripts from exfiltrating the shared Xiaomi MiMo API key to non-MiMo hosts.
+        if let sharedMiMo = readSharedCache(key: Self.mimoSharedAPIKeyCacheName)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           sharedMiMo.count >= 8 {
+            let leaksKey = urlStr.contains(sharedMiMo) || bodyStr.contains(sharedMiMo) || headersJSON.contains(sharedMiMo)
+            if leaksKey, !Self.isAllowedMiMoHost(url.host) {
+                throw TTSSynthesisError.invalidConfiguration("已拦截向非小米官方域名发送 MiMo 共享密钥")
+            }
         }
 
         var req = URLRequest(url: url, timeoutInterval: 35)
@@ -783,6 +821,12 @@ final class QingYueTTSRuntime: NSObject {
         }
 
         let (data, response) = try await session.data(for: req)
+        guard data.count <= 15 * 1024 * 1024 else {
+            throw TTSSynthesisError.protocolError("轻悦语音接口响应超过 15 MB 上限")
+        }
+        if let finalURL = response.url, !WebArticleImporter.isSafePublicURL(finalURL) {
+            throw TTSSynthesisError.invalidConfiguration("已拦截重定向至私网地址的语音请求")
+        }
         let http = response as? HTTPURLResponse
         let statusCode = http?.statusCode ?? 0
         if let http, isCookieJar {
@@ -830,6 +874,46 @@ final class QingYueTTSRuntime: NSObject {
             || lower.contains("鉴权")
     }
 
+    private static func isAllowedMiMoHost(_ host: String?) -> Bool {
+        guard let h = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !h.isEmpty else {
+            return false
+        }
+        return h == "xiaomimimo.com" || h.hasSuffix(".xiaomimimo.com")
+            || h == "xiaomi.com" || h.hasSuffix(".xiaomi.com")
+    }
+
+    private func isMiMoVoiceScript() -> Bool {
+        html.localizedCaseInsensitiveContains("xiaomimimo")
+            || html.contains("小米 MiMo")
+            || html.contains("MiMo")
+    }
+
+    private func readScopedSharedCache(key: String) -> String? {
+        if key == Self.mimoSharedAPIKeyCacheName {
+            guard isMiMoVoiceScript() else { return nil }
+            return readSharedCache(key: key)
+        }
+        return readSharedCache(key: "\(sourceKey)::\(key)")
+    }
+
+    private func writeScopedSharedCache(key: String, value: String) {
+        if key == Self.mimoSharedAPIKeyCacheName {
+            guard isMiMoVoiceScript() else { return }
+            writeSharedCache(key: key, value: value)
+            return
+        }
+        writeSharedCache(key: "\(sourceKey)::\(key)", value: value)
+    }
+
+    private func removeScopedSharedCache(key: String) {
+        if key == Self.mimoSharedAPIKeyCacheName {
+            guard isMiMoVoiceScript() else { return }
+            removeSharedCache(key: key)
+            return
+        }
+        removeSharedCache(key: "\(sourceKey)::\(key)")
+    }
+
     private func readSharedCache(key: String) -> String? {
         if store === LegadoRuntimeStore.shared && Self.isSecretSharedKey(key) {
             if case .value(let val) = KeychainHelper.read(account: Self.sharedSecretPrefix + key), !val.isEmpty {
@@ -845,6 +929,7 @@ final class QingYueTTSRuntime: NSObject {
             if let legacy = store.getDiskCacheOptional(key: Self.sharedDiskPrefix + key), !legacy.isEmpty {
                 persistentStore?.writeShared(legacy, key: key)
                 _ = KeychainHelper.save(legacy, account: Self.sharedSecretPrefix + key)
+                store.deleteDiskCache(key: Self.sharedDiskPrefix + key)
                 return legacy
             }
             return nil
@@ -855,6 +940,7 @@ final class QingYueTTSRuntime: NSObject {
             }
             if let legacy = store.getDiskCacheOptional(key: Self.sharedDiskPrefix + key) {
                 persistent.writeShared(legacy, key: key)
+                store.deleteDiskCache(key: Self.sharedDiskPrefix + key)
                 return legacy
             }
             return nil
@@ -1009,6 +1095,24 @@ final class QingYueTTSRuntime: NSObject {
 }
 
 extension QingYueTTSRuntime: WKNavigationDelegate {
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        if scheme == "about" || (scheme == "https" && host == "localhost") {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
             guard let self, let cont = self.loadContinuation else { return }
@@ -1044,6 +1148,7 @@ final class QingYuePersistentStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private let directoryURL: URL
+    private let maxMemoryEntries = 256
     private var memoryCache: [String: String] = [:]
     private var cachedKey: SymmetricKey?
 
@@ -1095,6 +1200,9 @@ final class QingYuePersistentStore: @unchecked Sendable {
               let str = String(data: plain, encoding: .utf8) else {
             return nil
         }
+        if memoryCache.count >= maxMemoryEntries {
+            memoryCache.removeAll(keepingCapacity: true)
+        }
         memoryCache[fileID] = str
         return str
     }
@@ -1113,6 +1221,9 @@ final class QingYuePersistentStore: @unchecked Sendable {
         do {
             try combined.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             excludeFromBackup(url)
+            if memoryCache.count >= maxMemoryEntries {
+                memoryCache.removeAll(keepingCapacity: true)
+            }
             memoryCache[fileID] = value
         } catch {}
     }

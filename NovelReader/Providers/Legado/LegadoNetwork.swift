@@ -601,15 +601,27 @@ enum LegadoNetwork {
     }
 
     private static func resolveURL(_ raw: String, baseUrl: String) -> URL? {
-        if raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") {
+        let lowerRaw = raw.lowercased()
+        if lowerRaw.hasPrefix("http://") || lowerRaw.hasPrefix("https://") {
             return URL(string: raw) ?? encodeLooseURL(raw)
+        }
+        // Reject explicit non-HTTP(S) schemes (e.g. file://, javascript:, data:) before relative resolution.
+        if let colon = raw.firstIndex(of: ":") {
+            let prefix = raw[..<colon]
+            if !prefix.isEmpty,
+               prefix.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "." }),
+               !prefix.allSatisfy(\.isNumber) {
+                return nil
+            }
         }
         guard let base = URL(string: baseUrl),
               let scheme = base.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
             return nil
         }
-        if let direct = URL(string: raw, relativeTo: base)?.absoluteURL {
+        if let direct = URL(string: raw, relativeTo: base)?.absoluteURL,
+           let directScheme = direct.scheme?.lowercased(),
+           directScheme == "http" || directScheme == "https" {
             return direct
         }
         if raw.hasPrefix("/"), let host = base.host {

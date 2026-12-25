@@ -6,6 +6,7 @@ LAN ThemeLiveBridgeServer for real-time theme patching, asset uploads, contrast 
 """
 
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -303,13 +304,46 @@ TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+def validate_lan_bridge_url(raw_url: str) -> str:
+    url = raw_url.strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Invalid bridge URL: {raw_url!r}")
+    host = parsed.hostname.lower()
+    if host == "localhost" or host.endswith(".local"):
+        return url
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            return url
+    except ValueError:
+        pass
+    raise ValueError(
+        f"Refusing to connect to non-LAN host {host!r}. Only private/loopback/mDNS (.local) addresses are allowed."
+    )
+
+
+def has_valid_image_magic(raw: bytes) -> bool:
+    if len(raw) < 12:
+        return False
+    if raw[:4] == b"\x89PNG":
+        return True
+    if raw[:3] == b"\xff\xd8\xff":
+        return True
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return True
+    return False
+
+
 def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "guanye_connect":
-        url = str(args.get("url", "")).strip().rstrip("/")
+        url = validate_lan_bridge_url(str(args.get("url", "")))
         token = str(args.get("token", "")).strip()
-        if not url.startswith(("http://", "https://")):
-            url = "http://" + url
         res = bridge_request("GET", "/api/ping", url_override=url, token_override=token)
+        if not isinstance(res, dict) or res.get("ok") is not True or res.get("app") != "观页":
+            raise ValueError("Remote endpoint is not a valid Guanye iOS Live Theme Bridge")
         STATE["url"] = url
         STATE["token"] = token
         return {"connected": True, "url": url, "device": res}
@@ -343,10 +377,15 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         file_path = os.path.expanduser(str(args.get("file_path", "")).strip())
         if not os.path.isfile(file_path):
             raise ValueError(f"Image file not found: {file_path}")
+        ext = os.path.splitext(file_path)[1].lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise ValueError(f"Only PNG/JPG/WebP image files can be uploaded (got {ext or 'no extension'})")
+        if os.path.getsize(file_path) > 12 * 1024 * 1024:
+            raise ValueError("Asset exceeds 12MB limit")
         with open(file_path, "rb") as f:
             raw = f.read()
-        if len(raw) > 12 * 1024 * 1024:
-            raise ValueError("Asset exceeds 12MB limit")
+        if not has_valid_image_magic(raw):
+            raise ValueError("File contents do not match PNG/JPEG/WebP image headers")
         payload = {
             "slot": slot,
             "filename": os.path.basename(file_path),

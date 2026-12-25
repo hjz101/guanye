@@ -424,7 +424,9 @@ private struct RemoteCommentWebView: UIViewRepresentable {
         coordinator.lastURL = urlString
         coordinator.lastSourceKey = sourceKey
         coordinator.lastReloadToken = reloadToken
-        guard let url = URL(string: urlString) else { return }
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return }
 
         let targetSourceKey = sourceKey
         let targetURL = url

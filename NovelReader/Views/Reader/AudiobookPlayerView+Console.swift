@@ -154,42 +154,7 @@ extension AudiobookPlayerView {
                     showAmbientSheet = true
                 }
 
-                Menu {
-                    Button {
-                        player.cancelSleepTimer()
-                    } label: {
-                        Label("关闭定时", systemImage: player.sleepTimerMode == .off ? "checkmark" : "xmark")
-                    }
-                    Button {
-                        player.setSleepAfterCurrentChapter()
-                    } label: {
-                        Label(player.isAudioStreamMode ? "播完本集停止" : "播完本章停止", systemImage: player.sleepTimerMode == .endOfChapter ? "checkmark" : "book.closed")
-                    }
-                    Button {
-                        player.setSleepAfterChapters(2)
-                    } label: {
-                        Label(player.isAudioStreamMode ? "播完 2 集停止" : "播完 2 章停止", systemImage: player.sleepTimerMode == .chaptersRemaining(2) ? "checkmark" : "books.vertical")
-                    }
-                    Button {
-                        player.setSleepAfterChapters(3)
-                    } label: {
-                        Label(player.isAudioStreamMode ? "播完 3 集停止" : "播完 3 章停止", systemImage: player.sleepTimerMode == .chaptersRemaining(3) ? "checkmark" : "books.vertical")
-                    }
-                    Divider()
-                    ForEach([15, 30, 45, 60], id: \.self) { mins in
-                        Button("\(mins) 分钟后停止") {
-                            player.setSleepTimer(minutes: mins)
-                        }
-                    }
-                } label: {
-                    utilityCardLabel(
-                        topText: player.formattedSleepRemaining,
-                        slot: player.formattedSleepRemaining == nil ? .audioSleepTimer : nil,
-                        label: "定时",
-                        isHighlighted: player.sleepTimerMode != .off
-                    )
-                }
-                .buttonStyle(.plain)
+                AudiobookSleepTimerMenuButton(palette: palette)
 
                 utilityCardButton(
                     topText: nil,
@@ -426,5 +391,84 @@ private struct AudiobookProgressScrubberView: View {
             }
         }
         .animation(AppMotion.snappy, value: player.lastSeekAnchor != nil)
+    }
+}
+
+/// Isolated sleep-timer menu button so 1 Hz countdown ticks never invalidate the full
+/// `AudiobookPlayerView` tree or re-render its transcript desk.
+private struct AudiobookSleepTimerMenuButton: View {
+    @Environment(TTSPlayer.self) private var player
+
+    let palette: AppSkinPalette
+
+    var body: some View {
+        let topText = player.formattedSleepRemaining
+        let isHighlighted = player.sleepTimerMode != .off
+        Menu {
+            Button {
+                player.cancelSleepTimer()
+            } label: {
+                Label("关闭定时", systemImage: player.sleepTimerMode == .off ? "checkmark" : "xmark")
+            }
+            Button {
+                player.setSleepAfterCurrentChapter()
+            } label: {
+                Label(player.isAudioStreamMode ? "播完本集停止" : "播完本章停止", systemImage: player.sleepTimerMode == .endOfChapter ? "checkmark" : "book.closed")
+            }
+            Button {
+                player.setSleepAfterChapters(2)
+            } label: {
+                Label(player.isAudioStreamMode ? "播完 2 集停止" : "播完 2 章停止", systemImage: player.sleepTimerMode == .chaptersRemaining(2) ? "checkmark" : "books.vertical")
+            }
+            Button {
+                player.setSleepAfterChapters(3)
+            } label: {
+                Label(player.isAudioStreamMode ? "播完 3 集停止" : "播完 3 章停止", systemImage: player.sleepTimerMode == .chaptersRemaining(3) ? "checkmark" : "books.vertical")
+            }
+            Divider()
+            ForEach([15, 30, 45, 60], id: \.self) { mins in
+                Button("\(mins) 分钟后停止") {
+                    player.setSleepTimer(minutes: mins)
+                }
+            }
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    if let topText, !topText.isEmpty {
+                        Text(topText)
+                            .font(.system(size: 13, weight: .bold).monospacedDigit())
+                            .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                    } else {
+                        ThemeSlotIconView(slot: .audioSleepTimer, size: 15, weight: .semibold, customImageSize: 19)
+                            .foregroundStyle(isHighlighted ? palette.accent : palette.inkPrimary)
+                    }
+                }
+                .frame(height: 20)
+
+                Text("定时")
+                    .font(.system(size: 10.5, weight: isHighlighted ? .semibold : .medium))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.inkSecondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .liquidGlassSurface(
+                palette,
+                in: RoundedRectangle(cornerRadius: 15, style: .continuous),
+                interactive: true
+            )
+            .overlay(alignment: .topTrailing) {
+                if isHighlighted {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 5, height: 5)
+                        .padding(6)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }

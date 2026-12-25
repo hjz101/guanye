@@ -108,17 +108,28 @@ extension ReaderViewModel {
         return built
     }
 
-    /// Resolves the exact UTF-16 offset in `fullAttributedText` coordinates for `paragraphIndex` inside `segment`.
+    /// Resolves the UTF-16 offset for `paragraphIndex` inside `segment` without synchronously
+    /// rebuilding full `NSAttributedString` layouts on `@MainActor` mid-scroll.
     func renderedUTF16Offset(
         forParagraphIndex paragraphIndex: Int,
         in segment: VerticalScrollChapterSegment
     ) -> Int {
         guard paragraphIndex > 0 else { return 0 }
-        let attributed = renderedAttributedText(for: segment)
-        if let exact = ChapterBodyText.renderedOffset(
-            for: ChapterBodyPosition(paragraphIndex: paragraphIndex, localUTF16Offset: 0),
-            in: attributed
-        ) {
+        let cachedAttributed: NSAttributedString?
+        if segment.chapterIndex == verticalHeadSegment?.chapterIndex, fullAttributedText.length > 0 {
+            cachedAttributed = fullAttributedText
+        } else if let cached = activeTailAttributedCache,
+                  cached.chapterIndex == segment.chapterIndex,
+                  cached.renderToken == segment.renderToken {
+            cachedAttributed = cached.attributed
+        } else {
+            cachedAttributed = nil
+        }
+        if let attributed = cachedAttributed,
+           let exact = ChapterBodyText.renderedOffset(
+               for: ChapterBodyPosition(paragraphIndex: paragraphIndex, localUTF16Offset: 0),
+               in: attributed
+           ) {
             return exact
         }
         return Self.verticalUTF16Offset(forParagraphIndex: paragraphIndex, in: segment.paragraphs)
@@ -537,13 +548,18 @@ extension ReaderViewModel {
         currentCharOffset = 0
         activeTailAttributedCache = nil
         // Immediately discard any throttled pending save belonging to the previous chapter so neither
-        // the 1.2s debounce timer nor exiting the reader can overwrite this newly entered chapter.
+        // the 1.2s debounce timer nor exiting the reader can overwrite this newly entered chapter,
+        // then schedule a debounced save instead of blocking MainActor mid-scroll with SwiftData I/O.
         progressSaveTask?.cancel()
         progressSaveTask = nil
         hasPendingProgressSave = false
         pendingProgressSnapshot = nil
-        let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
-        saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: false)
+        if deferIntraChapterPersistence {
+            scheduleDebouncedProgressSave()
+        } else {
+            let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+            saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: false)
+        }
     }
 
     func chapterCommentAnchor(for segment: VerticalScrollChapterSegment) -> CommentAnchor {

@@ -623,10 +623,27 @@ private final class ReaderPageBackdropCache {
             config.resolvedBackgroundUIColor.setFill()
             cg.fill(bounds)
 
-            if let wallpaper = ThemeAssetStore.shared.blurredImage(
-                named: config.paperBackgroundImageFilename,
-                radius: config.paperBackgroundBlur
-            ) {
+            let resolvedWallpaper: UIImage? = {
+                guard let name = config.paperBackgroundImageFilename, !name.isEmpty else { return nil }
+                if let cached = ThemeAssetStore.shared.cachedBlurredImage(named: name, radius: config.paperBackgroundBlur) {
+                    return cached
+                }
+                if !Thread.isMainThread {
+                    return ThemeAssetStore.shared.blurredImage(named: name, radius: config.paperBackgroundBlur)
+                }
+                // Avoid blocking MainActor with synchronous CoreImage Gaussian blur on cold open.
+                let blurRadius = config.paperBackgroundBlur
+                Task.detached(priority: .utility) {
+                    _ = await ThemeAssetImagePipeline.shared.blurredBackdrop(
+                        named: name,
+                        radius: blurRadius,
+                        from: ThemeAssetStore.shared
+                    )
+                }
+                return ThemeAssetStore.shared.cachedBlurredImage(named: name, radius: 0)
+                    ?? ThemeAssetStore.shared.image(named: name)
+            }()
+            if let wallpaper = resolvedWallpaper {
                 cg.saveGState()
                 cg.clip(to: bounds)
                 let imgSize = wallpaper.size

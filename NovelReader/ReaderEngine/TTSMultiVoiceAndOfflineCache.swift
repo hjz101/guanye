@@ -570,7 +570,45 @@ final class TTSOfflineAudioCache {
     private(set) var completedSegments = 0
     private(set) var totalSegments = 0
     private(set) var statusMessage = ""
+    private final class FilenameIndex: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seeded = false
+        private var names: Set<String> = []
+
+        func contains(_ name: String, directory: URL) -> Bool {
+            lock.withLock {
+                if !seeded {
+                    seeded = true
+                    if let entries = try? FileManager.default.contentsOfDirectory(
+                        at: directory,
+                        includingPropertiesForKeys: nil,
+                        options: [.skipsHiddenFiles]
+                    ) {
+                        for url in entries where url.pathExtension == "audio" {
+                            names.insert(url.lastPathComponent)
+                        }
+                    }
+                }
+                return names.contains(name)
+            }
+        }
+
+        func insert(_ name: String) {
+            lock.withLock {
+                if seeded { names.insert(name) }
+            }
+        }
+
+        func clear() {
+            lock.withLock {
+                seeded = true
+                names.removeAll()
+            }
+        }
+    }
+
     @ObservationIgnored private var preSynthTask: Task<Void, Never>?
+    @ObservationIgnored private let filenameIndex = FilenameIndex()
 
     init(
         directory: URL? = nil,
@@ -604,11 +642,8 @@ final class TTSOfflineAudioCache {
     }
 
     nonisolated func hasAudio(forKey key: String) -> Bool {
-        let url = fileURL(forKey: key)
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value else {
-            return false
-        }
-        return size > 0
+        let name = Self.diskFilename(forKey: key)
+        return filenameIndex.contains(name, directory: directory)
     }
 
     func loadAudio(forKey key: String) -> Data? {
@@ -625,15 +660,22 @@ final class TTSOfflineAudioCache {
 
     func saveAudio(_ data: Data, forKey key: String) {
         guard !data.isEmpty else { return }
-        _ = try? diskStore.write(data, to: fileURL(forKey: key))
+        let name = Self.diskFilename(forKey: key)
+        if (try? diskStore.write(data, to: directory.appendingPathComponent(name))) != nil {
+            filenameIndex.insert(name)
+        }
     }
 
     nonisolated func saveAudioAsync(_ data: Data, forKey key: String) async {
         guard !data.isEmpty else { return }
-        let url = fileURL(forKey: key)
+        let name = Self.diskFilename(forKey: key)
+        let url = directory.appendingPathComponent(name)
         let store = diskStore
+        let index = filenameIndex
         await Task.detached(priority: .utility) {
-            _ = try? store.write(data, to: url)
+            if (try? store.write(data, to: url)) != nil {
+                index.insert(name)
+            }
         }.value
     }
 
@@ -648,6 +690,7 @@ final class TTSOfflineAudioCache {
     func clearAll() {
         cancelPreSynthesis()
         diskStore.clear()
+        filenameIndex.clear()
         statusMessage = "已清空 TTS 离线音频缓存"
     }
 

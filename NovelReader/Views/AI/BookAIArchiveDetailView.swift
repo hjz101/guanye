@@ -150,7 +150,7 @@ struct BookAIArchiveDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 BookAIArchiveHeaderCard(
                     book: book,
                     watermark: memoryStore.collectionWatermark(for: book.id),
@@ -690,7 +690,7 @@ private struct BookArchiveCharactersSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("防剧透 · 截至第 \(max(1, ceilingChapterIndex + 1)) 章")
                     .font(.caption2)
@@ -898,7 +898,7 @@ private struct BookArchiveCluesSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 let pending = clues.filter { $0.status == .pending }.count
                 let resolved = clues.filter { $0.status == .resolved }.count

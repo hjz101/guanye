@@ -163,6 +163,8 @@ final class CharacterAvatarStore {
     private let defaults: UserDefaults
     private let directoryURL: URL
     private let memoryCache = NSCache<NSString, UIImage>()
+    @ObservationIgnored private var existingAvatarIDs: Set<UUID> = []
+    @ObservationIgnored private var didSeedAvatarIndex = false
 
     var globalStyle: CharacterAvatarArtStyle {
         didSet { defaults.set(globalStyle.rawValue, forKey: Keys.globalStyle) }
@@ -237,11 +239,50 @@ final class CharacterAvatarStore {
 
     // MARK: - Disk & Memory Cache
 
+    private func ensureAvatarIndexSeeded() {
+        guard !didSeedAvatarIndex else { return }
+        didSeedAvatarIndex = true
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for url in urls where url.pathExtension.lowercased() == "jpg" {
+            if let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) {
+                existingAvatarIDs.insert(id)
+            }
+        }
+    }
+
+    /// Memory-only lookup safe to call synchronously inside SwiftUI `body`.
+    func cachedAvatarImage(for characterID: UUID) -> UIImage? {
+        memoryCache.object(forKey: characterID.uuidString as NSString)
+    }
+
+    /// Decodes a persisted character portrait off `@MainActor` and caches it in memory.
+    func loadAvatarImageAsync(for characterID: UUID) async -> UIImage? {
+        let key = characterID.uuidString as NSString
+        if let hit = memoryCache.object(forKey: key) {
+            return hit
+        }
+        guard hasAvatar(for: characterID) else { return nil }
+        let url = fileURL(for: characterID)
+        let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return UIImage(data: data)
+        }.value
+        if let decoded {
+            memoryCache.setObject(decoded, forKey: key)
+        }
+        return decoded
+    }
+
     func avatarImage(for characterID: UUID) -> UIImage? {
         let key = characterID.uuidString as NSString
         if let hit = memoryCache.object(forKey: key) {
             return hit
         }
+        guard hasAvatar(for: characterID) else { return nil }
         let url = fileURL(for: characterID)
         guard let data = try? Data(contentsOf: url),
               let img = UIImage(data: data) else {
@@ -255,7 +296,8 @@ final class CharacterAvatarStore {
         if memoryCache.object(forKey: characterID.uuidString as NSString) != nil {
             return true
         }
-        return FileManager.default.fileExists(atPath: fileURL(for: characterID).path)
+        ensureAvatarIndexSeeded()
+        return existingAvatarIDs.contains(characterID)
     }
 
     @discardableResult
@@ -268,6 +310,7 @@ final class CharacterAvatarStore {
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             try jpegData.write(to: fileURL(for: characterID), options: [.atomic])
             memoryCache.setObject(square, forKey: characterID.uuidString as NSString)
+            existingAvatarIDs.insert(characterID)
             lastErrorByCharacter.removeValue(forKey: characterID)
             revision &+= 1
             return true
@@ -285,6 +328,7 @@ final class CharacterAvatarStore {
 
     func deleteAvatar(for characterID: UUID) {
         memoryCache.removeObject(forKey: characterID.uuidString as NSString)
+        existingAvatarIDs.remove(characterID)
         try? FileManager.default.removeItem(at: fileURL(for: characterID))
         revision &+= 1
     }
@@ -568,10 +612,11 @@ struct CharacterAvatarView: View {
     var isHighlighted: Bool = false
 
     @State private var store = CharacterAvatarStore.shared
+    @State private var loadedImage: UIImage? = nil
 
     var body: some View {
-        let _ = store.revision
-        let image = store.avatarImage(for: characterID)
+        let rev = store.revision
+        let image = store.cachedAvatarImage(for: characterID) ?? (store.hasAvatar(for: characterID) ? loadedImage : nil)
         let isGenerating = store.generatingIDs.contains(characterID)
 
         ZStack {
@@ -606,6 +651,17 @@ struct CharacterAvatarView: View {
                 lineWidth: isHighlighted ? 1.8 : 0.8
             )
         )
+        .task(id: "\(characterID.uuidString)-\(rev)") {
+            guard store.hasAvatar(for: characterID) else {
+                loadedImage = nil
+                return
+            }
+            if let cached = store.cachedAvatarImage(for: characterID) {
+                loadedImage = cached
+                return
+            }
+            loadedImage = await store.loadAvatarImageAsync(for: characterID)
+        }
     }
 }
 

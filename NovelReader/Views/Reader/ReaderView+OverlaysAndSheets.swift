@@ -645,10 +645,15 @@ private struct ReaderSwipeUpExitRecognizerView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: HostProbeView, context: Context) {
+        let wasEnabled = context.coordinator.lastEnabled
         context.coordinator.parent = self
+        context.coordinator.lastEnabled = isEnabled
         context.coordinator.panRecognizer?.isEnabled = isEnabled
-        if !isEnabled {
-            onProgress(0, false)
+        if wasEnabled && !isEnabled {
+            let notify = onProgress
+            DispatchQueue.main.async {
+                notify(0, false)
+            }
         }
     }
 
@@ -679,11 +684,13 @@ private struct ReaderSwipeUpExitRecognizerView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: ReaderSwipeUpExitRecognizerView
+        var lastEnabled: Bool
         weak var attachedView: UIView?
         var panRecognizer: UIPanGestureRecognizer?
 
         init(parent: ReaderSwipeUpExitRecognizerView) {
             self.parent = parent
+            self.lastEnabled = parent.isEnabled
         }
 
         func attach(to host: UIView?) {

@@ -86,6 +86,8 @@ final class TTSPronunciationStore {
 
     /// Monotonic counter bumped on every mutation so playback prefetches can invalidate stale keys.
     private(set) var revision: UInt64 = 0
+    @ObservationIgnored private var compiledBucketCacheRevision: UInt64 = .max
+    @ObservationIgnored private var compiledBucketCache: [String: [Character: [(source: String, spoken: String)]]] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -168,19 +170,40 @@ final class TTSPronunciationStore {
     }
 
     /// Applies active TTS pronunciation overrides to `text` without touching visible UI text.
-    /// Uses a single-pass longest-match scan so replacement outputs are never double-rewritten,
-    /// with per-book rules taking precedence over global rules of the same length.
+    /// Uses a memoized single-pass longest-match table keyed by `(revision, bookID)` so hot TTS
+    /// playback & prefetch loops do zero filtering/sorting per call.
     func apply(to text: String, bookID: UUID?) -> String {
         guard isEnabled, !text.isEmpty, !rules.isEmpty else { return text }
-        let applicable = rules
-            .filter { $0.isEnabled && !$0.source.isEmpty && $0.source != $0.spoken && ($0.bookID == nil || $0.bookID == bookID) }
-        guard !applicable.isEmpty else { return text }
-        return Self.apply(rules: applicable, to: text, bookID: bookID)
+        if compiledBucketCacheRevision != revision {
+            compiledBucketCache.removeAll(keepingCapacity: true)
+            compiledBucketCacheRevision = revision
+        }
+        let cacheKey = bookID?.uuidString ?? "__global__"
+        let buckets: [Character: [(source: String, spoken: String)]]
+        if let hit = compiledBucketCache[cacheKey] {
+            buckets = hit
+        } else {
+            buckets = Self.compileBuckets(rules: rules, bookID: bookID)
+            if compiledBucketCache.count >= 16 {
+                compiledBucketCache.removeAll(keepingCapacity: true)
+            }
+            compiledBucketCache[cacheKey] = buckets
+        }
+        guard !buckets.isEmpty else { return text }
+        return Self.apply(buckets: buckets, to: text)
     }
 
     nonisolated static func apply(rules: [TTSPronunciationRule], to text: String, bookID: UUID?) -> String {
         guard !text.isEmpty, !rules.isEmpty else { return text }
+        let buckets = compileBuckets(rules: rules, bookID: bookID)
+        guard !buckets.isEmpty else { return text }
+        return apply(buckets: buckets, to: text)
+    }
 
+    nonisolated private static func compileBuckets(
+        rules: [TTSPronunciationRule],
+        bookID: UUID?
+    ) -> [Character: [(source: String, spoken: String)]] {
         // Deduplicate by source: per-book rule overrides global rule for identical source.
         var resolvedBySource: [String: TTSPronunciationRule] = [:]
         for rule in rules where rule.isEnabled && !rule.source.isEmpty && rule.source != rule.spoken {
@@ -193,9 +216,8 @@ final class TTSPronunciationStore {
                 resolvedBySource[rule.source] = rule
             }
         }
-        guard !resolvedBySource.isEmpty else { return text }
+        guard !resolvedBySource.isEmpty else { return [:] }
 
-        // Group by first character, longest source first for deterministic longest-match scanning.
         var buckets: [Character: [(source: String, spoken: String)]] = [:]
         for rule in resolvedBySource.values {
             guard let first = rule.source.first else { continue }
@@ -204,7 +226,13 @@ final class TTSPronunciationStore {
         for key in buckets.keys {
             buckets[key]?.sort { $0.source.count > $1.source.count }
         }
+        return buckets
+    }
 
+    nonisolated private static func apply(
+        buckets: [Character: [(source: String, spoken: String)]],
+        to text: String
+    ) -> String {
         // Fast bail-out if no candidate first character appears in text.
         var hasPotentialHit = false
         for ch in text where buckets[ch] != nil {

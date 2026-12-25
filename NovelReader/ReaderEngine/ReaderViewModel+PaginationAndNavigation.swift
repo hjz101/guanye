@@ -400,7 +400,7 @@ extension ReaderViewModel {
         return ReadingPaceEstimator.shared.estimatedRemainingText(remainingCharacters: remaining)
     }
 
-    private func scheduleDebouncedProgressSave() {
+    func scheduleDebouncedProgressSave() {
         guard renderedChapterIndex == currentChapterIndex, !isChapterLoadInFlight, !isLoading,
               errorMessage == nil, !hasPaginationError, chapters.indices.contains(currentChapterIndex) else { return }
         let chapter = chapters[currentChapterIndex]

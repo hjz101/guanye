@@ -94,16 +94,12 @@ struct AICompanionHubView: View {
         return readableBooks.filter { !archivedIDs.contains($0.id) }
     }
 
-    private var filteredArchivedSummaries: [BookArchiveSummary] {
+    private func filteredSummaries(from archived: [BookArchiveSummary]) -> [BookArchiveSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return archivedSummaries }
-        return archivedSummaries.filter {
+        guard !query.isEmpty else { return archived }
+        return archived.filter {
             $0.book.title.lowercased().contains(query) || $0.book.author.lowercased().contains(query)
         }
-    }
-
-    private var totalArchiveItemsCount: Int {
-        archivedSummaries.reduce(0) { $0 + $1.totalItems }
     }
 
     private var todayReadingMinutes: Int {
@@ -125,12 +121,12 @@ struct AICompanionHubView: View {
         return (totalSecs / 60, days, top)
     }
 
-    private var dailyEcho: DailyMemoryEcho? {
+    private func dailyEcho(from archived: [BookArchiveSummary]) -> DailyMemoryEcho? {
         let noteTuples = localNotes.prefix(30).map {
             (bookID: $0.bookID, bookTitle: $0.bookTitle, excerpt: $0.paragraphExcerpt, content: $0.content, chapterTitle: $0.chapterTitle)
         }
         var digestTuples: [(bookID: UUID, bookTitle: String, digest: AICompanionPlotDigest)] = []
-        for item in archivedSummaries.prefix(10) {
+        for item in archived.prefix(10) {
             for d in memoryStore.memory(for: item.book.id).digests.suffix(2) {
                 digestTuples.append((bookID: item.book.id, bookTitle: item.book.title, digest: d))
             }
@@ -173,16 +169,17 @@ struct AICompanionHubView: View {
         NavigationStack(path: $navigationPath) {
             GeometryReader { proxy in
                 let isWideSplit = proxy.size.width >= 820
+                let archived = archivedSummaries
                 if isWideSplit {
                     HStack(spacing: 0) {
-                        bookListScrollView(isSplitMode: true)
+                        bookListScrollView(isSplitMode: true, archived: archived)
                             .frame(width: min(390, proxy.size.width * 0.42))
                         Divider().opacity(0.35)
-                        splitDetailPane
+                        splitDetailPane(archived: archived)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
-                    bookListScrollView(isSplitMode: false)
+                    bookListScrollView(isSplitMode: false, archived: archived)
                 }
             }
             .tabForegroundEntrance(for: .aiCompanion)
@@ -288,25 +285,11 @@ struct AICompanionHubView: View {
         .padding(.top, 4)
     }
 
-    private func bookListScrollView(isSplitMode: Bool) -> some View {
-        let all = allSummaries
-        let archived = all
-            .filter { $0.hasAnyData || collector.isCollecting(bookID: $0.book.id) }
-            .sorted { lhs, rhs in
-                let ld = lhs.watermark?.lastCollectedAt ?? lhs.book.lastReadAt
-                let rd = rhs.watermark?.lastCollectedAt ?? rhs.book.lastReadAt
-                return ld > rd
-            }
+    private func bookListScrollView(isSplitMode: Bool, archived: [BookArchiveSummary]) -> some View {
         let totalArchiveItems = archived.reduce(0) { $0 + $1.totalItems }
         let archivedIDs = Set(archived.map(\.id))
         let hasUnarchived = readableBooks.contains { !archivedIDs.contains($0.id) }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered: [BookArchiveSummary] = q.isEmpty
-            ? archived
-            : archived.filter {
-                $0.book.title.lowercased().contains(q)
-                    || $0.book.author.lowercased().contains(q)
-            }
+        let filtered = filteredSummaries(from: archived)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 companionHeaderBar
@@ -316,7 +299,7 @@ struct AICompanionHubView: View {
                     collectedBooksCount: archived.count,
                     totalArchiveItemsCount: totalArchiveItems,
                     todayMinutes: todayReadingMinutes,
-                    dailyEcho: dailyEcho,
+                    dailyEcho: dailyEcho(from: archived),
                     catchupBriefs: serialCatchupBriefs,
                     palette: palette,
                     onTapMascot: { showMascotPicker = true },
@@ -335,7 +318,7 @@ struct AICompanionHubView: View {
                 }
 
                 if filtered.isEmpty {
-                    emptyStateCard
+                    emptyStateCard(hasArchived: !archived.isEmpty, hasUnarchived: hasUnarchived)
                 } else {
                     HStack {
                         Text("已建档书籍（\(filtered.count)）")
@@ -405,8 +388,8 @@ struct AICompanionHubView: View {
     }
 
     @ViewBuilder
-    private var splitDetailPane: some View {
-        let targetID = selectedBookID ?? filteredArchivedSummaries.first?.book.id
+    private func splitDetailPane(archived: [BookArchiveSummary]) -> some View {
+        let targetID = selectedBookID ?? filteredSummaries(from: archived).first?.book.id
         if let targetID, let book = readableBooks.first(where: { $0.id == targetID }) {
             BookAIArchiveDetailView(book: book, palette: palette)
                 .id(book.id)
@@ -445,19 +428,19 @@ struct AICompanionHubView: View {
         .studyCard(palette, cornerRadius: 12)
     }
 
-    private var emptyStateCard: some View {
+    private func emptyStateCard(hasArchived: Bool, hasUnarchived: Bool) -> some View {
         VStack(spacing: 12) {
             AIMascotAvatarView(size: 68)
-            Text(archivedSummaries.isEmpty ? "还没有已收集的书籍档案" : "没有匹配的档案书籍")
+            Text(!hasArchived ? "还没有已收集的书籍档案" : "没有匹配的档案书籍")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.inkPrimary)
-            Text(archivedSummaries.isEmpty
+            Text(!hasArchived
                  ? "这里只展示已经收集过 AI 数据的书籍。在阅读页轻点伴读精灵，或点下方按钮为书架书籍新建档案。"
                  : "换个关键词试试。")
                 .font(.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center)
-            if archivedSummaries.isEmpty && !unarchivedBooks.isEmpty {
+            if !hasArchived && hasUnarchived {
                 Button {
                     showAddBookSheet = true
                 } label: {

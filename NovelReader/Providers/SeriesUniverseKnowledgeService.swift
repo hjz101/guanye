@@ -336,6 +336,17 @@ struct SeriesUniverseSharedArchiveCard: View {
     }
 
     private func reload() {
+        let siblingIDs = SeriesUniverseKnowledgeService.sharedSiblingBookIDs(for: book.id)
+        guard !siblingIDs.isEmpty else {
+            snapshot = SeriesUniverseSnapshot(
+                collectionNames: [],
+                siblingBookTitles: [],
+                characters: [],
+                worldbuilding: [],
+                pendingClues: []
+            )
+            return
+        }
         let allBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
         snapshot = SeriesUniverseKnowledgeService.loadSnapshot(
             for: book.id,

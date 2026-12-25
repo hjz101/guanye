@@ -180,6 +180,8 @@ struct FullLocalBackupResult: Sendable, Equatable {
     let fileSizeBytes: Int64
     let includedLocalBooksCount: Int
     let skippedOversizedLocalBookTitles: [String]
+    var mirroredToAuthorizedFolder: Bool = false
+    var mirrorErrorMessage: String? = nil
 }
 
 enum LocalBackupError: LocalizedError {
@@ -280,9 +282,155 @@ final class LocalBackupSnapshotService {
     nonisolated static let fileExtension = "guanyebackup"
     nonisolated static let maxRollingSnapshots = 5
     private static let lastAutoBackupDayKey = "backup.lastDailyAutoSnapshotDay.v1"
+    private static let authorizedFolderBookmarkKey = "backup.authorizedFolderBookmark.v1"
+    private static let authorizedFolderNameKey = "backup.authorizedFolderName.v1"
+    private static let authorizedFolderAutoMirrorKey = "backup.authorizedFolderAutoMirror.v1"
+    private static let authorizedFolderLastSyncAtKey = "backup.authorizedFolderLastSyncAt.v1"
+    private static let authorizedFolderRetentionCountKey = "backup.authorizedFolderRetentionCount.v1"
 
     private(set) var snapshots: [LocalBackupFileInfo] = []
     private(set) var lastStatusMessage: String?
+
+    private(set) var authorizedFolderDisplayName: String = ""
+    private(set) var hasAuthorizedFolder: Bool = false
+    private(set) var lastExternalSyncAt: Date? = nil
+    var autoMirrorToAuthorizedFolder: Bool = true {
+        didSet {
+            UserDefaults.standard.set(autoMirrorToAuthorizedFolder, forKey: Self.authorizedFolderAutoMirrorKey)
+        }
+    }
+    var authorizedFolderRetentionCount: Int = 5 {
+        didSet {
+            let clamped = min(max(authorizedFolderRetentionCount, 1), 20)
+            if clamped != authorizedFolderRetentionCount {
+                authorizedFolderRetentionCount = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Self.authorizedFolderRetentionCountKey)
+        }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        loadAuthorizedFolderState(defaults: defaults)
+    }
+
+    func loadAuthorizedFolderState(defaults: UserDefaults = .standard) {
+        let bookmark = defaults.data(forKey: Self.authorizedFolderBookmarkKey)
+        hasAuthorizedFolder = (bookmark?.isEmpty == false)
+        authorizedFolderDisplayName = defaults.string(forKey: Self.authorizedFolderNameKey) ?? ""
+        if defaults.object(forKey: Self.authorizedFolderAutoMirrorKey) != nil {
+            autoMirrorToAuthorizedFolder = defaults.bool(forKey: Self.authorizedFolderAutoMirrorKey)
+        } else {
+            autoMirrorToAuthorizedFolder = true
+        }
+        let storedKeep = defaults.integer(forKey: Self.authorizedFolderRetentionCountKey)
+        authorizedFolderRetentionCount = storedKeep > 0 ? min(max(storedKeep, 1), 20) : Self.maxRollingSnapshots
+        lastExternalSyncAt = defaults.object(forKey: Self.authorizedFolderLastSyncAtKey) as? Date
+    }
+
+    /// Saves a persistent iOS Security-Scoped Bookmark for a user-picked local/iCloud folder
+    /// so daily and manual `.guanyebackup` archives mirror outside the app sandbox automatically.
+    func authorizeExternalBackupFolder(
+        _ folderURL: URL,
+        defaults: UserDefaults = .standard
+    ) throws {
+        let accessed = folderURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { folderURL.stopAccessingSecurityScopedResource() }
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folderURL.path, isDirectory: &isDir), isDir.boolValue else {
+            throw LocalBackupError.invalidArchive("请选择有效的本地文件夹")
+        }
+        let bookmark = try folderURL.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        let displayName = folderURL.lastPathComponent.isEmpty ? "本地备份目录" : folderURL.lastPathComponent
+        defaults.set(bookmark, forKey: Self.authorizedFolderBookmarkKey)
+        defaults.set(displayName, forKey: Self.authorizedFolderNameKey)
+        defaults.set(true, forKey: Self.authorizedFolderAutoMirrorKey)
+        hasAuthorizedFolder = true
+        authorizedFolderDisplayName = displayName
+        autoMirrorToAuthorizedFolder = true
+        lastStatusMessage = "已授权自动备份目录：\(displayName)"
+    }
+
+    func clearAuthorizedBackupFolder(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: Self.authorizedFolderBookmarkKey)
+        defaults.removeObject(forKey: Self.authorizedFolderNameKey)
+        defaults.removeObject(forKey: Self.authorizedFolderLastSyncAtKey)
+        hasAuthorizedFolder = false
+        authorizedFolderDisplayName = ""
+        lastExternalSyncAt = nil
+    }
+
+    nonisolated static func mirrorBackupFile(
+        _ sourceURL: URL,
+        toAuthorizedBookmark bookmarkData: Data,
+        keepLast: Int = maxRollingSnapshots,
+        fileManager: FileManager = .default
+    ) throws -> (fileName: String, refreshedBookmark: Data?) {
+        var isStale = false
+        let folderURL = try URL(
+            resolvingBookmarkData: bookmarkData,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        )
+        let accessed = folderURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { folderURL.stopAccessingSecurityScopedResource() }
+        }
+        try fileManager.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let destURL = folderURL.appendingPathComponent(sourceURL.lastPathComponent)
+        if destURL.standardizedFileURL.path != sourceURL.standardizedFileURL.path {
+            if fileManager.fileExists(atPath: destURL.path) {
+                try fileManager.removeItem(at: destURL)
+            }
+            try fileManager.copyItem(at: sourceURL, to: destURL)
+        }
+        pruneOldSnapshots(
+            in: folderURL,
+            keepLast: max(1, keepLast),
+            excludingURL: destURL,
+            fileManager: fileManager
+        )
+        let refreshed: Data?
+        if isStale {
+            refreshed = try? folderURL.bookmarkData(
+                options: .minimalBookmark,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } else {
+            refreshed = nil
+        }
+        return (destURL.lastPathComponent, refreshed)
+    }
+
+    /// Mirrors a given backup file (or the latest local snapshot) into the authorized external folder off-main.
+    func syncFileToAuthorizedFolderAsync(
+        _ sourceURL: URL,
+        defaults: UserDefaults = .standard
+    ) async throws -> String {
+        guard let bookmark = defaults.data(forKey: Self.authorizedFolderBookmarkKey) else {
+            throw LocalBackupError.invalidArchive("尚未授权本地自动备份目录")
+        }
+        let keepLast = authorizedFolderRetentionCount
+        let outcome = try await Task.detached(priority: .userInitiated) {
+            try Self.mirrorBackupFile(sourceURL, toAuthorizedBookmark: bookmark, keepLast: keepLast)
+        }.value
+        if let refreshed = outcome.refreshedBookmark {
+            defaults.set(refreshed, forKey: Self.authorizedFolderBookmarkKey)
+        }
+        let now = Date()
+        defaults.set(now, forKey: Self.authorizedFolderLastSyncAtKey)
+        lastExternalSyncAt = now
+        lastStatusMessage = "已同步到「\(authorizedFolderDisplayName)」：\(outcome.fileName)"
+        return outcome.fileName
+    }
 
     nonisolated static func defaultBackupsDirectory(fileManager: FileManager = .default) -> URL {
         // Store automated/safety snapshots under Application Support so UIFileSharingEnabled never exposes them in cleartext.
@@ -355,16 +503,37 @@ final class LocalBackupSnapshotService {
                 themeManager: themeManager
             )
             let dir = Self.defaultBackupsDirectory()
-            let savedName = await Task.detached(priority: .utility) { () -> String? in
+            let externalBookmark = self.autoMirrorToAuthorizedFolder
+                ? defaults.data(forKey: Self.authorizedFolderBookmarkKey)
+                : nil
+            let externalKeep = self.authorizedFolderRetentionCount
+            let outcome = await Task.detached(priority: .utility) { () -> (savedName: String, mirrored: Bool, refreshedBookmark: Data?)? in
                 guard let url = try? Self.writeSnapshotArchive(from: captured, backupsDirectory: dir, excludingFromPrune: nil) else {
                     return nil
                 }
-                return url.lastPathComponent
+                var mirrored = false
+                var refreshed: Data? = nil
+                if let bookmark = externalBookmark,
+                   let mirror = try? Self.mirrorBackupFile(url, toAuthorizedBookmark: bookmark, keepLast: externalKeep) {
+                    mirrored = true
+                    refreshed = mirror.refreshedBookmark
+                }
+                return (url.lastPathComponent, mirrored, refreshed)
             }.value
-            if let savedName {
+            if let outcome {
                 defaults.set(todayKey, forKey: Self.lastAutoBackupDayKey)
+                if let refreshed = outcome.refreshedBookmark {
+                    defaults.set(refreshed, forKey: Self.authorizedFolderBookmarkKey)
+                }
+                if outcome.mirrored {
+                    let now = Date()
+                    defaults.set(now, forKey: Self.authorizedFolderLastSyncAtKey)
+                    self.lastExternalSyncAt = now
+                }
                 self.refreshSnapshots(in: dir)
-                self.lastStatusMessage = "已创建时光机快照 \(savedName)"
+                self.lastStatusMessage = outcome.mirrored
+                    ? "已自动备份并同步到「\(self.authorizedFolderDisplayName)」"
+                    : "已创建时光机快照 \(outcome.savedName)"
             }
         }
     }
@@ -986,12 +1155,39 @@ final class LocalBackupSnapshotService {
             skippedOversizedTitles: skippedOversized
         )
 
-        let result = try await Task.detached(priority: .userInitiated) {
+        var result = try await Task.detached(priority: .userInitiated) {
             try Self.writeFullBackupArchive(from: captured, backupsDirectory: dir)
         }.value
 
+        if autoMirrorToAuthorizedFolder,
+           let bookmark = defaults.data(forKey: Self.authorizedFolderBookmarkKey) {
+            let keepLast = authorizedFolderRetentionCount
+            let sourceURL = result.fileURL
+            let mirrorOutcome = await Task.detached(priority: .userInitiated) { () -> (mirrored: Bool, refreshedBookmark: Data?, errorMessage: String?) in
+                do {
+                    let mirrored = try Self.mirrorBackupFile(sourceURL, toAuthorizedBookmark: bookmark, keepLast: keepLast)
+                    return (true, mirrored.refreshedBookmark, nil)
+                } catch {
+                    return (false, nil, error.localizedDescription)
+                }
+            }.value
+            if mirrorOutcome.mirrored {
+                result.mirroredToAuthorizedFolder = true
+                if let refreshed = mirrorOutcome.refreshedBookmark {
+                    defaults.set(refreshed, forKey: Self.authorizedFolderBookmarkKey)
+                }
+                let now = Date()
+                defaults.set(now, forKey: Self.authorizedFolderLastSyncAtKey)
+                lastExternalSyncAt = now
+            } else {
+                result.mirrorErrorMessage = mirrorOutcome.errorMessage
+            }
+        }
+
         refreshSnapshots(in: dir, fileManager: fileManager)
-        lastStatusMessage = "已创建本地备份 \(result.fileURL.lastPathComponent)"
+        lastStatusMessage = result.mirroredToAuthorizedFolder
+            ? "已创建本地备份并同步到「\(authorizedFolderDisplayName)」"
+            : "已创建本地备份 \(result.fileURL.lastPathComponent)"
         return result
     }
 

@@ -51,6 +51,13 @@ struct LocalBackupTimeMachineView: View {
                     onImportFromFile: { showFileImporter = true },
                     onBackupInAppOnly: { startFullBackup(openFilesExporterAfter: false) }
                 )
+                LocalBackupAuthorizedFolderCard(
+                    service: service,
+                    isWorking: isWorking,
+                    palette: palette,
+                    onSyncNow: { syncLatestToAuthorizedFolder() },
+                    onMessage: { alertMessage = $0 }
+                )
                 LocalBackupSnapshotListCard(
                     snapshots: service.snapshots,
                     palette: palette,
@@ -228,6 +235,11 @@ struct LocalBackupTimeMachineView: View {
                 } else {
                     let sizeText = ByteCountFormatter.string(fromByteCount: result.fileSizeBytes, countStyle: .file)
                     var msg = "已创建应用内备份：\(result.fileURL.lastPathComponent)（\(sizeText)）"
+                    if result.mirroredToAuthorizedFolder {
+                        msg += "，并已自动同步到「\(service.authorizedFolderDisplayName)」"
+                    } else if let mirrorErr = result.mirrorErrorMessage {
+                        msg += "（自动同步到授权目录失败：\(mirrorErr)）"
+                    }
                     if !result.skippedOversizedLocalBookTitles.isEmpty {
                         msg += "。已跳过超大本地书：\(result.skippedOversizedLocalBookTitles.joined(separator: "、"))"
                     }
@@ -235,6 +247,43 @@ struct LocalBackupTimeMachineView: View {
                 }
             } catch {
                 alertMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func syncLatestToAuthorizedFolder() {
+        guard !isWorking else { return }
+        isWorking = true
+        workingStatus = "正在同步到授权目录…"
+        let selectedScope = scope
+        let pwd = backupPassword.isEmpty ? nil : backupPassword
+        Task { @MainActor in
+            defer {
+                isWorking = false
+                workingStatus = ""
+            }
+            do {
+                if let latest = service.snapshots.first {
+                    let savedName = try await service.syncFileToAuthorizedFolderAsync(latest.url)
+                    alertMessage = "已将最新备份「\(savedName)」同步到「\(service.authorizedFolderDisplayName)」。"
+                } else {
+                    let result = try await service.createFullBackupAsync(
+                        scope: selectedScope,
+                        label: selectedScope.localBooks ? "full" : "lite",
+                        password: pwd,
+                        modelContext: modelContext,
+                        settings: settings,
+                        themeManager: themeManager
+                    )
+                    if result.mirroredToAuthorizedFolder {
+                        alertMessage = "已新建备份并同步到「\(service.authorizedFolderDisplayName)」：\(result.fileURL.lastPathComponent)"
+                    } else {
+                        let savedName = try await service.syncFileToAuthorizedFolderAsync(result.fileURL)
+                        alertMessage = "已新建备份并同步到「\(service.authorizedFolderDisplayName)」：\(savedName)"
+                    }
+                }
+            } catch {
+                alertMessage = "同步到授权目录失败：\(error.localizedDescription)"
             }
         }
     }
@@ -435,6 +484,161 @@ private struct LocalBackupActionCard: View {
         }
         .padding(14)
         .groupedStudyCard(palette)
+    }
+}
+
+private struct LocalBackupAuthorizedFolderCard: View {
+    @Bindable var service: LocalBackupSnapshotService
+    let isWorking: Bool
+    let palette: AppSkinPalette
+    let onSyncNow: () -> Void
+    let onMessage: (String) -> Void
+
+    @State private var showFolderPicker = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: service.hasAuthorizedFolder ? "folder.fill.badge.gearshape" : "folder.badge.questionmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                Text("自动备份到指定本地目录")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                if service.hasAuthorizedFolder {
+                    Text(service.autoMirrorToAuthorizedFolder ? "已开启" : "已暂停")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(service.autoMirrorToAuthorizedFolder ? palette.accent : palette.inkMuted)
+                }
+            }
+
+            if service.hasAuthorizedFolder {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("授权目录：\(service.authorizedFolderDisplayName)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(
+                        service.lastExternalSyncAt.map {
+                            "上次自动同步：\($0.formatted(date: .abbreviated, time: .shortened)) · 滚动保留最近 \(service.authorizedFolderRetentionCount) 份"
+                        } ?? "尚未同步到该目录 · 滚动保留最近 \(service.authorizedFolderRetentionCount) 份"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkSecondary)
+                }
+
+                Toggle("每日及手动备份时自动写入该目录", isOn: $service.autoMirrorToAuthorizedFolder)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.inkPrimary)
+                    .tint(palette.accent)
+
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach([3, 5, 10, 15], id: \.self) { count in
+                            Button {
+                                service.authorizedFolderRetentionCount = count
+                            } label: {
+                                if service.authorizedFolderRetentionCount == count {
+                                    Label("保留最近 \(count) 份", systemImage: "checkmark")
+                                } else {
+                                    Text("保留最近 \(count) 份")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "tray.full")
+                            Text("保留 \(service.authorizedFolderRetentionCount) 份")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    Button(action: onSyncNow) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            Text("立即同步")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isWorking)
+
+                    Button {
+                        showFolderPicker = true
+                    } label: {
+                        Text("更换")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 40)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isWorking)
+
+                    Button {
+                        service.clearAuthorizedBackupFolder()
+                        onMessage("已取消外部自动备份目录授权（目录内已有文件不会被删除）。")
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.inkMuted)
+                            .frame(width: 40, height: 40)
+                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消目录授权")
+                }
+            } else {
+                Text("授权一次「我的 iPhone」或「iCloud 云盘」文件夹后，每日时光机和手动备份会自动镜像到该目录并滚动保留，卸载 App 也不丢数据。")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+
+                Button {
+                    showFolderPicker = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.badge.plus")
+                        Text("选择本地自动备份目录")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+            }
+        }
+        .padding(14)
+        .groupedStudyCard(palette)
+        .fileImporter(
+            isPresented: $showFolderPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let folderURL = urls.first else { return }
+                do {
+                    try service.authorizeExternalBackupFolder(folderURL)
+                    onMessage("已授权自动备份目录「\(service.authorizedFolderDisplayName)」，之后每日备份与手动备份将自动写入该目录。")
+                } catch {
+                    onMessage("授权目录失败：\(error.localizedDescription)")
+                }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError {
+                    onMessage("选择目录失败：\(error.localizedDescription)")
+                }
+            }
+        }
     }
 }
 

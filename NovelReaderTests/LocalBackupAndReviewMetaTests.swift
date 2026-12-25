@@ -289,4 +289,45 @@ struct LocalBackupAndReviewMetaTests {
             Issue.record("Expected created backup snapshot to be listed")
         }
     }
+
+    @Test("授权本地备份目录书签持久化、自动镜像写入与滚动保留")
+    @MainActor
+    func authorizedFolderBookmarkMirrorAndRetention() async throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory
+            .appendingPathComponent("GuanyeAuthFolderTest_\(UUID().uuidString)", isDirectory: true)
+        let extDir = rootDir.appendingPathComponent("MyBackupFolder", isDirectory: true)
+        let srcDir = rootDir.appendingPathComponent("Src", isDirectory: true)
+        try fm.createDirectory(at: extDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        let suiteName = "AuthFolderTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = LocalBackupSnapshotService(defaults: defaults)
+        #expect(!service.hasAuthorizedFolder)
+
+        try service.authorizeExternalBackupFolder(extDir, defaults: defaults)
+        #expect(service.hasAuthorizedFolder)
+        #expect(service.authorizedFolderDisplayName == "MyBackupFolder")
+        service.authorizedFolderRetentionCount = 2
+
+        // Mirror 3 snapshots into external directory and ensure only newest 2 are retained
+        for idx in 1...3 {
+            let srcFile = srcDir.appendingPathComponent("guanye_test_\(idx).guanyebackup")
+            try Data("PK\u{03}\u{04}dummy_\(idx)".utf8).write(to: srcFile)
+            _ = try await service.syncFileToAuthorizedFolderAsync(srcFile, defaults: defaults)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        let mirrored = LocalBackupSnapshotService.listSnapshots(in: extDir)
+        #expect(mirrored.count == 2)
+        #expect(service.lastExternalSyncAt != nil)
+
+        service.clearAuthorizedBackupFolder(defaults: defaults)
+        #expect(!service.hasAuthorizedFolder)
+        #expect(service.authorizedFolderDisplayName.isEmpty)
+    }
 }

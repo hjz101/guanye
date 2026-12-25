@@ -252,7 +252,7 @@ final class ShortDramaPagingContainerView: UIView, UIScrollViewDelegate, UIGestu
                 surface = created
             }
             surface.videoGravity = gravity
-            surface.player = engine.player(forEpisode: idx)
+            surface.player = engine.isBackgroundAudioDetached ? nil : engine.player(forEpisode: idx)
             if bounds.width > 0 && bounds.height > 0 {
                 let expectedFrame = CGRect(
                     x: 0,

@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Foundation
+import MediaPlayer
 import Observation
 
 /// Video quality preference applied via AVFoundation adaptive bitrate & resolution limits.
@@ -278,6 +279,8 @@ final class ShortDramaPlayerEngine {
 
     private(set) var isPiPSupported = false
     private(set) var isPiPActive = false
+    private(set) var isAudioOnlyBackgroundMode = false
+    private(set) var isBackgroundAudioDetached = false
 
     /// Incremented whenever slots change so the vertical paging feed can rebind layers without flicker.
     private(set) var poolVersion: UInt64 = 0
@@ -311,6 +314,11 @@ final class ShortDramaPlayerEngine {
     private var pipController: AVPictureInPictureController?
     private var pipDelegateProxy: PiPDelegateProxy?
     private weak var boundPiPLayer: AVPlayerLayer?
+    private var nowPlayingRemoteTokens: [(MPRemoteCommand, Any)] = []
+    private var nowPlayingSeriesTitle: String = ""
+    private var nowPlayingEpisodeTitle: String = ""
+    private var onRemotePreviousEpisode: (() -> Void)?
+    private var onRemoteNextEpisode: (() -> Void)?
 
     var effectiveRate: Float {
         isBoostSpeedActive ? 2.0 : playbackRate
@@ -860,6 +868,7 @@ final class ShortDramaPlayerEngine {
         }
         if slot.episodeIndex == activeIndex {
             currentTime = clamped
+            if isAudioOnlyBackgroundMode { refreshAudioOnlyNowPlaying() }
         }
     }
 
@@ -902,6 +911,7 @@ final class ShortDramaPlayerEngine {
             && !AmbientSoundPlayer.shared.isAudiblyPlaying
             && !AmbientSoundPlayer.shared.shouldPlay
         isAudioSessionConfigured = false
+        disableAudioOnlyBackgroundMode()
         pendingResumeSeconds = nil
         episodePositions.removeAll()
         invalidateAllSlots(clearStreams: true)
@@ -977,6 +987,144 @@ final class ShortDramaPlayerEngine {
         pipDelegateProxy = nil
         boundPiPLayer = nil
         isPiPActive = false
+    }
+
+    // MARK: - Audio-Only Background Listening Mode (关屏纯听剧)
+
+    func setAudioOnlyBackgroundMode(
+        _ enabled: Bool,
+        seriesTitle: String,
+        episodeTitle: String,
+        onPrevious: @escaping () -> Void,
+        onNext: @escaping () -> Void
+    ) {
+        nowPlayingSeriesTitle = seriesTitle
+        nowPlayingEpisodeTitle = episodeTitle
+        onRemotePreviousEpisode = onPrevious
+        onRemoteNextEpisode = onNext
+
+        if enabled {
+            isAudioOnlyBackgroundMode = true
+            configurePlaybackAudioSession()
+            installAudioOnlyRemoteCommandsIfNeeded()
+            refreshAudioOnlyNowPlaying()
+        } else {
+            disableAudioOnlyBackgroundMode()
+        }
+    }
+
+    func disableAudioOnlyBackgroundMode() {
+        let wasDetached = isBackgroundAudioDetached
+        isAudioOnlyBackgroundMode = false
+        isBackgroundAudioDetached = false
+        onRemotePreviousEpisode = nil
+        onRemoteNextEpisode = nil
+        uninstallAudioOnlyRemoteCommands()
+        if wasDetached {
+            if let layer = boundPiPLayer, let player = slots[activeIndex]?.player {
+                layer.player = player
+            }
+            bumpPoolVersion()
+        }
+    }
+
+    /// Detaches the active `AVPlayerLayer` when entering background in audio-only mode so iOS
+    /// keeps audio playback uninterrupted on screen lock, then reattaches cleanly on foreground.
+    func setBackgroundAudioDetached(_ detached: Bool) {
+        if detached {
+            guard isAudioOnlyBackgroundMode, !isPiPActive else { return }
+            guard !isBackgroundAudioDetached else { return }
+            isBackgroundAudioDetached = true
+            boundPiPLayer?.player = nil
+            refreshAudioOnlyNowPlaying()
+        } else {
+            guard isBackgroundAudioDetached else { return }
+            isBackgroundAudioDetached = false
+            if let layer = boundPiPLayer, let player = slots[activeIndex]?.player {
+                layer.player = player
+            }
+            bumpPoolVersion()
+            refreshAudioOnlyNowPlaying()
+        }
+    }
+
+    func refreshAudioOnlyNowPlaying(seriesTitle: String? = nil, episodeTitle: String? = nil) {
+        if let seriesTitle { nowPlayingSeriesTitle = seriesTitle }
+        if let episodeTitle { nowPlayingEpisodeTitle = episodeTitle }
+        guard isAudioOnlyBackgroundMode else { return }
+
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: nowPlayingEpisodeTitle.isEmpty ? nowPlayingSeriesTitle : nowPlayingEpisodeTitle,
+            MPMediaItemPropertyArtist: nowPlayingSeriesTitle,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(effectiveRate) : 0.0
+        ]
+        if duration.isFinite && duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func installAudioOnlyRemoteCommandsIfNeeded() {
+        guard nowPlayingRemoteTokens.isEmpty else { return }
+        let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.isEnabled = true
+        let playToken = center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.play() }
+            return .success
+        }
+        center.pauseCommand.isEnabled = true
+        let pauseToken = center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.isEnabled = true
+        let toggleToken = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        }
+        center.skipForwardCommand.isEnabled = true
+        center.skipForwardCommand.preferredIntervals = [15]
+        let forwardToken = center.skipForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.skip(by: 15) }
+            return .success
+        }
+        center.skipBackwardCommand.isEnabled = true
+        center.skipBackwardCommand.preferredIntervals = [15]
+        let backwardToken = center.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.skip(by: -15) }
+            return .success
+        }
+        center.nextTrackCommand.isEnabled = true
+        let nextToken = center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.onRemoteNextEpisode?() }
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = true
+        let prevToken = center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.onRemotePreviousEpisode?() }
+            return .success
+        }
+
+        nowPlayingRemoteTokens = [
+            (center.playCommand, playToken),
+            (center.pauseCommand, pauseToken),
+            (center.togglePlayPauseCommand, toggleToken),
+            (center.skipForwardCommand, forwardToken),
+            (center.skipBackwardCommand, backwardToken),
+            (center.nextTrackCommand, nextToken),
+            (center.previousTrackCommand, prevToken)
+        ]
+    }
+
+    private func uninstallAudioOnlyRemoteCommands() {
+        guard !nowPlayingRemoteTokens.isEmpty else { return }
+        for (command, token) in nowPlayingRemoteTokens {
+            command.removeTarget(token)
+        }
+        nowPlayingRemoteTokens.removeAll()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     // MARK: - Observers
@@ -1332,6 +1480,9 @@ final class ShortDramaPlayerEngine {
             isPlaying = false
             isBuffering = false
             errorMessage = message
+        }
+        if isAudioOnlyBackgroundMode {
+            refreshAudioOnlyNowPlaying()
         }
     }
 

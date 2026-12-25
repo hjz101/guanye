@@ -67,6 +67,7 @@ struct VideoPlayerView: View {
     @State private var showSourceSwitch = false
     @State private var showSkipConfigSheet = false
     @State private var showSubtitleAndCacheSheet = false
+    @State private var showHighlightAndDanmakuSheet = false
     @State private var isEpisodesReversed = false
     @State private var episodeChunkIndex = 0
     @State private var hudAutoHideTask: Task<Void, Never>?
@@ -286,13 +287,47 @@ struct VideoPlayerView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            // 3.5 Live External Subtitle Overlay (isolated from VideoPlayerView body)
-            VStack {
-                Spacer()
-                VideoSubtitleOverlayView(engine: engine, bookID: book.id, episodeIndex: currentIndex)
-                    .padding(.bottom, showHUD && !isCleanScreen ? 116 : 36)
+            // 3.4 Cloud + Local Timed Danmaku Overlay (isolated from VideoPlayerView body)
+            if !engine.isAudioOnlyBackgroundMode && !isCleanScreen {
+                DramaDanmakuOverlayView(
+                    engine: engine,
+                    seriesTitle: book.title,
+                    episodeIndex: currentIndex
+                )
             }
-            .allowsHitTesting(false)
+
+            // 3.5 Live External Subtitle Overlay (isolated from VideoPlayerView body)
+            if !engine.isAudioOnlyBackgroundMode {
+                VStack {
+                    Spacer()
+                    VideoSubtitleOverlayView(engine: engine, bookID: book.id, episodeIndex: currentIndex)
+                        .padding(.bottom, showHUD && !isCleanScreen ? 116 : 36)
+                }
+                .allowsHitTesting(false)
+            }
+
+            // 3.6 Audio-Only Background Listening Stage (关屏纯听剧模式)
+            if engine.isAudioOnlyBackgroundMode {
+                VideoAudioOnlyStageView(
+                    book: book,
+                    engine: engine,
+                    episodeTitle: currentEpisodeTitle,
+                    episodeIndex: currentIndex,
+                    totalEpisodes: chapters.count,
+                    onTogglePlayPause: { togglePlayPause() },
+                    onPreviousEpisode: { jumpToEpisode(currentIndex - 1, animated: true) },
+                    onNextEpisode: { jumpToEpisode(currentIndex + 1, animated: true) },
+                    onOpenHighlightAndDanmaku: { showHighlightAndDanmakuSheet = true },
+                    onExitAudioOnly: {
+                        withAnimation(AppMotion.snappy) {
+                            engine.disableAudioOnlyBackgroundMode()
+                        }
+                        showToast("已恢复视频画面")
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(25)
+            }
 
             // 4. Immersive Liquid Glass HUD or Clean-Screen Restore Orb
             if isCleanScreen {
@@ -316,22 +351,22 @@ struct VideoPlayerView: View {
                     }
                 }
                 .transition(.opacity)
-            } else if showHUD {
+            } else if showHUD && !engine.isAudioOnlyBackgroundMode {
                 VStack(spacing: 0) {
-                    topHUD
+                    AnyView(topHUD)
                         .adaptiveHUDWidth(maxWidth: 760)
                         .transition(.move(edge: .top).combined(with: .opacity))
                     Spacer()
                     if !isLandscapeFullscreen {
                         HStack(alignment: .bottom, spacing: 12) {
                             Spacer()
-                            rightActionRail
+                            AnyView(rightActionRail)
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                         .padding(.trailing, 14)
                         .padding(.bottom, 14)
                     }
-                    bottomHUD
+                    AnyView(bottomHUD)
                         .adaptiveHUDWidth(maxWidth: 760)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -428,6 +463,19 @@ struct VideoPlayerView: View {
                 onToast: { showToast($0) }
             )
         }
+        .sheet(isPresented: $showHighlightAndDanmakuSheet) {
+            DramaHighlightAndDanmakuSheet(
+                book: book,
+                engine: engine,
+                episodeIndex: currentIndex,
+                episodeTitle: currentEpisodeTitle,
+                onToast: { showToast($0) }
+            )
+        }
+        .task(id: "\(book.title)|\(currentIndex)|\(DramaDanmakuService.shared.isEnabled)") {
+            guard DramaDanmakuService.shared.isEnabled else { return }
+            await DramaDanmakuService.shared.loadDanmaku(seriesTitle: book.title, episodeIndex: currentIndex)
+        }
         .task {
             guard !Task.isCancelled else { return }
             isVisible = true
@@ -463,8 +511,12 @@ struct VideoPlayerView: View {
         .onChange(of: showHUD) { _, visible in
             if visible { scheduleHUDAutoHide() } else { hudAutoHideTask?.cancel() }
         }
-        .onChange(of: scenePhase) { _, _ in
+        .onChange(of: scenePhase) { _, phase in
             syncVideoPreviewAutoAdd()
+            engine.setBackgroundAudioDetached(phase != .active)
+        }
+        .onChange(of: currentIndex) { _, _ in
+            engine.refreshAudioOnlyNowPlaying(seriesTitle: book.title, episodeTitle: currentEpisodeTitle)
         }
         .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
             previewAutoAdd.pause()
@@ -821,6 +873,47 @@ struct VideoPlayerView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
             }
+
+            // Highlight Markers & Timed Danmaku Sheet
+            VStack(spacing: 4) {
+                let isDanmakuOn = DramaDanmakuService.shared.isEnabled
+                LiquidGlassIconOrb(palette: palette, tint: isDanmakuOn ? palette.accent.opacity(0.35) : nil) {
+                    showHighlightAndDanmakuSheet = true
+                    scheduleHUDAutoHide()
+                } label: {
+                    Image(systemName: "sparkles.tv")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                }
+                .accessibilityLabel("高能打点与时间轴弹幕")
+                Text("弹幕")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
+            }
+
+            // Audio-Only Background Listening Mode Toggle
+            VStack(spacing: 4) {
+                LiquidGlassIconOrb(palette: palette) {
+                    withAnimation(AppMotion.snappy) {
+                        engine.setAudioOnlyBackgroundMode(
+                            true,
+                            seriesTitle: book.title,
+                            episodeTitle: currentEpisodeTitle,
+                            onPrevious: { jumpToEpisode(currentIndex - 1, animated: true) },
+                            onNext: { jumpToEpisode(currentIndex + 1, animated: true) }
+                        )
+                    }
+                    showToast("已开启关屏纯听剧，锁屏仍可连播")
+                } label: {
+                    Image(systemName: "headphones")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AppSkinPalette.media.ink)
+                }
+                .accessibilityLabel("关屏纯听剧模式")
+                Text("纯听")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink.opacity(0.9))
+            }
         }
     }
 
@@ -832,6 +925,7 @@ struct VideoPlayerView: View {
             VideoSeekBarView(
                 engine: engine,
                 palette: palette,
+                highlightTimes: VideoHighlightMarkerStore.shared.markers(for: book.id, episodeIndex: currentIndex).map(\.timeSeconds),
                 horizontalScrubTarget: horizontalScrubTarget,
                 isScrubbingSlider: $isScrubbingSlider
             )
@@ -1263,11 +1357,11 @@ struct VideoPlayerView: View {
     private func scheduleHUDAutoHide() {
         hudAutoHideTask?.cancel()
         guard showHUD, !isCleanScreen, engine.isPlaying, !isScrubbingSlider,
-              !showEpisodesSheet, !showSourceSwitch, !showSkipConfigSheet else { return }
+              !showEpisodesSheet, !showSourceSwitch, !showSkipConfigSheet, !showHighlightAndDanmakuSheet else { return }
         hudAutoHideTask = Task {
             try? await Task.sleep(for: .seconds(3.5))
             guard !Task.isCancelled, showHUD, engine.isPlaying, !isScrubbingSlider,
-                  !showEpisodesSheet, !showSourceSwitch, !showSkipConfigSheet else { return }
+                  !showEpisodesSheet, !showSourceSwitch, !showSkipConfigSheet, !showHighlightAndDanmakuSheet else { return }
             withAnimation(.easeInOut(duration: 0.25)) {
                 showHUD = false
             }
@@ -1340,6 +1434,7 @@ struct VideoPlayerView: View {
 private struct VideoSeekBarView: View {
     let engine: ShortDramaPlayerEngine
     let palette: AppSkinPalette
+    let highlightTimes: [Double]
     let horizontalScrubTarget: Double?
     @Binding var isScrubbingSlider: Bool
     @State private var sliderScrubValue: Double = 0
@@ -1361,10 +1456,21 @@ private struct VideoSeekBarView: View {
                 GeometryReader { geo in
                     let total = max(1, engine.duration)
                     let bufferedRatio = min(1, max(0, engine.bufferedTime / total))
-                    Capsule()
-                        .fill(AppSkinPalette.media.ink.opacity(0.28))
-                        .frame(width: geo.size.width * bufferedRatio, height: 3)
-                        .frame(maxHeight: .infinity, alignment: .center)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(AppSkinPalette.media.ink.opacity(0.28))
+                            .frame(width: geo.size.width * bufferedRatio, height: 3)
+                            .frame(maxHeight: .infinity, alignment: .center)
+
+                        ForEach(Array(highlightTimes.enumerated()), id: \.offset) { _, sec in
+                            let ratio = min(1, max(0, sec / total))
+                            Circle()
+                                .fill(palette.accent)
+                                .frame(width: 7, height: 7)
+                                .offset(x: max(0, geo.size.width * ratio - 3.5))
+                                .frame(maxHeight: .infinity, alignment: .center)
+                        }
+                    }
                 }
                 .allowsHitTesting(false)
 

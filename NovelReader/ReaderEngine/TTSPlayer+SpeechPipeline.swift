@@ -333,7 +333,7 @@ extension TTSPlayer {
         cancelActiveSpeechOutputs(cancelPrefetches: false)
         let epoch = playbackEpoch
         let segment = currentSegments[currentSegmentIndex]
-        let text = segment.text
+        let text = TTSPronunciationStore.shared.apply(to: segment.text, bookID: activeBook?.id)
         errorMessage = nil
         isPaused = !wantsPlayback || previewToken != nil
         guard wantsPlayback, previewToken == nil else { updateNowPlayingInfo(); return }
@@ -613,8 +613,9 @@ extension TTSPlayer {
                 emotion: segment.emotion,
                 emotionEnabled: emotionEnabled
             )
-            let key = cacheKey(for: segment.text, rate: rate, config: voice)
-            results.append(PrefetchCandidate(key: key, text: segment.text, rate: rate, config: voice))
+            let spokenText = TTSPronunciationStore.shared.apply(to: segment.text, bookID: activeBook?.id)
+            let key = cacheKey(for: spokenText, rate: rate, config: voice)
+            results.append(PrefetchCandidate(key: key, text: spokenText, rate: rate, config: voice))
         }
 
         // 1. Remaining segments inside the current paragraph
@@ -728,7 +729,8 @@ extension TTSPlayer {
                         emotion: seg.emotion,
                         emotionEnabled: emotionEnabled
                     )
-                    let key = self.cacheKey(for: seg.text, rate: segRate, config: voice)
+                    let spokenText = TTSPronunciationStore.shared.apply(to: seg.text, bookID: bookID)
+                    let key = self.cacheKey(for: spokenText, rate: segRate, config: voice)
                     if self.audioCache[key] != nil
                         || self.inFlightPrefetches[key] != nil
                         || TTSOfflineAudioCache.shared.hasAudio(forKey: key) {
@@ -739,7 +741,7 @@ extension TTSPlayer {
                         try? await Task.sleep(for: .milliseconds(160))
                         guard !Task.isCancelled, self.isActive else { return }
                     }
-                    if let data = try? await env.synthesize(seg.text, segRate, voice) {
+                    if let data = try? await env.synthesize(spokenText, segRate, voice) {
                         await TTSOfflineAudioCache.shared.saveAudioAsync(data, forKey: key)
                     }
                     try? await Task.sleep(for: .milliseconds(120))
@@ -1047,6 +1049,20 @@ extension TTSPlayer {
             break
         }
         return content
+    }
+
+    /// Invalidates queued prefetches after TTS pronunciation rules change so upcoming lines use updated readings.
+    func refreshForPronunciationRulesChange() {
+        for (_, task) in inFlightPrefetches { task.cancel() }
+        inFlightPrefetches.removeAll()
+        preparedNextClip?.stop()
+        preparedNextClip = nil
+        preparedNextClipKey = nil
+        chapterWarmupTask?.cancel()
+        chapterWarmupTask = nil
+        if isActive && wantsPlayback && !isPrivacyLocked {
+            scheduleUpcomingPrefetches()
+        }
     }
 
     func applyReplaceRules(to raw: String, bookTitle: String, modelContext: ModelContext?) -> String {

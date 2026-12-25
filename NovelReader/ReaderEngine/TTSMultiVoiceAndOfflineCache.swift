@@ -670,8 +670,9 @@ final class TTSOfflineAudioCache {
                     emotion: seg.emotion,
                     emotionEnabled: castStore.isEnabled && castStore.isEmotionModulationEnabled
                 )
-                let key = TTSPlayer.cacheKey(for: seg.text, rate: segRate, config: voiceSnap)
-                plan.append((seg.text, segRate, voiceSnap, key))
+                let spokenText = TTSPronunciationStore.shared.apply(to: seg.text, bookID: bookID)
+                let key = TTSPlayer.cacheKey(for: spokenText, rate: segRate, config: voiceSnap)
+                plan.append((spokenText, segRate, voiceSnap, key))
             }
         }
 

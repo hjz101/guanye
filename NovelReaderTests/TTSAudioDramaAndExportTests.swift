@@ -88,6 +88,35 @@ struct TTSAudioDramaAndExportTests {
         #expect(!skipped.joined().contains("求一波双倍月票"))
     }
 
+    @Test @MainActor func pronunciationStoreRespectsLongestMatchPerBookOverrideAndPreventsDoubleRewrite() {
+        let suiteName = "test.tts.pronunciation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = TTSPronunciationStore(defaults: defaults)
+        let bookA = UUID()
+        let bookB = UUID()
+
+        // Classic presets install idempotently
+        let firstAdded = store.installClassicPresets()
+        #expect(firstAdded == TTSPronunciationStore.builtInClassicPresets.count)
+        #expect(store.installClassicPresets() == 0)
+
+        // Single-pass scan avoids double-rewriting replacement output ("单于" -> "蝉于" must not then rewrite "于")
+        #expect(store.upsertRule(source: "于", spoken: "余", bookID: nil))
+        #expect(store.apply(to: "单于率军巡视阿房宫与龟兹。", bookID: bookA) == "蝉于率军巡视额旁宫与秋慈。")
+
+        // Longest-match & per-book override take priority over global rules
+        #expect(store.upsertRule(source: "长孙无忌", spoken: "掌孙无忌", bookID: nil))
+        #expect(store.upsertRule(source: "单于", spoken: "善玉", bookID: bookA))
+        #expect(store.apply(to: "单于会见长孙无忌", bookID: bookA) == "善玉会见掌孙无忌")
+        #expect(store.apply(to: "单于会见长孙无忌", bookID: bookB) == "蝉于会见掌孙无忌")
+
+        // Disabling master toggle returns raw text unchanged
+        store.isEnabled = false
+        #expect(store.apply(to: "单于率军", bookID: bookA) == "单于率军")
+    }
+
     private static func makeSilentWAV(durationSeconds: Double, sampleRate: Int) -> Data {
         let sampleCount = Int(durationSeconds * Double(sampleRate))
         let dataBytes = UInt32(sampleCount * 2)

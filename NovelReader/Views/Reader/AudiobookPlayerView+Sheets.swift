@@ -247,6 +247,14 @@ extension AudiobookPlayerView {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
+                TTSPronunciationEntryCard(
+                    palette: palette,
+                    bookID: player.activeBook?.id,
+                    bookTitle: player.activeBook?.title
+                ) {
+                    player.refreshForPronunciationRulesChange()
+                }
+
                 // Skip Intro / Outro Card (per book, 0...180s)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {

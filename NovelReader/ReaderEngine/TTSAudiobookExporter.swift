@@ -84,7 +84,8 @@ enum TTSAudiobookExporter {
                     emotion: seg.emotion,
                     emotionEnabled: emotionEnabled
                 )
-                let key = TTSPlayer.cacheKey(for: seg.text, rate: segRate, config: voiceSnap)
+                let spokenText = TTSPronunciationStore.shared.apply(to: seg.text, bookID: bookID)
+                let key = TTSPlayer.cacheKey(for: spokenText, rate: segRate, config: voiceSnap)
                 if offlineCache.hasAudio(forKey: key) {
                     urls.append(offlineCache.fileURL(forKey: key))
                 }

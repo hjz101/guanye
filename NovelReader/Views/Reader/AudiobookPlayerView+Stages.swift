@@ -169,10 +169,16 @@ private struct AudiobookSyncedTranscriptView: View {
         let query: String
     }
 
+    private struct PronunciationSeed: Identifiable {
+        let id = UUID()
+        let excerpt: String
+    }
+
     @State private var castStore = TTSMultiCharacterCastStore.shared
     @State private var isAutoFollowPaused = false
     @State private var scrollRequestToken = UUID()
     @State private var companionSeed: CompanionSeed? = nil
+    @State private var pronunciationSeed: PronunciationSeed? = nil
     @State private var toastMessage: String? = nil
 
     private var activeSegment: TTSDialogueSegment? {
@@ -311,6 +317,19 @@ private struct AudiobookSyncedTranscriptView: View {
                     )
                 }
             }
+            .sheet(item: $pronunciationSeed) { seed in
+                TTSPronunciationDictionarySheet(
+                    palette: palette,
+                    bookID: player.activeBook?.id,
+                    bookTitle: player.activeBook?.title,
+                    initialExcerpt: seed.excerpt
+                ) {
+                    player.refreshForPronunciationRulesChange()
+                    showTransientToast("纠音规则已生效")
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -386,6 +405,12 @@ private struct AudiobookSyncedTranscriptView: View {
                 } label: {
                     Label("问 AI 伴读", systemImage: "sparkles")
                 }
+            }
+
+            Button {
+                pronunciationSeed = PronunciationSeed(excerpt: para)
+            } label: {
+                Label("多音字 / 人名纠音", systemImage: "character.phonetic")
             }
 
             Button {

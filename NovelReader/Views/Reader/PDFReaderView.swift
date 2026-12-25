@@ -53,6 +53,17 @@ struct PDFReaderView: View {
     @State private var viewportSize: CGSize = .zero
     @State private var autoTwoUpInLandscape = true
     @State private var hostedPDFView: PDFView?
+    @State private var isInkMode = false
+    @State private var allowFingerDrawing = true
+    @State private var inkClearToken = 0
+    @State private var inkUndoToken = 0
+    @State private var inkRedoToken = 0
+    @State private var annotatedPages: Set<Int> = []
+    @State private var selectedPDFText = ""
+    @State private var showAICompanion = false
+    @State private var aiInitialQuery = ""
+    @State private var pdfToastMessage: String?
+    @State private var pdfToastTask: Task<Void, Never>?
 
     private var effectiveTwoUpSpread: Bool {
         autoTwoUpInLandscape && viewportSize.width > viewportSize.height && viewportSize.width >= 720
@@ -132,13 +143,60 @@ struct PDFReaderView: View {
                     .modifier(PDFContentStyle(appearance: tintMode, palette: paperPalette))
                     .ignoresSafeArea()
                     .transition(.opacity)
+
+                    if isInkMode || annotatedPages.contains(pageIndex) {
+                        PDFPencilAnnotationOverlay(
+                            bookID: book.id,
+                            pageIndex: pageIndex,
+                            isEditing: isInkMode,
+                            allowFingerDrawing: allowFingerDrawing,
+                            clearToken: inkClearToken,
+                            undoToken: inkUndoToken,
+                            redoToken: inkRedoToken,
+                            onAnnotatedPagesChanged: { annotatedPages = $0 }
+                        )
+                        .ignoresSafeArea()
+                        .allowsHitTesting(isInkMode)
+                    }
                 }
             } else {
                 ProgressView().tint(palette.accent)
             }
 
             if loadError == nil {
-                hud
+                PDFReaderInteractiveOverlay(
+                    isInkMode: $isInkMode,
+                    allowFingerDrawing: $allowFingerDrawing,
+                    pageIndex: pageIndex,
+                    selectedPDFText: selectedPDFText,
+                    showHUD: showHUD,
+                    pdfToastMessage: pdfToastMessage,
+                    palette: palette,
+                    hudContent: { hud },
+                    onUndo: { inkUndoToken += 1 },
+                    onRedo: { inkRedoToken += 1 },
+                    onClearPage: {
+                        inkClearToken += 1
+                        showPDFToast("已清空第 \(pageIndex + 1) 页手写批注")
+                    },
+                    onHighlight: { color in applyPDFHighlight(color: color) },
+                    onCopy: {
+                        UIPasteboard.general.string = selectedPDFText
+                        hostedPDFView?.clearSelection()
+                        selectedPDFText = ""
+                        showPDFToast("已复制选中文本")
+                    },
+                    onAskAI: {
+                        aiInitialQuery = "请帮我精读并解释这段 PDF 摘录：\n「\(String(selectedPDFText.prefix(260)))」"
+                        hostedPDFView?.clearSelection()
+                        selectedPDFText = ""
+                        showAICompanion = true
+                    },
+                    onDismissSelection: {
+                        hostedPDFView?.clearSelection()
+                        selectedPDFText = ""
+                    }
+                )
             }
         }
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -150,31 +208,22 @@ struct PDFReaderView: View {
             }
         }
         .background {
-            Group {
-                Button("上一页") {
+            PDFKeyboardShortcutsView(
+                onPrevPage: {
                     let step = effectiveTwoUpSpread ? 2 : 1
                     pageIndex = max(0, pageIndex - step)
-                }
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                Button("下一页") {
+                },
+                onNextPage: {
                     let step = effectiveTwoUpSpread ? 2 : 1
                     pageIndex = min(max(0, pageCount - 1), pageIndex + step)
-                }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                Button("搜索 PDF") {
+                },
+                onSearch: {
                     showSearch = true
                     searchController?.search(searchQuery)
-                }
-                .keyboardShortcut("f", modifiers: .command)
-                Button("打开目录") { showTOC.toggle() }
-                    .keyboardShortcut("l", modifiers: .command)
-                Button("退出 PDF") { closePDF() }
-                    .keyboardShortcut(.escape, modifiers: [])
-            }
-            .opacity(0.001)
-            .frame(width: 1, height: 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+                },
+                onToggleTOC: { showTOC.toggle() },
+                onClose: { closePDF() }
+            )
         }
         .animation(AppMotion.snappy, value: showHUD)
         .animation(AppMotion.gentle, value: tintMode)
@@ -200,6 +249,9 @@ struct PDFReaderView: View {
             }
         }
         .onChange(of: pageIndex) { _, _ in
+            if !selectedPDFText.isEmpty {
+                selectedPDFText = ""
+            }
             if isPDFVisible && !appPrivacyLocked {
                 persistProgressTask?.cancel()
                 persistProgressTask = Task { @MainActor in
@@ -220,6 +272,7 @@ struct PDFReaderView: View {
         }
         .onDisappear {
             persistProgressTask?.cancel()
+            pdfToastTask?.cancel()
             isPDFVisible = false
             UIApplication.shared.isIdleTimerDisabled = false
             for interval in pdfReadRecorder.finish(at: .now, minimumSeconds: 5) {
@@ -232,8 +285,27 @@ struct PDFReaderView: View {
             persistProgress()
             searchController?.cancel()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged)) { notification in
+            guard let sender = notification.object as? PDFView, sender === hostedPDFView else { return }
+            let raw = (sender.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw != selectedPDFText {
+                selectedPDFText = raw
+            }
+        }
         .sheet(isPresented: $showTOC) { tocSheet }
         .sheet(isPresented: $showSearch, onDismiss: { searchController?.cancel() }) { searchSheet }
+        .sheet(isPresented: $showAICompanion) {
+            AIReadingCompanionSheet(
+                book: book,
+                currentChapterIndex: pageIndex,
+                currentChapterTitle: "第 \(pageIndex + 1) 页",
+                currentChapterText: document?.page(at: pageIndex)?.string ?? "",
+                initialQuery: aiInitialQuery,
+                onJumpToChapter: { target in
+                    pageIndex = min(max(0, target), max(0, pageCount - 1))
+                }
+            )
+        }
         .alert("书签未能保存", isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
             Button("好", role: .cancel) { bookmarkError = nil }
         } message: {
@@ -296,6 +368,18 @@ struct PDFReaderView: View {
                         hudButton("magnifyingglass", label: "搜索 PDF 正文") {
                             showSearch = true
                             searchController?.search(searchQuery)
+                        }
+                        hudButton(
+                            annotatedPages.contains(pageIndex) ? "pencil.tip.crop.circle.badge.plus" : "pencil.tip.crop.circle",
+                            label: "PencilKit 手写批注"
+                        ) {
+                            if smartLayoutMode == .twoColumnGuided || smartLayoutMode == .reflowText {
+                                smartLayoutMode = .original
+                            }
+                            hostedPDFView?.clearSelection()
+                            selectedPDFText = ""
+                            showHUD = false
+                            isInkMode = true
                         }
                         Menu {
                             Picker("排版模式", selection: $smartLayoutMode) {
@@ -535,6 +619,7 @@ struct PDFReaderView: View {
         self.document = document
         searchController = PDFSearchController(document: document)
         outline = loaded.outline
+        annotatedPages = PDFInkAnnotationStore.annotatedPageIndices(bookID: book.id)
         // Restore the saved position, unless an explicit jump was requested.
         let saved = min(max(0, book.currentChapterIndex), document.pageCount - 1)
         pageIndex = min(max(0, initialPageIndex ?? saved), document.pageCount - 1)
@@ -557,6 +642,37 @@ struct PDFReaderView: View {
 
     private func syncPDFIdleTimer() {
         UIApplication.shared.isIdleTimerDisabled = isPDFVisible && settings.keepScreenAwake && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked
+    }
+
+    private func applyPDFHighlight(color: HighlightInkColor) {
+        guard let document, let selection = hostedPDFView?.currentSelection else { return }
+        if PDFTextHighlightService.applyHighlight(
+            selection: selection,
+            document: document,
+            pdfURL: pdfURL,
+            book: book,
+            pageIndex: pageIndex,
+            color: color,
+            modelContext: modelContext
+        ) != nil {
+            hostedPDFView?.clearSelection()
+            selectedPDFText = ""
+            showPDFToast("已高亮并摘录到书房手帐")
+        }
+    }
+
+    private func showPDFToast(_ message: String) {
+        pdfToastTask?.cancel()
+        withAnimation(AppMotion.snappy) {
+            pdfToastMessage = message
+        }
+        pdfToastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
+            withAnimation(AppMotion.snappy) {
+                pdfToastMessage = nil
+            }
+        }
     }
 
     private func persistProgress() {

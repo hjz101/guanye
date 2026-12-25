@@ -1969,4 +1969,59 @@ struct ThemePackTests {
         #expect(detailMsg.contains("古籍函套详情卡"))
         #expect(detailStore.userTemplates.contains(where: { $0.name == "古籍函套详情卡" }))
     }
+
+    @Test @MainActor func onlineThemeStoreSecurityGuardsAndShareCodeBombCapAndBundledGuide() async throws {
+        // 1. Public HTTP and private LAN URLs are rejected; HTTPS public and localhost dev are accepted.
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "http://evil.example/catalog.json") == nil)
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "https://192.168.1.1/catalog.json") == nil)
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "http://127.0.0.1:8787") == "http://127.0.0.1:8787/catalog.json")
+        #expect(ThemeStoreClient.normalizedCatalogURL(from: "https://themes.huaiju.xyz") == "https://themes.huaiju.xyz/catalog.json")
+
+        // 2. Empty SHA-256 fails closed before network download.
+        let suite = "theme.sec.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = ThemeStoreClient(defaults: defaults)
+        let missingHashItem = ThemeStoreCatalogItem(
+            id: "bad-hash",
+            name: "测试",
+            tagline: "",
+            author: "a",
+            authorId: nil,
+            baseSkin: "pureGlass",
+            accentHex: nil,
+            canvasLightHex: nil,
+            canvasDarkHex: nil,
+            tags: [],
+            revision: 1,
+            minAppSchema: 5,
+            changelog: "",
+            previewImages: [],
+            downloadURL: "https://themes.huaiju.xyz/api/v1/themes/bad/download",
+            fileSizeBytes: 100,
+            sha256: "",
+            downloads: 0,
+            updatedAt: "2026-12-25T00:00:00Z"
+        )
+        do {
+            _ = try await client.downloadVerifiedArchive(for: missingHashItem)
+            Issue.record("Expected empty SHA-256 to be rejected")
+        } catch let err as ThemeStoreError {
+            if case .sha256Mismatch = err { } else {
+                Issue.record("Unexpected error: \(err)")
+            }
+        }
+
+        // 3. Oversized share-code zlib bomb is rejected.
+        let bombPlain = Data(repeating: 0x41, count: 4 * 1024 * 1024)
+        let bombCompressed = try (bombPlain as NSData).compressed(using: .zlib) as Data
+        let bombCode = ThemePackagePipeline.shareCodePrefix + bombCompressed.base64EncodedString()
+        #expect(throws: Error.self) {
+            _ = try ThemePackagePipeline.stageShareCode(bombCode)
+        }
+
+        // 4. Canonical AI Theme Guide is bundled and readable.
+        let guide = ThemeAIPromptHelper.loadBundledFullGuide()
+        #expect(guide.count > 10_000)
+    }
 }

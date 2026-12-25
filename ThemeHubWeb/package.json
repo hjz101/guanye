@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "sync:docs": "cp ../docs/AI_THEME_PROMPT_GUIDE.md public/docs/theme.md",
+    "predev": "npm run sync:docs",
+    "prebuild": "npm run sync:docs",
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",

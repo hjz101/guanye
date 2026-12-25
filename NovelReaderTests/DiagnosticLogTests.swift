@@ -145,4 +145,18 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertTrue(json.contains("\"enabledSourceCount\" : 2"))
         XCTAssertTrue(json.contains("\"entries\""))
     }
+
+    func testSanitizerRedactsMultiCookieHeadersGeminiKeysAndBasicAuth() {
+        let cookieSample = "HTTP header Cookie: uid=42; SESSDATA=super_secret_cookie_val; bili_jct=csrf_token_99"
+        let cleanedCookie = AppDiagnosticLog.sanitize(cookieSample)
+        XCTAssertFalse(cleanedCookie.contains("super_secret_cookie_val"))
+        XCTAssertFalse(cleanedCookie.contains("csrf_token_99"))
+        XCTAssertTrue(cleanedCookie.contains("Cookie:[REDACTED]"))
+
+        let geminiSample = "Gemini request failed with key AIzaSyD1234567890abcdefghijklmnopqrstuvwx and Basic dXNlcjpwYXNzMTIzNDU="
+        let cleanedGemini = AppDiagnosticLog.sanitize(geminiSample)
+        XCTAssertFalse(cleanedGemini.contains("AIzaSyD1234567890"))
+        XCTAssertFalse(cleanedGemini.contains("dXNlcjpwYXNzMTIzNDU="))
+        XCTAssertTrue(cleanedGemini.contains("[REDACTED_KEY]"))
+    }
 }

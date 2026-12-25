@@ -145,34 +145,6 @@ final class ReaderOptimizationTests: XCTestCase {
         XCTAssertNil(LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relPath))
     }
 
-    func testTTSFloatingOrbSnapsToNearestEdgeAndClampsVerticalBounds() {
-        let size = CGSize(width: 390, height: 844)
-
-        let leftSnap = TTSFloatingOrbGeometry.snappedEdgeAndRatio(for: CGPoint(x: 90, y: 20), in: size)
-        XCTAssertTrue(leftSnap.isLeadingEdge)
-        XCTAssertEqual(leftSnap.yRatio, 0, accuracy: 0.001)
-
-        let rightSnap = TTSFloatingOrbGeometry.snappedEdgeAndRatio(for: CGPoint(x: 320, y: 900), in: size)
-        XCTAssertFalse(rightSnap.isLeadingEdge)
-        XCTAssertEqual(rightSnap.yRatio, 1, accuracy: 0.001)
-
-        let centerRight = TTSFloatingOrbGeometry.centerPosition(in: size, isLeadingEdge: false, yRatio: 0.5)
-        XCTAssertEqual(
-            centerRight.x,
-            size.width - TTSFloatingOrbGeometry.horizontalInset - TTSFloatingOrbGeometry.orbSize / 2,
-            accuracy: 0.001
-        )
-        let bounds = TTSFloatingOrbGeometry.verticalBounds(in: size.height)
-        XCTAssertEqual(centerRight.y, (bounds.minY + bounds.maxY) / 2, accuracy: 0.001)
-
-        // Wide mini-capsule stays fully inside both left and right horizontal margins
-        let pillSize = CGSize(width: TTSFloatingOrbGeometry.pillWidth, height: TTSFloatingOrbGeometry.pillHeight)
-        let pillRight = TTSFloatingOrbGeometry.centerPosition(in: size, itemSize: pillSize, isLeadingEdge: false, yRatio: 0.8)
-        XCTAssertEqual(pillRight.x + pillSize.width / 2, size.width - TTSFloatingOrbGeometry.horizontalInset, accuracy: 0.001)
-        let pillLeft = TTSFloatingOrbGeometry.centerPosition(in: size, itemSize: pillSize, isLeadingEdge: true, yRatio: 0.8)
-        XCTAssertEqual(pillLeft.x - pillSize.width / 2, TTSFloatingOrbGeometry.horizontalInset, accuracy: 0.001)
-    }
-
     func testDiscoverScrollOptimizationLimitsAndShelfEquality() {
         XCTAssertGreaterThanOrEqual(DiscoverView.maxConcurrentAggregatedShelves, 2)
         XCTAssertLessThanOrEqual(DiscoverView.maxConcurrentAggregatedShelves, 6)

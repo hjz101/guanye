@@ -609,46 +609,6 @@ final class ThemeStoreClient {
         }
     }
 
-    @discardableResult
-    func installOrUpdate(
-        item: ThemeStoreCatalogItem,
-        catalogURL: String,
-        themeManager: ThemeManager,
-        settings: ReaderSettingsStore,
-        replaceExistingPackID: String? = nil,
-        activateGlobal: Bool = true
-    ) async throws -> ThemeArchiveImportResult {
-        installingThemeID = item.id
-        lastErrorMessage = nil
-        defer { installingThemeID = nil }
-
-        let archiveURL = try await downloadVerifiedArchive(for: item)
-        defer { try? FileManager.default.removeItem(at: archiveURL) }
-
-        let normalizedCatalog = Self.normalizedCatalogURL(from: catalogURL) ?? catalogURL
-        let metadata = ThemeRemoteSourceMetadata(
-            catalogBaseURL: normalizedCatalog,
-            remoteID: item.id,
-            installedRevision: item.revision,
-            installedSHA256: item.sha256.lowercased(),
-            author: item.author,
-            changelog: item.changelog,
-            hasLocalEdits: false
-        )
-
-        let result = try themeManager.installOrUpdateRemotePackArchive(
-            from: archiveURL,
-            remoteMetadata: metadata,
-            replaceExistingPackID: replaceExistingPackID,
-            activateGlobal: activateGlobal
-        )
-        if activateGlobal {
-            settings.appSkin = result.pack.baseSkin
-            settings.applyTypographyPresetIfAllowed(result.pack.typographyPreset, includeFont: false)
-        }
-        return result
-    }
-
     nonisolated static func computeSHA256Hex(fileURL: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }

@@ -194,7 +194,7 @@ struct BookDetailSandboxedHTMLCard: View {
             }
     }
 
-    private static func hexString(from color: Color, fallback: String) -> String {
+    static func hexString(from color: Color, fallback: String) -> String {
         let ui = UIColor(color)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return fallback }
@@ -329,10 +329,7 @@ enum BookDetailUseWebIntroHelper {
     }
 
     private static func hexString(from color: Color, fallback: String) -> String {
-        let ui = UIColor(color)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else { return fallback }
-        return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+        BookDetailSandboxedHTMLCard.hexString(from: color, fallback: fallback)
     }
 }
 

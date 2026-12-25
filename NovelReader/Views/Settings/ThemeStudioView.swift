@@ -21,22 +21,14 @@ struct ThemeStudioView: View {
         var id: String { rawValue }
     }
 
-    enum StudioDisplayMode: String, CaseIterable, Identifiable {
-        case carousel
-        case grid
-        var id: String { rawValue }
-    }
-
     @State private var editorPresentation: ThemeEditorPresentation
     @State var selectedScope: ThemeTargetScope = .global
-    @State var displayMode: StudioDisplayMode = .carousel
     @State var searchQuery: String = ""
     @State var showSearchField: Bool = false
 
     @State var showWallpaperWizard: Bool = false
     @State var stagedImport: ThemeManager.StagedThemeImport?
     @State var centeredPackID: String?
-    @State var expandedCardPackID: String?
     @State var previewingPack: ThemePack?
     @State var statusBanner: String?
     @State var exportItem: ShareableURL?
@@ -289,7 +281,6 @@ struct ThemeStudioView: View {
     private func performDelete(_ pack: ThemePack, deleteImportedAssets: Bool, assetCount: Int) {
         if themeManager.deletePack(pack.id, deleteImportedAssets: deleteImportedAssets) {
             storageBytes = themeManager.assetStorageBytes()
-            expandedCardPackID = nil
             centeredPackID = focusedPack.id
             if deleteImportedAssets && assetCount > 0 {
                 statusBanner = "已删除主题「\(pack.name)」并清理 \(assetCount) 项关联素材"
@@ -326,7 +317,6 @@ struct ThemeStudioView: View {
                     onExportPreset: { pack in exportTypographyPreset(pack) },
                     onDeletePack: { _ in
                         storageBytes = themeManager.assetStorageBytes()
-                        expandedCardPackID = nil
                         centeredPackID = focusedPack.id
                     }
                 )
@@ -519,7 +509,6 @@ struct ThemeStudioView: View {
     }
 
     func openEditor(_ pack: ThemePack) {
-        expandedCardPackID = nil
         editorPresentation.open(pack)
     }
 

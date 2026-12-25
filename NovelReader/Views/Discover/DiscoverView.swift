@@ -447,6 +447,18 @@ struct DiscoverView: View {
                     .buttonStyle(.plain)
                 }
 
+                NavigationLink {
+                    BooklistPlazaView()
+                } label: {
+                    Image(systemName: "text.book.closed")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 40, height: 38)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("书荒广场：社区书单与短评")
+
                 TasteProfileToolbarButton()
 
                 NavigationLink {

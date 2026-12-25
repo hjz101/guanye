@@ -66,6 +66,8 @@ struct SwiftUIStackSafetyTests {
             ("BookCoverStudioSheet", MemoryLayout<BookCoverStudioSheet.Body>.size),
             ("BatchCoverFillSheet", MemoryLayout<BatchCoverFillSheet.Body>.size),
             ("WebDAVSettingsView", MemoryLayout<WebDAVSettingsView.Body>.size),
+            ("GuanyeCloudSpaceView", MemoryLayout<GuanyeCloudSpaceView.Body>.size),
+            ("BooklistPlazaView", MemoryLayout<BooklistPlazaView.Body>.size),
             ("LocalBackupTimeMachineView", MemoryLayout<LocalBackupTimeMachineView.Body>.size),
             ("PDFReaderView", MemoryLayout<PDFReaderView.Body>.size),
             ("DiagnosticLogsView", MemoryLayout<DiagnosticLogsView.Body>.size)

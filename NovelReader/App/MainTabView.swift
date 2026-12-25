@@ -275,6 +275,7 @@ struct MainTabView: View {
     @State private var pendingLocalSearchTarget: LocalSearchTarget?
     @State private var webArticleImportURL: String?
     @State private var showDeepLinkNotesHub = false
+    @State private var deepLinkBooklistID: String? = nil
     @State private var showDeepLinkVocabulary = false
     @State private var deepLinkThemeInstall: AppIntentRoute.ThemeInstallRequest?
     @State private var bridgedLoginSource: LegadoBookSource?
@@ -495,6 +496,21 @@ struct MainTabView: View {
                         initialThemeID: req.themeID,
                         isPresentedAsSheet: true
                     )
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { deepLinkBooklistID != nil },
+                set: { if !$0 { deepLinkBooklistID = nil } }
+            )) {
+                if let listID = deepLinkBooklistID {
+                    NavigationStack {
+                        BooklistPlazaView(initialBooklistID: listID)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("完成") { deepLinkBooklistID = nil }
+                                }
+                            }
+                    }
                 }
             }
             .onChange(of: urlRelay.revision, initial: true) { _, _ in
@@ -1028,6 +1044,10 @@ struct MainTabView: View {
         }
         if let themeReq = AppIntentRoute.themeInstallRequest(from: url) {
             deepLinkThemeInstall = themeReq
+            return
+        }
+        if let booklistID = BooklistPlazaService.parseDeepLinkBooklistID(from: url) {
+            deepLinkBooklistID = booklistID
             return
         }
         if host == "audio" {

@@ -37,6 +37,7 @@ struct SettingsView: View {
         case highlightRules
         case contextualTypesetting
         case smartFormat
+        case cloudSpace
         case iCloudSync
         case webDAV
         case timeMachine
@@ -223,6 +224,7 @@ struct SettingsView: View {
         case .highlightRules: return AnyView(HighlightRulesView())
         case .contextualTypesetting: return AnyView(ContextualTypesettingView())
         case .smartFormat: return AnyView(WebNovelSmartFormatSettingsView())
+        case .cloudSpace: return AnyView(GuanyeCloudSpaceView())
         case .iCloudSync: return AnyView(CloudKitSyncSettingsView())
         case .webDAV: return AnyView(WebDAVSettingsView())
         case .timeMachine: return AnyView(LocalBackupTimeMachineView())
@@ -552,6 +554,18 @@ struct SettingsView: View {
     // 7. Group 4: Sync, Transfer & Storage
     private var syncStorageGroupSection: AnyView {
         settingsGroupCard {
+            settingsRouteLink(.cloudSpace) {
+                SettingsCompactRow(
+                    palette: palette,
+                    slot: .settingsICloud,
+                    title: "观页云空间",
+                    badge: ThemeStoreClient.shared.hubUser != nil ? "已登录" : "跨端同步",
+                    accentBadge: true
+                )
+            }
+
+            Divider().opacity(0.28).padding(.leading, 44)
+
             settingsRouteLink(.iCloudSync) {
                 SettingsCompactRow(
                     palette: palette,

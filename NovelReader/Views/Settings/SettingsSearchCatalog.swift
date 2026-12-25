@@ -162,6 +162,15 @@ enum SettingsSearchCatalog {
             target: .route(.smartFormat)
         ),
         SettingsSearchItem(
+            id: "cloudSpace",
+            title: "观页云空间（跨端同步与网页工作台）",
+            subtitle: "邮箱验证码一键同步书架进度与笔记，支持电脑端浏览器查阅与 Markdown 导出",
+            section: "同步与存储",
+            systemImage: "cloud.fill",
+            keywords: ["云空间", "云同步", "跨端", "网页", "工作台", "cloudflare", "同步", "备份", "markdown"],
+            target: .route(.cloudSpace)
+        ),
+        SettingsSearchItem(
             id: "timeMachine",
             title: "本地备份与时光机",
             subtitle: "全量分模块备份、AES-GCM 加密、授权目录自动定时备份与本地导入恢复",

@@ -442,7 +442,19 @@ extension ReaderViewModel {
             position = resolved
             ordered = sorted
         }
-        persistLocalProgress(position: position, charOffset: snapshot.charOffset,
+        var resolvedCharOffset = snapshot.charOffset
+        if settings.effectivePageTurnMode(for: book.id) == .vertical,
+           isInVerticalTailSegment,
+           let segment = activeVerticalSegment,
+           segment.chapterIndex == position {
+            resolvedCharOffset = renderedUTF16Offset(
+                forParagraphIndex: currentVerticalParagraphIndex,
+                in: segment,
+                allowBuildIfMissing: true
+            )
+            currentCharOffset = resolvedCharOffset
+        }
+        persistLocalProgress(position: position, charOffset: resolvedCharOffset,
                              finishedChapter: snapshot.finishedChapter, updateLastReadAt: updateLastReadAt,
                              orderedChapters: ordered)
     }
@@ -514,18 +526,35 @@ extension ReaderViewModel {
     }
 
     func toggleBookmark() {
+        var bookmarkOffset = currentCharOffset
+        var verticalExcerpt: String? = nil
+        if settings.effectivePageTurnMode(for: book.id) == .vertical,
+           let segment = activeVerticalSegment,
+           !segment.paragraphs.isEmpty {
+            let paraIdx: Int
+            if segment.paragraphs.indices.contains(currentVerticalParagraphIndex) {
+                paraIdx = currentVerticalParagraphIndex
+                bookmarkOffset = renderedUTF16Offset(
+                    forParagraphIndex: paraIdx,
+                    in: segment,
+                    allowBuildIfMissing: true
+                )
+                currentCharOffset = bookmarkOffset
+            } else {
+                paraIdx = renderedParagraphIndex(forUTF16Offset: bookmarkOffset, in: segment)
+            }
+            let activePara = segment.paragraphs[min(max(0, paraIdx), segment.paragraphs.count - 1)].rawText
+            verticalExcerpt = String(activePara.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+        }
+
         if let existing = book.bookmarks.first(where: {
-            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - currentCharOffset) < 120
+            ($0.positionKind == .textUTF16 || ($0.positionKind == nil && book.sourceType != .localTXT)) && $0.chapterIndex == currentChapterIndex && abs($0.charOffset - bookmarkOffset) < 120
         }) {
             modelContext.delete(existing)
         } else {
             let excerpt: String
-            if settings.effectivePageTurnMode(for: book.id) == .vertical,
-               let segment = activeVerticalSegment,
-               !segment.paragraphs.isEmpty {
-                let paraIdx = renderedParagraphIndex(forUTF16Offset: currentCharOffset, in: segment)
-                let activePara = segment.paragraphs[min(max(0, paraIdx), segment.paragraphs.count - 1)].rawText
-                excerpt = String(activePara.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+            if let verticalExcerpt {
+                excerpt = verticalExcerpt
             } else if pageSlices.indices.contains(currentPageIndex), !pageSlices[currentPageIndex].plainTextPreview.isEmpty {
                 excerpt = pageSlices[currentPageIndex].plainTextPreview
             } else {
@@ -534,7 +563,7 @@ extension ReaderViewModel {
             let bookmark = Bookmark(
                 chapterIndex: currentChapterIndex,
                 chapterTitle: currentChapterTitle,
-                charOffset: currentCharOffset,
+                charOffset: bookmarkOffset,
                 excerpt: excerpt,
                 book: book,
                 positionKind: .textUTF16
@@ -571,6 +600,16 @@ extension ReaderViewModel {
         guard canContinue(privacyGeneration: currentPrivacyGeneration()), !isChapterLoadInFlight, errorMessage == nil else { return }
         progressSaveTask?.cancel()
         progressSaveTask = nil
+        if settings.effectivePageTurnMode(for: book.id) == .vertical,
+           isInVerticalTailSegment,
+           let segment = activeVerticalSegment,
+           segment.chapterIndex == currentChapterIndex {
+            currentCharOffset = renderedUTF16Offset(
+                forParagraphIndex: currentVerticalParagraphIndex,
+                in: segment,
+                allowBuildIfMissing: true
+            )
+        }
         let ordered = chapters.count == book.chapters.count ? chapters : nil
         persistLocalProgress(position: currentChapterIndex, charOffset: currentCharOffset,
             finishedChapter: finishedChapter ?? (settings.effectivePageTurnMode(for: book.id) != .vertical && !pageSlices.isEmpty && currentPageIndex == pageSlices.count - 1),

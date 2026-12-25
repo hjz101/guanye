@@ -108,15 +108,20 @@ extension ReaderViewModel {
         return built
     }
 
-    /// Resolves the UTF-16 offset for `paragraphIndex` inside `segment` without synchronously
-    /// rebuilding full `NSAttributedString` layouts on `@MainActor` mid-scroll.
+    /// Resolves the UTF-16 offset for `paragraphIndex` inside `segment`.
+    /// When `allowBuildIfMissing` is `false` (mid-scroll hot path), avoids synchronously rebuilding
+    /// full `NSAttributedString` layouts on `@MainActor`; bookmarks and persistence pass `true`
+    /// so saved offsets match `loadChapter(at:targetCharOffset:)` 1:1.
     func renderedUTF16Offset(
         forParagraphIndex paragraphIndex: Int,
-        in segment: VerticalScrollChapterSegment
+        in segment: VerticalScrollChapterSegment,
+        allowBuildIfMissing: Bool = false
     ) -> Int {
         guard paragraphIndex > 0 else { return 0 }
         let cachedAttributed: NSAttributedString?
-        if segment.chapterIndex == verticalHeadSegment?.chapterIndex, fullAttributedText.length > 0 {
+        if allowBuildIfMissing {
+            cachedAttributed = renderedAttributedText(for: segment)
+        } else if segment.chapterIndex == verticalHeadSegment?.chapterIndex, fullAttributedText.length > 0 {
             cachedAttributed = fullAttributedText
         } else if let cached = activeTailAttributedCache,
                   cached.chapterIndex == segment.chapterIndex,
@@ -549,17 +554,14 @@ extension ReaderViewModel {
         activeTailAttributedCache = nil
         // Immediately discard any throttled pending save belonging to the previous chapter so neither
         // the 1.2s debounce timer nor exiting the reader can overwrite this newly entered chapter,
-        // then schedule a debounced save instead of blocking MainActor mid-scroll with SwiftData I/O.
+        // and persist the cross-chapter boundary immediately (deferIntraChapterPersistence only defers
+        // intra-chapter scroll ticks, never cross-chapter transitions).
         progressSaveTask?.cancel()
         progressSaveTask = nil
         hasPendingProgressSave = false
         pendingProgressSnapshot = nil
-        if deferIntraChapterPersistence {
-            scheduleDebouncedProgressSave()
-        } else {
-            let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
-            saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: false)
-        }
+        let shouldTouchTimestamp = Date().timeIntervalSince(book.lastReadAt) >= 30
+        saveProgress(updateLastReadAt: shouldTouchTimestamp, finishedChapter: false)
     }
 
     func chapterCommentAnchor(for segment: VerticalScrollChapterSegment) -> CommentAnchor {

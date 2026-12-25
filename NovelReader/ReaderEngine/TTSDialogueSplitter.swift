@@ -47,6 +47,17 @@ enum TTSDialogueEmotionCue: String, Equatable, Sendable, CaseIterable {
         }
     }
 
+    nonisolated var badgeLabel: String? {
+        switch self {
+        case .neutral: return nil
+        case .whisper: return "轻声"
+        case .angry: return "怒喝"
+        case .cheerful: return "欢快"
+        case .sad: return "悲叹"
+        case .tense: return "急切"
+        }
+    }
+
     nonisolated static func infer(dialogue: String, before: String, after: String) -> TTSDialogueEmotionCue {
         let context = String(before.suffix(24)) + " " + String(after.prefix(24))
         let angryCues = ["怒道", "怒喝", "怒吼", "咆哮", "暴怒", "冷喝", "厉声", "喝道", "大骂", "咬牙切齿", "拍案"]

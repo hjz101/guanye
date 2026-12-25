@@ -909,6 +909,7 @@ struct TTSTheaterAndOfflineSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    AIAudioDramaDirectorCard(player: player, palette: palette)
                     multiCharacterCard
                     offlineSynthesisCard
                 }

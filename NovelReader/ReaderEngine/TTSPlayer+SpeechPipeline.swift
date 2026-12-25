@@ -317,6 +317,13 @@ extension TTSPlayer {
         currentExcerpt = text
         // Re-splitting on every paragraph is what keeps a voice change mid-chapter consistent.
         let snapshot = effectiveEngineSnapshotForActiveBook()
+        if let bookID = activeBook?.id {
+            AIAudioDramaScriptEngine.shared.applyAmbientCueIfEnabled(
+                bookID: bookID,
+                chapterIndex: currentChapterIndex,
+                paragraphIndex: index
+            )
+        }
         if let segments = segments(ofParagraphAt: index, snapshot: snapshot) {
             currentSegments = segments
         } else {
@@ -846,6 +853,12 @@ extension TTSPlayer {
             }
         }
         if TTSMultiCharacterCastStore.shared.isEnabled {
+            if let bookID = activeBook?.id,
+               let script = AIAudioDramaScriptEngine.shared.cachedScript(bookID: bookID, chapterIndex: currentChapterIndex),
+               let scripted = script.segments(forParagraphIndex: index),
+               !scripted.isEmpty {
+                return scripted
+            }
             let known = cachedKnownCharacters ?? (activeBook.map { book in
                 TTSMultiCharacterCastStore.shared.resolvedKnownCharacters(
                     for: book.id,

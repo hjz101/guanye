@@ -28,7 +28,12 @@ export const blobStorage = {
       return;
     }
     if (env.STORAGE_KV) {
-      const value = typeof data === "string" ? data : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
+      const value =
+        typeof data === "string"
+          ? data
+          : data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+            ? (data.buffer as ArrayBuffer)
+            : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
       const size = typeof data === "string" ? new TextEncoder().encode(data).byteLength : data.byteLength;
       await env.STORAGE_KV.put(key, value, {
         metadata: {

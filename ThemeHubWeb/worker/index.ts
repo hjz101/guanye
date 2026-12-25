@@ -8,11 +8,14 @@ import {
   DAILY_UPLOAD_LIMIT,
   MAX_PREVIEW_BYTES,
   MAX_PREVIEW_COUNT,
+  OTP_IP_MAX_REQUESTS,
+  OTP_IP_WINDOW_MS,
   SESSION_COOKIE_NAME,
   SESSION_TTL_SECONDS,
   constantTimeEqualHex,
   detectImageContentType,
   isAdminEmail,
+  isLocalDevRequest,
   randomSixDigitOtp,
   randomTokenHex,
   sanitizeHexColor,
@@ -31,18 +34,27 @@ type Variables = {
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-app.use(
-  "/api/*",
-  cors({
-    origin: (origin) => origin || "*",
-    credentials: true,
-    allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type"],
-  })
-);
-
+// Public read-only endpoints consumed by the iOS app without cookies
 app.use("/catalog.json", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
 app.use("/files/*", cors({ origin: "*", allowMethods: ["GET", "HEAD", "OPTIONS"] }));
+app.use("/api/v1/themes/:id", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
+app.use("/api/v1/themes/:id/download", cors({ origin: "*", allowMethods: ["GET", "HEAD", "OPTIONS"] }));
+
+// Reject cross-origin mutating API calls (defense-in-depth CSRF guard alongside SameSite=Lax)
+app.use("/api/*", async (c, next) => {
+  const method = c.req.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const origin = c.req.header("Origin");
+    if (origin) {
+      const requestOrigin = new URL(c.req.url).origin;
+      const publicOrigin = new URL(resolvePublicBaseUrl(c.req.url, c.env)).origin;
+      if (origin !== requestOrigin && origin !== publicOrigin) {
+        return c.json({ error: "不允许跨站提交请求" }, 403);
+      }
+    }
+  }
+  await next();
+});
 
 // Session loader middleware for API routes
 app.use("/api/*", async (c, next) => {
@@ -95,12 +107,20 @@ function requireAuth(user: UserRow | null): { ok: true; user: UserRow } | { ok: 
 // MARK: - Public Config & Static Catalog / Files
 
 app.get("/api/v1/config", (c) => {
+  const deliveryMode =
+    c.env.SMTP_USER && c.env.SMTP_PASS
+      ? "smtp"
+      : c.env.RESEND_API_KEY
+        ? "resend"
+        : isLocalDevRequest(c.req.url)
+          ? "dev"
+          : "unconfigured";
   return c.json({
     appName: c.env.APP_NAME || "观页主题广场",
     baseUrl: resolvePublicBaseUrl(c.req.url, c.env),
     githubOAuthEnabled: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
     turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || null,
-    emailDeliveryMode: c.env.SMTP_USER && c.env.SMTP_PASS ? "smtp" : c.env.RESEND_API_KEY ? "resend" : "dev",
+    emailDeliveryMode: deliveryMode,
   });
 });
 
@@ -123,7 +143,7 @@ app.get("/catalog.json", async (c) => {
 
 app.get("/files/*", async (c) => {
   const key = c.req.path.replace(/^\/files\//, "");
-  if (!key || key.includes("..") || key.startsWith("/")) {
+  if (!key || !key.startsWith("previews/") || key.includes("..") || key.includes("\\")) {
     return c.json({ error: "Invalid file path" }, 400);
   }
   const obj = await blobStorage.get(c.env, key);
@@ -131,10 +151,9 @@ app.get("/files/*", async (c) => {
     return c.json({ error: "File not found" }, 404);
   }
   const headers = new Headers();
-  headers.set(
-    "Content-Type",
-    obj.contentType || (key.endsWith(".qtheme") ? "application/octet-stream" : "image/webp")
-  );
+  headers.set("Content-Type", obj.contentType || "image/webp");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("Access-Control-Allow-Origin", "*");
   if (obj.etag) headers.set("ETag", obj.etag);
@@ -183,6 +202,12 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
     return c.json({ error: "人机验证未通过，请重试" }, 400);
   }
 
+  const hasMailProvider = Boolean((c.env.SMTP_USER && c.env.SMTP_PASS) || c.env.RESEND_API_KEY);
+  const allowLocalDevFallback = !hasMailProvider && isLocalDevRequest(c.req.url);
+  if (!hasMailProvider && !allowLocalDevFallback) {
+    return c.json({ error: "邮件发信服务尚未配置，请联系管理员" }, 503);
+  }
+
   // Throttle: max 1 OTP per 45 seconds per email
   const recentCutoff = new Date(Date.now() - 45_000).toISOString();
   const recent = await c.env.DB.prepare(
@@ -194,15 +219,27 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
     return c.json({ error: "验证码发送过于频繁，请 45 秒后再试" }, 429);
   }
 
+  // Throttle: max 5 OTPs per 10 minutes per client IP across all target emails
+  const ipHash = await sha256Hex(remoteIp ?? "unknown");
+  const ipCutoff = new Date(Date.now() - OTP_IP_WINDOW_MS).toISOString();
+  const ipQuota = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM auth_otps WHERE ip_hash = ? AND created_at > ?`
+  )
+    .bind(ipHash, ipCutoff)
+    .first<{ cnt: number }>();
+  if ((ipQuota?.cnt ?? 0) >= OTP_IP_MAX_REQUESTS) {
+    return c.json({ error: "当前网络请求验证码过于频繁，请 10 分钟后再试" }, 429);
+  }
+
   const code = randomSixDigitOtp();
   const codeHash = await sha256Hex(`${email}:${code}`);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
 
   await c.env.DB.prepare(
-    `INSERT INTO auth_otps (id, email, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`
+    `INSERT INTO auth_otps (id, email, code_hash, expires_at, created_at, ip_hash) VALUES (?, ?, ?, ?, ?, ?)`
   )
-    .bind(crypto.randomUUID(), email, codeHash, expiresAt, now.toISOString())
+    .bind(crypto.randomUUID(), email, codeHash, expiresAt, now.toISOString(), ipHash)
     .run();
 
   const emailSubject = `【观页主题广场】登录验证码：${code}`;
@@ -254,11 +291,11 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
     return c.json({ ok: true, message: "验证码已发送到邮箱，10 分钟内有效" });
   }
 
-  // Dev fallback when neither SMTP_PASS nor RESEND_API_KEY is configured
+  // Localhost-only dev fallback when neither SMTP_PASS nor RESEND_API_KEY is configured
   console.log(JSON.stringify({ event: "dev_otp_issued", email, code }));
   return c.json({
     ok: true,
-    message: "开发模式：未配置发信密钥（SMTP_PASS / RESEND_API_KEY），验证码已返回供本地测试",
+    message: "本地开发模式：未配置发信密钥，验证码已返回供本机测试",
     devCode: code,
   });
 });
@@ -274,27 +311,44 @@ app.post("/api/v1/auth/email/verify", async (c) => {
   }
 
   const nowIso = new Date().toISOString();
-  const otp = await c.env.DB.prepare(
-    `SELECT id, code_hash, expires_at, attempts, consumed FROM auth_otps
-     WHERE email = ? AND consumed = 0 ORDER BY created_at DESC LIMIT 1`
+  // Atomically claim one attempt slot in SQLite/D1 so concurrent requests cannot bypass the 5-attempt cap
+  const claimed = await c.env.DB.prepare(
+    `UPDATE auth_otps
+     SET attempts = attempts + 1
+     WHERE id = (
+       SELECT id FROM auth_otps
+       WHERE email = ? AND consumed = 0 AND expires_at > ? AND attempts < 5
+       ORDER BY created_at DESC LIMIT 1
+     )
+     AND consumed = 0 AND attempts < 5
+     RETURNING id, code_hash, attempts`
   )
-    .bind(email)
-    .first<{ id: string; code_hash: string; expires_at: string; attempts: number; consumed: number }>();
+    .bind(email, nowIso)
+    .first<{ id: string; code_hash: string; attempts: number }>();
 
-  if (!otp || otp.expires_at < nowIso) {
+  if (!claimed) {
+    const latest = await c.env.DB.prepare(
+      `SELECT expires_at, attempts, consumed FROM auth_otps WHERE email = ? ORDER BY created_at DESC LIMIT 1`
+    )
+      .bind(email)
+      .first<{ expires_at: string; attempts: number; consumed: number }>();
+    if (latest && latest.consumed === 0 && latest.expires_at > nowIso && latest.attempts >= 5) {
+      return c.json({ error: "验证码错误次数过多，请重新获取" }, 429);
+    }
     return c.json({ error: "验证码已过期或不存在，请重新获取" }, 400);
-  }
-  if (otp.attempts >= 5) {
-    return c.json({ error: "验证码错误次数过多，请重新获取" }, 429);
   }
 
   const expectedHash = await sha256Hex(`${email}:${code}`);
-  if (!constantTimeEqualHex(otp.code_hash, expectedHash)) {
-    await c.env.DB.prepare(`UPDATE auth_otps SET attempts = attempts + 1 WHERE id = ?`).bind(otp.id).run();
+  if (!constantTimeEqualHex(claimed.code_hash, expectedHash)) {
     return c.json({ error: "验证码不正确" }, 400);
   }
 
-  await c.env.DB.prepare(`UPDATE auth_otps SET consumed = 1 WHERE id = ?`).bind(otp.id).run();
+  const consumeRes = await c.env.DB.prepare(`UPDATE auth_otps SET consumed = 1 WHERE id = ? AND consumed = 0`)
+    .bind(claimed.id)
+    .run();
+  if ((consumeRes.meta?.changes ?? 0) !== 1) {
+    return c.json({ error: "验证码已被使用，请重新获取" }, 400);
+  }
 
   let user = await c.env.DB.prepare(`SELECT * FROM users WHERE email = ?`).bind(email).first<UserRow>();
   const role: "user" | "admin" = isAdminEmail(email, c.env) ? "admin" : "user";
@@ -699,6 +753,12 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   const form = await c.req.formData().catch(() => null);
   if (!form) return c.json({ error: "请使用 multipart/form-data 上传新版本" }, 400);
 
+  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
+  const turnstileToken = String(form.get("turnstileToken") ?? "");
+  if (!(await verifyTurnstileIfConfigured(turnstileToken, remoteIp, c.env))) {
+    return c.json({ error: "人机验证未通过" }, 400);
+  }
+
   const kind = sanitizeResourceKind(existing.kind);
   const archiveField = form.get("archive");
   if (!(archiveField instanceof File)) {
@@ -728,10 +788,17 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   const changelog = String(form.get("changelog") ?? "").trim().slice(0, 240) || `更新至 v${nextRevision}`;
 
   let previewKeysJson = existing.preview_keys_json;
+  let replacedPreviewKeys: string[] = [];
   const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
   if (previewFields.length > 0) {
     const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, nextRevision, previewFields);
     if (!uploadedPreviews.ok) return c.json({ error: uploadedPreviews.error }, 400);
+    try {
+      const oldParsed = JSON.parse(existing.preview_keys_json);
+      if (Array.isArray(oldParsed)) replacedPreviewKeys = oldParsed.map(String);
+    } catch {
+      // ignore malformed json
+    }
     previewKeysJson = JSON.stringify(uploadedPreviews.keys);
   }
 
@@ -774,6 +841,9 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
   ]);
 
   await rebuildAndPublishCatalog(c.env, c.req.url);
+  if (replacedPreviewKeys.length > 0) {
+    c.executionCtx.waitUntil(blobStorage.deleteMany(c.env, replacedPreviewKeys));
+  }
 
   const updated = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
   return c.json({
@@ -858,23 +928,32 @@ app.post("/api/v1/admin/themes/:id/takedown", async (c) => {
     .catch(() => ({}));
   const reason = (body.reason ?? "违反社区规范").trim().slice(0, 200);
 
-  const theme = await c.env.DB.prepare(`SELECT author_id FROM themes WHERE id = ?`)
+  const theme = await c.env.DB.prepare(`SELECT author_id, preview_keys_json FROM themes WHERE id = ?`)
     .bind(themeId)
-    .first<{ author_id: string }>();
+    .first<{ author_id: string; preview_keys_json: string }>();
   if (!theme) return c.json({ error: "主题不存在" }, 404);
 
+  let previewKeysToDelete: string[] = [];
+  try {
+    const parsed = JSON.parse(theme.preview_keys_json);
+    if (Array.isArray(parsed)) previewKeysToDelete = parsed.map(String);
+  } catch {
+    // ignore malformed json
+  }
+
   const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare(`UPDATE themes SET status = 'takedown', takedown_reason = ?, updated_at = ? WHERE id = ?`).bind(
-      reason,
-      new Date().toISOString(),
-      themeId
-    ),
+    c.env.DB.prepare(
+      `UPDATE themes SET status = 'takedown', takedown_reason = ?, preview_keys_json = '[]', updated_at = ? WHERE id = ?`
+    ).bind(reason, new Date().toISOString(), themeId),
     c.env.DB.prepare(`UPDATE reports SET status = 'resolved' WHERE theme_id = ?`).bind(themeId),
   ];
   if (body.banAuthor) {
     statements.push(c.env.DB.prepare(`UPDATE users SET is_banned = 1 WHERE id = ?`).bind(theme.author_id));
   }
   await c.env.DB.batch(statements);
+  if (previewKeysToDelete.length > 0) {
+    c.executionCtx.waitUntil(blobStorage.deleteMany(c.env, previewKeysToDelete));
+  }
   await rebuildAndPublishCatalog(c.env, c.req.url);
 
   return c.json({ ok: true });

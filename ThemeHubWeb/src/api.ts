@@ -3,7 +3,7 @@ export interface HubConfig {
   baseUrl: string;
   githubOAuthEnabled: boolean;
   turnstileSiteKey: string | null;
-  emailDeliveryMode: "resend" | "dev";
+  emailDeliveryMode: "smtp" | "resend" | "dev" | "unconfigured";
 }
 
 export interface HubUser {

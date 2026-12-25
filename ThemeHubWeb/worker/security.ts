@@ -1,12 +1,26 @@
 import type { Env, ResourceKind } from "./types";
 
 export const MAX_QTHEME_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_QTHEME_UNCOMPRESSED_BYTES = 120 * 1024 * 1024; // 120 MB zip-bomb cap
+export const MAX_QTHEME_ENTRIES = 250;
+export const MAX_THEME_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_RESOURCE_TEXT_BYTES = 5 * 1024 * 1024; // 5 MB for bubble / widget / bookDetail
 export const MAX_PREVIEW_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_PREVIEW_COUNT = 4;
 export const DAILY_UPLOAD_LIMIT = 5;
+export const OTP_IP_WINDOW_MS = 10 * 60 * 1000;
+export const OTP_IP_MAX_REQUESTS = 5;
 export const SESSION_COOKIE_NAME = "guanye_hub_session";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+export function isLocalDevRequest(requestUrl: string): boolean {
+  try {
+    const host = new URL(requestUrl).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
 
 export const VALID_RESOURCE_KINDS: readonly ResourceKind[] = ["theme", "bubble", "widget", "bookDetail"];
 
@@ -82,6 +96,91 @@ function isZipMagic(bytes: Uint8Array): boolean {
   );
 }
 
+function validateQthemeZipStructure(bytes: Uint8Array): { ok: true } | { ok: false; error: string } {
+  if (bytes.byteLength < 22) {
+    return { ok: false, error: "主题包 ZIP 结构损坏" };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const minOffset = Math.max(0, bytes.byteLength - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.byteLength - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    return { ok: false, error: "无效的 ZIP / .qtheme 归档结构" };
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  if (totalEntries === 0 || totalEntries > MAX_QTHEME_ENTRIES) {
+    return { ok: false, error: `主题包文件数量异常（需在 1–${MAX_QTHEME_ENTRIES} 个以内）` };
+  }
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  if (cdOffset + cdSize > eocdOffset) {
+    return { ok: false, error: "主题包目录索引越界或已损坏" };
+  }
+
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let offset = cdOffset;
+  let totalUncompressed = 0;
+  let foundThemeJson = false;
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (offset + 46 > eocdOffset || view.getUint32(offset, true) !== 0x02014b50) {
+      return { ok: false, error: "主题包 ZIP 目录项损坏" };
+    }
+    const compSize = view.getUint32(offset + 20, true);
+    const uncompSize = view.getUint32(offset + 24, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const localHeaderOffset = view.getUint32(offset + 42, true);
+    if (offset + 46 + nameLen + extraLen + commentLen > eocdOffset) {
+      return { ok: false, error: "主题包 ZIP 文件名越界" };
+    }
+    if (localHeaderOffset + 30 > cdOffset || localHeaderOffset + compSize > cdOffset) {
+      return { ok: false, error: "主题包 ZIP 数据偏移异常" };
+    }
+
+    const entryName = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
+    if (entryName.startsWith("/") || entryName.includes("\\") || entryName.split("/").includes("..")) {
+      return { ok: false, error: "主题包包含非法路径条目，已拒绝上传" };
+    }
+
+    totalUncompressed += uncompSize;
+    if (totalUncompressed > MAX_QTHEME_UNCOMPRESSED_BYTES) {
+      return { ok: false, error: "主题包解压体积超过 120 MB 安全上限" };
+    }
+
+    const lower = entryName.toLowerCase();
+    if (lower === "theme.json" || lower.endsWith("/theme.json")) {
+      if (uncompSize < 2 || uncompSize > MAX_THEME_JSON_BYTES) {
+        return { ok: false, error: "theme.json 体积异常" };
+      }
+      foundThemeJson = true;
+    }
+
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+
+  if (!foundThemeJson) {
+    return { ok: false, error: "压缩包内未找到 theme.json，请上传有效的观页 .qtheme 主题包" };
+  }
+  return { ok: true };
+}
+
+function hasUnsafeSvgMarkup(svg: string): boolean {
+  return (
+    /<script[\s>]/i.test(svg) ||
+    /<foreignobject[\s>]/i.test(svg) ||
+    /\son[a-z]+\s*=/i.test(svg) ||
+    /javascript\s*:/i.test(svg)
+  );
+}
+
 /** Verify uploaded bytes match the declared Guanye resource category. */
 export function validateResourcePayload(
   bytes: Uint8Array,
@@ -101,6 +200,8 @@ export function validateResourcePayload(
       return { ok: false, error: "主题包超过 25 MB 大小上限" };
     }
     if (isZipMagic(bytes)) {
+      const zipCheck = validateQthemeZipStructure(bytes);
+      if (!zipCheck.ok) return zipCheck;
       return { ok: true, fileExt: "qtheme" };
     }
     const text = isLikelyUtf8Text(bytes);
@@ -132,6 +233,9 @@ export function validateResourcePayload(
     if (lowerName.endsWith(".svg") || /^<svg[\s>]/i.test(cleaned)) {
       if (!/<svg[\s>]/i.test(cleaned)) {
         return { ok: false, error: "SVG 气泡文件缺少 <svg> 根节点" };
+      }
+      if (hasUnsafeSvgMarkup(cleaned)) {
+        return { ok: false, error: "SVG 气泡文件包含不安全脚本或事件属性，已拒绝上传" };
       }
       return { ok: true, fileExt: "svg" };
     }

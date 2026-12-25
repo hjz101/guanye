@@ -12,6 +12,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  theme-hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ThemeHubWeb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ThemeHubWeb/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck && npm test && npm run build
+
   test:
     runs-on: macos-26
     timeout-minutes: 30

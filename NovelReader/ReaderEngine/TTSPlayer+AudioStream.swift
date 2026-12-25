@@ -822,4 +822,23 @@ extension TTSPlayer {
             }
         }
     }
+
+    /// Returns the currently loaded audio asset URL (local MP3/M4B, cached episode, or direct stream).
+    var activeAudioAssetURL: URL? {
+        (streamPlayer?.currentItem?.asset as? AVURLAsset)?.url
+    }
+
+    /// Applies on-device Speech-to-Subtitle cues directly onto the Audiobook transcript timeline.
+    func applyGeneratedSubtitles(_ cues: [VideoSubtitleCue]) {
+        guard !cues.isEmpty else { return }
+        paragraphs = cues.map(\.text)
+        audioSubtitleTimings = cues.map(\.startTime)
+        if let matchedIdx = cues.lastIndex(where: { $0.startTime <= audioCurrentTime + 0.2 }) {
+            currentParagraphIndex = matchedIdx
+            currentExcerpt = cues[matchedIdx].text
+        } else {
+            currentParagraphIndex = 0
+            currentExcerpt = cues[0].text
+        }
+    }
 }

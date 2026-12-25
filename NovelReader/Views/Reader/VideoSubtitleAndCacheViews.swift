@@ -63,6 +63,14 @@ struct VideoSubtitleAndCacheSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     subtitleCard
+                    VideoAISpeechSubtitleControlsView(
+                        bookID: bookID,
+                        episodeIndex: episodeIndex,
+                        episodeTitle: episodeTitle,
+                        activeStream: activeStream,
+                        palette: palette,
+                        onToast: onToast
+                    )
                     offlineCacheCard
                     if let statusMessage {
                         Text(statusMessage)

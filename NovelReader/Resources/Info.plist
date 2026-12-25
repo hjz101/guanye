@@ -348,7 +348,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于保存漫画原图与金句书签卡片到系统相册。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>仅在你主动点击「智能定位当前听到哪一句」时，在本地离线识别约 15 秒音频片段以精确同步到电子书正文位置，不上传任何音频。</string>
+	<string>用于在本地离线识别有声书与短剧音轨以生成同步字幕、智能听书定位，音频仅在设备端处理。</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>

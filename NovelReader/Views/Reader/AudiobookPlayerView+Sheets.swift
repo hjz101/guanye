@@ -93,6 +93,10 @@ extension AudiobookPlayerView {
                 .padding(14)
                 .studyCard(palette, cornerRadius: 16)
 
+                if player.isAudioStreamMode {
+                    AudiobookSpeechSubtitleCard(player: player, palette: palette)
+                }
+
                 // Bilingual Shadowing Mode Card
                 VStack(alignment: .leading, spacing: 10) {
                     let shadowStore = TTSShadowingStore.shared

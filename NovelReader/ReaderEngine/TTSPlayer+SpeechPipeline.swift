@@ -286,7 +286,13 @@ extension TTSPlayer {
             bookID: activeBook?.id,
             savedCustomProfiles: engineConfig.savedCustomHTTPProfiles
         )
-        let segmentRate = base.rate(for: segment.role, base: rateMultiplier)
+        let emotionEnabled = TTSMultiCharacterCastStore.shared.isEnabled
+            && TTSMultiCharacterCastStore.shared.isEmotionModulationEnabled
+        let segmentRate = TTSDialogueSplitter.effectiveRate(
+            baseRate: base.rate(for: segment.role, base: rateMultiplier),
+            emotion: segment.emotion,
+            emotionEnabled: emotionEnabled
+        )
         let key = cacheKey(for: text, rate: segmentRate, config: snapshot)
         activeSynthesisKey = key
         let hasMemoryHit = (audioCache[key] != nil)
@@ -302,7 +308,12 @@ extension TTSPlayer {
         synthesisTask = Task { [weak self] in
             guard let self, await self.activateMainAudioSession(epoch: epoch) else { return }
             if snapshot.activeEngine == .system {
-                self.speakWithSystemVoice(text: text, role: segment.role, rate: segmentRate)
+                self.speakWithSystemVoice(
+                    text: text,
+                    role: segment.role,
+                    rate: segmentRate,
+                    emotion: emotionEnabled ? segment.emotion : .neutral
+                )
                 return
             }
             do {
@@ -344,7 +355,12 @@ extension TTSPlayer {
                     self.flushListeningSession()
                 } else if snapshot.autoFallbackToSystem {
                     self.statusNotice = "\(snapshot.activeEngine.shortName) 合成失败（\(error.localizedDescription)），已临时回退系统离线语音"
-                    self.speakWithSystemVoice(text: text, role: segment.role, rate: segmentRate)
+                    self.speakWithSystemVoice(
+                        text: text,
+                        role: segment.role,
+                        rate: segmentRate,
+                        emotion: emotionEnabled ? segment.emotion : .neutral
+                    )
                 } else {
                     self.failPlayback(error.localizedDescription)
                 }
@@ -357,10 +373,16 @@ extension TTSPlayer {
         return error is CancellationError || (native.domain == NSURLErrorDomain && native.code == NSURLErrorCancelled)
     }
 
-    func makeSystemUtterance(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) -> AVSpeechUtterance {
+    func makeSystemUtterance(
+        text: String,
+        role: TTSDialogueRole = .narration,
+        rate: Double? = nil,
+        emotion: TTSDialogueEmotionCue = .neutral
+    ) -> AVSpeechUtterance {
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = Float(Self.utteranceRate(forMultiplier: rate ?? rateMultiplier))
-        utterance.pitchMultiplier = 1
+        utterance.pitchMultiplier = emotion.pitchScale
+        utterance.volume = emotion.volumeScale
         utterance.postUtteranceDelay = 0.12
         let identifier = role == .dialogue ? systemDialogueVoiceIdentifier : effectiveSystemNarrationVoiceIdentifier
         if TTSShadowingStore.shared.mode == .bilingualEcho {
@@ -393,11 +415,16 @@ extension TTSPlayer {
         return snapshot.systemDialogueVoiceID.isEmpty ? narration : snapshot.systemDialogueVoiceID
     }
 
-    private func speakWithSystemVoice(text: String, role: TTSDialogueRole = .narration, rate: Double? = nil) {
+    private func speakWithSystemVoice(
+        text: String,
+        role: TTSDialogueRole = .narration,
+        rate: Double? = nil,
+        emotion: TTSDialogueEmotionCue = .neutral
+    ) {
         let epoch = playbackEpoch
         guard canOutput(epoch: epoch) else { return }
         isSynthesizingAudio = false
-        synthesizer.speak(makeSystemUtterance(text: text, role: role, rate: rate), onStart: { [weak self] in
+        synthesizer.speak(makeSystemUtterance(text: text, role: role, rate: rate, emotion: emotion), onStart: { [weak self] in
             self?.markOutputStarted(epoch: epoch)
         }, onFinish: { [weak self] success in
             guard let self, self.canOutput(epoch: epoch) else { return }
@@ -439,10 +466,18 @@ extension TTSPlayer {
                 serverBakedRate = requestedRate
             }
             activeClipSynthesizedRate = max(0.25, serverBakedRate)
-            let targetRole = currentSegments.indices.contains(segmentIndex) ? currentSegments[segmentIndex].role : .narration
-            let currentTargetRate = engineConfig.snapshot.rate(for: targetRole, base: rateMultiplier)
+            let targetSegment = currentSegments.indices.contains(segmentIndex) ? currentSegments[segmentIndex] : nil
+            let targetRole = targetSegment?.role ?? .narration
+            let emotionEnabled = TTSMultiCharacterCastStore.shared.isEnabled
+                && TTSMultiCharacterCastStore.shared.isEmotionModulationEnabled
+            let targetEmotion = emotionEnabled ? (targetSegment?.emotion ?? .neutral) : .neutral
+            let currentTargetRate = TTSDialogueSplitter.effectiveRate(
+                baseRate: engineConfig.snapshot.rate(for: targetRole, base: rateMultiplier),
+                emotion: targetEmotion,
+                emotionEnabled: emotionEnabled
+            )
             player.rate = Float(min(max(currentTargetRate / activeClipSynthesizedRate, 0.5), 2.0))
-            player.volume = activeSleepFadeVolume
+            player.volume = activeSleepFadeVolume * targetEmotion.volumeScale
             let epoch = playbackEpoch
             let clipID = ObjectIdentifier(player)
             player.onFinish = { [weak self] success in
@@ -504,7 +539,13 @@ extension TTSPlayer {
                 savedCustomProfiles: savedProfiles
             )
             guard voice.activeEngine != .system else { return }
-            let rate = base.rate(for: segment.role, base: rateMultiplier)
+            let emotionEnabled = TTSMultiCharacterCastStore.shared.isEnabled
+                && TTSMultiCharacterCastStore.shared.isEmotionModulationEnabled
+            let rate = TTSDialogueSplitter.effectiveRate(
+                baseRate: base.rate(for: segment.role, base: rateMultiplier),
+                emotion: segment.emotion,
+                emotionEnabled: emotionEnabled
+            )
             let key = cacheKey(for: segment.text, rate: rate, config: voice)
             results.append(PrefetchCandidate(key: key, text: segment.text, rate: rate, config: voice))
         }
@@ -613,7 +654,13 @@ extension TTSPlayer {
                         savedCustomProfiles: savedProfiles
                     )
                     guard voice.activeEngine != .system else { continue }
-                    let segRate = base.rate(for: seg.role, base: rate)
+                    let emotionEnabled = TTSMultiCharacterCastStore.shared.isEnabled
+                        && TTSMultiCharacterCastStore.shared.isEmotionModulationEnabled
+                    let segRate = TTSDialogueSplitter.effectiveRate(
+                        baseRate: base.rate(for: seg.role, base: rate),
+                        emotion: seg.emotion,
+                        emotionEnabled: emotionEnabled
+                    )
                     let key = self.cacheKey(for: seg.text, rate: segRate, config: voice)
                     if self.audioCache[key] != nil
                         || self.inFlightPrefetches[key] != nil

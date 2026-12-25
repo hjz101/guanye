@@ -158,6 +158,27 @@ struct AmbientSoundSubpageView: View {
                     .foregroundStyle(palette.inkSecondary)
             }
             .tint(palette.accent)
+
+            Toggle(isOn: Binding(
+                get: { ReadingEnhancementStore.shared.sceneAmbienceAutoEnabled },
+                set: { ReadingEnhancementStore.shared.sceneAmbienceAutoEnabled = $0 }
+            )) {
+                HStack(spacing: 6) {
+                    Text("按章节场景自动匹配白噪音")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                    let mood = ReadingEnhancementStore.shared.detectedSceneMood
+                    if ReadingEnhancementStore.shared.sceneAmbienceAutoEnabled, mood != .neutral {
+                        Text(mood.displayName)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.accent.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+            .tint(palette.accent)
         }
         .padding(14)
         .studyCard(palette, cornerRadius: 16)

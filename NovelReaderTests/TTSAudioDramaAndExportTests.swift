@@ -1,0 +1,98 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import NovelReader
+
+struct TTSAudioDramaAndExportTests {
+    @Test func dialogueEmotionInferenceAndQuantizedEffectiveRate() {
+        let whisperSegs = TTSDialogueSplitter.attributedSegments(
+            in: "林婉轻声说道：“今夜风大，切莫惊动守卫。”",
+            knownCharacters: ["林婉"]
+        )
+        let whisperLine = whisperSegs?.first(where: { $0.role == .dialogue })
+        #expect(whisperLine?.speakerName == "林婉")
+        #expect(whisperLine?.emotion == .whisper)
+
+        let angrySegs = TTSDialogueSplitter.attributedSegments(
+            in: "赵玖拍案怒道：“尔等竟敢临阵脱逃，罪不容赦！”",
+            knownCharacters: ["赵玖"]
+        )
+        let angryLine = angrySegs?.first(where: { $0.role == .dialogue })
+        #expect(angryLine?.emotion == .angry)
+
+        let sadSegs = TTSDialogueSplitter.segments(in: "老者长叹一声：“故人皆已不在了。”")
+        #expect(sadSegs?.first(where: { $0.role == .dialogue })?.emotion == .sad)
+
+        let neutralRate = TTSDialogueSplitter.effectiveRate(baseRate: 1.25, emotion: .angry, emotionEnabled: false)
+        let angryRate = TTSDialogueSplitter.effectiveRate(baseRate: 1.25, emotion: .angry, emotionEnabled: true)
+        let whisperRate = TTSDialogueSplitter.effectiveRate(baseRate: 1.25, emotion: .whisper, emotionEnabled: true)
+        #expect(neutralRate == 1.25)
+        #expect(angryRate > neutralRate)
+        #expect(whisperRate < neutralRate)
+    }
+
+    @Test func audiobookExporterStitchesWavSegmentsIntoPlayableM4BWithMarkers() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("M4BExportTest-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // Synthesize two tiny 0.35s 16-bit mono PCM WAV clips
+        let clip1 = tempDir.appendingPathComponent("seg1.wav")
+        let clip2 = tempDir.appendingPathComponent("seg2.wav")
+        let wavData = Self.makeSilentWAV(durationSeconds: 0.35, sampleRate: 16_000)
+        try wavData.write(to: clip1)
+        try wavData.write(to: clip2)
+
+        let result = try await TTSAudiobookExporter.exportM4B(
+            bookTitle: "绍宋",
+            author: "榴弹怕水",
+            chapters: [
+                TTSAudiobookChapterInput(chapterIndex: 0, title: "第一章 初醒", segmentURLs: [clip1]),
+                TTSAudiobookChapterInput(chapterIndex: 1, title: "第二章 渡江", segmentURLs: [clip2])
+            ],
+            outputDirectory: tempDir
+        )
+
+        #expect(result.fileURL.pathExtension == "m4b")
+        #expect(fm.fileExists(atPath: result.fileURL.path))
+        #expect(result.includedSegments == 2)
+        #expect(result.chapterMarkers.count == 2)
+        #expect(result.chapterMarkers[0].title == "第一章 初醒")
+        #expect(result.chapterMarkers[1].title == "第二章 渡江")
+        #expect(result.chapterMarkers[1].startSeconds > 0.2)
+        #expect(result.totalDurationSeconds >= 0.6)
+
+        let attrs = try fm.attributesOfItem(atPath: result.fileURL.path)
+        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        #expect(size > 1_000)
+    }
+
+    private static func makeSilentWAV(durationSeconds: Double, sampleRate: Int) -> Data {
+        let sampleCount = Int(durationSeconds * Double(sampleRate))
+        let dataBytes = UInt32(sampleCount * 2)
+        var data = Data(capacity: 44 + Int(dataBytes))
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: "RIFF".utf8)
+        appendLE(UInt32(36) + dataBytes)
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(UInt16(1))
+        appendLE(UInt32(sampleRate))
+        appendLE(UInt32(sampleRate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        appendLE(dataBytes)
+        // Generate subtle low-amplitude sine wave so AAC encoder encodes real frames
+        for i in 0..<sampleCount {
+            let sample = Int16(sin(2.0 * .pi * 440.0 * Double(i) / Double(sampleRate)) * 2000.0)
+            appendLE(sample)
+        }
+        return data
+    }
+}

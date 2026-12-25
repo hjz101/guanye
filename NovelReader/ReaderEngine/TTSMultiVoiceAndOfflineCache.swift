@@ -19,12 +19,16 @@ final class TTSMultiCharacterCastStore {
 
     private enum Keys {
         static let enabled = "tts.multiCharacterTheater.enabled.v1"
+        static let emotionEnabled = "tts.multiCharacterTheater.emotionEnabled.v1"
         static let bookCastMap = "tts.multiCharacterTheater.castMap.v1"
     }
 
     private let defaults: UserDefaults
     var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.enabled) }
+    }
+    var isEmotionModulationEnabled: Bool {
+        didSet { defaults.set(isEmotionModulationEnabled, forKey: Keys.emotionEnabled) }
     }
     /// Per-book map: `bookID.uuidString -> [characterName: voiceID]`.
     private(set) var bookCastMap: [String: [String: String]] = [:]
@@ -73,6 +77,7 @@ final class TTSMultiCharacterCastStore {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
+        self.isEmotionModulationEnabled = defaults.object(forKey: Keys.emotionEnabled) as? Bool ?? true
         if let data = defaults.data(forKey: Keys.bookCastMap),
            let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
             self.bookCastMap = decoded
@@ -660,7 +665,11 @@ final class TTSOfflineAudioCache {
             }
             for seg in segs {
                 let voiceSnap = castStore.resolveVoiceSnapshot(for: seg, base: baseSnapshot, bookID: bookID)
-                let segRate = baseSnapshot.rate(for: seg.role, base: rateMultiplier)
+                let segRate = TTSDialogueSplitter.effectiveRate(
+                    baseRate: baseSnapshot.rate(for: seg.role, base: rateMultiplier),
+                    emotion: seg.emotion,
+                    emotionEnabled: castStore.isEnabled && castStore.isEmotionModulationEnabled
+                )
                 let key = TTSPlayer.cacheKey(for: seg.text, rate: segRate, config: voiceSnap)
                 plan.append((seg.text, segRate, voiceSnap, key))
             }
@@ -866,6 +875,18 @@ struct TTSTheaterAndOfflineSheet: View {
             if castStore.isEnabled, let bookID = player.activeBook?.id {
                 let entries = castStore.castEntries(for: bookID)
                 Divider().opacity(0.35)
+                Toggle(isOn: $castStore.isEmotionModulationEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("对话情绪节奏微调")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("根据「轻声 / 怒喝 / 叹息 / 惊呼」等上下文微调语速与音量")
+                            .font(.caption2)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                }
+                .tint(palette.accent)
+                Divider().opacity(0.35)
                 HStack(spacing: 10) {
                     Text("本书角色配音表（\(entries.count) 位）")
                         .font(.caption.weight(.semibold))
@@ -1063,6 +1084,12 @@ struct TTSTheaterAndOfflineSheet: View {
                     .foregroundStyle(palette.inkSecondary)
             }
 
+            TTSAudiobookExportRow(
+                player: player,
+                palette: palette,
+                cachedCount: cachedCount
+            )
+
             Divider().opacity(0.35)
 
             HStack {
@@ -1084,11 +1111,12 @@ struct TTSTheaterAndOfflineSheet: View {
     }
 
     private func importCharactersFromAllSources(bookID: UUID) {
-        let archived = BookCharacterStore.entries(
+        let archivedEntries = BookCharacterStore.entries(
             bookID: bookID,
             throughChapterIndex: player.currentChapterIndex,
             in: modelContext
-        ).map(\.name)
+        )
+        let archived = archivedEntries.map(\.name)
         let bookTitle = player.activeBook?.title ?? ""
         let merged = castStore.resolvedKnownCharacters(
             for: bookID,
@@ -1102,7 +1130,22 @@ struct TTSTheaterAndOfflineSheet: View {
         let existingCount = castStore.castEntries(for: bookID).count
         let context = player.paragraphs.joined(separator: "\n")
         let snap = player.effectiveEngineSnapshotForActiveBook()
-        let narrationVoice = (snap.activeEngine == .openAICompat) ? snap.openAIVoice : snap.edgeVoiceID
+        let narrationVoice: String
+        switch snap.activeEngine {
+        case .edgeTTS: narrationVoice = snap.edgeVoiceID
+        case .openAICompat: narrationVoice = snap.openAIVoice
+        case .customHTTP: narrationVoice = snap.customHTTP.id.uuidString
+        case .system: narrationVoice = ""
+        }
+        if !archivedEntries.isEmpty {
+            _ = castStore.syncFromCharacterArchive(
+                entries: archivedEntries,
+                for: bookID,
+                engine: snap.activeEngine,
+                narrationVoice: narrationVoice,
+                customProfiles: player.engineConfig.savedCustomHTTPProfiles
+            )
+        }
         _ = castStore.autoCastCharacters(
             merged,
             contextText: context,
@@ -1111,7 +1154,7 @@ struct TTSTheaterAndOfflineSheet: View {
             narrationVoice: narrationVoice
         )
         let added = max(0, castStore.castEntries(for: bookID).count - existingCount)
-        castImportStatus = added > 0 ? "已从人名高亮/人物志/词典一键导入 \(added) 位角色并按性别分配音色" : "所有已知角色均已在配音表中"
+        castImportStatus = added > 0 ? "已结合人物志与正文一键导入 \(added) 位角色并按人设分配音色" : "所有已知角色均已在配音表中"
     }
 
     private func addManualCharacter(bookID: UUID) {

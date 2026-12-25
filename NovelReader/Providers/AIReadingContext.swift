@@ -251,15 +251,24 @@ enum AIReadingContext {
             sections.append("【长期剧情记忆（截至第\(currentChapterIndex + 1)章）】\n" + lines.joined(separator: "\n"))
         }
 
-        // L2b. Spoiler-capped character archive (prioritize characters mentioned in the query or current chapter)
+        // L2b. Spoiler-capped character archive (BM25 + mention priority when query is given)
         if !safeCharacters.isEmpty {
             let queryAndCurrent = userQuery + "\n" + currentReadText
-            let ranked = safeCharacters.sorted { lhs, rhs in
-                let lHit = queryAndCurrent.contains(lhs.name)
-                let rHit = queryAndCurrent.contains(rhs.name)
-                if lHit != rHit { return lHit && !rHit }
-                return lhs.lastSeenChapterIndex > rhs.lastSeenChapterIndex
+            let trimmedForRank = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let charBM25: [Double]
+            if !trimmedForRank.isEmpty {
+                let qTokens = LocalSemanticSearchEngine.tokenize(trimmedForRank)
+                let docs = safeCharacters.map { LocalSemanticSearchEngine.tokenize("\($0.name) \($0.aliases) \($0.summary)") }
+                charBM25 = LocalSemanticSearchEngine.bm25Scores(queryTokens: qTokens, documents: docs)
+            } else {
+                charBM25 = Array(repeating: 0, count: safeCharacters.count)
             }
+            let ranked = safeCharacters.enumerated().sorted { lhs, rhs in
+                let lScore = charBM25[lhs.offset] + (queryAndCurrent.contains(lhs.element.name) ? 3.0 : 0.0)
+                let rScore = charBM25[rhs.offset] + (queryAndCurrent.contains(rhs.element.name) ? 3.0 : 0.0)
+                if abs(lScore - rScore) > 0.01 { return lScore > rScore }
+                return lhs.element.lastSeenChapterIndex > rhs.element.lastSeenChapterIndex
+            }.map(\.element)
             let picked = Array(ranked.prefix(12))
             usedCharacters = picked.count
             let lines = picked.map { entry -> String in
@@ -269,24 +278,48 @@ enum AIReadingContext {
             sections.append("【本书人物志（已读范围）】\n" + lines.joined(separator: "\n"))
         }
 
-        // L2c. Worldbuilding codex entries (prioritize terms mentioned in query or current chapter)
+        // L2c. Worldbuilding codex entries (BM25 + mention priority when query is given)
         if !worldbuilding.isEmpty {
             let queryAndCurrent = userQuery + "\n" + currentReadText
-            let ranked = worldbuilding.sorted { lhs, rhs in
-                let lHit = queryAndCurrent.contains(lhs.name)
-                let rHit = queryAndCurrent.contains(rhs.name)
-                if lHit != rHit { return lHit && !rHit }
-                return lhs.createdAt > rhs.createdAt
+            let trimmedForRank = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let codexBM25: [Double]
+            if !trimmedForRank.isEmpty {
+                let qTokens = LocalSemanticSearchEngine.tokenize(trimmedForRank)
+                let docs = worldbuilding.map { LocalSemanticSearchEngine.tokenize("\($0.name) \($0.summary)") }
+                codexBM25 = LocalSemanticSearchEngine.bm25Scores(queryTokens: qTokens, documents: docs)
+            } else {
+                codexBM25 = Array(repeating: 0, count: worldbuilding.count)
             }
+            let ranked = worldbuilding.enumerated().sorted { lhs, rhs in
+                let lScore = codexBM25[lhs.offset] + (queryAndCurrent.contains(lhs.element.name) ? 3.0 : 0.0)
+                let rScore = codexBM25[rhs.offset] + (queryAndCurrent.contains(rhs.element.name) ? 3.0 : 0.0)
+                if abs(lScore - rScore) > 0.01 { return lScore > rScore }
+                return lhs.element.createdAt > rhs.element.createdAt
+            }.map(\.element)
             let picked = Array(ranked.prefix(10))
             usedWorldbuilding = picked.count
             let lines = picked.map { "· [\($0.category.displayName)] \($0.name)：\(String($0.summary.prefix(100)))" }
             sections.append("【世界观词条库】\n" + lines.joined(separator: "\n"))
         }
 
-        // L2d. Pending foreshadowing clues up to current chapter
+        // L2d. Pending foreshadowing clues up to current chapter (BM25 prioritized when query is given)
         if mode != .chapterSummary && !safeClues.isEmpty {
-            let picked = Array(safeClues.sorted { $0.chapterIndex > $1.chapterIndex }.prefix(6))
+            let trimmedForRank = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rankedClues: [ForeshadowingClue]
+            if !trimmedForRank.isEmpty {
+                let qTokens = LocalSemanticSearchEngine.tokenize(trimmedForRank)
+                let docs = safeClues.map { LocalSemanticSearchEngine.tokenize("\($0.excerpt) \($0.note)") }
+                let scores = LocalSemanticSearchEngine.bm25Scores(queryTokens: qTokens, documents: docs)
+                rankedClues = safeClues.enumerated().sorted { lhs, rhs in
+                    if abs(scores[lhs.offset] - scores[rhs.offset]) > 0.01 {
+                        return scores[lhs.offset] > scores[rhs.offset]
+                    }
+                    return lhs.element.chapterIndex > rhs.element.chapterIndex
+                }.map(\.element)
+            } else {
+                rankedClues = safeClues.sorted { $0.chapterIndex > $1.chapterIndex }
+            }
+            let picked = Array(rankedClues.prefix(6))
             usedClues = picked.count
             let lines = picked.map { clue -> String in
                 let desc = clue.note.isEmpty ? clue.excerpt : clue.note
@@ -295,9 +328,24 @@ enum AIReadingContext {
             sections.append("【待回收伏笔线索】\n" + lines.joined(separator: "\n"))
         }
 
-        // L2e. Reader's own notes/annotations up to current chapter
+        // L2e. Reader's own notes/annotations up to current chapter (BM25 prioritized when query is given)
         if !safeNotes.isEmpty {
-            let pickedNotes = Array(safeNotes.sorted { $0.chapterIndex > $1.chapterIndex }.prefix(6))
+            let trimmedForRank = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rankedNotes: [ReaderNoteSnapshot]
+            if !trimmedForRank.isEmpty {
+                let qTokens = LocalSemanticSearchEngine.tokenize(trimmedForRank)
+                let docs = safeNotes.map { LocalSemanticSearchEngine.tokenize("\($0.excerpt) \($0.content)") }
+                let scores = LocalSemanticSearchEngine.bm25Scores(queryTokens: qTokens, documents: docs)
+                rankedNotes = safeNotes.enumerated().sorted { lhs, rhs in
+                    if abs(scores[lhs.offset] - scores[rhs.offset]) > 0.01 {
+                        return scores[lhs.offset] > scores[rhs.offset]
+                    }
+                    return lhs.element.chapterIndex > rhs.element.chapterIndex
+                }.map(\.element)
+            } else {
+                rankedNotes = safeNotes.sorted { $0.chapterIndex > $1.chapterIndex }
+            }
+            let pickedNotes = Array(rankedNotes.prefix(6))
             usedNotes = pickedNotes.count
             let lines = pickedNotes.map { note -> String in
                 let quote = note.excerpt.isEmpty ? "" : "「\(String(note.excerpt.prefix(40)))」→ "

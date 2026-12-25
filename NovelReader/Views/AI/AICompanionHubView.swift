@@ -25,6 +25,7 @@ struct AICompanionHubView: View {
     @State private var showAISettings = false
     @State private var showAddBookSheet = false
     @State private var showWeeklySheet = false
+    @State private var showKnowledgeBrain = false
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -232,6 +233,16 @@ struct AICompanionHubView: View {
                         }
                 }
             }
+            .sheet(isPresented: $showKnowledgeBrain) {
+                GlobalAIKnowledgeBrainSheet(
+                    books: readableBooks,
+                    characters: allCharacters,
+                    notes: localNotes
+                ) { bookID in
+                    selectedBookID = bookID
+                    navigationPath.append(bookID)
+                }
+            }
         }
     }
 
@@ -244,6 +255,18 @@ struct AICompanionHubView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 2) {
+                Button {
+                    showKnowledgeBrain = true
+                } label: {
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("全库 AI 知识大脑与语义检索")
+
                 Button {
                     showAddBookSheet = true
                 } label: {

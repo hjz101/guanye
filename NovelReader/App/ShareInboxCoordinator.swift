@@ -203,7 +203,37 @@ final class ShareInboxCoordinator {
                     importedArticles += 1
                     try? fileManager.removeItem(at: item.url)
                 } catch {
-                    // Fallback: if fallback text was attached, save it; otherwise keep/discard cleanly.
+                    let fallbackBody = (payload.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !fallbackBody.isEmpty {
+                        let fallbackTitle = payload.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? urlStr
+                            : payload.title
+                        let article = ExtractedWebArticle(
+                            title: fallbackTitle,
+                            author: "系统分享剪藏",
+                            siteName: "稍后阅读",
+                            sourceURL: urlStr,
+                            excerpt: String(fallbackBody.prefix(140)),
+                            bodyText: fallbackBody,
+                            wordCount: fallbackBody.filter { !$0.isWhitespace && !$0.isNewline }.count,
+                            coverImageURL: nil
+                        )
+                        if (try? WebArticleImporter.saveToBookshelf(
+                            article,
+                            shelfGroup: "稍后阅读",
+                            modelContext: modelContext,
+                            storageRoot: storageRoot
+                        )) != nil {
+                            importedArticles += 1
+                            try? fileManager.removeItem(at: item.url)
+                            continue
+                        }
+                    }
+                    let age = Date.now.timeIntervalSince(payload.createdAt)
+                    if error is URLError, age < 7 * 86_400 {
+                        // Keep queued for automatic retry once connectivity returns.
+                        continue
+                    }
                     try? fileManager.removeItem(at: item.url)
                     discarded += 1
                 }
@@ -252,9 +282,16 @@ final class ShareInboxCoordinator {
                     discarded += 1
                     continue
                 }
-                let stagingDir = fileManager.temporaryDirectory
-                    .appendingPathComponent("ShareInboxStaging", isDirectory: true)
-                    .appendingPathComponent(payload.id.uuidString, isDirectory: true)
+                let docsInbox = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first?
+                    .appendingPathComponent("Inbox", isDirectory: true)
+                let stagingDir: URL
+                if let docsInbox {
+                    stagingDir = docsInbox.appendingPathComponent("ShareInbox-\(payload.id.uuidString)", isDirectory: true)
+                } else {
+                    stagingDir = fileManager.temporaryDirectory
+                        .appendingPathComponent("ShareInboxStaging", isDirectory: true)
+                        .appendingPathComponent(payload.id.uuidString, isDirectory: true)
+                }
                 let cleanName = (payload.originalFileName ?? validatedURL.lastPathComponent)
                     .replacingOccurrences(of: "/", with: "_")
                     .replacingOccurrences(of: "..", with: "_")

@@ -124,6 +124,17 @@ final class AICompanionSimulatedCommentsStore {
         revision &+= 1
     }
 
+    func clearBook(bookID: UUID) {
+        let prefix = "\(bookID.uuidString)-"
+        cache = cache.filter { !$0.key.hasPrefix(prefix) }
+        if let files = try? FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
+            for url in files where url.lastPathComponent.hasPrefix(prefix) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        revision &+= 1
+    }
+
     /// Generates 4–5 lively reader-style inline god comments strictly from the current chapter's paragraphs (zero spoilers).
     @discardableResult
     func generate(

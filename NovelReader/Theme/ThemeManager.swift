@@ -896,7 +896,26 @@ final class ThemeManager {
             candidate[idx] = rebound
             guard persistCustomPacks(candidate) else {
                 for filename in imported.referencedAssetFilenames { store.deleteImage(named: filename) }
+                ThemeAttachmentRegistry.unbindAll(
+                    forThemePackID: imported.id,
+                    providers: [resolvedLaunch, resolvedLoading, resolvedAmbient]
+                )
                 throw persistenceFailure
+            }
+            if imported.id != preservedID {
+                if let splashID = resolvedLaunch.boundAnimationID(forThemePackID: imported.id) {
+                    resolvedLaunch.bindAnimation(splashID, forThemePackID: preservedID)
+                }
+                if let loaderID = resolvedLoading.boundAnimationID(forThemePackID: imported.id) {
+                    resolvedLoading.bindAnimation(loaderID, forThemePackID: preservedID)
+                }
+                if let ambientID = resolvedAmbient.boundSoundID(forThemePackID: imported.id) {
+                    resolvedAmbient.bindSound(ambientID, forThemePackID: preservedID)
+                }
+                ThemeAttachmentRegistry.unbindAll(
+                    forThemePackID: imported.id,
+                    providers: [resolvedLaunch, resolvedLoading, resolvedAmbient]
+                )
             }
             pruneUnreferencedAssets()
             if activateGlobal { activePackID = rebound.id }

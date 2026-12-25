@@ -570,16 +570,23 @@ extension WebDAVSyncService {
             }
 
             for rawPack in themeBackup.customPacks where !rawPack.isBuiltIn {
+                let existingLocal = themeManager.customPacks.first(where: { $0.id == rawPack.id })
                 var pack = rawPack
                 pack.chrome.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.backgroundImageFilename)
+                    ?? existingLocal?.chrome.backgroundImageFilename
                 pack.chrome.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.chrome.darkBackgroundImageFilename)
+                    ?? existingLocal?.chrome.darkBackgroundImageFilename
                 pack.chrome.settingsCard.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.settingsCard.backgroundImageFilename)
+                    ?? existingLocal?.chrome.settingsCard.backgroundImageFilename
                 pack.readerPaper.backgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.backgroundImageFilename)
+                    ?? existingLocal?.readerPaper.backgroundImageFilename
                 pack.readerPaper.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.darkBackgroundImageFilename)
+                    ?? existingLocal?.readerPaper.darkBackgroundImageFilename
                 var icons: [String: ThemeIconOverride] = [:]
                 for (slotKey, ov) in rawPack.iconOverrides {
                     var copy = ov
                     copy.imageFilename = resolveRestoredAsset(ov.imageFilename)
+                        ?? existingLocal?.iconOverrides[slotKey]?.imageFilename
                     if copy.imageFilename != nil || (copy.symbolName?.isEmpty == false) {
                         icons[slotKey] = copy
                     }

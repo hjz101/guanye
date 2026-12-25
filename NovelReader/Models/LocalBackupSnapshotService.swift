@@ -210,9 +210,12 @@ final class LocalBackupSnapshotService {
     private(set) var lastStatusMessage: String?
 
     nonisolated static func defaultBackupsDirectory(fileManager: FileManager = .default) -> URL {
-        let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
+        // Store automated/safety snapshots under Application Support so UIFileSharingEnabled never exposes them in cleartext.
+        let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
-        return docs.appendingPathComponent("Backups", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("NovelReader", isDirectory: true)
+            .appendingPathComponent("Backups", isDirectory: true)
     }
 
     func refreshSnapshots(in directory: URL? = nil, fileManager: FileManager = .default) {
@@ -281,6 +284,7 @@ final class LocalBackupSnapshotService {
         settings: ReaderSettingsStore,
         themeManager: ThemeManager,
         backupsDirectory: URL? = nil,
+        excludingFromPrune: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> URL {
         let dir = backupsDirectory ?? Self.defaultBackupsDirectory(fileManager: fileManager)
@@ -440,8 +444,13 @@ final class LocalBackupSnapshotService {
         }
         try outputData.write(to: finalURL, options: .atomic)
 
-        // 4. Rolling retention: keep newest 5 snapshots
-        Self.pruneOldSnapshots(in: dir, keepLast: Self.maxRollingSnapshots, fileManager: fileManager)
+        // 4. Rolling retention: keep newest 5 snapshots (never pruning an active restore source)
+        Self.pruneOldSnapshots(
+            in: dir,
+            keepLast: Self.maxRollingSnapshots,
+            excludingURL: excludingFromPrune,
+            fileManager: fileManager
+        )
         refreshSnapshots(in: dir, fileManager: fileManager)
         lastStatusMessage = "已创建时光机快照 \(finalFileName)"
         return finalURL
@@ -450,11 +459,16 @@ final class LocalBackupSnapshotService {
     nonisolated static func pruneOldSnapshots(
         in directory: URL,
         keepLast: Int = maxRollingSnapshots,
+        excludingURL: URL? = nil,
         fileManager: FileManager = .default
     ) {
+        let protectedPath = excludingURL?.standardizedFileURL.path
         let all = listSnapshots(in: directory, fileManager: fileManager)
         guard all.count > max(1, keepLast) else { return }
         for obsolete in all.dropFirst(max(1, keepLast)) {
+            if let protectedPath, obsolete.url.standardizedFileURL.path == protectedPath {
+                continue
+            }
             try? fileManager.removeItem(at: obsolete.url)
         }
     }
@@ -515,14 +529,15 @@ final class LocalBackupSnapshotService {
     ) throws -> BackupRestoreSummary {
         let extracted = try extractAndVerify(from: backupURL, password: password, fileManager: fileManager)
 
-        // Mandatory safety-point snapshot before mutating current state
+        // Mandatory safety-point snapshot before mutating current state (preserve encryption password & protect restore target from rolling prune)
         let safetyURL = try createSnapshot(
             label: "safety_point",
-            password: nil,
+            password: password,
             modelContext: modelContext,
             settings: settings,
             themeManager: themeManager,
             backupsDirectory: backupsDirectory,
+            excludingFromPrune: backupURL,
             fileManager: fileManager
         )
 
@@ -581,16 +596,18 @@ final class LocalBackupSnapshotService {
             restoredRules += 1
         }
 
-        try? modelContext.save()
+        try modelContext.save()
 
-        // 4. Restore review side-table, reader settings & auxiliary JSON stores
+        // 4. Restore review side-table, reader settings & auxiliary JSON stores (syncing live singletons)
         BookReviewMetaStore.shared.replaceAll(extracted.booksPayload.reviewMeta)
         let defaults = UserDefaults.standard
         if let codexData = extracted.codexData {
             defaults.set(codexData, forKey: "worldbuilding.codex.entries.v1")
+            WorldbuildingCodexStore.shared.reloadFromDefaults()
         }
         if let highlightData = extracted.highlightData {
             defaults.set(highlightData, forKey: "reader.highlightRules.v1")
+            HighlightRuleStore.shared.reloadFromDefaults()
         }
         if let templatesData = extracted.templatesData {
             let tplDecoder = JSONDecoder()
@@ -599,7 +616,7 @@ final class LocalBackupSnapshotService {
                !templates.isEmpty {
                 let existingIDs = Set(BookDetailTemplateStore.shared.userTemplates.map(\.id))
                 for tpl in templates where !existingIDs.contains(tpl.id) {
-                    BookDetailTemplateStore.shared.saveNewTemplate(name: tpl.name, tagline: tpl.tagline, config: tpl.config)
+                    BookDetailTemplateStore.shared.importRestoredTemplate(tpl)
                 }
             }
         }
@@ -749,23 +766,47 @@ final class LocalBackupSnapshotService {
         return (try? JSONEncoder().encode(blob)) ?? Data("{}".utf8)
     }
 
+    private static let allowedFeaturePrefDataKeys: Set<String> = [
+        "discover.tasteProfile.config.v1",
+        "theme.autoRules.v1"
+    ]
+    private static let allowedFeaturePrefStringKeys: Set<String> = [
+        "tts.shadowing.mode.v1",
+        "manga.enhancer.filterMode.v1"
+    ]
+    private static let allowedFeaturePrefBoolKeys: Set<String> = [
+        "reader.autoSilentSourceFailover",
+        "audio.smartSpeed.enabled.v1",
+        "manga.enhancer.preserveCoverSingle.v1",
+        "theme.autoRules.enabled.v1",
+        "reader.recap.enabled.v1"
+    ]
+    private static let allowedFeaturePrefIntKeys: Set<String> = [
+        "tts.shadowing.repeatCount.v1",
+        "reader.recap.thresholdDays.v1",
+        "bookshelf.dailyDigest.maxPerBook.v1"
+    ]
+    private static let allowedFeaturePrefDoubleKeys: Set<String> = [
+        "tts.shadowing.pauseFactor.v1"
+    ]
+
     private static func restoreFeaturePrefsData(_ data: Data, defaults: UserDefaults) {
         guard let blob = try? JSONDecoder().decode(FeaturePrefsBackupBlob.self, from: data) else { return }
-        for (key, b64) in blob.dataBlobsBase64 {
+        for (key, b64) in blob.dataBlobsBase64 where allowedFeaturePrefDataKeys.contains(key) {
             if let raw = Data(base64Encoded: b64) {
                 defaults.set(raw, forKey: key)
             }
         }
-        for (key, val) in blob.stringValues {
+        for (key, val) in blob.stringValues where allowedFeaturePrefStringKeys.contains(key) {
             defaults.set(val, forKey: key)
         }
-        for (key, val) in blob.boolValues {
+        for (key, val) in blob.boolValues where allowedFeaturePrefBoolKeys.contains(key) {
             defaults.set(val, forKey: key)
         }
-        for (key, val) in blob.intValues {
+        for (key, val) in blob.intValues where allowedFeaturePrefIntKeys.contains(key) {
             defaults.set(val, forKey: key)
         }
-        for (key, val) in blob.doubleValues {
+        for (key, val) in blob.doubleValues where allowedFeaturePrefDoubleKeys.contains(key) {
             defaults.set(val, forKey: key)
         }
     }

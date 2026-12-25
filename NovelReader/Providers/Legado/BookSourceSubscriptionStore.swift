@@ -51,7 +51,14 @@ final class BookSourceSubscriptionStore {
     private let fetch: @MainActor (URL) async throws -> Data
     private let save: (ModelContext) throws -> Void
     private var appliedJSON: [String: [String: String]] = [:]
-    var subscriptions: [BookSourceSubscription] = []
+    private var isHydrating = false
+    var subscriptions: [BookSourceSubscription] = [] {
+        didSet {
+            if !isHydrating {
+                persist()
+            }
+        }
+    }
     var isRefreshing = false
 
     init(
@@ -68,7 +75,9 @@ final class BookSourceSubscriptionStore {
         self.defaults = defaults
         self.fetch = fetch
         self.save = save
+        isHydrating = true
         load()
+        isHydrating = false
     }
 
     @discardableResult

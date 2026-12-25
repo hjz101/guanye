@@ -357,10 +357,32 @@ enum WebArticleImporter {
         req.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
 
         let redirectDelegate = SafeRedirectDelegate()
-        let data: Data
+        let maxArticleBytes = 8 * 1024 * 1024
+        var data = Data()
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: req, delegate: redirectDelegate)
+            let (bytes, resp) = try await session.bytes(for: req, delegate: redirectDelegate)
+            response = resp
+            if let http = resp as? HTTPURLResponse {
+                guard (200...299).contains(http.statusCode) else {
+                    throw WebArticleExtractor.ExtractionError.networkFailure("HTTP \(http.statusCode)")
+                }
+                if let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+                   !contentType.isEmpty,
+                   !contentType.contains("text/"),
+                   !contentType.contains("html"),
+                   !contentType.contains("xml") {
+                    throw WebArticleExtractor.ExtractionError.networkFailure("目标链接不是网页正文（\(contentType)）")
+                }
+            }
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maxArticleBytes {
+                    throw WebArticleExtractor.ExtractionError.networkFailure("网页正文超过 8 MB 安全上限")
+                }
+            }
+        } catch let extractionError as WebArticleExtractor.ExtractionError {
+            throw extractionError
         } catch {
             if redirectDelegate.didBlockRedirect {
                 throw WebArticleExtractor.ExtractionError.blockedHost
@@ -369,10 +391,6 @@ enum WebArticleImporter {
         }
         if redirectDelegate.didBlockRedirect {
             throw WebArticleExtractor.ExtractionError.blockedHost
-        }
-
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw WebArticleExtractor.ExtractionError.networkFailure("HTTP \(http.statusCode)")
         }
 
         let html: String

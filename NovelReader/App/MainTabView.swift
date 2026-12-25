@@ -554,6 +554,11 @@ struct MainTabView: View {
             ShareInboxCoordinator.shared.drainIfAvailable(modelContext: modelContext) { fileURL in
                 urlRelay.enqueue(fileURL)
             }
+            LocalBackupSnapshotService.shared.createDailyAutoSnapshotIfNeeded(
+                modelContext: modelContext,
+                settings: settings,
+                themeManager: themeManager
+            )
         }
     }
 

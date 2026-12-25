@@ -37,10 +37,11 @@ struct WebDAVBackupScope: Codable, Sendable, Equatable {
     }
 
     /// Lightweight scope for 30s background silent sync: keeps user's JSON selections
-    /// while skipping heavy local book archive uploads.
+    /// while skipping heavy local book archives and themes (which require asset syncing).
     var forSilentAutoSync: WebDAVBackupScope {
         var copy = self
         copy.localBooks = false
+        copy.themes = false
         return copy
     }
 }

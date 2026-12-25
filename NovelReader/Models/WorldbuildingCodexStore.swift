@@ -123,6 +123,10 @@ final class WorldbuildingCodexStore {
         load()
     }
 
+    func reloadFromDefaults() {
+        load()
+    }
+
     func entries(for bookID: UUID, category: WorldbuildingCategory? = nil) -> [WorldbuildingEntry] {
         let filtered = allEntries.filter { entry in
             entry.bookID == bookID && (category == nil || entry.category == category)

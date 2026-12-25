@@ -215,6 +215,12 @@ final class CharacterAvatarStore {
         revision &+= 1
     }
 
+    func clearBookStyleOverride(for bookID: UUID) {
+        guard bookStyleOverrides.removeValue(forKey: bookID.uuidString) != nil else { return }
+        defaults.set(bookStyleOverrides, forKey: Keys.bookStyleOverrides)
+        revision &+= 1
+    }
+
     func resolvedConcreteStyle(
         for bookID: UUID,
         bookTitle: String,

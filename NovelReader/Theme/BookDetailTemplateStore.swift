@@ -251,6 +251,15 @@ final class BookDetailTemplateStore {
         return item
     }
 
+    /// Imports a template from backup while preserving its original `id` so repeated restores stay idempotent.
+    func importRestoredTemplate(_ template: BookDetailTemplate) {
+        guard !userTemplates.contains(where: { $0.id == template.id }) else { return }
+        var restored = template
+        restored.isBuiltIn = false
+        userTemplates.insert(restored, at: 0)
+        persistToDisk()
+    }
+
     @discardableResult
     func duplicateTemplate(_ template: BookDetailTemplate) -> BookDetailTemplate {
         saveNewTemplate(

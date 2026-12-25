@@ -255,8 +255,11 @@ final class ThemeStoreClient {
         }
         guard var components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
-              let host = components.host, !host.isEmpty else {
+              let host = components.host?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        let isLocalhost = (host == "localhost" || host == "127.0.0.1")
+        guard scheme == "https" || (scheme == "http" && isLocalhost) else {
             return nil
         }
         let path = components.path
@@ -265,7 +268,11 @@ final class ThemeStoreClient {
         } else if !path.hasSuffix(".json") {
             components.path = path.hasSuffix("/") ? path + "catalog.json" : path + "/catalog.json"
         }
-        return components.url?.absoluteString
+        guard let finalURL = components.url else { return nil }
+        if !isLocalhost && !WebArticleImporter.isSafePublicURL(finalURL) {
+            return nil
+        }
+        return finalURL.absoluteString
     }
 
     nonisolated static func baseOriginURL(from catalogURL: String) -> String {
@@ -422,36 +429,78 @@ final class ThemeStoreClient {
         }
     }
 
-    /// Downloads a `.qtheme` archive with a strict 25 MB cap and SHA-256 verification.
+    /// Downloads a `.qtheme` archive with a strict streaming 25 MB cap and mandatory SHA-256 verification.
     func downloadVerifiedArchive(for item: ThemeStoreCatalogItem) async throws -> URL {
         guard let url = URL(string: item.downloadURL),
               let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
+              let host = url.host?.lowercased() else {
             throw ThemeStoreError.invalidURL
         }
+        let isLocalhost = (host == "localhost" || host == "127.0.0.1")
+        guard scheme == "https" || (scheme == "http" && isLocalhost),
+              isLocalhost || WebArticleImporter.isSafePublicURL(url) else {
+            throw ThemeStoreError.invalidURL
+        }
+        let expectedSHA = item.sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard expectedSHA.count == 64,
+              expectedSHA.allSatisfy({ ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f") }) else {
+            throw ThemeStoreError.sha256Mismatch(expected: expectedSHA, actual: "<missing>")
+        }
+
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        let (tempDownloadURL, response) = try await session.download(for: req)
-        defer { try? FileManager.default.removeItem(at: tempDownloadURL) }
-
+        let (bytes, response) = try await session.bytes(for: req)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw ThemeStoreError.badHTTPStatus(http.statusCode)
         }
-        let attrs = try FileManager.default.attributesOfItem(atPath: tempDownloadURL.path)
-        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
-        guard size > 0, size <= Self.maxArchiveBytes else {
-            throw ThemeStoreError.archiveTooLarge
-        }
-
-        let actualSHA = try Self.computeSHA256Hex(fileURL: tempDownloadURL)
-        let expectedSHA = item.sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !expectedSHA.isEmpty && actualSHA != expectedSHA {
-            throw ThemeStoreError.sha256Mismatch(expected: expectedSHA, actual: actualSHA)
+        if let finalURL = response.url,
+           let finalHost = finalURL.host?.lowercased(),
+           finalHost != "localhost", finalHost != "127.0.0.1",
+           !WebArticleImporter.isSafePublicURL(finalURL) {
+            throw ThemeStoreError.invalidURL
         }
 
         let stagedURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("guanye_remote_\(UUID().uuidString).\(item.resolvedFileExtension)")
-        try FileManager.default.copyItem(at: tempDownloadURL, to: stagedURL)
+        FileManager.default.createFile(atPath: stagedURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: stagedURL)
+        var succeeded = false
+        defer {
+            try? handle.close()
+            if !succeeded {
+                try? FileManager.default.removeItem(at: stagedURL)
+            }
+        }
+
+        var hasher = SHA256()
+        var buffer = Data()
+        buffer.reserveCapacity(65_536)
+        var totalBytes = 0
+        for try await byte in bytes {
+            buffer.append(byte)
+            totalBytes += 1
+            if totalBytes > Self.maxArchiveBytes {
+                throw ThemeStoreError.archiveTooLarge
+            }
+            if buffer.count >= 65_536 {
+                hasher.update(data: buffer)
+                try handle.write(contentsOf: buffer)
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buffer.isEmpty {
+            hasher.update(data: buffer)
+            try handle.write(contentsOf: buffer)
+        }
+        guard totalBytes > 0 else {
+            throw ThemeStoreError.archiveTooLarge
+        }
+
+        let actualSHA = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard actualSHA == expectedSHA else {
+            throw ThemeStoreError.sha256Mismatch(expected: expectedSHA, actual: actualSHA)
+        }
+        succeeded = true
         return stagedURL
     }
 

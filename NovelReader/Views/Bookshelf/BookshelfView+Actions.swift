@@ -276,20 +276,15 @@ extension BookshelfView {
         if let activeID = ttsPlayer.activeBook?.id, targetIDs.contains(activeID) {
             ttsPlayer.stop()
         }
+        var deletedArtifacts: [(bookID: UUID, characterIDs: [UUID])] = []
         for book in targets {
             if book.isInBookshelf {
                 BookshelfPreviewCoordinator.notifyLegadoShelfEvent("delBookShelf", for: book, in: modelContext)
             }
             let bookID = book.id
             OfflineDownloadManager.shared.cancelDownloads(for: bookID)
-            RecentBookBridge.clearIfMatching(bookID)
-            PrivateBookshelfStore.shared.removeDeletedBook(bookID)
-            LocalFileStorage.deleteBookFiles(for: bookID)
-            AudioEpisodeCache.shared.clearCache(for: bookID)
-            MangaImageCache.shared.clearCache(for: bookID)
-            ChapterDwellHeatStore.shared.removeBook(bookID)
-            ChapterStudyNotesStore.shared.removeBook(bookID)
-            themeManager.bindTheme(nil, for: bookID)
+            let charIDs = ((try? modelContext.fetch(FetchDescriptor<BookCharacterEntry>(predicate: #Predicate { $0.bookID == bookID }))) ?? []).map(\.id)
+            deletedArtifacts.append((bookID: bookID, characterIDs: charIDs))
             try? BookCharacterStore.deleteAll(bookID: bookID, in: modelContext)
             if let notes = try? modelContext.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID })) {
                 for note in notes { modelContext.delete(note) }
@@ -299,7 +294,30 @@ extension BookshelfView {
             }
             modelContext.delete(book)
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            AppDiagnosticLog.shared.error(.app, "删书保存数据库失败：\(error.localizedDescription)")
+            return
+        }
+        for item in deletedArtifacts {
+            let bookID = item.bookID
+            RecentBookBridge.clearIfMatching(bookID)
+            PrivateBookshelfStore.shared.removeDeletedBook(bookID)
+            LocalFileStorage.deleteBookFiles(for: bookID)
+            AudioEpisodeCache.shared.clearCache(for: bookID)
+            MangaImageCache.shared.clearCache(for: bookID)
+            VideoOfflineCacheService.shared.clearCache(for: bookID)
+            ChapterDwellHeatStore.shared.removeBook(bookID)
+            ChapterStudyNotesStore.shared.removeBook(bookID)
+            AICompanionMemoryStore.shared.clearBookMemory(bookID: bookID)
+            AICompanionSimulatedCommentsStore.shared.clearBook(bookID: bookID)
+            for cid in item.characterIDs {
+                CharacterAvatarStore.shared.deleteAvatar(for: cid)
+            }
+            CharacterAvatarStore.shared.clearBookStyleOverride(for: bookID)
+            themeManager.bindTheme(nil, for: bookID)
+        }
     }
 
     func checkOnlineBooksForUpdates() async {

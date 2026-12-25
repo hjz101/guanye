@@ -24,6 +24,7 @@ struct ThemeOnlineStoreView: View {
     @State private var selectedItem: ThemeStoreCatalogItem? = nil
     @State private var statusBanner: String? = nil
     @State private var conflictTarget: (item: ThemeStoreCatalogItem, localPack: ThemePack, catalogURL: String)? = nil
+    @State private var pendingExternalCatalogURL: String? = nil
     @State private var isBatchUpdating: Bool = false
 
     private var palette: AppSkinPalette {
@@ -178,14 +179,43 @@ struct ThemeOnlineStoreView: View {
             await store.refreshAllSubscribedCatalogs(installedPacks: themeManager.customPacks)
         }
         .task {
-            if let rawCatalog = initialCatalogURL, !rawCatalog.isEmpty {
-                _ = store.addOrSelectSource(name: "", rawURL: rawCatalog)
+            if let rawCatalog = initialCatalogURL,
+               let normalized = ThemeStoreClient.normalizedCatalogURL(from: rawCatalog) {
+                if let existing = store.sources.first(where: { $0.catalogURL.caseInsensitiveCompare(normalized) == .orderedSame }) {
+                    store.activeSourceID = existing.id
+                } else {
+                    pendingExternalCatalogURL = normalized
+                }
             }
             await store.refreshAllSubscribedCatalogs(installedPacks: themeManager.customPacks)
-            if let initialThemeID,
+            if pendingExternalCatalogURL == nil,
+               let initialThemeID,
                let match = store.activeItems.first(where: { $0.id == initialThemeID }) {
                 selectedItem = match
             }
+        }
+        .alert(
+            "添加外部主题源？",
+            isPresented: Binding(
+                get: { pendingExternalCatalogURL != nil },
+                set: { if !$0 { pendingExternalCatalogURL = nil } }
+            )
+        ) {
+            Button("取消", role: .cancel) { pendingExternalCatalogURL = nil }
+            Button("确认添加并加载") {
+                guard let url = pendingExternalCatalogURL else { return }
+                pendingExternalCatalogURL = nil
+                _ = store.addOrSelectSource(name: "", rawURL: url)
+                Task {
+                    await store.refreshActiveCatalog()
+                    if let initialThemeID,
+                       let match = store.activeItems.first(where: { $0.id == initialThemeID }) {
+                        selectedItem = match
+                    }
+                }
+            }
+        } message: {
+            Text("检测到外部链接请求订阅第三方主题源：\n\(pendingExternalCatalogURL ?? "")\n请确认来源可信后再添加。")
         }
         .sheet(isPresented: $showSourceSheet) {
             ThemeStoreSourceManagerSheet(store: store, palette: palette) {
@@ -591,25 +621,31 @@ struct ThemeOnlineStoreView: View {
         defer { isBatchUpdating = false }
 
         var updatedCount = 0
+        var failedCount = 0
         var skippedEdited = 0
         for upd in updates {
             if upd.hasLocalEdits {
                 skippedEdited += 1
                 continue
             }
-            if (try? await store.installOrUpdate(
-                item: upd.remoteItem,
-                catalogURL: upd.catalogURL,
-                themeManager: themeManager,
-                settings: settings,
-                replaceExistingPackID: upd.localPack.id,
-                activateGlobal: themeManager.activePackID == upd.localPack.id
-            )) != nil {
+            do {
+                _ = try await store.installResource(
+                    item: upd.remoteItem,
+                    catalogURL: upd.catalogURL,
+                    themeManager: themeManager,
+                    settings: settings,
+                    replaceExistingPackID: upd.localPack.id,
+                    activateGlobal: themeManager.activePackID == upd.localPack.id
+                )
                 updatedCount += 1
+            } catch {
+                failedCount += 1
             }
         }
         withAnimation(AppMotion.snappy) {
-            if skippedEdited > 0 {
+            if failedCount > 0 {
+                statusBanner = "已更新 \(updatedCount) 套，失败 \(failedCount) 套" + (skippedEdited > 0 ? "，\(skippedEdited) 套含本地修改" : "")
+            } else if skippedEdited > 0 {
                 statusBanner = "已更新 \(updatedCount) 套主题，\(skippedEdited) 套含本地修改请单独确认"
             } else {
                 statusBanner = "已全部更新 \(updatedCount) 套主题"

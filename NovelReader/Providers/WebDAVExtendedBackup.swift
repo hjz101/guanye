@@ -312,7 +312,7 @@ enum ExtendedUserBackupCoordinator {
             let existingIDs = Set(bookDetailTemplates.userTemplates.map(\.id))
             let existingNames = Set(bookDetailTemplates.userTemplates.map(\.name))
             for tpl in incomingDetail where !existingIDs.contains(tpl.id) && !existingNames.contains(tpl.name) {
-                _ = bookDetailTemplates.saveNewTemplate(name: tpl.name, tagline: tpl.tagline, config: tpl.config)
+                bookDetailTemplates.importRestoredTemplate(tpl)
             }
         }
         if scope.customTemplates, let incomingReport = ext.monthlyReportTemplates {
@@ -347,10 +347,23 @@ enum ExtendedUserBackupCoordinator {
 
         // 6. Collections, Cross-Media Links & Private Bookshelf
         if scope.booksAndProgress, let incomingCollections = ext.bookCollections {
-            bookCollections.mergeFromBackup(incomingCollections)
+            let remapped = incomingCollections.map { col -> BookCollectionItem in
+                var copy = col
+                copy.memberBookIDs = col.memberBookIDs.map { bookIDMapping[$0] ?? $0 }
+                return copy
+            }
+            bookCollections.mergeFromBackup(remapped)
         }
         if scope.booksAndProgress, let incomingLinks = ext.crossMediaLinks {
-            crossMediaLinks.mergeFromBackup(incomingLinks)
+            let remapped = incomingLinks.map { link -> CrossMediaLink in
+                CrossMediaLink(
+                    textBookID: bookIDMapping[link.textBookID] ?? link.textBookID,
+                    audioBookID: bookIDMapping[link.audioBookID] ?? link.audioBookID,
+                    chapterOffset: link.chapterOffset,
+                    updatedAt: link.updatedAt
+                )
+            }
+            crossMediaLinks.mergeFromBackup(remapped)
         }
         if scope.booksAndProgress, let incomingPrivate = ext.privateBookIDs {
             for id in incomingPrivate {
@@ -363,10 +376,26 @@ enum ExtendedUserBackupCoordinator {
             vocabulary.mergeFromBackup(incomingVocab)
         }
         if scope.notesAndStudy, let incomingClues = ext.foreshadowingClues {
-            foreshadowing.mergeFromBackup(incomingClues)
+            let remapped = incomingClues.map { clue -> ForeshadowingClue in
+                var copy = clue
+                copy.bookID = bookIDMapping[clue.bookID] ?? clue.bookID
+                return copy
+            }
+            foreshadowing.mergeFromBackup(remapped)
         }
         if scope.notesAndStudy, let incomingCodex = ext.worldbuildingEntries {
-            worldbuilding.mergeFromBackup(incomingCodex)
+            let remapped = incomingCodex.map { entry -> WorldbuildingEntry in
+                WorldbuildingEntry(
+                    id: entry.id,
+                    bookID: bookIDMapping[entry.bookID] ?? entry.bookID,
+                    category: entry.category,
+                    name: entry.name,
+                    summary: entry.summary,
+                    tierRank: entry.tierRank,
+                    createdAt: entry.createdAt
+                )
+            }
+            worldbuilding.mergeFromBackup(remapped)
         }
         if scope.notesAndStudy, let notesData = ext.chapterStudyNotesData {
             studyNotes.restoreFromBackupBundleData(notesData)
@@ -376,8 +405,16 @@ enum ExtendedUserBackupCoordinator {
         }
         if scope.notesAndStudy, let incomingReviews = ext.bookReviewMeta, !incomingReviews.isEmpty {
             var merged = reviewMeta.entries
-            for (k, v) in incomingReviews where merged[k] == nil {
-                merged[k] = v
+            for (k, v) in incomingReviews {
+                let mappedKey: String
+                if let uuid = UUID(uuidString: k), let mapped = bookIDMapping[uuid] {
+                    mappedKey = mapped.uuidString
+                } else {
+                    mappedKey = k
+                }
+                if merged[mappedKey] == nil {
+                    merged[mappedKey] = v
+                }
             }
             reviewMeta.replaceAll(merged)
         }

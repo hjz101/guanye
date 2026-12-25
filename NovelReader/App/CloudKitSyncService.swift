@@ -143,18 +143,26 @@ final class CloudKitSyncService {
             localByRecordName[recName] = book
         }
 
-        // 1. Fetch existing remote records in private DB
+        // 1. Fetch all existing remote records in private DB with cursor pagination
         var remoteByName: [String: CKRecord] = [:]
         do {
             let query = CKQuery(recordType: Self.recordType, predicate: NSPredicate(value: true))
-            let (matchResults, _) = try await db.records(matching: query, resultsLimit: 200)
-            for (recordID, result) in matchResults {
-                if case .success(let record) = result {
-                    remoteByName[recordID.recordName] = record
+            var (matchResults, cursor) = try await db.records(matching: query, resultsLimit: 200)
+            while true {
+                for (recordID, result) in matchResults {
+                    if case .success(let record) = result {
+                        remoteByName[recordID.recordName] = record
+                    }
                 }
+                guard let nextCursor = cursor else { break }
+                (matchResults, cursor) = try await db.records(continuingMatchFrom: nextCursor, resultsLimit: 200)
             }
+        } catch let ckError as CKError where ckError.code == .unknownItem {
+            // First-time sync before record type exists in CloudKit is expected.
         } catch {
-            // First-time sync before schema exists in CloudKit Development/Production is fine.
+            lastMessage = "拉取云端记录失败：\(error.localizedDescription)"
+            AppDiagnosticLog.shared.error(.sync, "iCloud \(lastMessage)")
+            return
         }
 
         // 2. Reconcile last-write-wins by `lastReadAt`
@@ -170,6 +178,11 @@ final class CloudKitSyncService {
                     }
                     if let offset = remote["currentCharOffset"] as? Int {
                         book.currentCharOffset = max(0, offset)
+                    }
+                    if let audioSec = remote["audioResumeSeconds"] as? Int {
+                        book.audioResumeSeconds = max(0, audioSec)
+                    } else if let audioSecDouble = remote["audioResumeSeconds"] as? Double {
+                        book.audioResumeSeconds = max(0, Int(audioSecDouble))
                     }
                     if let group = remote["shelfGroup"] as? String {
                         book.shelfGroup = group
@@ -196,12 +209,16 @@ final class CloudKitSyncService {
         }
 
         var pushedCount = 0
+        var failedCount = 0
         if !recordsToSave.isEmpty {
             do {
                 let (saveResults, _) = try await db.modifyRecords(saving: recordsToSave, deleting: [], savePolicy: .changedKeys)
-                pushedCount = saveResults.values.reduce(0) { acc, res in
-                    if case .success = res { return acc + 1 }
-                    return acc
+                for res in saveResults.values {
+                    if case .success = res {
+                        pushedCount += 1
+                    } else {
+                        failedCount += 1
+                    }
                 }
             } catch {
                 lastMessage = "上传同步失败：\(error.localizedDescription)"
@@ -215,7 +232,11 @@ final class CloudKitSyncService {
         lastSyncedCount = localBooks.count
         defaults.set(now.timeIntervalSince1970, forKey: Keys.lastSyncAt)
         defaults.set(localBooks.count, forKey: Keys.lastSyncedCount)
-        lastMessage = "同步完成：拉取更新 \(pulledCount) 本，上传 \(pushedCount) 本"
+        if failedCount > 0 {
+            lastMessage = "同步部分完成：拉取 \(pulledCount) 本，上传 \(pushedCount) 本，\(failedCount) 本冲突未写入"
+        } else {
+            lastMessage = "同步完成：拉取更新 \(pulledCount) 本，上传 \(pushedCount) 本"
+        }
         AppDiagnosticLog.shared.info(.sync, "iCloud \(lastMessage)（共检查 \(localBooks.count) 本）")
     }
 
@@ -224,6 +245,7 @@ final class CloudKitSyncService {
         record["author"] = book.author as CKRecordValue
         record["currentChapterIndex"] = book.currentChapterIndex as CKRecordValue
         record["currentCharOffset"] = book.currentCharOffset as CKRecordValue
+        record["audioResumeSeconds"] = book.audioResumeSeconds as CKRecordValue
         record["shelfGroup"] = book.shelfGroup as CKRecordValue
         record["isPinned"] = Int64(book.isPinned ? 1 : 0) as CKRecordValue
         record["lastReadAt"] = book.lastReadAt as CKRecordValue

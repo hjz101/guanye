@@ -247,10 +247,15 @@ struct BookshelfHealthCheckSheet: View {
         let duplicates = Array(cluster.books.dropFirst())
         let allNotes = (try? modelContext.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
 
+        var removedIDs: [UUID] = []
         for dup in duplicates {
-            if dup.currentChapterIndex > primary.currentChapterIndex {
+            if dup.currentChapterIndex > primary.currentChapterIndex
+                || (dup.currentChapterIndex == primary.currentChapterIndex && dup.currentCharOffset > primary.currentCharOffset) {
                 primary.currentChapterIndex = dup.currentChapterIndex
                 primary.currentCharOffset = dup.currentCharOffset
+            }
+            if dup.audioResumeSeconds > primary.audioResumeSeconds {
+                primary.audioResumeSeconds = dup.audioResumeSeconds
             }
             if dup.lastReadAt > primary.lastReadAt {
                 primary.lastReadAt = dup.lastReadAt
@@ -259,15 +264,32 @@ struct BookshelfHealthCheckSheet: View {
             if primary.shelfGroup.isEmpty && !dup.shelfGroup.isEmpty {
                 primary.shelfGroup = dup.shelfGroup
             }
+            for bm in dup.bookmarks {
+                bm.book = primary
+            }
             // Migrate reader notes from duplicate to primary book
             for note in allNotes where note.bookID == dup.id {
                 note.bookID = primary.id
                 note.bookTitle = primary.title
             }
+            removedIDs.append(dup.id)
             modelContext.delete(dup)
         }
-        try? modelContext.save()
-        statusBanner = "已合并《\(primary.title)》的 \(duplicates.count) 个重复副本，保留最高阅读进度与全部笔记。"
+        do {
+            try modelContext.save()
+        } catch {
+            statusBanner = "合并保存失败：\(error.localizedDescription)"
+            return
+        }
+        for removedID in removedIDs {
+            LocalFileStorage.deleteBookFiles(for: removedID)
+            AudioEpisodeCache.shared.clearCache(for: removedID)
+            MangaImageCache.shared.clearCache(for: removedID)
+            VideoOfflineCacheService.shared.clearCache(for: removedID)
+            AICompanionMemoryStore.shared.clearBookMemory(bookID: removedID)
+            AICompanionSimulatedCommentsStore.shared.clearBook(bookID: removedID)
+        }
+        statusBanner = "已合并《\(primary.title)》的 \(duplicates.count) 个重复副本，保留最高阅读进度、书签与全部笔记。"
     }
 
     private func applyAutoGrouping() {

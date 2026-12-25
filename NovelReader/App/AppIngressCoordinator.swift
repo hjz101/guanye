@@ -171,7 +171,10 @@ final class AppIngressCoordinator<Prepared: Sendable> {
                 self.files.removeFirst()
                 defer { entry.access.release() }
                 do { try commit(entry.url, try entry.result!.get()) }
-                catch { reportFailure("导入失败：" + error.localizedDescription) }
+                catch {
+                    AppFileImport.cleanupInboxFileIfNeeded(entry.url)
+                    reportFailure("导入失败：" + error.localizedDescription)
+                }
             }
         }
         task = newTask

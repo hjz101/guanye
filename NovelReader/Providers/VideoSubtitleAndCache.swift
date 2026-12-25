@@ -357,6 +357,18 @@ final class VideoOfflineCacheService {
         }
     }
 
+    func clearCache(for bookID: UUID) {
+        let matchingKeys = cachedEpisodes.filter { $0.value.bookID == bookID }.map(\.key)
+        for k in matchingKeys {
+            cachedEpisodes.removeValue(forKey: k)
+        }
+        let bookDir = rootDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        try? FileManager.default.removeItem(at: bookDir)
+        if !matchingKeys.isEmpty {
+            persistManifest()
+        }
+    }
+
     private func persistManifest() {
         if let data = try? JSONEncoder().encode(cachedEpisodes) {
             try? data.write(to: manifestURL, options: .atomic)

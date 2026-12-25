@@ -280,11 +280,30 @@ extension AppFileImport {
 
 
     nonisolated static func cleanupInboxFileIfNeeded(_ url: URL) {
-        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let inboxPath = docs.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().path
+        let fm = FileManager.default
         let targetPath = url.resolvingSymlinksInPath().path
-        if targetPath.hasPrefix(inboxPath + "/") {
-            try? FileManager.default.removeItem(at: url)
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let inboxPath = docs.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().path
+            if targetPath.hasPrefix(inboxPath + "/") {
+                try? fm.removeItem(at: url)
+                let parent = url.deletingLastPathComponent()
+                if parent.lastPathComponent.hasPrefix("ShareInbox-"),
+                   parent.resolvingSymlinksInPath().path.hasPrefix(inboxPath + "/") {
+                    try? fm.removeItem(at: parent)
+                }
+                return
+            }
+        }
+        let shareStagingRoot = fm.temporaryDirectory
+            .appendingPathComponent("ShareInboxStaging", isDirectory: true)
+            .resolvingSymlinksInPath().path
+        if targetPath.hasPrefix(shareStagingRoot + "/") {
+            let parent = url.deletingLastPathComponent()
+            if parent.resolvingSymlinksInPath().path.hasPrefix(shareStagingRoot + "/") {
+                try? fm.removeItem(at: parent)
+            } else {
+                try? fm.removeItem(at: url)
+            }
         }
     }
 

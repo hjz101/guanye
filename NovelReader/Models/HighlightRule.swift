@@ -239,7 +239,18 @@ final class HighlightRuleStore {
     }
 
     private let defaults: UserDefaults
-    var rules: [HighlightRule] = []
+    private var isLoadingFromDefaults = false
+    var rules: [HighlightRule] = [] {
+        didSet {
+            if !isLoadingFromDefaults {
+                persist()
+            }
+        }
+    }
+
+    func reloadFromDefaults() {
+        load()
+    }
 
     var enabledCount: Int {
         rules.filter(\.isEnabled).count
@@ -346,6 +357,8 @@ final class HighlightRuleStore {
     }
 
     private func load() {
+        isLoadingFromDefaults = true
+        defer { isLoadingFromDefaults = false }
         guard let data = defaults.data(forKey: Keys.rulesJSON),
               let decoded = try? JSONDecoder().decode([HighlightRule].self, from: data) else {
             rules = []

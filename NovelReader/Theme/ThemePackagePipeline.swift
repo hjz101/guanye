@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// Unified import/export & staging transaction pipeline for share codes, standalone JSON, and `.qtheme` bundles.
@@ -98,6 +99,56 @@ enum ThemePackagePipeline {
         return nil
     }
 
+    /// Streams raw deflate/zlib decompression with a hard output cap to block zip-bomb share codes.
+    private static func boundedZlibDecompress(_ compressed: Data, maxOutputBytes: Int) throws -> Data {
+        guard !compressed.isEmpty else {
+            throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令压缩数据为空"])
+        }
+        var stream = compression_stream(
+            dst_ptr: UnsafeMutablePointer<UInt8>.allocate(capacity: 1),
+            dst_size: 0,
+            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
+            src_size: 0,
+            state: nil
+        )
+        stream.dst_ptr.deallocate()
+        let initStatus = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+        guard initStatus != COMPRESSION_STATUS_ERROR else {
+            throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令解压初始化失败"])
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        let chunkSize = 16_384
+        let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstBuf.deallocate() }
+        var output = Data()
+
+        try compressed.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
+            stream.src_ptr = base
+            stream.src_size = compressed.count
+            while true {
+                stream.dst_ptr = dstBuf
+                stream.dst_size = chunkSize
+                let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 {
+                    guard output.count + produced <= maxOutputBytes else {
+                        throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令解压体积超过 2 MB 安全上限"])
+                    }
+                    output.append(dstBuf, count: produced)
+                }
+                if status == COMPRESSION_STATUS_END {
+                    break
+                }
+                if status == COMPRESSION_STATUS_ERROR {
+                    throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令解压失败，请检查口令完整性"])
+                }
+            }
+        }
+        return output
+    }
+
     /// Parses a share code or JSON text into a staged `ThemePack` without persisting to disk.
     static func stageShareCode(_ rawText: String) throws -> StagedThemeImport {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -111,10 +162,12 @@ enum ThemePackagePipeline {
             let payloadPart = String(trimmed[prefixRange.upperBound...])
                 .components(separatedBy: .whitespacesAndNewlines)
                 .first ?? ""
-            guard let compressed = Data(base64Encoded: payloadPart) else {
-                throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令编码格式无效"])
+            guard payloadPart.count <= 360_000,
+                  let compressed = Data(base64Encoded: payloadPart),
+                  compressed.count <= 256 * 1024 else {
+                throw NSError(domain: "ThemeManager", code: 11, userInfo: [NSLocalizedDescriptionKey: "主题口令编码格式无效或体积超出安全上限"])
             }
-            jsonData = try (compressed as NSData).decompressed(using: .zlib) as Data
+            jsonData = try Self.boundedZlibDecompress(compressed, maxOutputBytes: 2 * 1024 * 1024)
             sourceLabel = "主题口令"
         } else if let extracted = extractJSONObjectString(from: trimmed) {
             jsonData = Data(extracted.utf8)

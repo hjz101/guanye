@@ -19,16 +19,19 @@ final class WiFiTransferServer: @unchecked Sendable {
     private let maxUploadBytes = 512 * 1024 * 1024
     private let maxHeaderBytes = 16 * 1024
     private let maxConcurrentConnections = 8
+    private let maxPendingUploads = 2
     private let connectionTimeout: TimeInterval = 30
+    private let maxConnectionLifetime: TimeInterval = 300
     private var accessToken = ""
     private var port: UInt16 = 0
     private var advertisedHost = "127.0.0.1"
     private var generation = UUID()
     private var connections: [ObjectIdentifier: RequestBuffer] = [:]
+    private var pendingUploadsCount = 0
     /// 上传处理串行执行（仅在 queue 上读写）：并发上传同一本有声书时，序号预留与 sessionAudioBook 判断不会交错。
     private var uploadTail: Task<Void, Never>?
 
-    private struct Header {
+    struct Header {
         let method: String
         let target: String
         let fields: [String: String]
@@ -41,6 +44,7 @@ final class WiFiTransferServer: @unchecked Sendable {
         var header: Header?
         var handled = false
         var timeout: DispatchWorkItem?
+        var wallClockDeadline: DispatchWorkItem?
         var tempDir: URL?
         var tempURL: URL?
         var safeFileName: String?
@@ -81,10 +85,21 @@ final class WiFiTransferServer: @unchecked Sendable {
         }
     }
 
+    static func makeLANParameters(advertisedHost: String, port: NWEndpoint.Port) -> NWParameters {
+        let params = NWParameters.tcp
+        params.prohibitedInterfaceTypes = [.cellular]
+        if advertisedHost == "127.0.0.1" {
+            params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
+        }
+        return params
+    }
+
     private func listen(preferredPort: UInt16, session: UUID,
                         onReady: @escaping @Sendable (Result<String, Error>) -> Void) {
         do {
-            let created = try NWListener(using: .tcp, on: preferredPort == 0 ? .any : NWEndpoint.Port(rawValue: preferredPort)!)
+            let nwPort: NWEndpoint.Port = preferredPort == 0 ? .any : NWEndpoint.Port(rawValue: preferredPort)!
+            let params = Self.makeLANParameters(advertisedHost: advertisedHost, port: nwPort)
+            let created = try NWListener(using: params, on: nwPort)
             listener = created
             created.stateUpdateHandler = { [weak self, weak created] state in
                 guard let self, let created, self.generation == session, self.listener === created else { return }
@@ -125,6 +140,7 @@ final class WiFiTransferServer: @unchecked Sendable {
         generation = UUID()
         uploadTail?.cancel()
         uploadTail = nil
+        pendingUploadsCount = 0
         listener?.stateUpdateHandler = nil
         listener?.newConnectionHandler = nil
         listener?.cancel()
@@ -136,6 +152,7 @@ final class WiFiTransferServer: @unchecked Sendable {
     private func finish(_ connection: NWConnection) {
         guard let buffer = connections.removeValue(forKey: ObjectIdentifier(connection)) else { return }
         buffer.timeout?.cancel()
+        buffer.wallClockDeadline?.cancel()
         buffer.data.removeAll()
         buffer.closeAndCleanupTempFile()
         connection.stateUpdateHandler = nil
@@ -165,6 +182,12 @@ final class WiFiTransferServer: @unchecked Sendable {
             }
         }
         resetTimeout(for: buffer)
+        let deadline = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.finish(connection)
+        }
+        buffer.wallClockDeadline = deadline
+        queue.asyncAfter(deadline: .now() + maxConnectionLifetime, execute: deadline)
         connection.start(queue: queue)
         receiveNext(buffer)
     }
@@ -203,6 +226,9 @@ final class WiFiTransferServer: @unchecked Sendable {
 
                     let route = URLComponents(string: header.target)?.path
                     if header.method == "POST", route == "/upload" {
+                        guard self.pendingUploadsCount < self.maxPendingUploads else {
+                            self.reject(buffer, status: "503 Service Unavailable"); return
+                        }
                         guard let rawName = Self.extractFilenameQueryParam(from: header.target) else {
                             self.reject(buffer, status: "400 Bad Request"); return
                         }
@@ -307,12 +333,24 @@ final class WiFiTransferServer: @unchecked Sendable {
             guard let file = streamedFile else {
                 sendJSON(connection: connection, status: "400 Bad Request", ok: false, message: "缺少文件名或上传体"); return
             }
+            guard pendingUploadsCount < maxPendingUploads else {
+                try? FileManager.default.removeItem(at: file.tempDir)
+                sendJSON(connection: connection, status: "503 Service Unavailable", ok: false, message: "导入队列繁忙，请稍后重试")
+                return
+            }
+            pendingUploadsCount += 1
             let uploaded = WiFiUploadedFile(fileName: file.fileName, tempFileURL: file.tempURL, byteCount: file.byteCount)
             let session = generation
             // 上传处理串行执行：并发拖入多个文件时，前一个请求仍在 await 中也不会让后一个请求读到陈旧的书籍状态。
             let previous = uploadTail
             uploadTail = Task {
-                defer { try? FileManager.default.removeItem(at: file.tempDir) }
+                defer {
+                    try? FileManager.default.removeItem(at: file.tempDir)
+                    self.queue.async { [weak self] in
+                        guard let self, self.generation == session else { return }
+                        self.pendingUploadsCount = max(0, self.pendingUploadsCount - 1)
+                    }
+                }
                 _ = await previous?.value
                 guard !Task.isCancelled, self.isCurrentSession(session) else { return }
                 let outcome = await self.uploadHandler(uploaded)
@@ -358,15 +396,17 @@ final class WiFiTransferServer: @unchecked Sendable {
     }
 
     private static func hasValidToken(in path: String, token: String) -> Bool {
-        guard let items = URLComponents(string: path)?.queryItems?.filter({ $0.name == "t" }), items.count == 1 else { return false }
-        return items[0].value == token
+        guard let items = URLComponents(string: path)?.queryItems?.filter({ $0.name == "t" }),
+              items.count == 1,
+              let candidate = items[0].value else { return false }
+        return ThemeLiveBridgeServer.constantTimeEquals(candidate, token)
     }
 
     /// Intentionally supports Content-Length framing only (no chunked requests or pipelining).
-    private static func parseHTTPHeader(_ text: String) -> Header? {
+    static func parseHTTPHeader(_ text: String, allowedMethods: Set<String> = ["GET", "POST"]) -> Header? {
         let lines = text.components(separatedBy: "\r\n")
         let first = (lines.first ?? "").split(separator: " ", omittingEmptySubsequences: false)
-        guard first.count == 3, ["GET", "POST"].contains(first[0]), first[1].hasPrefix("/"),
+        guard first.count == 3, allowedMethods.contains(String(first[0])), first[1].hasPrefix("/"),
               !first[1].hasPrefix("//"), first[2] == "HTTP/1.1" else { return nil }
         var fields: [String: String] = [:]
         let tokenCharacters = CharacterSet(charactersIn: "!#$%&'*+-.^_\u{0060}|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")

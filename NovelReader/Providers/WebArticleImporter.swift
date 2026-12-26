@@ -253,9 +253,15 @@ enum WebArticleImporter {
         return nil
     }
 
-    private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         private let lock = NSLock()
         private var _didBlockRedirect = false
+        private let additionalURLValidator: (@Sendable (URL) -> Bool)?
+
+        init(additionalURLValidator: (@Sendable (URL) -> Bool)? = nil) {
+            self.additionalURLValidator = additionalURLValidator
+            super.init()
+        }
 
         var didBlockRedirect: Bool {
             lock.lock()
@@ -270,7 +276,10 @@ enum WebArticleImporter {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            guard let targetURL = request.url, WebArticleImporter.isSafePublicURL(targetURL) else {
+            let extraAllowed = request.url.map { additionalURLValidator?($0) ?? true } ?? false
+            guard let targetURL = request.url,
+                  WebArticleImporter.isSafePublicURL(targetURL),
+                  extraAllowed else {
                 lock.lock()
                 _didBlockRedirect = true
                 lock.unlock()
@@ -281,57 +290,167 @@ enum WebArticleImporter {
         }
     }
 
-    private static func isBlockedIPv4(_ addr: in_addr) -> Bool {
+    private static func isLoopbackOrLinkLocalIPv4(_ addr: in_addr) -> Bool {
         let ip = UInt32(bigEndian: addr.s_addr)
         let b0 = (ip >> 24) & 0xFF
         let b1 = (ip >> 16) & 0xFF
         if b0 == 0 { return true }                       // 0.0.0.0/8 unspecified
-        if b0 == 10 { return true }                      // 10.0.0.0/8 private
-        if b0 == 100 && (b1 & 0xC0) == 64 { return true } // 100.64.0.0/10 CGNAT
         if b0 == 127 { return true }                     // 127.0.0.0/8 loopback
         if b0 == 169 && b1 == 254 { return true }        // 169.254.0.0/16 link-local
-        if b0 == 172 && (16...31).contains(b1) { return true } // 172.16.0.0/12 private
-        if b0 == 192 && b1 == 168 { return true }        // 192.168.0.0/16 private
+        if b0 >= 224 { return true }                     // 224.0.0.0/4 multicast + reserved/broadcast
         return false
     }
 
-    private static func isBlockedIPv6(_ addr: in6_addr) -> Bool {
+    private static func isBlockedIPv4(_ addr: in_addr) -> Bool {
+        if isLoopbackOrLinkLocalIPv4(addr) { return true }
+        let ip = UInt32(bigEndian: addr.s_addr)
+        let b0 = (ip >> 24) & 0xFF
+        let b1 = (ip >> 16) & 0xFF
+        if b0 == 10 { return true }                      // 10.0.0.0/8 private
+        if b0 == 100 && (b1 & 0xC0) == 64 { return true } // 100.64.0.0/10 CGNAT
+        if b0 == 172 && (16...31).contains(b1) { return true } // 172.16.0.0/12 private
+        if b0 == 192 && b1 == 168 { return true }        // 192.168.0.0/16 private
+        if b0 == 198 && (b1 == 18 || b1 == 19) { return true } // 198.18.0.0/15 benchmark
+        return false
+    }
+
+    private static func isLoopbackOrLinkLocalIPv6(_ addr: in6_addr) -> Bool {
         let bytes = withUnsafeBytes(of: addr) { Array($0) }
         guard bytes.count == 16 else { return true }
         if bytes.allSatisfy({ $0 == 0 }) { return true } // :: unspecified
         if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true } // ::1 loopback
-        if (bytes[0] & 0xFE) == 0xFC { return true }     // fc00::/7 private ULA
         if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true } // fe80::/10 link-local
+        if bytes[0] == 0xFF { return true }              // ff00::/8 multicast
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            var mapped = in_addr()
+            mapped.s_addr = (UInt32(bytes[12]) << 24 | UInt32(bytes[13]) << 16 | UInt32(bytes[14]) << 8 | UInt32(bytes[15])).bigEndian
+            return isLoopbackOrLinkLocalIPv4(mapped)
+        }
+        // 64:ff9b::/96 NAT64 embedding
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B && bytes[4..<12].allSatisfy({ $0 == 0 }) {
+            return true
+        }
+        return false
+    }
+
+    private static func isBlockedIPv6(_ addr: in6_addr) -> Bool {
+        if isLoopbackOrLinkLocalIPv6(addr) { return true }
+        let bytes = withUnsafeBytes(of: addr) { Array($0) }
+        guard bytes.count == 16 else { return true }
+        if (bytes[0] & 0xFE) == 0xFC { return true }     // fc00::/7 private ULA
         if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
             return true                                  // ::ffff:0:0/96 IPv4-mapped IPv6
         }
         return false
     }
 
-    static func isSafePublicURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https"),
-              var host = url.host?.lowercased(), !host.isEmpty else {
-            return false
-        }
+    private static func normalizedHost(from url: URL) -> String? {
+        guard var host = url.host?.lowercased(), !host.isEmpty else { return nil }
         if host.hasPrefix("["), host.hasSuffix("]") {
             host = String(host.dropFirst().dropLast())
         }
         if let percentIdx = host.firstIndex(of: "%") {
             host = String(host[..<percentIdx])
         }
-        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        return host.isEmpty ? nil : host
+    }
+
+    private static func looksLikeNumericOrHexIPv4Literal(_ host: String) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.isEmpty else { return false }
+        return labels.allSatisfy { label in
+            guard !label.isEmpty else { return false }
+            if label.hasPrefix("0x") {
+                return label.dropFirst(2).allSatisfy(\.isHexDigit) && label.count > 2
+            }
+            return label.allSatisfy(\.isNumber)
+        }
+    }
+
+    private static func isCanonicalDecimalIPv4Literal(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3, part.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+                return false
+            }
+            if part.count > 1 && part.first == "0" {
+                return false
+            }
+            guard let val = Int(part), (0...255).contains(val) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func isSafePublicURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = normalizedHost(from: url) else {
+            return false
+        }
+        if host == "localhost"
+            || host.hasSuffix(".localhost")
+            || host.hasSuffix(".local")
+            || host.hasSuffix(".internal")
+            || host.hasSuffix(".home.arpa") {
+            return false
+        }
+        if looksLikeNumericOrHexIPv4Literal(host) && !isCanonicalDecimalIPv4Literal(host) {
             return false
         }
         var v4 = in_addr()
-        if host.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 {
-            return !isBlockedIPv4(v4)
+        if host.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 && isBlockedIPv4(v4) {
+            return false
+        }
+        if host.withCString({ Darwin.inet_aton($0, &v4) }) == 1 && isBlockedIPv4(v4) {
+            return false
         }
         var v6 = in6_addr()
         if host.withCString({ Darwin.inet_pton(AF_INET6, $0, &v6) }) == 1 {
             return !isBlockedIPv6(v6)
         }
         return true
+    }
+
+    /// SSRF policy for Legado book sources & headless WebViews:
+    /// - Always rejects loopback (`127/8`, `::1`, `localhost`), unspecified (`0/8`, `::`), link-local (`169.254/16`, `fe80::/10`), multicast, and NAT64.
+    /// - Rejects private LAN hosts (`10/8`, `172.16/12`, `192.168/16`, `.local`) UNLESS the user's configured `sourceBaseURL`
+    ///   explicitly targets that exact same private host (preserving self-hosted Calibre/Komga/Reader3 LAN servers).
+    static func isAllowedBookSourceURL(_ url: URL, sourceBaseURL: String?) -> Bool {
+        if isSafePublicURL(url) { return true }
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let targetHost = normalizedHost(from: url) else {
+            return false
+        }
+        if targetHost == "localhost" || targetHost.hasSuffix(".localhost") {
+            return false
+        }
+        if looksLikeNumericOrHexIPv4Literal(targetHost) && !isCanonicalDecimalIPv4Literal(targetHost) {
+            return false
+        }
+        var v4 = in_addr()
+        if targetHost.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 && isLoopbackOrLinkLocalIPv4(v4) {
+            return false
+        }
+        if targetHost.withCString({ Darwin.inet_aton($0, &v4) }) == 1 && isLoopbackOrLinkLocalIPv4(v4) {
+            return false
+        }
+        var v6 = in6_addr()
+        if targetHost.withCString({ Darwin.inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            if isLoopbackOrLinkLocalIPv6(v6) { return false }
+        }
+        guard let rawBase = sourceBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let baseURL = URL(string: rawBase),
+              let allowedPrivateHost = normalizedHost(from: baseURL) else {
+            return false
+        }
+        return targetHost == allowedPrivateHost
     }
 
     static func fetchAndExtract(

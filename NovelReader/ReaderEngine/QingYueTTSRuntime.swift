@@ -285,9 +285,17 @@ final class QingYueTTSRuntime: NSObject {
             config.websiteDataStore = .nonPersistent()
 
             let ucc = WKUserContentController()
+            if let ruleList = await OfflineHTMLSandbox.ensureRuleList() {
+                ucc.add(ruleList)
+            }
             let proxy = WeakMessageHandler(target: self)
             self.messageProxy = proxy
             ucc.add(proxy, name: "qysgBridge")
+            ucc.addUserScript(WKUserScript(
+                source: OfflineHTMLSandbox.disableWebRTCScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
             ucc.addUserScript(WKUserScript(
                 source: Self.flutterBridgeBootstrapJS,
                 injectionTime: .atDocumentStart,
@@ -307,7 +315,8 @@ final class QingYueTTSRuntime: NSObject {
                         return
                     }
                     self.loadContinuation = cont
-                    wv.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
+                    let cspTag = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; connect-src 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; img-src data:; font-src data:; media-src data: blob:;\">"
+                    wv.loadHTMLString(cspTag + "\n" + html, baseURL: URL(string: "https://localhost/"))
                 }
             } onCancel: {
                 Task { @MainActor [weak self] in
@@ -482,8 +491,12 @@ final class QingYueTTSRuntime: NSObject {
         case "get", "post", "put":
             guard let url = URL(string: urlStr),
                   let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https" else {
-                throw TTSSynthesisError.invalidConfiguration("轻悦语音返回的音频地址无效：\(urlStr)")
+                  (scheme == "http" || scheme == "https"),
+                  WebArticleImporter.isSafePublicURL(url) else {
+                throw TTSSynthesisError.invalidConfiguration("轻悦语音返回的音频地址无效或指向私网：\(urlStr)")
+            }
+            if didAccessSharedMiMoKey && !Self.isAllowedMiMoHost(url.host) {
+                throw TTSSynthesisError.invalidConfiguration("已读取 MiMo 共享密钥的语音脚本禁止请求非小米官方域名")
             }
             var req = URLRequest(url: url, timeoutInterval: 30)
             req.httpMethod = method.uppercased()
@@ -496,7 +509,14 @@ final class QingYueTTSRuntime: NSObject {
             if method != "get", !bodyStr.isEmpty {
                 req.httpBody = bodyStr.data(using: .utf8)
             }
-            let (respData, response) = try await session.data(for: req)
+            let redirectDelegate = Self.makeRedirectDelegate(enforceMiMoHost: didAccessSharedMiMoKey)
+            let (respData, response) = try await session.data(for: req, delegate: redirectDelegate)
+            if redirectDelegate.didBlockRedirect {
+                throw TTSSynthesisError.invalidConfiguration("已拦截轻悦语音请求的不安全重定向")
+            }
+            guard respData.count <= 15 * 1024 * 1024 else {
+                throw TTSSynthesisError.protocolError("轻悦语音接口响应超过 15 MB 上限")
+            }
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 throw TTSSynthesisError.networkFailure("轻悦语音请求失败（HTTP \(code)）")
@@ -777,7 +797,10 @@ final class QingYueTTSRuntime: NSObject {
             throw TTSSynthesisError.invalidConfiguration("已拦截不安全或无效的请求地址：\(urlStr)")
         }
 
-        // Prevent third-party scripts from exfiltrating the shared Xiaomi MiMo API key to non-MiMo hosts.
+        // Prevent third-party scripts from exfiltrating the shared Xiaomi MiMo API key to non-MiMo hosts (even when encoded).
+        if didAccessSharedMiMoKey && !Self.isAllowedMiMoHost(url.host) {
+            throw TTSSynthesisError.invalidConfiguration("已读取 MiMo 共享密钥的语音脚本禁止请求非小米官方域名")
+        }
         if let sharedMiMo = readSharedCache(key: Self.mimoSharedAPIKeyCacheName)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            sharedMiMo.count >= 8 {
@@ -820,12 +843,18 @@ final class QingYueTTSRuntime: NSObject {
             req.httpBody = bodyStr.data(using: .utf8)
         }
 
-        let (data, response) = try await session.data(for: req)
+        let enforceMiMoHost = didAccessSharedMiMoKey
+        let redirectDelegate = Self.makeRedirectDelegate(enforceMiMoHost: enforceMiMoHost)
+        let (data, response) = try await session.data(for: req, delegate: redirectDelegate)
+        if redirectDelegate.didBlockRedirect {
+            throw TTSSynthesisError.invalidConfiguration("已拦截重定向至不安全目标域名的语音请求")
+        }
         guard data.count <= 15 * 1024 * 1024 else {
             throw TTSSynthesisError.protocolError("轻悦语音接口响应超过 15 MB 上限")
         }
-        if let finalURL = response.url, !WebArticleImporter.isSafePublicURL(finalURL) {
-            throw TTSSynthesisError.invalidConfiguration("已拦截重定向至私网地址的语音请求")
+        if let finalURL = response.url,
+           (!WebArticleImporter.isSafePublicURL(finalURL) || (enforceMiMoHost && !Self.isAllowedMiMoHost(finalURL.host))) {
+            throw TTSSynthesisError.invalidConfiguration("已拦截重定向至私网或未授权域名的语音请求")
         }
         let http = response as? HTTPURLResponse
         let statusCode = http?.statusCode ?? 0
@@ -874,13 +903,24 @@ final class QingYueTTSRuntime: NSObject {
             || lower.contains("鉴权")
     }
 
-    private static func isAllowedMiMoHost(_ host: String?) -> Bool {
+    nonisolated static func isAllowedMiMoHost(_ host: String?) -> Bool {
         guard let h = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !h.isEmpty else {
             return false
         }
         return h == "xiaomimimo.com" || h.hasSuffix(".xiaomimimo.com")
             || h == "xiaomi.com" || h.hasSuffix(".xiaomi.com")
     }
+
+    nonisolated private static func makeRedirectDelegate(enforceMiMoHost: Bool) -> WebArticleImporter.SafeRedirectDelegate {
+        if enforceMiMoHost {
+            return WebArticleImporter.SafeRedirectDelegate { url in
+                QingYueTTSRuntime.isAllowedMiMoHost(url.host)
+            }
+        }
+        return WebArticleImporter.SafeRedirectDelegate()
+    }
+
+    private var didAccessSharedMiMoKey = false
 
     private func isMiMoVoiceScript() -> Bool {
         html.localizedCaseInsensitiveContains("xiaomimimo")
@@ -891,7 +931,11 @@ final class QingYueTTSRuntime: NSObject {
     private func readScopedSharedCache(key: String) -> String? {
         if key == Self.mimoSharedAPIKeyCacheName {
             guard isMiMoVoiceScript() else { return nil }
-            return readSharedCache(key: key)
+            let val = readSharedCache(key: key)
+            if let val, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                didAccessSharedMiMoKey = true
+            }
+            return val
         }
         return readSharedCache(key: "\(sourceKey)::\(key)")
     }

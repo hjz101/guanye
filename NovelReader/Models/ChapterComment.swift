@@ -1197,6 +1197,29 @@ private enum HeadlessCommentWebExtractor {
     })();
     """
 
+    @MainActor
+    private final class SafeCommentNavigationDelegate: NSObject, WKNavigationDelegate {
+        let sourceKey: String?
+        init(sourceKey: String?) { self.sourceKey = sourceKey }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+            if scheme == "about" {
+                decisionHandler(.allow)
+            } else if (scheme == "http" || scheme == "https"),
+                      let navURL = navigationAction.request.url,
+                      WebArticleImporter.isAllowedBookSourceURL(navURL, sourceBaseURL: sourceKey) {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+    }
+
     static func extractComments(
         urlString: String,
         sourceKey: String?,
@@ -1204,17 +1227,22 @@ private enum HeadlessCommentWebExtractor {
     ) async -> [ChapterCommentItem] {
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else { return [] }
+              (scheme == "http" || scheme == "https"),
+              WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceKey) else { return [] }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(
             WKUserScript(source: networkHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         )
+        let navDelegate = SafeCommentNavigationDelegate(sourceKey: sourceKey)
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 640), configuration: config)
         webView.customUserAgent = LegadoNetwork.defaultUserAgent
+        webView.navigationDelegate = navDelegate
         defer {
-            webView.stopLoading()
-            webView.loadHTMLString("", baseURL: nil)
+            withExtendedLifetime(navDelegate) {
+                webView.stopLoading()
+                webView.loadHTMLString("", baseURL: nil)
+            }
         }
 
         let cookieStore = config.websiteDataStore.httpCookieStore

@@ -608,68 +608,23 @@ enum ThemeArchiveService {
     }
 
     static func safelyExtractArchive(at fileURL: URL, to destination: URL) throws {
-        let fm = FileManager.default
         let archive = try Archive(url: fileURL, accessMode: .read)
-        let destBase = LocalArchiveSafety.canonicalPath(for: destination)
-        var count = 0
-        var totalWritten: UInt64 = 0
-        let maxRatio: UInt64 = 120
-
-        for entry in archive {
-            count += 1
-            if count > maxArchiveEntries {
-                throw NSError(domain: "ThemeArchiveService", code: 2, userInfo: [NSLocalizedDescriptionKey: "主题包内文件数量超出安全上限"])
-            }
-            if entry.path.hasPrefix("/") || entry.path.contains("..") || entry.path.contains("\\") {
-                throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
-            }
-            if entry.type == .symlink {
-                throw NSError(domain: "ThemeArchiveService", code: 5, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的符号链接"])
-            }
-            if entry.uncompressedSize > maxUncompressedBytes {
-                throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 80 MB 限制"])
-            }
-            if entry.compressedSize > 0 && entry.uncompressedSize > 256 * 1024 &&
-               (entry.uncompressedSize / entry.compressedSize) > maxRatio {
-                throw NSError(domain: "ThemeArchiveService", code: 6, userInfo: [NSLocalizedDescriptionKey: "主题包压缩率异常，已拒绝导入"])
-            }
-
-            let targetURL = destination.appendingPathComponent(entry.path)
-            let resolvedTarget = LocalArchiveSafety.canonicalPath(for: targetURL)
-            guard resolvedTarget == destBase || resolvedTarget.hasPrefix(destBase + "/") else {
-                throw NSError(domain: "ThemeArchiveService", code: 3, userInfo: [NSLocalizedDescriptionKey: "主题包包含不安全的路径结构"])
-            }
-            let safeTargetURL = URL(fileURLWithPath: resolvedTarget)
-
-            if entry.type == .directory {
-                try fm.createDirectory(at: safeTargetURL, withIntermediateDirectories: true)
-                continue
-            }
-
-            try fm.createDirectory(at: safeTargetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard fm.createFile(atPath: safeTargetURL.path, contents: nil) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            let handle = try FileHandle(forWritingTo: safeTargetURL)
-            defer { try? handle.close() }
-
-            var entryWritten: UInt64 = 0
-            let limit = maxUncompressedBytes
-            let compressedSize = entry.compressedSize
-            _ = try archive.extract(entry, skipCRC32: false) { chunk in
-                let chunkLen = UInt64(chunk.count)
-                let (nextEntry, overflowEntry) = entryWritten.addingReportingOverflow(chunkLen)
-                let (nextTotal, overflowTotal) = totalWritten.addingReportingOverflow(chunkLen)
-                if overflowEntry || overflowTotal || nextTotal > limit {
-                    throw NSError(domain: "ThemeArchiveService", code: 4, userInfo: [NSLocalizedDescriptionKey: "主题包解压体积超出 80 MB 限制"])
-                }
-                if compressedSize > 0 && nextEntry > 256 * 1024 && (nextEntry / compressedSize) > maxRatio {
-                    throw NSError(domain: "ThemeArchiveService", code: 6, userInfo: [NSLocalizedDescriptionKey: "主题包压缩率异常，已拒绝导入"])
-                }
-                try handle.write(contentsOf: chunk)
-                entryWritten = nextEntry
-                totalWritten = nextTotal
-            }
+        let limits = LocalArchiveSafety.Limits(
+            maxEntryCount: maxArchiveEntries,
+            maxFileBytes: maxUncompressedBytes,
+            maxTotalBytes: maxUncompressedBytes,
+            maxCompressionRatio: 120,
+            ratioThresholdBytes: 256 * 1024
+        )
+        do {
+            try LocalArchiveSafety.preflight(archive, destination: destination, limits: limits)
+            try LocalArchiveSafety.extract(archive, to: destination, limits: limits)
+        } catch {
+            throw NSError(
+                domain: "ThemeArchiveService",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "主题包安全校验未通过：\(error.localizedDescription)"]
+            )
         }
     }
 

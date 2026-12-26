@@ -100,7 +100,9 @@ extension LegadoJSSandbox {
           System: {
             __javaSimpleName: 'System',
             arraycopy: function(src, srcPos, dest, destPos, length) {
-              for (var i = 0; i < length; i++) {
+              var n = Number(length) || 0;
+              if (n < 0 || n > 16777216) throw new RangeError('System.arraycopy length out of bounds');
+              for (var i = 0; i < n; i++) {
                 dest[destPos + i] = src[srcPos + i];
               }
             }
@@ -110,7 +112,7 @@ extension LegadoJSSandbox {
             if (!(this instanceof Packages.java.lang.String)) return str;
             this._str = str;
             this.getBytes = function(cs) { return __legadoStrToBytes(this._str, cs ? String(cs) : 'UTF-8'); };
-            this.toString = function() { return this._str; };
+            this.toString = function(cs) { return this._str; };
             this.valueOf = function() { return this._str; };
           }
         },
@@ -118,8 +120,10 @@ extension LegadoJSSandbox {
           Arrays: {
             __javaSimpleName: 'Arrays',
             copyOf: function(arr, newLen) {
-              var out = new Array(newLen);
-              for (var i = 0; i < newLen; i++) {
+              var n = Number(newLen) || 0;
+              if (n < 0 || n > 16777216) throw new RangeError('Arrays.copyOf length out of bounds');
+              var out = new Array(n);
+              for (var i = 0; i < n; i++) {
                 out[i] = (i < arr.length) ? arr[i] : 0;
               }
               return out;

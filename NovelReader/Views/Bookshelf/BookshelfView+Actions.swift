@@ -299,7 +299,7 @@ extension BookshelfView {
         if let activeID = ttsPlayer.activeBook?.id, targetIDs.contains(activeID) {
             ttsPlayer.stop()
         }
-        var deletedArtifacts: [(bookID: UUID, characterIDs: [UUID])] = []
+        var deletedArtifacts: [(bookID: UUID, characterIDs: [UUID], noteIDs: [UUID])] = []
         for book in targets {
             if book.isInBookshelf {
                 BookshelfPreviewCoordinator.notifyLegadoShelfEvent("delBookShelf", for: book, in: modelContext)
@@ -307,11 +307,13 @@ extension BookshelfView {
             let bookID = book.id
             OfflineDownloadManager.shared.cancelDownloads(for: bookID)
             let charIDs = ((try? modelContext.fetch(FetchDescriptor<BookCharacterEntry>(predicate: #Predicate { $0.bookID == bookID }))) ?? []).map(\.id)
-            deletedArtifacts.append((bookID: bookID, characterIDs: charIDs))
+            var noteIDs: [UUID] = []
             try? BookCharacterStore.deleteAll(bookID: bookID, in: modelContext)
             if let notes = try? modelContext.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID })) {
+                noteIDs = notes.map(\.id)
                 for note in notes { modelContext.delete(note) }
             }
+            deletedArtifacts.append((bookID: bookID, characterIDs: charIDs, noteIDs: noteIDs))
             if let recoveries = try? modelContext.fetch(FetchDescriptor<PendingTXTRecovery>(predicate: #Predicate { $0.bookID == bookID })) {
                 for recovery in recoveries { modelContext.delete(recovery) }
             }
@@ -323,6 +325,9 @@ extension BookshelfView {
             AppDiagnosticLog.shared.error(.app, "删书保存数据库失败：\(error.localizedDescription)")
             return
         }
+        let appSupportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        var reviewEntries = BookReviewMetaStore.shared.entries
+        var didMutateReviews = false
         for item in deletedArtifacts {
             let bookID = item.bookID
             RecentBookBridge.clearIfMatching(bookID)
@@ -336,11 +341,36 @@ extension BookshelfView {
             AICompanionMemoryStore.shared.clearBookMemory(bookID: bookID)
             AICompanionSimulatedCommentsStore.shared.clearBook(bookID: bookID)
             CrossMediaSentenceSyncStore.shared.clearBook(bookID)
+            CrossMediaLinkStore.shared.unlink(bookID: bookID)
+            ForeshadowingStore.shared.deleteAll(for: bookID)
+            for entry in WorldbuildingCodexStore.shared.entries(for: bookID) {
+                WorldbuildingCodexStore.shared.delete(id: entry.id)
+            }
+            TTSMultiCharacterCastStore.shared.clearCast(for: bookID)
+            for col in BookCollectionStore.shared.collections(containing: bookID) {
+                BookCollectionStore.shared.removeBook(bookID, from: col.id)
+            }
+            if reviewEntries.removeValue(forKey: bookID.uuidString) != nil {
+                didMutateReviews = true
+            }
+            for nid in item.noteIDs {
+                AudioExcerptClipStore.shared.deleteClip(for: nid)
+                if let appSupportDir {
+                    try? FileManager.default.removeItem(
+                        at: appSupportDir.appendingPathComponent("MangaExcerpts/\(nid.uuidString).jpg")
+                    )
+                }
+            }
             for cid in item.characterIDs {
                 CharacterAvatarStore.shared.deleteAvatar(for: cid)
             }
             CharacterAvatarStore.shared.clearBookStyleOverride(for: bookID)
+            UserDefaults.standard.removeObject(forKey: "video.skipIntro.\(bookID.uuidString)")
+            UserDefaults.standard.removeObject(forKey: "video.skipOutro.\(bookID.uuidString)")
             themeManager.bindTheme(nil, for: bookID)
+        }
+        if didMutateReviews {
+            BookReviewMetaStore.shared.replaceAll(reviewEntries)
         }
     }
 

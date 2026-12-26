@@ -106,6 +106,9 @@ final class ThemeIconPackStore {
                 throw NSError(domain: "ThemeIconPackStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "图标压缩包内文件数量超限（上限 300 个）"])
             }
             guard entry.type == .file else { continue }
+            if entry.uncompressedSize > 256 * 1024 && Double(entry.uncompressedSize) > Double(max(1, entry.compressedSize)) * 120 {
+                throw NSError(domain: "ThemeIconPackStore", code: 4, userInfo: [NSLocalizedDescriptionKey: "图标压缩包压缩率异常，已拒绝导入"])
+            }
             guard entry.uncompressedSize <= UInt64(maxEntryBytes) else {
                 skipped += 1
                 continue

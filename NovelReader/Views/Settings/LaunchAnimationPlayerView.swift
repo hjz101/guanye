@@ -728,15 +728,12 @@ private struct SplashAnimatedImageRepresentable: UIViewRepresentable {
 
 // MARK: - Strictly Offline Sandboxed HTML / CSS / SVG Splash Renderer
 
-struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
-    let rawHTML: String
-    let palette: AppSkinPalette
-    let isDark: Bool
-    var onReady: (() -> Void)? = nil
+// MARK: - Unified Offline HTML / CSS / WKWebView Sandbox
 
-    @MainActor private static var cachedOfflineRuleList: WKContentRuleList?
-    private static let offlineRuleIdentifier = "com.novelreader.splash.offline.v2"
-    private static let offlineRulesJSON = """
+enum OfflineHTMLSandbox {
+    @MainActor static var cachedRuleList: WKContentRuleList?
+    private static let ruleIdentifier = "com.novelreader.offline.sandbox.v3"
+    private static let rulesJSON = """
     [
       {"trigger":{"url-filter":"^http://.*"},"action":{"type":"block"}},
       {"trigger":{"url-filter":"^https://.*"},"action":{"type":"block"}},
@@ -745,6 +742,115 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
       {"trigger":{"url-filter":"^ftp://.*"},"action":{"type":"block"}}
     ]
     """
+
+    static let disableWebRTCScript = """
+    (function(){
+      try {
+        Object.defineProperty(window, 'RTCPeerConnection', { value: undefined, configurable: false, writable: false });
+        Object.defineProperty(window, 'webkitRTCPeerConnection', { value: undefined, configurable: false, writable: false });
+      } catch (_) {
+        window.RTCPeerConnection = undefined;
+        window.webkitRTCPeerConnection = undefined;
+      }
+    })();
+    """
+
+    @MainActor
+    static func ensureRuleList() async -> WKContentRuleList? {
+        if let cached = cachedRuleList { return cached }
+        guard let store = WKContentRuleListStore.default() else { return nil }
+        if let existing = try? await store.contentRuleList(forIdentifier: ruleIdentifier) {
+            cachedRuleList = existing
+            return existing
+        }
+        if let compiled = try? await store.compileContentRuleList(
+            forIdentifier: ruleIdentifier,
+            encodedContentRuleList: rulesJSON
+        ) {
+            cachedRuleList = compiled
+            return compiled
+        }
+        return nil
+    }
+
+    static func removeHTMLComments(from root: Node) {
+        var queue: [Node] = [root]
+        var comments: [Node] = []
+        while let current = queue.popLast() {
+            if current is Comment {
+                comments.append(current)
+            } else {
+                queue.append(contentsOf: current.getChildNodes())
+            }
+        }
+        for c in comments {
+            try? c.remove()
+        }
+    }
+
+    /// Loop-strips `</style`, `<style`, and `@import` until fixed point so nested payloads like `</sty</stylele>` never escape `<style>`.
+    static func sanitizeCSS(_ css: String) -> String {
+        var current = css
+        for _ in 0..<16 {
+            let next = current
+                .replacingOccurrences(of: "</style", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: "<style", with: "", options: .caseInsensitive)
+                .replacingOccurrences(of: "@import", with: "/*blocked*/", options: .caseInsensitive)
+            if next == current { break }
+            current = next
+        }
+        return current
+    }
+
+    /// DOM-based sanitizer for zero-JS HTML fragments (preserves `{{token}}` placeholders and `data:image/` URIs).
+    static func sanitizeStaticFragment(_ rawHTML: String) -> String {
+        guard let doc = try? SwiftSoup.parseBodyFragment(rawHTML) else {
+            return rawHTML
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+        }
+        removeHTMLComments(from: doc)
+        _ = try? doc.select("script, noscript, iframe, object, embed, applet, frame, frameset, meta, link, base, form").remove()
+        if let allElements = try? doc.getAllElements() {
+            for el in allElements.array() {
+                guard let attrs = el.getAttributes() else { continue }
+                var toRemove: [String] = []
+                for attr in attrs {
+                    let key = attr.getKey().lowercased()
+                    let val = attr.getValue().trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if key.hasPrefix("on") || key == "srcdoc" || key == "ping" {
+                        toRemove.append(attr.getKey())
+                    } else if ["src", "href", "xlink:href", "action", "formaction", "poster", "background"].contains(key) {
+                        if val.hasPrefix("javascript:")
+                            || val.hasPrefix("vbscript:")
+                            || val.hasPrefix("http://")
+                            || val.hasPrefix("https://")
+                            || val.hasPrefix("ws://")
+                            || val.hasPrefix("wss://")
+                            || val.hasPrefix("ftp://")
+                            || val.hasPrefix("file://")
+                            || val.hasPrefix("//") {
+                            toRemove.append(attr.getKey())
+                        } else if val.hasPrefix("data:") && !val.hasPrefix("data:image/") {
+                            toRemove.append(attr.getKey())
+                        }
+                    }
+                }
+                for k in toRemove {
+                    _ = try? el.removeAttr(k)
+                }
+            }
+        }
+        return (try? doc.body()?.html()) ?? ""
+    }
+}
+
+struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
+    let rawHTML: String
+    let palette: AppSkinPalette
+    let isDark: Bool
+    var onReady: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onReady: onReady)
@@ -756,7 +862,10 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
-        if let cached = Self.cachedOfflineRuleList {
+        config.userContentController.addUserScript(
+            WKUserScript(source: OfflineHTMLSandbox.disableWebRTCScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+        if let cached = OfflineHTMLSandbox.cachedRuleList {
             config.userContentController.add(cached)
         }
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -773,35 +882,17 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         context.coordinator.attach(webView: webView)
 
         let wrapped = Self.buildSandboxedDocument(rawHTML: rawHTML, palette: palette, isDark: isDark)
-        if Self.cachedOfflineRuleList != nil {
+        if OfflineHTMLSandbox.cachedRuleList != nil {
             webView.loadHTMLString(wrapped, baseURL: nil)
         } else {
             Task { @MainActor in
-                if let ruleList = await Self.ensureOfflineRuleList() {
+                if let ruleList = await OfflineHTMLSandbox.ensureRuleList() {
                     webView.configuration.userContentController.add(ruleList)
                 }
                 webView.loadHTMLString(wrapped, baseURL: nil)
             }
         }
         return webView
-    }
-
-    @MainActor
-    private static func ensureOfflineRuleList() async -> WKContentRuleList? {
-        if let cached = cachedOfflineRuleList { return cached }
-        guard let store = WKContentRuleListStore.default() else { return nil }
-        if let existing = try? await store.contentRuleList(forIdentifier: offlineRuleIdentifier) {
-            cachedOfflineRuleList = existing
-            return existing
-        }
-        if let compiled = try? await store.compileContentRuleList(
-            forIdentifier: offlineRuleIdentifier,
-            encodedContentRuleList: offlineRulesJSON
-        ) {
-            cachedOfflineRuleList = compiled
-            return compiled
-        }
-        return nil
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -972,15 +1063,21 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         // Full HTML documents from third-party/AI splash bundles often include their own
         // `<meta name="viewport">` without `viewport-fit=cover`. Inject into `<head>` cleanly
         // instead of nesting `<html>` inside `<body>`, so the animation fills under status bar & home indicator.
-        let lower = resolvedBody.lowercased()
-        if lower.contains("<html") || lower.contains("<!doctype") {
-            // Parse with HTML5 DOM parser so tricks like `<title><head></title>` cannot trap CSP outside `<head>`.
+        let strippedForDetection = resolvedBody.replacingOccurrences(
+            of: #"(?s)<!--.*?-->"#,
+            with: "",
+            options: .regularExpression
+        )
+        if strippedForDetection.range(of: #"(?i)<\s*(?:!doctype|html|head)\b"#, options: .regularExpression) != nil {
+            // Parse with HTML5 DOM parser and strip comments so tricks like `<!-- <head> -->` or `<title><head></title>` cannot trap CSP.
             if let parsed = try? SwiftSoup.parse(resolvedBody) {
+                OfflineHTMLSandbox.removeHTMLComments(from: parsed)
+                _ = try? parsed.select("base, link").remove()
                 if let metas = try? parsed.select("meta") {
                     for meta in metas.array() {
                         let httpEquiv = ((try? meta.attr("http-equiv")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                         let nameAttr = ((try? meta.attr("name")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        if httpEquiv == "content-security-policy" || nameAttr == "viewport" {
+                        if httpEquiv == "content-security-policy" || httpEquiv == "refresh" || nameAttr == "viewport" {
                             try? meta.remove()
                         }
                     }
@@ -994,6 +1091,8 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
             }
         }
 
+        let cleanFragment = strippedForDetection
+
         return """
         <!doctype html>
         <html lang="zh-CN">
@@ -1001,7 +1100,7 @@ struct SplashHTMLSandboxRepresentable: UIViewRepresentable {
         \(injectedHeadTags)
         </head>
         <body>
-        \(resolvedBody)
+        \(cleanFragment)
         </body>
         </html>
         """

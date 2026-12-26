@@ -50,6 +50,10 @@ struct LocalMOBIProvider: Sendable {
             if didAccess { sourceURL.stopAccessingSecurityScopedResource() }
         }
 
+        let fileSize = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard fileSize <= 128 * 1024 * 1024 else {
+            throw BookProviderError.invalidEPUB("MOBI/AZW3 文件超过 128 MB 安全导入上限")
+        }
         let fileData = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
         let fallbackTitle = sourceURL.deletingPathExtension().lastPathComponent
         let parsed = try Self.parse(data: fileData, fallbackTitle: fallbackTitle)
@@ -244,13 +248,17 @@ struct LocalMOBIProvider: Sendable {
         // Bound total decompressed size at 64 MB to protect mobile RAM from malformed inputs.
         let maxDecompressedBytes = 64 * 1024 * 1024
         for idx in firstTextIdx...lastTextIdx {
+            let remainingBudget = maxDecompressedBytes - rawTextData.count
+            guard remainingBudget > 0 else { break }
             guard let rec = recordSlice(at: idx) else { continue }
             let trimmed = stripTrailingEntries(rec, extraDataFlags: extraDataFlags)
-            let chunk: Data = (compression == 2) ? decompressPalmDOC(trimmed) : trimmed
-            if rawTextData.count + chunk.count > maxDecompressedBytes {
+            let chunk: Data = (compression == 2)
+                ? decompressPalmDOC(trimmed, maxOutputBytes: remainingBudget)
+                : trimmed.prefix(remainingBudget)
+            rawTextData.append(chunk)
+            if rawTextData.count >= maxDecompressedBytes {
                 break
             }
-            rawTextData.append(chunk)
         }
 
         guard let decodedHTML = decodeString(rawTextData, encodingCode: textEncodingCode),
@@ -290,40 +298,46 @@ struct LocalMOBIProvider: Sendable {
 
     // MARK: - PalmDOC LZ77 Decompression & Trailing Entry Stripping
 
-    static func decompressPalmDOC(_ input: Data) -> Data {
+    static func decompressPalmDOC(_ input: Data, maxOutputBytes: Int = 64 * 1024 * 1024) -> Data {
+        guard !input.isEmpty, maxOutputBytes > 0 else { return Data() }
         var output = Data()
-        output.reserveCapacity(min(input.count * 2, 16_384))
-        let bytes = [UInt8](input)
-        var i = 0
-        let n = bytes.count
+        output.reserveCapacity(min(min(input.count * 2, 16_384), maxOutputBytes))
 
-        while i < n {
-            let b = bytes[i]
-            i += 1
-            if b == 0x00 || (b >= 0x09 && b <= 0x7F) {
-                output.append(b)
-            } else if b >= 0x01 && b <= 0x08 {
-                let count = min(Int(b), n - i)
-                if count > 0 {
-                    output.append(contentsOf: bytes[i..<(i + count)])
-                    i += count
-                }
-            } else if b >= 0x80 && b <= 0xBF {
-                guard i < n else { break }
-                let next = bytes[i]
+        input.withUnsafeBytes { rawBuf in
+            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
+            var i = 0
+            let n = rawBuf.count
+
+            while i < n && output.count < maxOutputBytes {
+                let b = ptr[i]
                 i += 1
-                let combined = (Int(b) << 8) | Int(next)
-                let distance = (combined >> 3) & 0x07FF
-                let length = (combined & 0x07) + 3
-                guard distance > 0, distance <= output.count else { continue }
-                for _ in 0..<length {
-                    let srcIdx = output.count - distance
-                    output.append(output[srcIdx])
+                if b == 0x00 || (b >= 0x09 && b <= 0x7F) {
+                    output.append(b)
+                } else if b >= 0x01 && b <= 0x08 {
+                    let count = min(min(Int(b), n - i), maxOutputBytes - output.count)
+                    if count > 0 {
+                        output.append(ptr + i, count: count)
+                        i += count
+                    }
+                } else if b >= 0x80 && b <= 0xBF {
+                    guard i < n else { break }
+                    let next = ptr[i]
+                    i += 1
+                    let combined = (Int(b) << 8) | Int(next)
+                    let distance = (combined >> 3) & 0x07FF
+                    let length = min((combined & 0x07) + 3, maxOutputBytes - output.count)
+                    guard distance > 0, distance <= output.count, length > 0 else { continue }
+                    for _ in 0..<length {
+                        let srcIdx = output.count - distance
+                        output.append(output[srcIdx])
+                    }
+                } else {
+                    // 0xC0...0xFF: space + (byte ^ 0x80)
+                    output.append(0x20)
+                    if output.count < maxOutputBytes {
+                        output.append(b ^ 0x80)
+                    }
                 }
-            } else {
-                // 0xC0...0xFF: space + (byte ^ 0x80)
-                output.append(0x20)
-                output.append(b ^ 0x80)
             }
         }
         return output

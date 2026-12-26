@@ -66,7 +66,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     deinit {
-        if ownsEphemeralDiskCacheDirectory {
+        if ownsEphemeralDiskCacheDirectory, FileManager.default.fileExists(atPath: diskCacheDirectory.path) {
             try? FileManager.default.removeItem(at: diskCacheDirectory)
         }
     }

@@ -95,8 +95,8 @@ enum SeriesUniverseKnowledgeService {
         var sharedCodex: [SeriesSharedWorldbuilding] = []
         var sharedClues: [SeriesSharedClue] = []
 
-        for siblingID in siblingIDs {
-            guard let sibling = booksByID[siblingID] else { continue }
+        for siblingID in siblingIDs where !PrivateBookshelfStore.shared.isPrivate(siblingID) {
+            guard let sibling = booksByID[siblingID], sibling.isInBookshelf else { continue }
             siblingTitles.append(sibling.title)
             let ceiling = max(0, sibling.currentChapterIndex)
 
@@ -175,8 +175,8 @@ enum SeriesUniverseKnowledgeService {
             collectionStore: collectionStore,
             memoryStore: memoryStore
         )
-        for siblingID in siblingIDs {
-            guard let sibling = booksByID[siblingID] else { continue }
+        for siblingID in siblingIDs where !PrivateBookshelfStore.shared.isPrivate(siblingID) {
+            guard let sibling = booksByID[siblingID], sibling.isInBookshelf else { continue }
             let ceiling = max(0, sibling.currentChapterIndex)
             let readSiblingClues = clueStore.clues(for: siblingID)
                 .filter { $0.status == .pending && $0.chapterIndex <= ceiling }
@@ -347,7 +347,8 @@ struct SeriesUniverseSharedArchiveCard: View {
             )
             return
         }
-        let allBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        let allBooks = ((try? modelContext.fetch(FetchDescriptor<Book>())) ?? [])
+            .filter { $0.isInBookshelf && !PrivateBookshelfStore.shared.isPrivate($0.id) }
         snapshot = SeriesUniverseKnowledgeService.loadSnapshot(
             for: book.id,
             books: allBooks,

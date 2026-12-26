@@ -588,22 +588,7 @@ enum BookDetailHTMLTemplateRenderer {
     }
 
     static func stripUnsafeMarkup(from html: String) -> String {
-        var cleaned = html.replacingOccurrences(
-            of: #"(?is)<(script|iframe|object|embed|meta|link|base)\b[^>]*>(?:.*?</\1>)?"#,
-            with: "",
-            options: .regularExpression
-        )
-        cleaned = cleaned.replacingOccurrences(
-            of: #"(?is)</?(script|iframe|object|embed|meta|link|base)\b[^>]*>"#,
-            with: "",
-            options: .regularExpression
-        )
-        cleaned = cleaned.replacingOccurrences(
-            of: #"(?i)\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#,
-            with: "",
-            options: .regularExpression
-        )
-        return cleaned
+        OfflineHTMLSandbox.sanitizeStaticFragment(html)
     }
 
     static func buildSandboxedDocument(
@@ -641,10 +626,7 @@ enum BookDetailHTMLTemplateRenderer {
             body = body.replacingOccurrences(of: token, with: value)
         }
 
-        let safeCSS = stripUnsafeMarkup(from: css)
-            .replacingOccurrences(of: "</style", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "<style", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "@import", with: "/*blocked*/", options: .caseInsensitive)
+        let safeCSS = OfflineHTMLSandbox.sanitizeCSS(stripUnsafeMarkup(from: css))
         let htmlClass = isDark ? " class=\"dark\"" : ""
 
         return """

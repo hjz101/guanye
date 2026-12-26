@@ -862,11 +862,9 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
 
     static func buildSandboxedDocument(for request: RenderRequest) -> String {
         let safeBody = request.snapshot.interpolateHTML(
-            JournalWidgetStore.stripScriptTags(from: request.htmlTemplate)
+            OfflineHTMLSandbox.sanitizeStaticFragment(request.htmlTemplate)
         )
-        let safeCSS = request.cssTemplate
-            .replacingOccurrences(of: "</style", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "@import", with: "/*blocked*/", options: .caseInsensitive)
+        let safeCSS = OfflineHTMLSandbox.sanitizeCSS(request.cssTemplate)
 
         let ringTrack = request.isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.10)"
         let barMuted = request.isDark ? "rgba(255,255,255,0.20)" : "rgba(0,0,0,0.14)"

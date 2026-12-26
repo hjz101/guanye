@@ -324,6 +324,9 @@ enum LegadoNetwork {
         guard let targetURL = resolveURL(interpolatedURL, baseUrl: baseUrl) else {
             throw BookProviderError.networkError("无效的请求地址：\(interpolatedURL)")
         }
+        guard WebArticleImporter.isAllowedBookSourceURL(targetURL, sourceBaseURL: sourceKey.isEmpty ? baseUrl : sourceKey) else {
+            throw BookProviderError.networkError("已拦截不安全的本地回环或跨源内网请求：\(targetURL.host ?? "")")
+        }
 
         var request = URLRequest(url: targetURL)
         request.httpShouldHandleCookies = false
@@ -469,6 +472,10 @@ enum LegadoNetwork {
             // never carry a host-only cookie to a redirected host or a different path.
             redirected.setValue(nil, forHTTPHeaderField: "Cookie")
             if let url = request.url {
+                guard WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceKey.isEmpty ? initialURL.absoluteString : sourceKey) else {
+                    completionHandler(nil)
+                    return
+                }
                 let initialPort = initialURL.port ?? (initialURL.scheme?.lowercased() == "https" ? 443 : 80)
                 let targetPort = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
                 let sameOrigin = initialURL.scheme?.lowercased() == url.scheme?.lowercased()

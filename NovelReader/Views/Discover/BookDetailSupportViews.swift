@@ -213,6 +213,9 @@ private struct BookDetailOfflineWebView: UIViewRepresentable {
         prefs.allowsContentJavaScript = false
         config.defaultWebpagePreferences = prefs
         config.websiteDataStore = .nonPersistent()
+        if let cached = OfflineHTMLSandbox.cachedRuleList {
+            config.userContentController.add(cached)
+        }
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -228,7 +231,17 @@ private struct BookDetailOfflineWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {
         guard context.coordinator.lastLoadedHTML != htmlDocument else { return }
         context.coordinator.lastLoadedHTML = htmlDocument
-        uiView.loadHTMLString(htmlDocument, baseURL: nil)
+        let doc = htmlDocument
+        if OfflineHTMLSandbox.cachedRuleList != nil {
+            uiView.loadHTMLString(doc, baseURL: nil)
+        } else {
+            Task { @MainActor in
+                if let rules = await OfflineHTMLSandbox.ensureRuleList() {
+                    uiView.configuration.userContentController.add(rules)
+                }
+                uiView.loadHTMLString(doc, baseURL: nil)
+            }
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -254,8 +267,6 @@ private struct BookDetailOfflineWebView: UIViewRepresentable {
 enum BookDetailUseWebIntroHelper {
     private static let openTagRegex = try? NSRegularExpression(pattern: #"(?i)<\s*useweb\b[^>]*>"#)
     private static let closeTagRegex = try? NSRegularExpression(pattern: #"(?i)</\s*useweb\s*>"#)
-    private static let scriptBlockRegex = try? NSRegularExpression(pattern: #"(?is)<\s*script\b[^>]*>[\s\S]*?</\s*script\s*>"#)
-    private static let inlineEventRegex = try? NSRegularExpression(pattern: #"(?i)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#)
 
     static func isUseWeb(_ raw: String) -> Bool {
         raw.range(of: "<useweb", options: [.caseInsensitive]) != nil
@@ -269,13 +280,7 @@ enum BookDetailUseWebIntroHelper {
         if let close = closeTagRegex {
             html = close.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
         }
-        if let script = scriptBlockRegex {
-            html = script.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
-        }
-        if let events = inlineEventRegex {
-            html = events.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
-        }
-        return html.trimmingCharacters(in: .whitespacesAndNewlines)
+        return OfflineHTMLSandbox.sanitizeStaticFragment(html).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func plainText(from raw: String) -> String {
@@ -364,6 +369,9 @@ private struct AutoSizingOfflineIntroWebView: UIViewRepresentable {
         prefs.allowsContentJavaScript = false
         config.defaultWebpagePreferences = prefs
         config.websiteDataStore = .nonPersistent()
+        if let cached = OfflineHTMLSandbox.cachedRuleList {
+            config.userContentController.add(cached)
+        }
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -379,7 +387,17 @@ private struct AutoSizingOfflineIntroWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {
         guard context.coordinator.lastLoadedHTML != htmlDocument else { return }
         context.coordinator.lastLoadedHTML = htmlDocument
-        uiView.loadHTMLString(htmlDocument, baseURL: nil)
+        let doc = htmlDocument
+        if OfflineHTMLSandbox.cachedRuleList != nil {
+            uiView.loadHTMLString(doc, baseURL: nil)
+        } else {
+            Task { @MainActor in
+                if let rules = await OfflineHTMLSandbox.ensureRuleList() {
+                    uiView.configuration.userContentController.add(rules)
+                }
+                uiView.loadHTMLString(doc, baseURL: nil)
+            }
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {

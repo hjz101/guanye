@@ -177,7 +177,11 @@ struct LegadoWebViewSheet: View {
                 var urlRequest = URLRequest(url: url, timeoutInterval: 25)
                 urlRequest.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
                 let maxImportBytes = 10 * 1024 * 1024
-                let (bytes, response) = try await URLSession.shared.bytes(for: urlRequest)
+                let redirectDelegate = WebArticleImporter.SafeRedirectDelegate()
+                let (bytes, response) = try await URLSession.shared.bytes(for: urlRequest, delegate: redirectDelegate)
+                if redirectDelegate.didBlockRedirect {
+                    throw BookProviderError.parseError("书源地址重定向至不安全的本地或私网目标")
+                }
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw BookProviderError.parseError("服务器返回状态码 \(http.statusCode)")
                 }
@@ -371,7 +375,18 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping @MainActor (Bool) -> Void
         ) {
-            completionHandler(true)
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+                  var presenter = scene.windows.first(where: \.isKeyWindow)?.rootViewController else {
+                completionHandler(false)
+                return
+            }
+            while let presented = presenter.presentedViewController {
+                presenter = presented
+            }
+            let alert = UIAlertController(title: "网页确认", message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+            presenter.present(alert, animated: true)
         }
     }
 }

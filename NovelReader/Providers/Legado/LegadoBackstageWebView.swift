@@ -173,9 +173,11 @@ final class LegadoBackstageWebView: NSObject, WKNavigationDelegate {
     }
 
     private func run(request: URLRequest, timeoutSeconds: Double) async throws -> LegadoHTTPResponse {
-        guard let reqScheme = request.url?.scheme?.lowercased(),
-              reqScheme == "http" || reqScheme == "https" else {
-            throw BookProviderError.networkError("已拦截不安全的非 HTTP(S) 后台网页请求")
+        guard let reqURL = request.url,
+              let reqScheme = reqURL.scheme?.lowercased(),
+              (reqScheme == "http" || reqScheme == "https"),
+              WebArticleImporter.isAllowedBookSourceURL(reqURL, sourceBaseURL: sourceKey) else {
+            throw BookProviderError.networkError("已拦截不安全的非公网或非 HTTP(S) 后台网页请求")
         }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -219,7 +221,11 @@ final class LegadoBackstageWebView: NSObject, WKNavigationDelegate {
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
-        if scheme == "http" || scheme == "https" || scheme == "about" {
+        if scheme == "about" {
+            decisionHandler(.allow)
+        } else if (scheme == "http" || scheme == "https"),
+                  let navURL = navigationAction.request.url,
+                  WebArticleImporter.isAllowedBookSourceURL(navURL, sourceBaseURL: sourceKey) {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)

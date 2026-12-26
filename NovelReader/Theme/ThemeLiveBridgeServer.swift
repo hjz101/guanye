@@ -59,13 +59,9 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
     private var advertisedHost = "127.0.0.1"
     private var generation = UUID()
     private var connections: [ObjectIdentifier: ConnectionState] = [:]
+    var onLockout: (@Sendable () -> Void)?
 
-    private struct ParsedHeader {
-        let method: String
-        let target: String
-        let fields: [String: String]
-        let contentLength: Int
-    }
+    private typealias ParsedHeader = WiFiTransferServer.Header
 
     private final class ConnectionState: @unchecked Sendable {
         let connection: NWConnection
@@ -95,7 +91,7 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
             stopOnQueue()
             failedAuthAttempts = 0
             sessionToken = String(format: "%06d", Int.random(in: 100_000...999_999))
-            advertisedHost = Self.localWiFiIPv4Address() ?? "127.0.0.1"
+            advertisedHost = WiFiTransferServer.localWiFiIPv4Address() ?? "127.0.0.1"
             listen(preferredPort: preferredPort, session: generation, onReady: onReady)
         }
     }
@@ -123,7 +119,8 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
     ) {
         do {
             let nwPort: NWEndpoint.Port = preferredPort == 0 ? .any : (NWEndpoint.Port(rawValue: preferredPort) ?? .any)
-            let created = try NWListener(using: .tcp, on: nwPort)
+            let params = WiFiTransferServer.makeLANParameters(advertisedHost: advertisedHost, port: nwPort)
+            let created = try NWListener(using: params, on: nwPort)
             listener = created
             created.stateUpdateHandler = { [weak self, weak created] state in
                 guard let self, let created, self.generation == session, self.listener === created else { return }
@@ -208,11 +205,20 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
                         return
                     }
                     guard let headerText = String(data: state.headerData[..<sep.lowerBound], encoding: .utf8),
-                          let parsed = Self.parseHTTPHeader(headerText) else {
+                          let parsed = WiFiTransferServer.parseHTTPHeader(headerText) else {
                         self.send(Response.error("无效 HTTP 请求", status: "400 Bad Request"), on: state)
                         return
                     }
-                    guard parsed.fields["origin"] == nil else {
+                    guard self.isAllowedHost(parsed.fields["host"]) else {
+                        self.send(Response.error("禁止的 Host", status: "403 Forbidden"), on: state)
+                        return
+                    }
+                    // Reject browser cross-site / subresource probes (`Origin` or `Sec-Fetch-*`) before touching `failedAuthAttempts`
+                    // so embedded `<img>` tags on random web pages can never trigger a 5-hit lockout DoS.
+                    guard parsed.fields["origin"] == nil,
+                          parsed.fields["sec-fetch-mode"] == nil,
+                          parsed.fields["sec-fetch-dest"] == nil,
+                          parsed.fields["sec-fetch-site"] == nil else {
                         self.send(Response.error("禁止浏览器跨域访问", status: "403 Forbidden"), on: state)
                         return
                     }
@@ -224,15 +230,13 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
                             on: state
                         )
                         if lockedOut {
+                            let callback = self.onLockout
                             self.stopOnQueue()
+                            callback?()
                         }
                         return
                     }
                     self.failedAuthAttempts = 0
-                    guard self.isAllowedHost(parsed.fields["host"]) else {
-                        self.send(Response.error("禁止的 Host", status: "403 Forbidden"), on: state)
-                        return
-                    }
                     guard parsed.contentLength >= 0, parsed.contentLength <= self.maxBodyBytes else {
                         self.send(Response.error("请求体超过 16MB 限制", status: "413 Payload Too Large"), on: state)
                         return
@@ -318,9 +322,17 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
         guard let rawHost = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawHost.isEmpty else {
             return false
         }
-        let hostOnly = rawHost.split(separator: ":").first.map(String.init) ?? rawHost
-        let allowed: Set<String> = [advertisedHost.lowercased(), "127.0.0.1", "localhost"]
-        return allowed.contains(hostOnly)
+        let adv = advertisedHost.lowercased()
+        let allowedWithPort: Set<String> = [
+            "\(adv):\(port)",
+            "127.0.0.1:\(port)",
+            "localhost:\(port)",
+            "[::1]:\(port)",
+            adv,
+            "127.0.0.1",
+            "localhost"
+        ]
+        return allowedWithPort.contains(rawHost)
     }
 
     static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
@@ -330,49 +342,6 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
         var diff: UInt8 = 0
         for i in 0..<ab.count { diff |= ab[i] ^ bb[i] }
         return diff == 0
-    }
-
-    private static func parseHTTPHeader(_ raw: String) -> ParsedHeader? {
-        let lines = raw.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 2 else { return nil }
-        let method = String(parts[0]).uppercased()
-        let target = String(parts[1])
-        var fields: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
-            let val = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-            fields[key] = val
-        }
-        let contentLength = Int(fields["content-length"] ?? "0") ?? -1
-        return ParsedHeader(method: method, target: target, fields: fields, contentLength: contentLength)
-    }
-
-    static func localWiFiIPv4Address() -> String? {
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
-        defer { freeifaddrs(ifaddr) }
-        var fallback: String?
-        var cursor: UnsafeMutablePointer<ifaddrs>? = first
-        while let current = cursor {
-            defer { cursor = current.pointee.ifa_next }
-            let flags = Int32(current.pointee.ifa_flags)
-            guard (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING),
-                  (flags & IFF_LOOPBACK) == 0,
-                  let addr = current.pointee.ifa_addr,
-                  addr.pointee.sa_family == UInt8(AF_INET) else { continue }
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else {
-                continue
-            }
-            let ip = String(cString: host)
-            let name = String(cString: current.pointee.ifa_name)
-            if name == "en0" { return ip }
-            if name == "en1", fallback == nil { fallback = ip }
-        }
-        return fallback
     }
 }
 
@@ -406,6 +375,14 @@ final class ThemeLiveBridgeCoordinator {
                     return ThemeLiveBridgeServer.Response.error("服务已关闭", status: "503 Service Unavailable")
                 }
                 return self.handle(request, themeManager: self.boundThemeManager ?? .shared)
+            }
+        }
+        srv.onLockout = { [weak self, weak srv] in
+            Task { @MainActor in
+                guard let self, self.server === srv else { return }
+                self.lastError = "配对码连续错误次数过多，联调服务已自动关闭"
+                self.appendEvent(action: "安全熔断", detail: "连续鉴权失败，已自动关闭联调端口", isError: true)
+                self.stop()
             }
         }
         server = srv
@@ -468,6 +445,7 @@ final class ThemeLiveBridgeCoordinator {
                 "ok": true,
                 "appearanceMode": themeManager.appearanceMode.rawValue,
                 "pack": packObj,
+                "referencedAssets": Array(themeManager.activePack.referencedAssetFilenames).sorted(),
                 "customPackIDs": themeManager.customPacks.map(\.id)
             ])
 

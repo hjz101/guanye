@@ -166,10 +166,16 @@ final class NearbyPeerTransferService: NSObject {
     private var advertiser: MCNearbyServiceAdvertiser?
     private var browser: MCNearbyServiceBrowser?
     private var peerMap: [String: MCPeerID] = [:]
+    private struct ApprovedTransferExpectation: Sendable {
+        let safeFileName: String
+        let byteCount: Int
+    }
+
     private var pendingInvitationHandler: SendableInvitationHandlerBox?
+    private var pendingInSessionPeer: MCPeerID?
     private var pendingOfferPeerKey: String?
     private var pendingOutgoingByPeerKey: [String: PendingOutgoingTransfer] = [:]
-    private var approvedIncomingPeerKeys: Set<String> = []
+    private var approvedIncomingByPeerKey: [String: ApprovedTransferExpectation] = [:]
 
     func startSession(displayName: String = UIDevice.current.name) {
         stopSession()
@@ -202,6 +208,7 @@ final class NearbyPeerTransferService: NSObject {
     }
 
     func stopSession() {
+        pendingInvitationHandler?.call(false, nil)
         advertiser?.stopAdvertisingPeer()
         browser?.stopBrowsingForPeers()
         session?.disconnect()
@@ -212,6 +219,10 @@ final class NearbyPeerTransferService: NSObject {
         discoveredPeers = []
         pendingOffer = nil
         pendingInvitationHandler = nil
+        pendingInSessionPeer = nil
+        pendingOfferPeerKey = nil
+        pendingOutgoingByPeerKey.removeAll()
+        approvedIncomingByPeerKey.removeAll()
         isDiscoverable = false
         isBrowsing = false
         statusMessage = "已关闭近场快传"
@@ -234,19 +245,22 @@ final class NearbyPeerTransferService: NSObject {
         )
         let context = try NearbyTransferSecurity.encodeEnvelope(envelope)
 
+        pendingOutgoingByPeerKey[peerIDKey] = PendingOutgoingTransfer(
+            peerID: targetPeer,
+            peerKey: peerIDKey,
+            url: url,
+            safeName: safeName
+        )
         if !session.connectedPeers.contains(targetPeer) {
-            pendingOutgoingByPeerKey[peerIDKey] = PendingOutgoingTransfer(
-                peerID: targetPeer,
-                peerKey: peerIDKey,
-                url: url,
-                safeName: safeName
-            )
             browser?.invitePeer(targetPeer, to: session, withContext: context, timeout: 25)
             statusMessage = "已向「\(targetPeer.displayName)」发起加密传输请求…"
             return
         }
 
-        dispatchResource(url: url, safeName: safeName, to: targetPeer, via: session)
+        let offerMsg: [String: String] = ["op": "offer", "contextBase64": context.base64EncodedString()]
+        let msgData = try JSONSerialization.data(withJSONObject: offerMsg)
+        try session.send(msgData, toPeers: [targetPeer], with: .reliable)
+        statusMessage = "已向「\(targetPeer.displayName)」请求发送《\(safeName)》，等待对方确认…"
     }
 
     private func dispatchResource(url: URL, safeName: String, to targetPeer: MCPeerID, via session: MCSession) {
@@ -277,26 +291,43 @@ final class NearbyPeerTransferService: NSObject {
     }
 
     func acceptPendingOffer() {
-        guard let handler = pendingInvitationHandler, let session else {
+        guard let session, let offer = pendingOffer else {
             pendingOffer = nil
             pendingOfferPeerKey = nil
+            pendingInSessionPeer = nil
             return
         }
         let senderKey = pendingOfferPeerKey ?? ""
-        let name = pendingOffer?.safeFileName ?? "文件"
+        let name = offer.safeFileName
         if !senderKey.isEmpty {
-            approvedIncomingPeerKeys.insert(senderKey)
+            approvedIncomingByPeerKey[senderKey] = ApprovedTransferExpectation(
+                safeFileName: offer.safeFileName,
+                byteCount: offer.envelope.byteCount
+            )
         }
+        let handler = pendingInvitationHandler
+        let inSessionPeer = pendingInSessionPeer
         pendingInvitationHandler = nil
+        pendingInSessionPeer = nil
         pendingOffer = nil
         pendingOfferPeerKey = nil
-        handler.call(true, session)
+        if let handler {
+            handler.call(true, session)
+        } else if let inSessionPeer,
+                  let ack = try? JSONSerialization.data(withJSONObject: ["op": "accept"]) {
+            try? session.send(ack, toPeers: [inSessionPeer], with: .reliable)
+        }
         statusMessage = "已同意接收《\(name)》，正在加密传输…"
     }
 
     func declinePendingOffer() {
         pendingInvitationHandler?.call(false, nil)
+        if let session, let inSessionPeer = pendingInSessionPeer,
+           let nack = try? JSONSerialization.data(withJSONObject: ["op": "decline"]) {
+            try? session.send(nack, toPeers: [inSessionPeer], with: .reliable)
+        }
         pendingInvitationHandler = nil
+        pendingInSessionPeer = nil
         pendingOffer = nil
         pendingOfferPeerKey = nil
         statusMessage = "已拒绝该近场传输请求"
@@ -333,7 +364,7 @@ extension NearbyPeerTransferService: MCSessionDelegate {
                 self.statusMessage = "正在连接「\(name)」…"
             case .notConnected:
                 self.pendingOutgoingByPeerKey.removeValue(forKey: key)
-                self.approvedIncomingPeerKeys.remove(key)
+                self.approvedIncomingByPeerKey.removeValue(forKey: key)
                 self.statusMessage = "已断开与「\(name)」的连接"
             @unknown default:
                 break
@@ -341,14 +372,65 @@ extension NearbyPeerTransferService: MCSessionDelegate {
         }
     }
 
-    nonisolated func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {}
+    nonisolated func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
+        guard data.count <= 16 * 1024,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              let op = json["op"] else { return }
+        let peerBox = SendablePeerBox(peerID)
+        Task { @MainActor in
+            let key = peerBox.peerKey
+            switch op {
+            case "offer":
+                guard self.pendingOffer == nil,
+                      let b64 = json["contextBase64"],
+                      let ctxData = Data(base64Encoded: b64),
+                      let envelope = try? NearbyTransferSecurity.decodeEnvelope(ctxData) else {
+                    if let activeSession = self.session,
+                       let busy = try? JSONSerialization.data(withJSONObject: ["op": "decline"]) {
+                        try? activeSession.send(busy, toPeers: [peerBox.peerID], with: .reliable)
+                    }
+                    return
+                }
+                let safeName = NearbyTransferSecurity.sanitizeFileName(envelope.fileName)
+                self.pendingInSessionPeer = peerBox.peerID
+                self.pendingOfferPeerKey = key
+                self.pendingOffer = PendingIncomingOffer(
+                    senderName: peerBox.displayName,
+                    envelope: envelope,
+                    safeFileName: safeName
+                )
+            case "accept":
+                if let queued = self.pendingOutgoingByPeerKey.removeValue(forKey: key),
+                   let activeSession = self.session {
+                    self.dispatchResource(url: queued.url, safeName: queued.safeName, to: queued.peerID, via: activeSession)
+                }
+            case "decline":
+                self.pendingOutgoingByPeerKey.removeValue(forKey: key)
+                self.statusMessage = "「\(peerBox.displayName)」拒绝了传输请求"
+            default:
+                break
+            }
+        }
+    }
 
     nonisolated func session(_ session: MCSession, didReceive stream: InputStream, withName streamName: String, fromPeer peerID: MCPeerID) {}
 
     nonisolated func session(_ session: MCSession, didStartReceivingResourceWithName resourceName: String, fromPeer peerID: MCPeerID, with progress: Progress) {
+        if progress.totalUnitCount > Int64(NearbyTransferSecurity.maxTransferBytes) {
+            progress.cancel()
+            return
+        }
         let safeName = NearbyTransferSecurity.sanitizeFileName(resourceName)
         let senderName = peerID.displayName
+        let senderKey = "\(peerID.displayName)#\(peerID.hash)"
+        let progressRef = progress
         Task { @MainActor in
+            guard let expected = self.approvedIncomingByPeerKey[senderKey],
+                  expected.safeFileName == safeName else {
+                progressRef.cancel()
+                self.statusMessage = "已拦截来自「\(senderName)」的未授权或文件名不匹配推送"
+                return
+            }
             self.statusMessage = "正在接收来自「\(senderName)」的《\(safeName)》…"
         }
     }
@@ -379,9 +461,11 @@ extension NearbyPeerTransferService: MCSessionDelegate {
             }
             try FileManager.default.copyItem(at: localURL, to: destination)
             Task { @MainActor in
-                guard self.approvedIncomingPeerKeys.remove(senderKey) != nil else {
+                guard let expected = self.approvedIncomingByPeerKey.removeValue(forKey: senderKey),
+                      expected.safeFileName == safeName,
+                      (expected.byteCount <= 0 || size <= expected.byteCount) else {
                     try? FileManager.default.removeItem(at: destination)
-                    self.statusMessage = "已拦截来自「\(senderName)」的未授权文件推送"
+                    self.statusMessage = "已拦截来自「\(senderName)」的未授权或内容篡改推送"
                     return
                 }
                 self.lastReceivedFileURL = destination
@@ -413,7 +497,12 @@ extension NearbyPeerTransferService: MCNearbyServiceAdvertiserDelegate {
         let safeName = NearbyTransferSecurity.sanitizeFileName(envelope.fileName)
         let box = SendableInvitationHandlerBox(invitationHandler)
         Task { @MainActor in
+            guard self.pendingOffer == nil else {
+                box.call(false, nil)
+                return
+            }
             self.pendingInvitationHandler = box
+            self.pendingInSessionPeer = nil
             self.pendingOfferPeerKey = senderKey
             self.pendingOffer = PendingIncomingOffer(
                 senderName: senderName,
@@ -536,7 +625,7 @@ enum NearbyProgressSyncEngine {
 
         var byExactKey: [String: Book] = [:]
         var byTitleOnly: [String: [Book]] = [:]
-        for book in books where book.isInBookshelf {
+        for book in books where book.isInBookshelf && !PrivateBookshelfStore.shared.isPrivate(book.id) {
             let key = normalizedMatchKey(title: book.title, author: book.author)
             byExactKey[key] = book
             let titleKey = book.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

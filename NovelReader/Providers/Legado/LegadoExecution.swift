@@ -83,7 +83,7 @@ enum LegadoExecutor {
     private static let executionKey = "LegadoExecution.current"
     static let workerLimit = 4
     private static func makeWorker(index: Int, generation: Int = 0) -> DispatchQueue {
-        let queue = DispatchQueue(label: "com.novelreader.legado.worker.\(index).\(generation)", qos: .userInitiated)
+        let queue = DispatchQueue(label: "com.novelreader.legado.worker.\(index).\(generation)", qos: .utility)
         queue.setSpecific(key: key, value: index)
         return queue
     }

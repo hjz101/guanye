@@ -86,7 +86,10 @@ enum KeychainHelper {
             return status == errSecSuccess || status == errSecItemNotFound ? .saved : .failure(.init(status: status, operation: .write))
         }
         let data = Data(value.utf8)
-        let status = operations.update(query, [kSecValueData as String: data])
+        let status = operations.update(query, [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ])
         if status == errSecSuccess { return .saved }
         guard status == errSecItemNotFound else { return .failure(.init(status: status, operation: .write)) }
         var insert = query

@@ -999,6 +999,7 @@ struct MainTabView: View {
         AppDiagnosticLog.shared.setPrivacyLocked(locked)
         if locked {
             ThemeLiveBridgeCoordinator.shared.stop()
+            NearbyPeerTransferService.shared.stopSession()
         }
         ingress.setLocked(locked)
         if !locked {
@@ -1132,11 +1133,27 @@ struct MainTabView: View {
                 let chapterIndex = components.queryItems?.first(where: { $0.name == "chapter" })?.value.flatMap(Int.init)
                 let paragraphIndex = components.queryItems?.first(where: { $0.name == "paragraph" })?.value.flatMap(Int.init)
                 if PrivateBookshelfStore.shared.isPrivate(book.id) {
-                    Task { @MainActor in
-                        if await PrivateBookshelfStore.shared.authenticate() {
-                            openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
-                        }
+                    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+                          var presenter = scene.windows.first(where: \.isKeyWindow)?.rootViewController else {
+                        return
                     }
+                    while let presented = presenter.presentedViewController {
+                        presenter = presented
+                    }
+                    let alert = UIAlertController(
+                        title: "打开暗格藏书",
+                        message: "该链接指向已锁定的暗格藏书，是否验证身份后打开？",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+                    alert.addAction(UIAlertAction(title: "验证身份", style: .default) { _ in
+                        Task { @MainActor in
+                            if await PrivateBookshelfStore.shared.authenticate() {
+                                openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
+                            }
+                        }
+                    })
+                    presenter.present(alert, animated: true)
                 } else {
                     openDeepLinkedBook(book, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex)
                 }

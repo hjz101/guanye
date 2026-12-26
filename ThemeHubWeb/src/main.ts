@@ -15,7 +15,62 @@ import {
 } from "./api";
 import { RESOURCE_KINDS, compressPreviewImage, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
 import { AI_DOCS, extractFirstPromptBlock, getAiDoc, renderMarkdown } from "./docs";
-import { buildCloudNotesMarkdown, renderBooklistPlaza, renderCloudWorkspace } from "./workspaceAndBooklists";
+import {
+  buildCloudNotesMarkdown,
+  buildFullCloudNotesMarkdown,
+  renderBooklistPlaza,
+  renderCloudWorkspace,
+} from "./workspaceAndBooklists";
+
+interface TurnstileApi {
+  render: (
+    container: HTMLElement | string,
+    options: {
+      sitekey: string;
+      theme?: "light" | "dark" | "auto";
+      callback?: (token: string) => void;
+      "expired-callback"?: () => void;
+      "error-callback"?: () => void;
+    }
+  ) => string;
+  remove: (widgetId: string) => void;
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
+
+let turnstileScriptPromise: Promise<TurnstileApi | null> | null = null;
+let activeTurnstileWidgetId: string | null = null;
+
+function ensureTurnstileLoaded(siteKey: string): Promise<TurnstileApi | null> {
+  if (!siteKey) return Promise.resolve(null);
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+  turnstileScriptPromise = new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src*="challenges.cloudflare.com/turnstile/v0/api.js"]'
+    );
+    if (existing) {
+      existing.addEventListener("load", () => resolve(window.turnstile ?? null), { once: true });
+      existing.addEventListener("error", () => resolve(null), { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve(window.turnstile ?? null);
+    script.onerror = () => {
+      turnstileScriptPromise = null;
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+  return turnstileScriptPromise;
+}
 
 type TabKey = "gallery" | "booklists" | "cloud" | "docs" | "favorites" | "mine" | "admin";
 
@@ -51,7 +106,16 @@ const state: {
   copiedCatalog: boolean;
   modal:
     | null
-    | { type: "auth"; step: "email" | "verify"; email: string; code: string; displayName: string; hint: string | null; busy: boolean }
+    | {
+        type: "auth";
+        step: "email" | "verify";
+        email: string;
+        code: string;
+        displayName: string;
+        turnstileToken?: string;
+        hint: string | null;
+        busy: boolean;
+      }
     | {
         type: "detail";
         theme: ThemeItem;
@@ -92,6 +156,7 @@ const state: {
         baseSkin: string;
         minAppSchema: number;
         parseNote: string | null;
+        turnstileToken?: string;
         error: string | null;
         busy: boolean;
       };
@@ -354,6 +419,15 @@ function render(): void {
   const root = document.getElementById("root");
   if (!root) return;
 
+  if (activeTurnstileWidgetId && window.turnstile) {
+    try {
+      window.turnstile.remove(activeTurnstileWidgetId);
+    } catch {
+      // ignore stale widget cleanup errors
+    }
+    activeTurnstileWidgetId = null;
+  }
+
   const q = state.query.trim().toLowerCase();
   const kindScoped = state.themes.filter((t) => state.activeKind === "all" || (t.kind ?? "theme") === state.activeKind);
   const allTags = Array.from(new Set([...PRESET_TAGS, ...kindScoped.flatMap((t) => t.tags)]));
@@ -444,6 +518,37 @@ function render(): void {
   `;
 
   bindEvents();
+  mountTurnstileWidget();
+}
+
+function mountTurnstileWidget(): void {
+  const siteKey = state.config?.turnstileSiteKey?.trim() || "";
+  if (!siteKey) return;
+  const m = state.modal;
+  const needsWidget =
+    (m?.type === "auth" && m.step === "email" && !m.busy) || (m?.type === "upload" && !m.busy);
+  if (!needsWidget || !m) return;
+  const slot = document.getElementById("turnstile-slot");
+  if (!slot) return;
+  m.turnstileToken = "";
+  void ensureTurnstileLoaded(siteKey).then((ts) => {
+    if (!ts) return;
+    const currentSlot = document.getElementById("turnstile-slot");
+    if (!currentSlot || currentSlot !== slot || state.modal !== m) return;
+    activeTurnstileWidgetId = ts.render(currentSlot, {
+      sitekey: siteKey,
+      theme: state.dark ? "dark" : "light",
+      callback: (token: string) => {
+        if (state.modal === m) m.turnstileToken = token;
+      },
+      "expired-callback": () => {
+        if (state.modal === m) m.turnstileToken = "";
+      },
+      "error-callback": () => {
+        if (state.modal === m) m.turnstileToken = "";
+      },
+    });
+  });
 }
 
 function renderGallery(filtered: ThemeItem[], allTags: string[]): string {
@@ -659,6 +764,11 @@ function renderModal(): string {
               m.step === "verify"
                 ? `<div class="field"><label>6 位数字验证码</label><input id="auth-code" value="${esc(m.code)}" maxlength="6" placeholder="123456" /></div>
                    <div class="field"><label>作者昵称（首次注册生效）</label><input id="auth-name" value="${esc(m.displayName)}" placeholder="留空默认使用邮箱前缀" /></div>`
+                : ""
+            }
+            ${
+              m.step === "email" && state.config?.turnstileSiteKey?.trim()
+                ? `<div id="turnstile-slot"></div>`
                 : ""
             }
             ${m.hint ? `<div class="notice-banner" style="margin-top:0">${esc(m.hint)}</div>` : ""}
@@ -899,6 +1009,7 @@ function renderModal(): string {
             <input id="up-previews" type="file" accept="image/*" multiple />
             ${m.previewFiles.length ? `<div class="brand-sub" style="margin-top:6px">已准备 ${m.previewFiles.length} 张 WebP（共 ${formatBytes(m.previewFiles.reduce((s, f) => s + f.size, 0))}）</div>` : ""}
           </div>
+          ${state.config?.turnstileSiteKey?.trim() ? `<div id="turnstile-slot"></div>` : ""}
           ${m.error ? `<div class="notice-banner" style="margin-top:0;color:#d93829">${esc(m.error)}</div>` : ""}
           <div class="actions-row" style="justify-content:flex-end">
             <button class="btn" id="up-cancel">取消</button>
@@ -1010,16 +1121,28 @@ function bindEvents(): void {
 
   document.getElementById("btn-cloud-login")?.addEventListener("click", () => openAuthModal());
   document.getElementById("btn-cloud-refresh")?.addEventListener("click", () => void loadCloudStatus());
-  document.getElementById("btn-cloud-export-md")?.addEventListener("click", () => {
+  document.getElementById("btn-cloud-export-md")?.addEventListener("click", async () => {
     if (!state.cloudStatus) return;
-    const md = buildCloudNotesMarkdown(state.cloudStatus);
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "guanye-cloud-notes.md";
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const snapshot = await hubApi.getCloudSyncSnapshot();
+      const hasNotesArray = Array.isArray(snapshot.localNotes) || Array.isArray(snapshot.notes);
+      const md = hasNotesArray
+        ? buildFullCloudNotesMarkdown(snapshot, {
+            updatedAt: state.cloudStatus.updatedAt,
+            deviceName: state.cloudStatus.deviceName,
+          })
+        : buildCloudNotesMarkdown(state.cloudStatus);
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "guanye-cloud-notes.md";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      state.banner = err instanceof Error ? err.message : "导出云端阅读笔记失败";
+      render();
+    }
   });
   (document.getElementById("cloud-search-input") as HTMLInputElement | null)?.addEventListener("input", (e) => {
     state.cloudQuery = (e.target as HTMLInputElement).value;
@@ -1235,14 +1358,22 @@ function bindEvents(): void {
       render();
     });
     document.getElementById("auth-send")?.addEventListener("click", async () => {
+      const siteKey = state.config?.turnstileSiteKey?.trim() || "";
+      if (siteKey && !m.turnstileToken) {
+        m.hint = "请先完成人机验证后再发送验证码";
+        render();
+        return;
+      }
+      const turnstileToken = m.turnstileToken;
       m.busy = true;
       m.hint = null;
       render();
       try {
-        const res = await hubApi.sendOtp(m.email);
+        const res = await hubApi.sendOtp(m.email, turnstileToken);
         m.step = "verify";
         m.hint = res.devCode ? `${res.message}（验证码：${res.devCode}）` : res.message;
       } catch (e) {
+        m.turnstileToken = "";
         m.hint = e instanceof Error ? e.message : "发送失败";
       } finally {
         m.busy = false;
@@ -1548,11 +1679,21 @@ function bindEvents(): void {
         render();
         return;
       }
+      const siteKey = state.config?.turnstileSiteKey?.trim() || "";
+      if (siteKey && !m.turnstileToken) {
+        m.error = "请先完成人机验证后再发布";
+        render();
+        return;
+      }
+      const turnstileToken = m.turnstileToken;
       m.busy = true;
       m.error = null;
       render();
       try {
         const form = new FormData();
+        if (turnstileToken) {
+          form.append("turnstileToken", turnstileToken);
+        }
         form.append("kind", m.kind);
         form.append("archive", m.archiveFile);
         form.append("name", m.name.trim());
@@ -1581,6 +1722,7 @@ function bindEvents(): void {
             : `${kindLabel}「${res.theme.name}」v${res.theme.revision} 已发布上线！`;
         await loadAll();
       } catch (err) {
+        m.turnstileToken = "";
         m.error = err instanceof Error ? err.message : "上传失败";
         m.busy = false;
         render();

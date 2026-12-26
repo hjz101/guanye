@@ -1233,6 +1233,26 @@ app.post("/api/v1/themes/:id/report", async (c) => {
 
   const reporterIp = c.req.header("CF-Connecting-IP") ?? c.get("user")?.id ?? "anonymous";
   const reporterHash = await sha256Hex(reporterIp);
+
+  const duplicateOpen = await c.env.DB.prepare(
+    `SELECT id FROM reports WHERE theme_id = ? AND reporter_hash = ? AND status = 'open' LIMIT 1`
+  )
+    .bind(themeId, reporterHash)
+    .first<{ id: string }>();
+  if (duplicateOpen) {
+    return c.json({ ok: true, message: "已收到举报，管理员将尽快处理" });
+  }
+
+  const hourCutoff = new Date(Date.now() - 60 * 60_000).toISOString();
+  const hourlyQuota = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM reports WHERE reporter_hash = ? AND created_at > ?`
+  )
+    .bind(reporterHash, hourCutoff)
+    .first<{ cnt: number }>();
+  if (Number(hourlyQuota?.cnt ?? 0) >= 10) {
+    return c.json({ error: "举报操作过于频繁，请稍后再试" }, 429);
+  }
+
   await c.env.DB.prepare(
     `INSERT INTO reports (id, theme_id, reporter_hash, reason, created_at) VALUES (?, ?, ?, ?, ?)`
   )

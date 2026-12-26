@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { isLocalDevRequest, validateResourcePayload } from "../worker/security";
 import { sanitizePreviewManifest } from "../worker/catalog";
 import { extractCloudSyncSummary } from "../worker/cloudAndBooklists";
+import { buildFullCloudNotesMarkdown } from "../src/workspaceAndBooklists";
 import app from "../worker/index";
 import type { Env } from "../worker/types";
 
@@ -455,12 +456,9 @@ test("Cloud Space & Booklist Plaza enforce auth and support CRUD + likes", async
       booklistLikes.add(`${args[0]}:${args[1]}`);
     } else if (sql.includes("DELETE FROM booklist_likes")) {
       booklistLikes.delete(`${args[0]}:${args[1]}`);
-    } else if (sql.includes("UPDATE booklists SET likes_count = likes_count + 1")) {
-      const row = booklists.get(String(args[0]));
-      if (row) row.likes_count = Number(row.likes_count ?? 0) + 1;
-    } else if (sql.includes("UPDATE booklists SET likes_count = MAX(0, likes_count - 1)")) {
-      const row = booklists.get(String(args[0]));
-      if (row) row.likes_count = Math.max(0, Number(row.likes_count ?? 0) - 1);
+    } else if (sql.includes("UPDATE booklists SET likes_count = ? WHERE id = ?")) {
+      const row = booklists.get(String(args[1]));
+      if (row) row.likes_count = Number(args[0]);
     } else if (sql.includes("UPDATE booklists SET imports_count = imports_count + 1")) {
       const row = booklists.get(String(args[0]));
       if (row) row.imports_count = Number(row.imports_count ?? 0) + 1;
@@ -485,8 +483,22 @@ test("Cloud Space & Booklist Plaza enforce auth and support CRUD + likes", async
         if (sql.includes("FROM cloud_sync_snapshots WHERE user_id = ?")) {
           return cloudRows.get(String(args[0])) ?? null;
         }
+        if (sql.includes("FROM booklists WHERE author_id = ? AND created_at > ?")) {
+          const [authorId, cutoff] = args as [string, string];
+          for (const row of booklists.values()) {
+            if (row.author_id === authorId && String(row.created_at) > cutoff) {
+              return { id: row.id };
+            }
+          }
+          return null;
+        }
         if (sql.includes("FROM booklists WHERE id = ?")) {
           return booklists.get(String(args[0])) ?? null;
+        }
+        if (sql.includes("COUNT(*) AS cnt FROM booklist_likes WHERE booklist_id = ?")) {
+          const bid = String(args[0]);
+          const cnt = Array.from(booklistLikes).filter((k) => k.startsWith(`${bid}:`)).length;
+          return { cnt };
         }
         if (sql.includes("FROM booklist_likes WHERE booklist_id = ? AND user_id = ?")) {
           return booklistLikes.has(`${args[0]}:${args[1]}`) ? { ok: 1 } : null;
@@ -688,4 +700,430 @@ test("Short Drama danmaku enforces auth on POST and lists by series + episode", 
   const list = (await get.json()) as { items: Array<{ text: string }> };
   assert.equal(list.items.length, 1);
   assert.equal(list.items[0]?.text, "前方高能！");
+});
+
+test("GET /api/v1/booklists pushes q and tag into SQL BEFORE LIMIT 120 so older matches beyond 120 rows are returned", async () => {
+  const { env } = createMockEnv();
+  const allRows: Array<Record<string, unknown>> = [];
+
+  allRows.push({
+    id: "bl_old_gem",
+    author_id: "u_old",
+    author_name: "老书虫",
+    title: "克苏鲁诡秘冷门神作单",
+    tagline: "压箱底珍藏",
+    tags_json: JSON.stringify(["克苏鲁", "完结"]),
+    items_json: JSON.stringify([{ title: "诡秘之主", author: "爱潜水的乌贼", rating: 5, review: "蒸汽朋克经典" }]),
+    books_count: 1,
+    likes_count: 10,
+    imports_count: 5,
+    status: "published",
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+  });
+  for (let i = 0; i < 135; i++) {
+    const ts = new Date(Date.UTC(2026, 5, 1, 0, 0, i)).toISOString();
+    allRows.push({
+      id: `bl_newer_${i}`,
+      author_id: "u_new",
+      author_name: "新晋推书官",
+      title: `日常都市甜宠书单 #${i}`,
+      tagline: "轻松下饭",
+      tags_json: JSON.stringify(["都市", "日常"]),
+      items_json: JSON.stringify([{ title: `甜宠作品${i}`, author: "佚名", rating: 4, review: "好看" }]),
+      books_count: 1,
+      likes_count: 0,
+      imports_count: 0,
+      status: "published",
+      created_at: ts,
+      updated_at: ts,
+    });
+  }
+
+  const sqlLikeToRegex = (pattern: string): RegExp => {
+    let out = "^";
+    for (let i = 0; i < pattern.length; i++) {
+      const ch = pattern[i];
+      if (ch === "\\" && i + 1 < pattern.length) {
+        out += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      } else if (ch === "%") {
+        out += "[\\s\\S]*";
+      } else if (ch === "_") {
+        out += ".";
+      } else {
+        out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      }
+    }
+    return new RegExp(out + "$", "i");
+  };
+
+  let capturedSql = "";
+  env.DB.prepare = ((sql: string) => {
+    let args: unknown[] = [];
+    const stmt = {
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        return null;
+      },
+      async all() {
+        if (sql.includes("FROM booklists WHERE status = 'published'")) {
+          capturedSql = sql;
+          let filtered = allRows.filter((r) => r.status === "published");
+          let argIdx = 0;
+          if (sql.includes("tags_json LIKE ?")) {
+            const re = sqlLikeToRegex(String(args[argIdx++]));
+            filtered = filtered.filter((r) => re.test(String(r.tags_json)));
+          }
+          if (sql.includes("LOWER(title) LIKE ?")) {
+            const rTitle = sqlLikeToRegex(String(args[argIdx++]));
+            const rTagline = sqlLikeToRegex(String(args[argIdx++]));
+            const rAuthor = sqlLikeToRegex(String(args[argIdx++]));
+            const rTags = sqlLikeToRegex(String(args[argIdx++]));
+            const rItems = sqlLikeToRegex(String(args[argIdx++]));
+            filtered = filtered.filter(
+              (r) =>
+                rTitle.test(String(r.title).toLowerCase()) ||
+                rTagline.test(String(r.tagline).toLowerCase()) ||
+                rAuthor.test(String(r.author_name).toLowerCase()) ||
+                rTags.test(String(r.tags_json).toLowerCase()) ||
+                rItems.test(String(r.items_json).toLowerCase())
+            );
+          }
+          filtered.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+          return { results: filtered.slice(0, 120) };
+        }
+        return { results: [] };
+      },
+      async run() {
+        return { success: true };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof env.DB.prepare;
+
+  const unfilteredRes = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/booklists"), env);
+  const unfilteredJson = (await unfilteredRes.json()) as { booklists: Array<{ id: string }> };
+  assert.equal(unfilteredJson.booklists.length, 120);
+  assert.equal(unfilteredJson.booklists.some((b) => b.id === "bl_old_gem"), false);
+
+  const qRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists?q=%E4%B9%8C%E8%B4%BC"),
+    env
+  );
+  assert.equal(qRes.status, 200);
+  assert.ok(capturedSql.includes("LOWER(items_json) LIKE ? ESCAPE '\\'"));
+  const qJson = (await qRes.json()) as { booklists: Array<{ id: string }> };
+  assert.equal(qJson.booklists.length, 1);
+  assert.equal(qJson.booklists[0]?.id, "bl_old_gem");
+
+  const tagRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists?tag=%E5%85%8B%E8%8B%8F%E9%B2%81"),
+    env
+  );
+  assert.equal(tagRes.status, 200);
+  const tagJson = (await tagRes.json()) as { booklists: Array<{ id: string }> };
+  assert.equal(tagJson.booklists.length, 1);
+  assert.equal(tagJson.booklists[0]?.id, "bl_old_gem");
+});
+
+test("Concurrent booklist likes stay exact (likesCount === 1) and rapid repeat imports deduplicate", async () => {
+  const { env } = createMockEnv();
+  const authedUser = {
+    id: "u_conc_1",
+    email: "conc@example.com",
+    github_id: null,
+    display_name: "并发测试员",
+    avatar_url: null,
+    role: "user",
+    is_banned: 0,
+    created_at: "2026-12-25T00:00:00Z",
+  };
+  const booklistRow: Record<string, unknown> = {
+    id: "bl_atomic_1",
+    author_id: "u_author",
+    author_name: "原作者",
+    title: "并发原子计数测试单",
+    tagline: "",
+    tags_json: "[]",
+    items_json: JSON.stringify([{ title: "绍宋", author: "榴弹怕水", rating: 5, review: "好" }]),
+    books_count: 1,
+    likes_count: 99,
+    imports_count: 0,
+    status: "published",
+    created_at: "2026-12-25T00:00:00Z",
+    updated_at: "2026-12-25T00:00:00Z",
+  };
+  const likesSet = new Set<string>();
+  let forceRaceNullReads = 2;
+
+  env.DB.prepare = ((sql: string) => {
+    let args: unknown[] = [];
+    const stmt = {
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        if (sql.includes("FROM sessions s")) return authedUser;
+        if (sql.includes("FROM booklists WHERE id = ?")) {
+          return args[0] === "bl_atomic_1" ? booklistRow : null;
+        }
+        if (sql.includes("SELECT 1 AS ok FROM booklist_likes")) {
+          if (forceRaceNullReads > 0) {
+            forceRaceNullReads -= 1;
+            return null;
+          }
+          return likesSet.has(`${args[0]}:${args[1]}`) ? { ok: 1 } : null;
+        }
+        if (sql.includes("COUNT(*) AS cnt FROM booklist_likes WHERE booklist_id = ?")) {
+          const cnt = Array.from(likesSet).filter((k) => k.startsWith(`${args[0]}:`)).length;
+          return { cnt };
+        }
+        return null;
+      },
+      async all() {
+        return { results: [] };
+      },
+      async run() {
+        if (sql.includes("INSERT OR IGNORE INTO booklist_likes")) {
+          likesSet.add(`${args[0]}:${args[1]}`);
+        } else if (sql.includes("DELETE FROM booklist_likes")) {
+          likesSet.delete(`${args[0]}:${args[1]}`);
+        } else if (sql.includes("UPDATE booklists SET likes_count = ? WHERE id = ?")) {
+          booklistRow.likes_count = Number(args[0]);
+        } else if (sql.includes("UPDATE booklists SET imports_count = imports_count + 1")) {
+          booklistRow.imports_count = Number(booklistRow.imports_count) + 1;
+        }
+        return { success: true };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof env.DB.prepare;
+
+  const authHeaders = { Cookie: "guanye_hub_session=ok", "CF-Connecting-IP": "203.0.113.77" };
+  const [r1, r2] = await Promise.all([
+    app.fetch(new Request("https://themes.huaiju.xyz/api/v1/booklists/bl_atomic_1/like", { method: "POST", headers: authHeaders }), env),
+    app.fetch(new Request("https://themes.huaiju.xyz/api/v1/booklists/bl_atomic_1/like", { method: "POST", headers: authHeaders }), env),
+  ]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  const j2 = (await r2.json()) as { liked: boolean; likesCount: number };
+  assert.equal(j2.likesCount, 1);
+  assert.equal(booklistRow.likes_count, 1);
+
+  const imp1 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists/bl_atomic_1/import", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.42" },
+    }),
+    env
+  );
+  assert.equal(imp1.status, 200);
+  const imp1Json = (await imp1.json()) as { ok: boolean; deduplicated?: boolean };
+  assert.equal(imp1Json.ok, true);
+  assert.equal(imp1Json.deduplicated, undefined);
+  assert.equal(booklistRow.imports_count, 1);
+
+  const imp2 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists/bl_atomic_1/import", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.42" },
+    }),
+    env
+  );
+  assert.equal(imp2.status, 200);
+  const imp2Json = (await imp2.json()) as { ok: boolean; deduplicated?: boolean };
+  assert.equal(imp2Json.ok, true);
+  assert.equal(imp2Json.deduplicated, true);
+  assert.equal(booklistRow.imports_count, 1);
+});
+
+test("Danmaku cooldown, booklist cooldown, and theme report spam deduplication enforce anti-spam limits", async () => {
+  const { env } = createMockEnv();
+  const authedUser = {
+    id: "u_spam_1",
+    email: "spam@example.com",
+    github_id: null,
+    display_name: "手速党",
+    avatar_url: null,
+    role: "user",
+    is_banned: 0,
+    created_at: "2026-12-25T00:00:00Z",
+  };
+  const danmakuRows: Array<{ id: string; user_id: string; created_at: string }> = [];
+  const booklistRows: Array<{ id: string; author_id: string; created_at: string }> = [];
+  const reportRows: Array<{ id: string; theme_id: string; reporter_hash: string; reason: string; status: string; created_at: string }> = [];
+
+  env.DB.prepare = ((sql: string) => {
+    let args: unknown[] = [];
+    const stmt = {
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        if (sql.includes("FROM sessions s")) return authedUser;
+        if (sql.includes("SELECT id FROM drama_danmaku WHERE user_id = ? AND created_at > ?")) {
+          const [uid, cutoff] = args as [string, string];
+          return danmakuRows.find((r) => r.user_id === uid && r.created_at > cutoff) ?? null;
+        }
+        if (sql.includes("COUNT(*) AS cnt FROM drama_danmaku WHERE user_id = ? AND created_at > ?")) {
+          const [uid, cutoff] = args as [string, string];
+          return { cnt: danmakuRows.filter((r) => r.user_id === uid && r.created_at > cutoff).length };
+        }
+        if (sql.includes("SELECT id FROM booklists WHERE author_id = ? AND created_at > ?")) {
+          const [uid, cutoff] = args as [string, string];
+          return booklistRows.find((r) => r.author_id === uid && r.created_at > cutoff) ?? null;
+        }
+        if (sql.includes("SELECT id FROM themes WHERE id = ?")) {
+          return String(args[0]).startsWith("theme_") ? { id: args[0] } : null;
+        }
+        if (sql.includes("SELECT id FROM reports WHERE theme_id = ? AND reporter_hash = ? AND status = 'open'")) {
+          const [tid, rhash] = args as [string, string];
+          return reportRows.find((r) => r.theme_id === tid && r.reporter_hash === rhash && r.status === "open") ?? null;
+        }
+        if (sql.includes("COUNT(*) AS cnt FROM reports WHERE reporter_hash = ? AND created_at > ?")) {
+          const [rhash, cutoff] = args as [string, string];
+          return { cnt: reportRows.filter((r) => r.reporter_hash === rhash && r.created_at > cutoff).length };
+        }
+        return null;
+      },
+      async all() {
+        return { results: [] };
+      },
+      async run() {
+        if (sql.includes("INSERT INTO drama_danmaku")) {
+          danmakuRows.push({ id: String(args[0]), user_id: String(args[6]), created_at: String(args[8]) });
+        } else if (sql.includes("INSERT INTO booklists")) {
+          booklistRows.push({ id: String(args[0]), author_id: String(args[1]), created_at: String(args[8]) });
+        } else if (sql.includes("INSERT INTO reports")) {
+          reportRows.push({
+            id: String(args[0]),
+            theme_id: String(args[1]),
+            reporter_hash: String(args[2]),
+            reason: String(args[3]),
+            status: "open",
+            created_at: String(args[4]),
+          });
+        }
+        return { success: true };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof env.DB.prepare;
+
+  const authHeaders = { Cookie: "guanye_hub_session=ok", "Content-Type": "application/json" };
+
+  const dm1 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/danmaku", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ seriesKey: "庆余年", episodeIndex: 1, timeSec: 3, text: "第一条弹幕" }),
+    }),
+    env
+  );
+  assert.equal(dm1.status, 201);
+
+  const dm2 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/danmaku", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ seriesKey: "庆余年", episodeIndex: 1, timeSec: 3.2, text: "连发刷屏" }),
+    }),
+    env
+  );
+  assert.equal(dm2.status, 429);
+
+  const blBody = JSON.stringify({
+    title: "测试书单",
+    tagline: "简介",
+    tags: ["完结"],
+    items: [{ title: "绍宋", author: "榴弹怕水", rating: 5, review: "神作" }],
+  });
+  const bl1 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists", { method: "POST", headers: authHeaders, body: blBody }),
+    env
+  );
+  assert.equal(bl1.status, 201);
+  const bl2 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/booklists", { method: "POST", headers: authHeaders, body: blBody }),
+    env
+  );
+  assert.equal(bl2.status, 429);
+
+  const repHeaders = { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.99" };
+  const rep1 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/theme_1/report", {
+      method: "POST",
+      headers: repHeaders,
+      body: JSON.stringify({ reason: "违规内容举报" }),
+    }),
+    env
+  );
+  assert.equal(rep1.status, 200);
+  assert.equal(reportRows.length, 1);
+
+  const repDup = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/theme_1/report", {
+      method: "POST",
+      headers: repHeaders,
+      body: JSON.stringify({ reason: "重复刷屏举报同一主题" }),
+    }),
+    env
+  );
+  assert.equal(repDup.status, 200);
+  assert.equal(reportRows.length, 1);
+
+  for (let i = 2; i <= 10; i++) {
+    const r = await app.fetch(
+      new Request(`https://themes.huaiju.xyz/api/v1/themes/theme_${i}/report`, {
+        method: "POST",
+        headers: repHeaders,
+        body: JSON.stringify({ reason: `举报主题 ${i}` }),
+      }),
+      env
+    );
+    assert.equal(r.status, 200);
+  }
+  assert.equal(reportRows.length, 10);
+
+  const rep11 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/theme_11/report", {
+      method: "POST",
+      headers: repHeaders,
+      body: JSON.stringify({ reason: "超过每小时10次上限" }),
+    }),
+    env
+  );
+  assert.equal(rep11.status, 429);
+});
+
+test("buildFullCloudNotesMarkdown exports >80 notes and >400-char bodies without truncation", () => {
+  const longExcerpt = "摘录原文片段".repeat(60);
+  const longBody = "深度批注与读后感内容".repeat(60);
+  const localNotes = Array.from({ length: 95 }, (_, idx) => ({
+    bookID: "book-uuid-1",
+    chapterTitle: `第 ${idx + 1} 章`,
+    paragraphExcerpt: `${longExcerpt}#${idx + 1}`,
+    content: `${longBody}#${idx + 1}`,
+    createdAt: new Date(Date.UTC(2026, 11, 1, 0, idx, 0)).toISOString(),
+  }));
+
+  const md = buildFullCloudNotesMarkdown(
+    {
+      books: [{ id: "book-uuid-1", title: "诡秘之主" }],
+      localNotes,
+    },
+    { updatedAt: "2026-12-26T00:00:00Z", deviceName: "iPhone 17 Pro" }
+  );
+
+  assert.ok(md.includes("藏书数：1 ｜ 笔记数：95"));
+  assert.ok(md.includes("## 《诡秘之主》"));
+  assert.ok(md.includes("### 第 1 章"));
+  assert.ok(md.includes("### 第 95 章"));
+  assert.ok(md.includes(`${longExcerpt}#95`));
+  assert.ok(md.includes(`${longBody}#95`));
 });

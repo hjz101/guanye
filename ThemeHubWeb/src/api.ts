@@ -112,11 +112,11 @@ export const hubApi = {
   getConfig: () => apiJson<HubConfig>("/api/v1/config"),
   getMe: () => apiJson<{ user: HubUser | null }>("/api/v1/auth/me"),
   logout: () => apiJson<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" }),
-  sendOtp: (email: string) =>
+  sendOtp: (email: string, turnstileToken?: string) =>
     apiJson<{ ok: boolean; message: string; devCode?: string }>("/api/v1/auth/email/send-otp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify(turnstileToken ? { email, turnstileToken } : { email }),
     }),
   verifyOtp: (email: string, code: string, displayName?: string) =>
     apiJson<{ ok: boolean; user: HubUser }>("/api/v1/auth/email/verify", {
@@ -181,6 +181,7 @@ export const hubApi = {
       body: JSON.stringify({ reason, banAuthor }),
     }),
   getCloudSyncStatus: () => apiJson<CloudSyncStatusResponse>("/api/v1/cloud-sync/status"),
+  getCloudSyncSnapshot: () => apiJson<Record<string, unknown>>("/api/v1/cloud-sync/snapshot"),
   deleteCloudSyncSnapshot: () => apiJson<{ ok: boolean }>("/api/v1/cloud-sync/snapshot", { method: "DELETE" }),
   listBooklists: (opts?: { sort?: "latest" | "liked" | "imported"; q?: string; tag?: string; mine?: boolean }) => {
     const params = new URLSearchParams();

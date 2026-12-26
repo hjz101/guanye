@@ -170,31 +170,63 @@ def bridge_request(
         raise RuntimeError(f"Cannot reach Guanye iOS app at {base_url}: {e.reason}")
 
 
-def collect_referenced_assets(pack: Dict[str, Any]) -> List[str]:
+def collect_referenced_assets(
+    pack: Dict[str, Any], extra_names: Optional[List[str]] = None
+) -> List[str]:
     names: List[str] = []
     seen = set()
 
-    def add(val: Any):
+    def add(val: Any) -> None:
         if isinstance(val, str):
             leaf = os.path.basename(val.strip())
-            if leaf and leaf not in seen:
+            if leaf and leaf not in (".", "..") and leaf not in seen:
                 seen.add(leaf)
                 names.append(leaf)
 
     chrome = pack.get("chrome") if isinstance(pack.get("chrome"), dict) else {}
     add(chrome.get("backgroundImageFilename"))
     add(chrome.get("darkBackgroundImageFilename"))
+    add(chrome.get("landscapeBackgroundImageFilename"))
+    add(chrome.get("darkLandscapeBackgroundImageFilename"))
+    add(chrome.get("themeBadgeImageFilename"))
+
+    tab_overrides = chrome.get("tabWallpaperOverrides")
+    if isinstance(tab_overrides, dict):
+        for tab_key in sorted(tab_overrides.keys()):
+            ov = tab_overrides.get(tab_key)
+            if isinstance(ov, dict):
+                add(ov.get("lightImageFilename"))
+                add(ov.get("darkImageFilename"))
+
     sc = chrome.get("settingsCard") if isinstance(chrome.get("settingsCard"), dict) else {}
     add(sc.get("backgroundImageFilename"))
+    nine_slice = sc.get("nineSlice") if isinstance(sc.get("nineSlice"), dict) else {}
+    add(nine_slice.get("lightImageFilename"))
+    add(nine_slice.get("darkImageFilename"))
+
+    for cover_key in ("defaultCoverLightFilenames", "defaultCoverDarkFilenames"):
+        covers = chrome.get(cover_key)
+        if isinstance(covers, list):
+            for cover in covers:
+                add(cover)
 
     paper = pack.get("readerPaper") if isinstance(pack.get("readerPaper"), dict) else {}
     add(paper.get("backgroundImageFilename"))
     add(paper.get("darkBackgroundImageFilename"))
 
     icons = pack.get("iconOverrides") if isinstance(pack.get("iconOverrides"), dict) else {}
-    for ov in icons.values():
+    for slot_key in sorted(icons.keys()):
+        ov = icons.get(slot_key)
         if isinstance(ov, dict):
             add(ov.get("imageFilename"))
+            add(ov.get("selectedImageFilename"))
+            add(ov.get("darkImageFilename"))
+            add(ov.get("darkSelectedImageFilename"))
+
+    if isinstance(extra_names, list):
+        for extra in extra_names:
+            add(extra)
+
     return names
 
 
@@ -420,19 +452,22 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             bridge_request("POST", "/api/theme/save", payload=save_payload)
         current = bridge_request("GET", "/api/theme/current")
         pack = current.get("pack", {})
-        assets = collect_referenced_assets(pack)
+        raw_refs = current.get("referencedAssets")
+        assets = collect_referenced_assets(pack, raw_refs if isinstance(raw_refs, list) else None)
+        fetched_assets: List[Tuple[str, bytes]] = []
+        for fname in assets:
+            try:
+                q = urllib.parse.urlencode({"name": fname})
+                raw = bridge_request("GET", f"/api/theme/asset?{q}", raw_bytes=True)
+                fetched_assets.append((fname, raw))
+            except Exception as e:
+                raise RuntimeError(f"Failed to export referenced theme asset {fname!r}: {e}") from e
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-        packed_assets: List[str] = []
         with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("theme.json", json.dumps(pack, ensure_ascii=False, indent=2).encode("utf-8"))
-            for fname in assets:
-                try:
-                    q = urllib.parse.urlencode({"name": fname})
-                    raw = bridge_request("GET", f"/api/theme/asset?{q}", raw_bytes=True)
-                    zf.writestr(f"assets/{fname}", raw)
-                    packed_assets.append(fname)
-                except Exception:
-                    continue
+            for fname, raw in fetched_assets:
+                zf.writestr(f"assets/{fname}", raw)
+        packed_assets = [fname for fname, _ in fetched_assets]
         return {
             "ok": True,
             "output_path": out_path,

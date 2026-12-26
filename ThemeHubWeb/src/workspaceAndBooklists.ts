@@ -258,3 +258,115 @@ export function buildCloudNotesMarkdown(status: CloudSyncStatusResponse): string
   }
   return lines.join("\n");
 }
+
+export function buildFullCloudNotesMarkdown(
+  snapshot: Record<string, unknown>,
+  meta?: { updatedAt?: string | null; deviceName?: string | null }
+): string {
+  const rawBooks = Array.isArray(snapshot.books) ? snapshot.books : [];
+  const bookTitleById = new Map<string, string>();
+  for (const b of rawBooks) {
+    if (!b || typeof b !== "object") continue;
+    const rec = b as Record<string, unknown>;
+    const id =
+      typeof rec.id === "string"
+        ? rec.id.trim()
+        : typeof rec.bookID === "string"
+          ? rec.bookID.trim()
+          : typeof rec.bookId === "string"
+            ? rec.bookId.trim()
+            : "";
+    const title = typeof rec.title === "string" ? rec.title.trim() : "";
+    if (id && title) bookTitleById.set(id, title);
+  }
+
+  const rawNotes = Array.isArray(snapshot.localNotes)
+    ? snapshot.localNotes
+    : Array.isArray(snapshot.notes)
+      ? snapshot.notes
+      : [];
+
+  interface FullNoteItem {
+    bookTitle: string;
+    chapterTitle: string;
+    excerpt: string;
+    content: string;
+    sortKey: number | null;
+    index: number;
+  }
+
+  const parsedNotes: FullNoteItem[] = [];
+  for (let i = 0; i < rawNotes.length; i++) {
+    const entry = rawNotes[i];
+    if (!entry || typeof entry !== "object") continue;
+    const n = entry as Record<string, unknown>;
+    const directTitle = typeof n.bookTitle === "string" ? n.bookTitle.trim() : "";
+    const bookId =
+      typeof n.bookID === "string"
+        ? n.bookID.trim()
+        : typeof n.bookId === "string"
+          ? n.bookId.trim()
+          : "";
+    const bookTitle = directTitle || (bookId ? bookTitleById.get(bookId) : "") || "未命名书籍";
+    const chapterTitle = typeof n.chapterTitle === "string" ? n.chapterTitle.trim() : "";
+    const rawExcerpt = n.paragraphExcerpt ?? n.excerpt;
+    const excerpt = typeof rawExcerpt === "string" ? rawExcerpt.trim() : "";
+    const content = typeof n.content === "string" ? n.content.trim() : "";
+    const rawTime = n.createdAt ?? n.updatedAt;
+    let sortKey: number | null = null;
+    if (typeof rawTime === "number" && Number.isFinite(rawTime)) {
+      sortKey = rawTime;
+    } else if (typeof rawTime === "string" && rawTime.trim()) {
+      const t = Date.parse(rawTime);
+      if (Number.isFinite(t)) sortKey = t;
+    }
+    parsedNotes.push({ bookTitle, chapterTitle, excerpt, content, sortKey, index: i });
+  }
+
+  const updatedAt =
+    meta?.updatedAt ??
+    (typeof snapshot.updatedAt === "string"
+      ? snapshot.updatedAt
+      : typeof snapshot.exportedAt === "string"
+        ? snapshot.exportedAt
+        : "");
+  const deviceName =
+    meta?.deviceName ?? (typeof snapshot.deviceName === "string" ? snapshot.deviceName : "观页 App");
+
+  const lines: string[] = [
+    `# 观页云空间阅读笔记导出`,
+    ``,
+    `- 同步时间：${updatedAt}`,
+    `- 同步设备：${deviceName}`,
+    `- 藏书数：${rawBooks.length} ｜ 笔记数：${parsedNotes.length}`,
+    ``,
+  ];
+
+  const byBook = new Map<string, FullNoteItem[]>();
+  for (const n of parsedNotes) {
+    const list = byBook.get(n.bookTitle) ?? [];
+    list.push(n);
+    byBook.set(n.bookTitle, list);
+  }
+
+  for (const [bookTitle, notes] of byBook.entries()) {
+    notes.sort((a, b) => {
+      if (a.sortKey !== null && b.sortKey !== null && a.sortKey !== b.sortKey) {
+        return a.sortKey - b.sortKey;
+      }
+      return a.index - b.index;
+    });
+    lines.push(`## 《${bookTitle}》`, ``);
+    for (const n of notes) {
+      if (n.chapterTitle) lines.push(`### ${n.chapterTitle}`);
+      if (n.excerpt) {
+        for (const exLine of n.excerpt.split(/\r?\n/)) {
+          lines.push(`> ${exLine}`);
+        }
+      }
+      if (n.content) lines.push(``, n.content);
+      lines.push(``);
+    }
+  }
+  return lines.join("\n");
+}

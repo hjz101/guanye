@@ -16,6 +16,33 @@ import type {
 
 const MAX_CLOUD_SNAPSHOT_BYTES = 16 * 1024 * 1024; // 16 MiB (fits both R2 and Workers KV 25 MiB limit)
 const MAX_BOOKLIST_ITEMS = 50;
+const BOOKLIST_IMPORT_TTL_MS = 10 * 60_000;
+const BOOKLIST_IMPORT_CACHE_MAX = 2000;
+const recentBooklistImports = new Map<string, number>();
+
+function escapeSqlLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function shouldDeduplicateBooklistImport(key: string, nowMs = Date.now()): boolean {
+  const expiresAt = recentBooklistImports.get(key);
+  if (expiresAt !== undefined) {
+    if (expiresAt > nowMs) return true;
+    recentBooklistImports.delete(key);
+  }
+  if (recentBooklistImports.size >= BOOKLIST_IMPORT_CACHE_MAX) {
+    for (const [k, exp] of recentBooklistImports) {
+      if (exp <= nowMs) recentBooklistImports.delete(k);
+    }
+    while (recentBooklistImports.size >= BOOKLIST_IMPORT_CACHE_MAX) {
+      const oldest = recentBooklistImports.keys().next().value;
+      if (oldest === undefined) break;
+      recentBooklistImports.delete(oldest);
+    }
+  }
+  recentBooklistImports.set(key, nowMs + BOOKLIST_IMPORT_TTL_MS);
+  return false;
+}
 
 type AppVariables = {
   user: UserRow | null;
@@ -326,9 +353,23 @@ export function registerCloudAndBooklistRoutes(
           : sort === "imported"
             ? "imports_count DESC, likes_count DESC, updated_at DESC"
             : "updated_at DESC";
-      const res = await c.env.DB.prepare(
-        `SELECT * FROM booklists WHERE status = 'published' ORDER BY ${orderBy} LIMIT 120`
-      ).all<BooklistRow>();
+      const whereClauses = ["status = 'published'"];
+      const whereArgs: unknown[] = [];
+      if (tag) {
+        whereClauses.push(`tags_json LIKE ? ESCAPE '\\'`);
+        whereArgs.push(`%${escapeSqlLike(tag)}%`);
+      }
+      if (q) {
+        const qPat = `%${escapeSqlLike(q)}%`;
+        whereClauses.push(
+          `(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(tagline) LIKE ? ESCAPE '\\' OR LOWER(author_name) LIKE ? ESCAPE '\\' OR LOWER(tags_json) LIKE ? ESCAPE '\\' OR LOWER(items_json) LIKE ? ESCAPE '\\')`
+        );
+        whereArgs.push(qPat, qPat, qPat, qPat, qPat);
+      }
+      const stmt = c.env.DB.prepare(
+        `SELECT * FROM booklists WHERE ${whereClauses.join(" AND ")} ORDER BY ${orderBy} LIMIT 120`
+      );
+      const res = await (whereArgs.length > 0 ? stmt.bind(...whereArgs) : stmt).all<BooklistRow>();
       rows = res.results ?? [];
     }
 
@@ -402,6 +443,16 @@ export function registerCloudAndBooklistRoutes(
       return c.json({ error: "请至少添加 1 本推荐书籍" }, 400);
     }
 
+    const cooldownCutoff = new Date(Date.now() - 15_000).toISOString();
+    const recentBooklist = await c.env.DB.prepare(
+      `SELECT id FROM booklists WHERE author_id = ? AND created_at > ? LIMIT 1`
+    )
+      .bind(auth.user.id, cooldownCutoff)
+      .first<{ id: string }>();
+    if (recentBooklist) {
+      return c.json({ error: "发布书单过于频繁，请 15 秒后再试" }, 429);
+    }
+
     const id = `bl_${randomTokenHex(8)}`;
     const nowIso = new Date().toISOString();
     await c.env.DB.prepare(
@@ -459,25 +510,26 @@ export function registerCloudAndBooklistRoutes(
 
     let liked: boolean;
     if (existing) {
-      await c.env.DB.batch([
-        c.env.DB.prepare(`DELETE FROM booklist_likes WHERE booklist_id = ? AND user_id = ?`).bind(id, auth.user.id),
-        c.env.DB.prepare(`UPDATE booklists SET likes_count = MAX(0, likes_count - 1) WHERE id = ?`).bind(id),
-      ]);
+      await c.env.DB.prepare(`DELETE FROM booklist_likes WHERE booklist_id = ? AND user_id = ?`)
+        .bind(id, auth.user.id)
+        .run();
       liked = false;
     } else {
-      await c.env.DB.batch([
-        c.env.DB.prepare(`INSERT OR IGNORE INTO booklist_likes (booklist_id, user_id, created_at) VALUES (?, ?, ?)`)
-          .bind(id, auth.user.id, new Date().toISOString()),
-        c.env.DB.prepare(`UPDATE booklists SET likes_count = likes_count + 1 WHERE id = ?`).bind(id),
-      ]);
+      await c.env.DB.prepare(
+        `INSERT OR IGNORE INTO booklist_likes (booklist_id, user_id, created_at) VALUES (?, ?, ?)`
+      )
+        .bind(id, auth.user.id, new Date().toISOString())
+        .run();
       liked = true;
     }
 
-    const updated = await c.env.DB.prepare(`SELECT likes_count FROM booklists WHERE id = ?`)
+    const countRow = await c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM booklist_likes WHERE booklist_id = ?`)
       .bind(id)
-      .first<{ likes_count: number }>();
+      .first<{ cnt: number }>();
+    const likesCount = Number(countRow?.cnt ?? 0);
+    await c.env.DB.prepare(`UPDATE booklists SET likes_count = ? WHERE id = ?`).bind(likesCount, id).run();
 
-    return c.json({ ok: true, liked, likesCount: Number(updated?.likes_count ?? 0) });
+    return c.json({ ok: true, liked, likesCount });
   });
 
   app.post("/api/v1/booklists/:id/import", async (c) => {
@@ -486,6 +538,12 @@ export function registerCloudAndBooklistRoutes(
       .bind(id)
       .first();
     if (!target) return c.json({ error: "书单不存在" }, 404);
+
+    const clientId = c.get("user")?.id || c.req.header("CF-Connecting-IP")?.trim() || "anonymous";
+    const dedupKey = `${id}:${await sha256Hex(clientId)}`;
+    if (shouldDeduplicateBooklistImport(dedupKey)) {
+      return c.json({ ok: true, deduplicated: true });
+    }
 
     await c.env.DB.prepare(`UPDATE booklists SET imports_count = imports_count + 1 WHERE id = ?`).bind(id).run();
     return c.json({ ok: true });
@@ -569,6 +627,27 @@ export function registerCloudAndBooklistRoutes(
 
     if (!seriesKey || !text) {
       return c.json({ error: "弹幕内容不能为空" }, 400);
+    }
+
+    const nowMs = Date.now();
+    const cooldownCutoff = new Date(nowMs - 2_000).toISOString();
+    const recentDanmaku = await c.env.DB.prepare(
+      `SELECT id FROM drama_danmaku WHERE user_id = ? AND created_at > ? LIMIT 1`
+    )
+      .bind(auth.user.id, cooldownCutoff)
+      .first<{ id: string }>();
+    if (recentDanmaku) {
+      return c.json({ error: "发送弹幕过于频繁，请稍后再试" }, 429);
+    }
+
+    const windowCutoff = new Date(nowMs - 10 * 60_000).toISOString();
+    const quotaRow = await c.env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM drama_danmaku WHERE user_id = ? AND created_at > ?`
+    )
+      .bind(auth.user.id, windowCutoff)
+      .first<{ cnt: number }>();
+    if (Number(quotaRow?.cnt ?? 0) >= 60) {
+      return c.json({ error: "10 分钟内发送弹幕已达上限，请稍后再试" }, 429);
     }
 
     const id = `dm_${randomTokenHex(8)}`;

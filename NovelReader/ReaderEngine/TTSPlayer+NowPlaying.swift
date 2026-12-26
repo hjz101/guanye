@@ -308,10 +308,12 @@ extension TTSPlayer {
                 let player = Unmanaged<TTSPlayer>.fromOpaque(rawObserver).takeUnretainedValue()
                 Task { @MainActor [weak player] in
                     guard let player,
-                          let route = GuanyeControlActionBridge.consumePendingRoute(),
-                          route.host?.lowercased() == "audio" else { return }
-                    let action = URLComponents(url: route, resolvingAgainstBaseURL: false)?
-                        .queryItems?.first(where: { $0.name == "action" })?.value?.lowercased()
+                          let peeked = GuanyeControlActionBridge.peekPendingRoute(),
+                          peeked.host?.lowercased() == "audio",
+                          let action = URLComponents(url: peeked, resolvingAgainstBaseURL: false)?
+                            .queryItems?.first(where: { $0.name == "action" })?.value?.lowercased(),
+                          (action == "toggle" || action == "quote") else { return }
+                    _ = GuanyeControlActionBridge.consumePendingRoute()
                     switch action {
                     case "toggle":
                         if player.isActive { player.togglePlayPause() }

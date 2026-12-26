@@ -140,4 +140,75 @@ struct ShareInboxCoordinatorTests {
             .filter { $0.pathExtension == "json" } ?? []
         #expect(remainingJSONs.isEmpty)
     }
+
+    @Test("离线抓取报 ExtractionError.networkFailure 时保留网页链接队列并在恢复联网后成功导入")
+    @MainActor
+    func keepsOfflineWebURLQueuedUntilNetworkRecovers() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ShareInboxOffline_\(UUID().uuidString)", isDirectory: true)
+        let inboxDir = root.appendingPathComponent("ShareInbox", isDirectory: true)
+        let booksRoot = root.appendingPathComponent("Books", isDirectory: true)
+        try fm.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: booksRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let webPayload = ShareInboxPayload(
+            id: UUID(),
+            kind: .webURL,
+            title: "地铁分享好文",
+            urlString: "https://example.com/article/42",
+            textContent: "【好文推荐】https://example.com/article/42",
+            relativeFilePath: nil,
+            originalFileName: nil,
+            createdAt: .now
+        )
+        let envelopeURL = inboxDir.appendingPathComponent("\(webPayload.id.uuidString).json")
+        try encoder.encode(webPayload).write(to: envelopeURL)
+
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Book.self, Chapter.self, Bookmark.self, configurations: config)
+        let coordinator = ShareInboxCoordinator()
+
+        // 1. Offline attempt throws wrapped ExtractionError.networkFailure -> must stay queued (not deleted or turned into 1-line link stub)
+        let offlineResult = await coordinator.drainInbox(
+            at: inboxDir,
+            modelContext: container.mainContext,
+            storageRoot: booksRoot,
+            fetchArticle: { _ in
+                throw WebArticleExtractor.ExtractionError.networkFailure("NSURLErrorNotConnectedToInternet")
+            },
+            onEnqueueFile: { _ in }
+        )
+        #expect(offlineResult.importedArticlesCount == 0)
+        #expect(offlineResult.discardedInvalidCount == 0)
+        #expect(fm.fileExists(atPath: envelopeURL.path))
+        #expect(((try? container.mainContext.fetch(FetchDescriptor<Book>())) ?? []).isEmpty)
+
+        // 2. Online retry succeeds -> imports full article and deletes envelope
+        let onlineResult = await coordinator.drainInbox(
+            at: inboxDir,
+            modelContext: container.mainContext,
+            storageRoot: booksRoot,
+            fetchArticle: { urlStr in
+                ExtractedWebArticle(
+                    title: "联网恢复后的完整长文",
+                    author: "专栏作者",
+                    siteName: "示例站点",
+                    sourceURL: urlStr,
+                    excerpt: "正文摘要",
+                    bodyText: String(repeating: "恢复联网后抓取到的完整正文段落。\n", count: 12),
+                    wordCount: 180,
+                    coverImageURL: nil
+                )
+            },
+            onEnqueueFile: { _ in }
+        )
+        #expect(onlineResult.importedArticlesCount == 1)
+        #expect(!fm.fileExists(atPath: envelopeURL.path))
+        let books = try container.mainContext.fetch(FetchDescriptor<Book>())
+        #expect(books.count == 1)
+        #expect(books.first?.title == "联网恢复后的完整长文")
+    }
 }

@@ -50,13 +50,18 @@ final class MangaMotionDramaEngine: NSObject {
             return (inter.width * inter.height) / (rect.width * rect.height) >= 0.30
         }
         return hits.sorted { lhs, rhs in
-            // Group into rough vertical rows (within 12% height tolerance), then sort horizontally by reading direction
-            if abs(lhs.normalizedRect.minY - rhs.normalizedRect.minY) > 0.12 {
-                return lhs.normalizedRect.minY < rhs.normalizedRect.minY
+            // Quantize into discrete 12%-height row bands to guarantee strict weak ordering (transitivity)
+            let lhsBand = Int((lhs.normalizedRect.midY / 0.12).rounded(.down))
+            let rhsBand = Int((rhs.normalizedRect.midY / 0.12).rounded(.down))
+            if lhsBand != rhsBand {
+                return lhsBand < rhsBand
             }
-            return rightToLeft
-                ? lhs.normalizedRect.midX > rhs.normalizedRect.midX
-                : lhs.normalizedRect.midX < rhs.normalizedRect.midX
+            if lhs.normalizedRect.midX != rhs.normalizedRect.midX {
+                return rightToLeft
+                    ? lhs.normalizedRect.midX > rhs.normalizedRect.midX
+                    : lhs.normalizedRect.midX < rhs.normalizedRect.midX
+            }
+            return lhs.normalizedRect.minY < rhs.normalizedRect.minY
         }
     }
 
@@ -309,7 +314,10 @@ enum MangaPanelExcerptService {
         let totalHeight = padding * 2 + scaledHeights.reduce(0, +) + spacing * CGFloat(images.count - 1)
         let canvasSize = CGSize(width: targetWidth + padding * 2, height: totalHeight)
 
-        let renderer = UIGraphicsImageRenderer(size: canvasSize)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
         return renderer.image { ctx in
             canvasColor.setFill()
             ctx.fill(CGRect(origin: .zero, size: canvasSize))
@@ -391,7 +399,7 @@ struct MangaMotionDramaControlPill: View {
                     Image(systemName: engine.isPaused ? "play.fill" : "pause.fill")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(palette.primaryButtonFg)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 44, height: 44)
                         .background(palette.accent, in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -412,7 +420,7 @@ struct MangaMotionDramaControlPill: View {
                     Image(systemName: "forward.end.fill")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("下一格分镜")
@@ -421,7 +429,7 @@ struct MangaMotionDramaControlPill: View {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(palette.inkMuted)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("退出漫剧模式")
@@ -451,21 +459,35 @@ struct MangaPanelExcerptSheet: View {
     @State private var autoTrimMargins = true
     @State private var noteText = ""
     @State private var shareImage: UIImage?
+    @State private var cachedPreviewImage: UIImage?
 
-    private var previewImage: UIImage {
+    private nonisolated static func renderCompositePreview(
+        pageImage: UIImage,
+        detectedPanels: [CGRect],
+        selectedIndices: [Int],
+        autoTrim: Bool
+    ) -> UIImage {
         let baseImages: [UIImage]
-        if selectedPanelIndices.isEmpty {
+        if selectedIndices.isEmpty {
             baseImages = [pageImage]
         } else {
-            baseImages = selectedPanelIndices.sorted().compactMap { idx -> UIImage? in
+            baseImages = selectedIndices.compactMap { idx -> UIImage? in
                 guard detectedPanels.indices.contains(idx) else { return nil }
                 return MangaPanelExcerptService.cropPanel(from: pageImage, normalizedRect: detectedPanels[idx])
             }
         }
-        let processed = autoTrimMargins
+        let processed = autoTrim
             ? baseImages.map { MangaPanelExcerptService.trimUniformMargins(from: $0) }
             : baseImages
         return MangaPanelExcerptService.stitchVertically(processed) ?? pageImage
+    }
+
+    private var previewImage: UIImage {
+        cachedPreviewImage ?? pageImage
+    }
+
+    private var previewRenderKey: String {
+        "\(selectedPanelIndices.sorted())-\(autoTrimMargins)"
     }
 
     var body: some View {
@@ -479,6 +501,23 @@ struct MangaPanelExcerptSheet: View {
                         .frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .studyCard(palette, cornerRadius: 16)
+                        .task(id: previewRenderKey) {
+                            let base = pageImage
+                            let panels = detectedPanels
+                            let indices = selectedPanelIndices.sorted()
+                            let trim = autoTrimMargins
+                            let rendered = await Task.detached(priority: .userInitiated) {
+                                Self.renderCompositePreview(
+                                    pageImage: base,
+                                    detectedPanels: panels,
+                                    selectedIndices: indices,
+                                    autoTrim: trim
+                                )
+                            }.value
+                            if !Task.isCancelled {
+                                cachedPreviewImage = rendered
+                            }
+                        }
 
                     if !detectedPanels.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -496,7 +535,7 @@ struct MangaPanelExcerptSheet: View {
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(picked ? palette.primaryButtonFg : palette.inkPrimary)
                                                 .padding(.horizontal, 12)
-                                                .frame(minHeight: 34)
+                                                .frame(minHeight: 44)
                                                 .background(picked ? palette.accent : palette.cardElevated, in: Capsule())
                                         }
                                         .buttonStyle(.plain)

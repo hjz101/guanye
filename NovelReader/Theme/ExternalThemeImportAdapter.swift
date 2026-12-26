@@ -9,11 +9,6 @@ enum ExternalThemeImportAdapter {
     static let redMagicHeader = Data([0x52, 0x45, 0x44, 0x04]) // "RED\x04"
     static let maximumRedArchiveBytes: Int64 = 80 * 1024 * 1024
 
-    enum DetectedFormat: Equatable, Sendable {
-        case redArchive
-        case leaflowTheme
-        case leaflowPreset
-    }
 
     // MARK: - Format Detection
 

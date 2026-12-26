@@ -36,6 +36,9 @@ struct TTSSeekUndoAnchor: Equatable, Sendable {
 @Observable
 @MainActor
 final class TTSPlayer: NSObject {
+    nonisolated static let externalAudioWillPlayNotification = Notification.Name("NovelReader.ExternalAudioWillPlay")
+    @ObservationIgnored nonisolated(unsafe) private var externalAudioObserver: NSObjectProtocol?
+
     enum Keys {
         static let rateMultiplier = "tts.rateMultiplier"
         static let legacyRate = "tts.speechRate"
@@ -521,9 +524,18 @@ final class TTSPlayer: NSObject {
                 self.preparedNextClip = nil
             }
         }
+        externalAudioObserver = NotificationCenter.default.addObserver(forName: Self.externalAudioWillPlayNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive, self.isPlaying else { return }
+                self.togglePlayPause()
+            }
+        }
     }
 
     deinit {
+        if let obs = externalAudioObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
         if let obs = memoryWarningObserver {
             NotificationCenter.default.removeObserver(obs)
         }

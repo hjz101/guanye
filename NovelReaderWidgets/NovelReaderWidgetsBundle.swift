@@ -83,30 +83,11 @@ private struct ReadingShelfWidgetView: View {
 
     let entry: ReadingShelfEntry
 
-    private var theme: WidgetThemePaletteSnapshot {
-        WidgetThemePaletteStore.load()
-    }
-
-    private var canvasBg: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkCanvasHex, fallback: Color(red: 0.11, green: 0.10, blue: 0.09))
-            : Color(widgetHex: theme.lightCanvasHex, fallback: Color(red: 0.965, green: 0.945, blue: 0.90))
-    }
-    private var inkPrimary: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkInkPrimaryHex, fallback: Color(red: 0.94, green: 0.91, blue: 0.86))
-            : Color(widgetHex: theme.lightInkPrimaryHex, fallback: Color(red: 0.18, green: 0.14, blue: 0.10))
-    }
-    private var inkMuted: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkInkMutedHex, fallback: Color(red: 0.65, green: 0.60, blue: 0.54))
-            : Color(widgetHex: theme.lightInkMutedHex, fallback: Color(red: 0.50, green: 0.43, blue: 0.35))
-    }
-    private var accent: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
-            : Color(widgetHex: theme.lightAccentHex, fallback: Color(red: 0.72, green: 0.24, blue: 0.17))
-    }
+    private var palette: WidgetResolvedPalette { WidgetResolvedPalette.current(for: colorScheme) }
+    private var canvasBg: Color { palette.canvasBg }
+    private var inkPrimary: Color { palette.inkPrimary }
+    private var inkMuted: Color { palette.inkMuted }
+    private var accent: Color { palette.accent }
 
     var body: some View {
         Group {
@@ -460,30 +441,11 @@ private struct ReadingJournalWidgetView: View {
 
     let entry: ReadingJournalEntry
 
-    private var theme: WidgetThemePaletteSnapshot {
-        WidgetThemePaletteStore.load()
-    }
-
-    private var canvasBg: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkCanvasHex, fallback: Color(red: 0.11, green: 0.10, blue: 0.09))
-            : Color(widgetHex: theme.lightCanvasHex, fallback: Color(red: 0.965, green: 0.945, blue: 0.90))
-    }
-    private var inkPrimary: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkInkPrimaryHex, fallback: Color(red: 0.94, green: 0.91, blue: 0.86))
-            : Color(widgetHex: theme.lightInkPrimaryHex, fallback: Color(red: 0.18, green: 0.14, blue: 0.10))
-    }
-    private var inkMuted: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkInkMutedHex, fallback: Color(red: 0.65, green: 0.60, blue: 0.54))
-            : Color(widgetHex: theme.lightInkMutedHex, fallback: Color(red: 0.50, green: 0.43, blue: 0.35))
-    }
-    private var accent: Color {
-        colorScheme == .dark
-            ? Color(widgetHex: theme.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
-            : Color(widgetHex: theme.lightAccentHex, fallback: Color(red: 0.72, green: 0.24, blue: 0.17))
-    }
+    private var palette: WidgetResolvedPalette { WidgetResolvedPalette.current(for: colorScheme) }
+    private var canvasBg: Color { palette.canvasBg }
+    private var inkPrimary: Color { palette.inkPrimary }
+    private var inkMuted: Color { palette.inkMuted }
+    private var accent: Color { palette.accent }
 
     var body: some View {
         switch family {

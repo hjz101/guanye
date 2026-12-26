@@ -154,6 +154,23 @@ final class AIDualHostPodcastEngine: NSObject {
         return (system, user)
     }
 
+    private nonisolated static func isHostBLabel(_ rawLabel: String, hostAName: String, hostBName: String) -> Bool {
+        let trimmed = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let upper = trimmed.uppercased()
+        let hostAUpper = hostAName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let hostBUpper = hostBName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !hostAUpper.isEmpty && (upper == hostAUpper || upper == "A" || upper == "HOSTA" || upper == "HOST A" || upper == "主持A") {
+            return false
+        }
+        if upper == "B" || upper == "HOSTB" || upper == "HOST B" || upper == "主持B" || upper == "嘉宾" {
+            return true
+        }
+        if !hostBUpper.isEmpty && (upper == hostBUpper || upper.contains(hostBUpper)) {
+            return true
+        }
+        return upper.contains("嘉宾")
+    }
+
     nonisolated static func parsePodcastTurns(
         _ reply: String,
         hostAName: String = PodcastHostSlot.hostA.defaultName,
@@ -165,10 +182,10 @@ final class AIDualHostPodcastEngine: NSObject {
             guard !line.isEmpty else { continue }
             let parts = line.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
             if parts.count == 2 {
-                let tag = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                let tag = String(parts[0])
                 let body = cleanSpokenLine(String(parts[1]))
                 guard !body.isEmpty else { continue }
-                let isB = tag.contains("B") || tag.contains(hostBName.uppercased()) || tag.contains("嘉宾")
+                let isB = isHostBLabel(tag, hostAName: hostAName, hostBName: hostBName)
                 let slot: PodcastHostSlot = isB ? .hostB : .hostA
                 turns.append(PodcastScriptTurn(
                     host: slot,
@@ -176,10 +193,10 @@ final class AIDualHostPodcastEngine: NSObject {
                     text: body
                 ))
             } else if let colon = line.firstIndex(where: { $0 == "：" || $0 == ":" }) {
-                let prefix = String(line[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let prefix = String(line[..<colon])
                 let body = cleanSpokenLine(String(line[line.index(after: colon)...]))
                 guard !body.isEmpty else { continue }
-                let isB = prefix.contains("B") || prefix.contains(hostBName) || prefix.contains("嘉宾")
+                let isB = isHostBLabel(prefix, hostAName: hostAName, hostBName: hostBName)
                 let slot: PodcastHostSlot = isB ? .hostB : .hostA
                 turns.append(PodcastScriptTurn(
                     host: slot,
@@ -245,6 +262,9 @@ final class AIDualHostPodcastEngine: NSObject {
         ttsBaseConfig: TTSEngineConfigSnapshot,
         savedCustomProfiles: [CustomHTTPTTSConfig] = []
     ) async throws -> AIPodcastEpisode {
+        guard !isGenerating else {
+            throw NSError(domain: "AIPodcast", code: 409, userInfo: [NSLocalizedDescriptionKey: "正在生成另一期双人播客，请稍候"])
+        }
         isGenerating = true
         completedTurns = 0
         totalTurns = 0
@@ -378,6 +398,7 @@ final class AIDualHostPodcastEngine: NSObject {
         }
 
         var cursor = CMTime.zero
+        var insertedCount = 0
         let pauseGap = CMTime(seconds: 0.25, preferredTimescale: 600)
         for url in clipURLs {
             let asset = AVURLAsset(url: url)
@@ -387,6 +408,10 @@ final class AIDualHostPodcastEngine: NSObject {
             guard dur.isValid, dur.seconds > 0.05 else { continue }
             try track.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: srcTrack, at: cursor)
             cursor = CMTimeAdd(CMTimeAdd(cursor, dur), pauseGap)
+            insertedCount += 1
+        }
+        guard insertedCount > 0, cursor.seconds > 0.05 else {
+            throw NSError(domain: "AIPodcast", code: 12, userInfo: [NSLocalizedDescriptionKey: "未合成出有效播客音轨，请检查当前语音引擎设置"])
         }
 
         if FileManager.default.fileExists(atPath: outputURL.path) {
@@ -419,6 +444,7 @@ final class AIDualHostPodcastEngine: NSObject {
 
     func playEpisode(_ episode: AIPodcastEpisode) {
         stopPlayback()
+        NotificationCenter.default.post(name: TTSPlayer.externalAudioWillPlayNotification, object: nil)
         guard let url = audioFileURL(for: episode),
               FileManager.default.fileExists(atPath: url.path) else {
             errorMessage = "播客音频文件不存在，请重新生成"
@@ -467,10 +493,16 @@ final class AIDualHostPodcastEngine: NSObject {
         stopProgressTimer()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let player = self.activePlayer else { return }
+                guard let self, let player = self.activePlayer else {
+                    self?.stopProgressTimer()
+                    return
+                }
                 self.currentTime = player.currentTime
                 self.duration = player.duration
                 self.isPlaying = player.isPlaying
+                if !player.isPlaying {
+                    self.stopProgressTimer()
+                }
             }
         }
     }

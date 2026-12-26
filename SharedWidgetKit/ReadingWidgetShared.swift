@@ -1,5 +1,8 @@
 import Foundation
 import WidgetKit
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
@@ -10,6 +13,32 @@ enum WidgetAppGroup {
     static let journalStatsKey = "guanye.widget.journalStats.v1"
     static let dailyQuoteKey = "guanye.widget.dailyQuote.v1"
     static let themePaletteKey = "guanye.widget.themePalette.v1"
+
+    /// Resolves the active App Group `UserDefaults` across both canonical (`group.com.novelreader.app`)
+    /// and re-signed wildcard/custom host bundle IDs (`group.<hostBundleID>`).
+    static func sharedDefaults(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> UserDefaults {
+        let fm = FileManager.default
+        var candidates = [suiteName]
+        if let bundleIdentifier, !bundleIdentifier.isEmpty {
+            let parts = bundleIdentifier.split(separator: ".")
+            let lastPart = parts.last?.lowercased() ?? ""
+            let isExtensionTarget = lastPart.contains("widget") || lastPart.contains("extension") || lastPart.contains("share")
+            let hostID = (isExtensionTarget && parts.count > 1)
+                ? parts.dropLast().joined(separator: ".")
+                : bundleIdentifier
+            let derived = "group.\(hostID)"
+            if !candidates.contains(derived) {
+                candidates.append(derived)
+            }
+        }
+        for groupID in candidates {
+            if fm.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil,
+               let store = UserDefaults(suiteName: groupID) {
+                return store
+            }
+        }
+        return UserDefaults(suiteName: suiteName) ?? .standard
+    }
 }
 
 /// Active app theme colors mirrored into App Group so Home Screen & Lock Screen widgets
@@ -46,11 +75,46 @@ enum WidgetHexColorParser {
         let b = Double(value & 0xFF) / 255.0
         return (r, g, b)
     }
+
+    #if canImport(SwiftUI)
+    static func color(from raw: String, fallback: Color) -> Color {
+        guard let rgb = rgb(from: raw) else { return fallback }
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+    #endif
 }
+
+#if canImport(SwiftUI)
+struct WidgetResolvedPalette {
+    let canvasBg: Color
+    let inkPrimary: Color
+    let inkMuted: Color
+    let accent: Color
+
+    static func current(for colorScheme: ColorScheme) -> WidgetResolvedPalette {
+        let t = WidgetThemePaletteStore.load()
+        let isDark = (colorScheme == .dark)
+        return WidgetResolvedPalette(
+            canvasBg: isDark
+                ? WidgetHexColorParser.color(from: t.darkCanvasHex, fallback: Color(red: 0.11, green: 0.10, blue: 0.09))
+                : WidgetHexColorParser.color(from: t.lightCanvasHex, fallback: Color(red: 0.965, green: 0.945, blue: 0.90)),
+            inkPrimary: isDark
+                ? WidgetHexColorParser.color(from: t.darkInkPrimaryHex, fallback: Color(red: 0.94, green: 0.91, blue: 0.86))
+                : WidgetHexColorParser.color(from: t.lightInkPrimaryHex, fallback: Color(red: 0.18, green: 0.14, blue: 0.10)),
+            inkMuted: isDark
+                ? WidgetHexColorParser.color(from: t.darkInkMutedHex, fallback: Color(red: 0.65, green: 0.60, blue: 0.54))
+                : WidgetHexColorParser.color(from: t.lightInkMutedHex, fallback: Color(red: 0.50, green: 0.43, blue: 0.35)),
+            accent: isDark
+                ? WidgetHexColorParser.color(from: t.darkAccentHex, fallback: Color(red: 0.85, green: 0.44, blue: 0.30))
+                : WidgetHexColorParser.color(from: t.lightAccentHex, fallback: Color(red: 0.72, green: 0.24, blue: 0.17))
+        )
+    }
+}
+#endif
 
 enum WidgetThemePaletteStore {
     private static func sharedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+        WidgetAppGroup.sharedDefaults()
     }
 
     @discardableResult
@@ -96,7 +160,7 @@ struct WidgetDailyQuoteSnapshot: Codable, Hashable, Sendable {
 
 enum DailyQuoteWidgetStore {
     private static func sharedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+        WidgetAppGroup.sharedDefaults()
     }
 
     static func save(
@@ -149,7 +213,7 @@ struct WidgetJournalStatsSnapshot: Codable, Hashable, Sendable {
 
 enum ReadingJournalWidgetStore {
     private static func sharedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+        WidgetAppGroup.sharedDefaults()
     }
 
     static func save(
@@ -186,7 +250,7 @@ struct WidgetBookSnapshot: Codable, Hashable, Sendable, Identifiable {
 
 enum ReadingWidgetSnapshotStore {
     private static func sharedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+        WidgetAppGroup.sharedDefaults()
     }
 
     static func save(

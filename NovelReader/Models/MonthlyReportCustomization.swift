@@ -467,10 +467,6 @@ enum MonthlyReportHTMLBuilder {
         let borderHex: String
     }
 
-    struct ResolvedBookCoverData: Sendable {
-        let bookKey: String
-        let dataURL: String
-    }
 
     static func sanitizeHTML(_ raw: String) -> String {
         var result = raw

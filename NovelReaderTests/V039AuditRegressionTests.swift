@@ -356,6 +356,170 @@ struct V039AuditRegressionTests {
         ))
     }
 
+    // MARK: - Full-Repo Audit Regressions (SSRF, Partial WebDAV 503, Time Machine v2 Merge, CloudKit Batching, Control Bridge)
+
+    @Test func ssrfAndOfflineCSSSandboxBlockObfuscatedLoopbackAndStyleBreakouts() {
+        let blockedURLs = [
+            "http://127.0.0.1:8765/api/ping",
+            "http://2130706433:8765/api/ping",
+            "http://127.1:8080/",
+            "http://0x7f000001:8765/",
+            "http://0177.0.0.1:8080/",
+            "http://localhost.:8765/",
+            "http://iphone.local.:8080/",
+            "http://[64:ff9b::7f00:1]/"
+        ]
+        for raw in blockedURLs {
+            let url = URL(string: raw)!
+            #expect(!WebArticleImporter.isSafePublicURL(url), "Expected \(raw) to be blocked")
+            #expect(!WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: "https://books.example.com"))
+        }
+
+        // Cross-origin public book source cannot hit LAN router, while a self-hosted LAN source can hit its own IP
+        let lanTarget = URL(string: "http://192.168.1.50:8080/api/books")!
+        #expect(!WebArticleImporter.isAllowedBookSourceURL(lanTarget, sourceBaseURL: "https://evil.example.com"))
+        #expect(WebArticleImporter.isAllowedBookSourceURL(lanTarget, sourceBaseURL: "http://192.168.1.50:8080"))
+        #expect(!WebArticleImporter.isAllowedBookSourceURL(URL(string: "http://127.0.0.1:8765/api/ping")!, sourceBaseURL: "http://127.0.0.1:8765"))
+
+        // Nested CSS breakout strings must reach a safe fixed point
+        let sanitizedCSS = OfflineHTMLSandbox.sanitizeCSS("body{color:red}</sty</stylele><script>alert(1)</script>@im</styleport url(https://evil.example);")
+        #expect(!sanitizedCSS.lowercased().contains("</style"))
+        #expect(!sanitizedCSS.lowercased().contains("@import"))
+    }
+
+    @Test @MainActor func silentPartialWebDAVUploadAbortsOnTransient503InsteadOfWipingRemoteThemes() async throws {
+        let server = AuditDAVMemoryServer()
+        let service = server.makeService(folder: "Partial503Guard")
+        let container = try makeMemoryContainer()
+        let ctx = ModelContext(container)
+
+        let themeSuite = "test.audit.partial503.\(UUID().uuidString)"
+        let themeDefaults = try #require(UserDefaults(suiteName: themeSuite))
+        let assetDir = FileManager.default.temporaryDirectory.appendingPathComponent("AuditAssets_\(UUID().uuidString)", isDirectory: true)
+        defer {
+            themeDefaults.removePersistentDomain(forName: themeSuite)
+            try? FileManager.default.removeItem(at: assetDir)
+        }
+        let tm = ThemeManager(defaults: themeDefaults, assetStore: ThemeAssetStore(directoryURL: assetDir))
+        let customPack = try tm.duplicatePack(ThemePack.builtInPacks[0], name: "云端珍藏主题", activateGlobal: true)
+
+        let book = Book(title: "测试藏书", author: "作者", sourceType: .legadoSource, totalChapters: 10)
+        ctx.insert(book)
+        try ctx.save()
+
+        // 1. Initial full backup uploads custom theme to cloud
+        _ = try await service.uploadCurrentSnapshot(from: ctx, themeManager: tm, scope: .all, forceOverwrite: true)
+        let before = try await service.downloadBackup()
+        #expect(before.themes?.customPacks.contains(where: { $0.id == customPack.id }) == true)
+
+        // 2. Simulate transient HTTP 503 during silent auto-sync (`themes = false`, `forceOverwrite = true`)
+        server.rejectGETSnapshotWithStatus = 503
+        book.currentChapterIndex = 4
+        try ctx.save()
+
+        var didThrow = false
+        do {
+            _ = try await service.uploadCurrentSnapshot(
+                from: ctx,
+                themeManager: tm,
+                scope: WebDAVBackupScope.all.forSilentAutoSync,
+                forceOverwrite: true
+            )
+        } catch {
+            didThrow = true
+        }
+        #expect(didThrow)
+
+        // 3. Once 503 clears, verify remote custom theme was NEVER wiped
+        server.rejectGETSnapshotWithStatus = nil
+        let after = try await service.downloadBackup()
+        #expect(after.themes?.customPacks.contains(where: { $0.id == customPack.id }) == true)
+    }
+
+    @Test @MainActor func localTimeMachineSnapshotIncludesFullPayloadAndPreservesNewerLocalCodexOnRestore() throws {
+        let fm = FileManager.default
+        let backupDir = fm.temporaryDirectory.appendingPathComponent("AuditTimeMachine_\(UUID().uuidString)", isDirectory: true)
+        let assetDir = fm.temporaryDirectory.appendingPathComponent("AuditTMAssets_\(UUID().uuidString)", isDirectory: true)
+        let suite = "test.audit.tm.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: backupDir)
+            try? fm.removeItem(at: assetDir)
+        }
+
+        let container = try makeMemoryContainer()
+        let ctx = ModelContext(container)
+        let settings = ReaderSettingsStore(defaults: defaults)
+        let tm = ThemeManager(defaults: defaults, assetStore: ThemeAssetStore(directoryURL: assetDir))
+
+        let book = Book(title: "时光机全量测试", author: "作者", sourceType: .legadoSource, sourceIdentifier: "https://source.audit.test", bookURL: "https://source.audit.test/b/1", totalChapters: 5)
+        let source = BookSourceRecord(sourceURL: "https://source.audit.test", name: "审计书源", groupName: "精选", enabled: true, rawJSON: "{\"bookSourceUrl\":\"https://source.audit.test\",\"bookSourceName\":\"审计书源\"}")
+        let note = LocalReaderNote(bookID: book.id, chapterIndex: 1, paragraphIndex: 2, paragraphExcerpt: "摘录原文", content: "重要批注", bookTitle: book.title, chapterTitle: "第二章")
+        ctx.insert(book)
+        ctx.insert(source)
+        ctx.insert(note)
+        try ctx.save()
+
+        let snapshotURL = try LocalBackupSnapshotService.shared.createSnapshot(
+            label: "safety_point",
+            password: nil,
+            modelContext: ctx,
+            settings: settings,
+            themeManager: tm,
+            backupsDirectory: backupDir,
+            fileManager: fm
+        )
+        let preview = try LocalBackupSnapshotService.shared.previewRestore(from: snapshotURL, fileManager: fm)
+        #expect(preview.hasFullPayload)
+        #expect(preview.bookSourcesToRestore == 1)
+        #expect(preview.notesToRestore == 1)
+
+        // Add a brand-new local worldbuilding entry AFTER the snapshot was taken, and delete the source/note locally
+        let postBackupEntry = WorldbuildingEntry(bookID: book.id, category: .faction, name: "快照后新增势力", summary: "绝不能被旧快照抹掉")
+        WorldbuildingCodexStore.shared.add(postBackupEntry)
+        defer { WorldbuildingCodexStore.shared.delete(id: postBackupEntry.id) }
+        ctx.delete(source)
+        ctx.delete(note)
+        try ctx.save()
+
+        let summary = try LocalBackupSnapshotService.shared.restoreSnapshot(
+            from: snapshotURL,
+            modelContext: ctx,
+            settings: settings,
+            themeManager: tm,
+            backupsDirectory: backupDir,
+            defaults: defaults,
+            fileManager: fm
+        )
+        #expect(summary.restoredBookSourcesCount == 1)
+        #expect(summary.restoredNotesCount == 1)
+        #expect(WorldbuildingCodexStore.shared.entries(for: book.id).contains(where: { $0.id == postBackupEntry.id }))
+    }
+
+    @Test func cloudKitBatchingAndMediaScopedRecordNamesAndControlBridgePeek() {
+        let novelRec = CloudKitSyncService.deterministicRecordName(title: "绍宋", author: "榴弹怕水", mediaCategory: .novel)
+        let defaultRec = CloudKitSyncService.deterministicRecordName(title: "绍宋", author: "榴弹怕水")
+        let audioRec = CloudKitSyncService.deterministicRecordName(title: "绍宋", author: "榴弹怕水", mediaCategory: .audio)
+        let dramaRec = CloudKitSyncService.deterministicRecordName(title: "绍宋", author: "榴弹怕水", mediaCategory: .video)
+        #expect(novelRec == defaultRec)
+        #expect(novelRec != audioRec)
+        #expect(audioRec != dramaRec)
+
+        let items = Array(0..<755)
+        let batches = CloudKitSyncService.chunkedBatches(items)
+        #expect(batches.map(\.count) == [350, 350, 55])
+
+        let suite = "test.control.peek.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        GuanyeControlActionBridge.enqueueRoute("guanye://open?bookId=123", defaults: defaults)
+        #expect(GuanyeControlActionBridge.peekPendingRoute(defaults: defaults)?.host == "open")
+        // Non-destructive peek leaves the route intact for MainTabView consumption
+        #expect(GuanyeControlActionBridge.consumePendingRoute(defaults: defaults)?.absoluteString == "guanye://open?bookId=123")
+        #expect(GuanyeControlActionBridge.consumePendingRoute(defaults: defaults) == nil)
+    }
+
     // MARK: - Helpers
 
     private func makeMemoryContainer() throws -> ModelContainer {
@@ -375,6 +539,7 @@ private final class AuditDAVMemoryServer: @unchecked Sendable {
     private var etagCounter = 0
     var rejectZIPUploadsWithStatus: Int? = nil
     var rejectHistoryUploads: Bool = false
+    var rejectGETSnapshotWithStatus: Int? = nil
 
     func storedPaths() -> [String] {
         lock.withLock { Array(files.keys) }
@@ -421,6 +586,9 @@ private final class AuditDAVMemoryServer: @unchecked Sendable {
                 }
                 return (resp(404), Data())
             case "GET":
+                if path.hasSuffix("novelreader_backup.json"), let errStatus = rejectGETSnapshotWithStatus {
+                    return (resp(errStatus), Data())
+                }
                 if let entry = files[path] {
                     return (resp(200, headers: ["ETag": entry.etag]), entry.data)
                 }

@@ -190,7 +190,7 @@ struct VideoPlayerView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppSkinPalette.media.ink)
                         .padding(.horizontal, 16)
-                        .frame(minWidth: 44, minHeight: 40)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(AppSkinPalette.media.ink.opacity(0.16), in: Capsule())
                         .buttonStyle(.plain)
 
@@ -531,6 +531,9 @@ struct VideoPlayerView: View {
             videoSleepTask?.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
             previewAutoAdd.pause()
+            if engine.currentTime.isFinite {
+                book.audioResumeSeconds = engine.currentTime > 2 ? Int(engine.currentTime) : 0
+            }
             for interval in watchRecorder.finish(at: .now, minimumSeconds: 5) {
                 modelContext.insert(ReadingSession(
                     bookID: interval.bookID, bookTitle: interval.bookTitle,
@@ -1203,7 +1206,7 @@ struct VideoPlayerView: View {
                                         .font(.caption.monospacedDigit().weight(selected ? .semibold : .medium))
                                         .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkPrimary)
                                         .padding(.horizontal, 12)
-                                        .frame(minHeight: 36)
+                                        .frame(minHeight: 44)
                                         .background(
                                             selected ? palette.primaryButtonBg : palette.cardElevated,
                                             in: Capsule()
@@ -1409,6 +1412,7 @@ struct VideoPlayerView: View {
             while !Task.isCancelled, case .countdown(let remaining) = videoSleepMode, remaining > 0 {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
+                guard engine.isPlaying && !isPrivacyLocked else { continue }
                 let next = remaining - 1
                 videoSleepMode = .countdown(next)
             }

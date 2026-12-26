@@ -79,14 +79,19 @@ struct GlobalAIKnowledgeBrainSheet: View {
         isIndexing = true
         let visibleBooks = books.filter { !PrivateBookshelfStore.shared.isPrivate($0.id) }
         let bookInputs: [GlobalKnowledgeBrainService.BookInput] = visibleBooks.map { book in
-            let cached: [LocalSemanticSearchEngine.ChapterInput] = book.chapters
-                .filter { ch in
-                    guard let text = ch.cachedContent, !text.isEmpty else { return false }
-                    return !strictSpoilerFree || ch.index <= max(0, book.currentChapterIndex)
-                }
+            let ceiling = max(0, book.currentChapterIndex)
+            let candidateChapters = book.chapters
+                .filter { !strictSpoilerFree || $0.index <= ceiling }
                 .sorted { $0.index < $1.index }
-                .suffix(30)
-                .map { LocalSemanticSearchEngine.ChapterInput(index: $0.index, title: $0.title, content: $0.cachedContent ?? "") }
+                .suffix(45)
+            var cached: [LocalSemanticSearchEngine.ChapterInput] = []
+            cached.reserveCapacity(30)
+            for ch in candidateChapters.reversed() {
+                guard let text = ch.cachedContent, !text.isEmpty else { continue }
+                cached.append(LocalSemanticSearchEngine.ChapterInput(index: ch.index, title: ch.title, content: text))
+                if cached.count >= 30 { break }
+            }
+            cached.reverse()
             return GlobalKnowledgeBrainService.BookInput(
                 id: book.id,
                 title: book.title,

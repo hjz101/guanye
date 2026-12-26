@@ -9,8 +9,12 @@ extension VideoPlayerView {
         engine.onActiveEpisodeCommitted = { index, stream in
             guard isVisible, !isPrivacyLocked, !privacyRequiresPlay else { return }
             resources.commit(stream, at: index)
+            let changedEpisode = (book.currentChapterIndex != index)
             currentIndex = index
             book.currentChapterIndex = index
+            if changedEpisode {
+                book.audioResumeSeconds = 0
+            }
             book.lastReadAt = .now
             if book.unreadUpdateCount > 0 { book.unreadUpdateCount = 0 }
             try? modelContext.save()
@@ -63,6 +67,10 @@ extension VideoPlayerView {
     }
 
     func pauseForPrivacyLock() {
+        if engine.currentTime.isFinite && engine.currentTime > 2 {
+            book.audioResumeSeconds = Int(engine.currentTime)
+            try? modelContext.save()
+        }
         privacyRequiresPlay = true
         resources.pauseForPrivacy()
         _ = loads.begin()
@@ -172,7 +180,10 @@ extension VideoPlayerView {
         )
         currentIndex = index
         scrollTriggerID = UUID()
-        engine.activateEpisode(at: index, autoPlay: true)
+        let savedSeconds = (book.currentChapterIndex == index && book.audioResumeSeconds > 2)
+            ? Double(book.audioResumeSeconds)
+            : nil
+        engine.activateEpisode(at: index, resumeAt: savedSeconds, autoPlay: true)
     }
 
     func reloadVideoAfterSourceSwitch() async {

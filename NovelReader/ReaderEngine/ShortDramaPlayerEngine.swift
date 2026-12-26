@@ -466,8 +466,12 @@ final class ShortDramaPlayerEngine {
             if slot.status == .ended {
                 slot.didTriggerSkipOutro = false
                 slot.pendingSeek = nil
-                slot.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-                slot.currentTime = 0
+                let introOffset = Double(min(max(0, skipIntroSeconds), 180))
+                let replayStart = (introOffset > 0 && slot.duration > introOffset + 10)
+                    ? CMTime(seconds: introOffset, preferredTimescale: 600)
+                    : .zero
+                slot.player.seek(to: replayStart, toleranceBefore: .zero, toleranceAfter: .zero)
+                slot.currentTime = replayStart.seconds
                 slot.status = .ready
             } else if let targetResume, targetResume > 0.5, abs(slot.currentTime - targetResume) > 0.8 {
                 slot.pendingSeek = targetResume
@@ -950,14 +954,16 @@ final class ShortDramaPlayerEngine {
     // MARK: - Picture in Picture
 
     func attachActivePlayerLayer(_ layer: AVPlayerLayer?) {
-        guard isPiPSupported else { return }
+        if isBackgroundAudioDetached {
+            layer?.player = nil
+        }
         if boundPiPLayer === layer { return }
         boundPiPLayer = layer
         pipController = nil
         pipDelegateProxy = nil
         isPiPActive = false
 
-        guard let layer else { return }
+        guard isPiPSupported, let layer else { return }
         let controller = AVPictureInPictureController(playerLayer: layer)
         controller?.canStartPictureInPictureAutomaticallyFromInline = true
         let proxy = PiPDelegateProxy { [weak self] active in
@@ -1036,6 +1042,7 @@ final class ShortDramaPlayerEngine {
             guard !isBackgroundAudioDetached else { return }
             isBackgroundAudioDetached = true
             boundPiPLayer?.player = nil
+            bumpPoolVersion()
             refreshAudioOnlyNowPlaying()
         } else {
             guard isBackgroundAudioDetached else { return }

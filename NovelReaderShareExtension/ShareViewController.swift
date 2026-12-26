@@ -251,7 +251,11 @@ final class ShareViewController: UIViewController {
                 originalFileName: sanitizedName,
                 createdAt: Date()
             )
-            return writeEnvelope(envelope, to: inboxDir)
+            guard writeEnvelope(envelope, to: inboxDir) else {
+                try? fm.removeItem(at: destination)
+                return false
+            }
+            return true
         } catch {
             try? fm.removeItem(at: destination)
             return false

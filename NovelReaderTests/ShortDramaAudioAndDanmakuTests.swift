@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import NovelReader
@@ -57,6 +58,19 @@ struct ShortDramaAudioAndDanmakuTests {
         #expect(tracks[0].lane == 0)
         #expect(tracks[1].item.id == "dm_2")
         #expect(tracks[1].lane == 1)
+
+        // Inserting a new earlier danmaku must NOT shift existing flying danmaku lanes
+        var withInserted = items
+        withInserted.insert(
+            DramaDanmakuItem(
+                id: "dm_early_hash", seriesKey: "test", episodeIndex: 0, timeSec: 11.0,
+                text: "新插入弹幕", colorHex: "#FFFFFF", userId: "u4", authorName: "书友丁", createdAt: "2026-12-25T00:00:03Z"
+            ),
+            at: 1
+        )
+        let afterInsert = DramaDanmakuService.activeTracks(from: withInserted, at: 13.0, windowDuration: 6.0, laneCount: 4)
+        let dm2After = afterInsert.first(where: { $0.item.id == "dm_2" })
+        #expect(dm2After?.lane == 1)
     }
 
     @Test("短剧关屏纯听模式切后台自动分离视频层并在回前台时恢复")
@@ -79,8 +93,19 @@ struct ShortDramaAudioAndDanmakuTests {
         )
         #expect(engine.isAudioOnlyBackgroundMode == true)
 
+        let player1 = AVPlayer()
+        let layer1 = AVPlayerLayer(player: player1)
+        engine.attachActivePlayerLayer(layer1)
+
         engine.setBackgroundAudioDetached(true)
         #expect(engine.isBackgroundAudioDetached == true)
+        #expect(layer1.player == nil)
+
+        // Simulating episode advance in background attaching a new surface layer must immediately detach its player
+        let player2 = AVPlayer()
+        let layer2 = AVPlayerLayer(player: player2)
+        engine.attachActivePlayerLayer(layer2)
+        #expect(layer2.player == nil)
 
         engine.setBackgroundAudioDetached(false)
         #expect(engine.isBackgroundAudioDetached == false)

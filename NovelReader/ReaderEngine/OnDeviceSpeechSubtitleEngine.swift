@@ -199,6 +199,13 @@ final class OnDeviceSpeechSubtitleEngine {
         locale: SpeechSubtitleLocale = .zhCN,
         cacheKey: String
     ) async throws -> [VideoSubtitleCue] {
+        guard !isProcessing else {
+            throw NSError(
+                domain: "SpeechSubtitle",
+                code: 409,
+                userInfo: [NSLocalizedDescriptionKey: "正在执行另一项离线字幕转写任务，请稍候"]
+            )
+        }
         isProcessing = true
         errorMessage = nil
         statusMessage = "正在检查本地语音识别权限…"
@@ -220,17 +227,30 @@ final class OnDeviceSpeechSubtitleEngine {
             }
 
             statusMessage = "正在提取音轨（本地处理，不上传音频）…"
-            let audioFileURL = try await prepareLocalAudioFile(from: mediaURL, headers: headers)
-            let shouldCleanupTemp = audioFileURL.path.contains(FileManager.default.temporaryDirectory.path)
+            let windows = try await prepareLocalAudioWindows(from: mediaURL, headers: headers)
             defer {
-                if shouldCleanupTemp {
-                    try? FileManager.default.removeItem(at: audioFileURL)
+                let tmpRoot = FileManager.default.temporaryDirectory.path
+                for w in windows where w.url.path.contains(tmpRoot) {
+                    try? FileManager.default.removeItem(at: w.url)
                 }
             }
 
-            statusMessage = "正在端侧离线识别语音生成时间轴字幕…"
-            let segments = try await recognizeSpeech(at: audioFileURL, locale: locale)
-            let cues = Self.buildCues(from: segments)
+            var allSegments: [SpeechWordSegment] = []
+            for (idx, window) in windows.enumerated() {
+                try Task.checkCancellation()
+                statusMessage = windows.count > 1
+                    ? "正在端侧离线识别语音（第 \(idx + 1)/\(windows.count) 段，不上传音频）…"
+                    : "正在端侧离线识别语音生成时间轴字幕…"
+                let chunkSegs = try await recognizeSpeech(at: window.url, locale: locale)
+                for seg in chunkSegs {
+                    allSegments.append(SpeechWordSegment(
+                        text: seg.text,
+                        timestamp: seg.timestamp + window.startOffset,
+                        duration: seg.duration
+                    ))
+                }
+            }
+            let cues = Self.buildCues(from: allSegments)
             guard !cues.isEmpty else {
                 throw NSError(
                     domain: "SpeechSubtitle",
@@ -340,16 +360,13 @@ final class OnDeviceSpeechSubtitleEngine {
         }
     }
 
-    private func prepareLocalAudioFile(from url: URL, headers: [String: String]) async throws -> URL {
-        if url.isFileURL {
-            let ext = url.pathExtension.lowercased()
-            if ["mp3", "m4a", "wav", "caf", "aac"].contains(ext) {
-                return url
-            }
-            return try await exportAudioTrack(from: AVURLAsset(url: url))
-        }
+    private struct AudioRecognitionWindow {
+        let url: URL
+        let startOffset: Double
+    }
 
-        if url.pathExtension.lowercased() == "m3u8" || url.absoluteString.lowercased().contains(".m3u8") {
+    private func prepareLocalAudioWindows(from url: URL, headers: [String: String]) async throws -> [AudioRecognitionWindow] {
+        if !url.isFileURL && (url.pathExtension.lowercased() == "m3u8" || url.absoluteString.lowercased().contains(".m3u8")) {
             throw NSError(
                 domain: "SpeechSubtitle",
                 code: 415,
@@ -358,33 +375,71 @@ final class OnDeviceSpeechSubtitleEngine {
         }
 
         var options: [String: Any] = [:]
-        if !headers.isEmpty {
+        if !url.isFileURL && !headers.isEmpty {
             options["AVURLAssetHTTPHeaderFieldsKey"] = headers
         }
         let asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
-        return try await exportAudioTrack(from: asset)
+        let rawDuration = (try? await asset.load(.duration).seconds) ?? 0
+        let directAudioExts: Set<String> = ["mp3", "m4a", "wav", "caf", "aac"]
+        if url.isFileURL,
+           directAudioExts.contains(url.pathExtension.lowercased()),
+           rawDuration > 0,
+           rawDuration <= 150 {
+            return [AudioRecognitionWindow(url: url, startOffset: 0)]
+        }
+        return try await exportAudioWindows(from: asset, totalDuration: rawDuration)
     }
 
-    private func exportAudioTrack(from asset: AVURLAsset) async throws -> URL {
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-            throw NSError(
-                domain: "SpeechSubtitle",
-                code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "当前媒体格式不支持音轨提取"]
-            )
-        }
-        let outURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("guanye-asr-\(UUID().uuidString).m4a")
-        // Cap extraction window at 180s to stay fast and memory-safe on device
-        let totalDuration = (try? await asset.load(.duration).seconds) ?? 180
-        if totalDuration.isFinite && totalDuration > 180 {
+    private func exportAudioWindows(from asset: AVURLAsset, totalDuration: Double) async throws -> [AudioRecognitionWindow] {
+        let chunkSec: Double = 120
+        // Cap single-episode offline transcription at 60 minutes (30 x 120s chunks) to bound temp I/O
+        let effectiveTotal = (totalDuration.isFinite && totalDuration > 0) ? min(totalDuration, 3600) : chunkSec
+        var windows: [AudioRecognitionWindow] = []
+        var cursor: Double = 0
+        while cursor < effectiveTotal - 0.25 {
+            try Task.checkCancellation()
+            guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+                throw NSError(
+                    domain: "SpeechSubtitle",
+                    code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "当前媒体格式不支持音轨提取"]
+                )
+            }
+            let span = min(chunkSec, effectiveTotal - cursor)
             exporter.timeRange = CMTimeRange(
-                start: .zero,
-                duration: CMTime(seconds: 180, preferredTimescale: 600)
+                start: CMTime(seconds: cursor, preferredTimescale: 600),
+                duration: CMTime(seconds: span, preferredTimescale: 600)
             )
+            let outURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("guanye-asr-\(UUID().uuidString).m4a")
+            try await exporter.export(to: outURL, as: .m4a)
+            windows.append(AudioRecognitionWindow(url: outURL, startOffset: cursor))
+            cursor += span
         }
-        try await exporter.export(to: outURL, as: .m4a)
-        return outURL
+        return windows
+    }
+
+    private final class RecognitionContinuationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<[SpeechWordSegment], Error>?
+        var task: SFSpeechRecognitionTask?
+
+        init(_ continuation: CheckedContinuation<[SpeechWordSegment], Error>) {
+            self.continuation = continuation
+        }
+
+        func finish(_ result: Result<[SpeechWordSegment], Error>) {
+            lock.lock()
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(with: result)
+        }
+
+        func cancel() {
+            task?.cancel()
+            finish(.failure(CancellationError()))
+        }
     }
 
     private func recognizeSpeech(at audioURL: URL, locale: SpeechSubtitleLocale) async throws -> [SpeechWordSegment] {
@@ -396,30 +451,61 @@ final class OnDeviceSpeechSubtitleEngine {
                 userInfo: [NSLocalizedDescriptionKey: "当前设备暂不支持「\(locale.displayName)」语音识别，请在系统设置下载对应离线听写语音包"]
             )
         }
+        guard recognizer.supportsOnDeviceRecognition else {
+            throw NSError(
+                domain: "SpeechSubtitle",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "为保护隐私不上传音频，请先在系统「设置 → 通用 → 键盘 → 听写语言」下载「\(locale.displayName)」离线语音包"]
+            )
+        }
         let request = SFSpeechURLRecognitionRequest(url: audioURL)
         request.shouldReportPartialResults = false
         request.addsPunctuation = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
+        request.requiresOnDeviceRecognition = true
 
-        return try await withCheckedThrowingContinuation { continuation in
-            var resumed = false
-            recognizer.recognitionTask(with: request) { result, error in
-                guard !resumed else { return }
-                if let error {
-                    resumed = true
-                    continuation.resume(throwing: error)
+        let holder = LockBox<RecognitionContinuationBox?>(nil)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let box = RecognitionContinuationBox(continuation)
+                holder.set(box)
+                if Task.isCancelled {
+                    box.cancel()
                     return
                 }
-                guard let result, result.isFinal else { return }
-                resumed = true
-                let segs = result.bestTranscription.segments.map {
-                    SpeechWordSegment(text: $0.substring, timestamp: $0.timestamp, duration: $0.duration)
+                box.task = recognizer.recognitionTask(with: request) { result, error in
+                    if let error {
+                        // Empty/silent 120s chunks may report "No speech detected" — treat as empty segment list rather than failing whole episode
+                        let ns = error as NSError
+                        if ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203) {
+                            box.finish(.success([]))
+                        } else {
+                            box.finish(.failure(error))
+                        }
+                        return
+                    }
+                    if let result {
+                        if result.isFinal {
+                            let segs = result.bestTranscription.segments.map {
+                                SpeechWordSegment(text: $0.substring, timestamp: $0.timestamp, duration: $0.duration)
+                            }
+                            box.finish(.success(segs))
+                        }
+                    } else {
+                        box.finish(.success([]))
+                    }
                 }
-                continuation.resume(returning: segs)
             }
+        } onCancel: {
+            holder.get()?.cancel()
         }
+    }
+
+    private final class LockBox<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Value
+        init(_ value: Value) { self.value = value }
+        func set(_ newValue: Value) { lock.lock(); value = newValue; lock.unlock() }
+        func get() -> Value { lock.lock(); defer { lock.unlock() }; return value }
     }
 }
 
@@ -643,12 +729,14 @@ struct AudiobookSpeechSubtitleCard: View {
 
     private func transcribeCurrentEpisode() {
         guard let book = player.activeBook else { return }
-        let cachedURL = AudioEpisodeCache.shared.cachedFileURL(bookID: book.id, chapterIndex: player.currentChapterIndex)
+        let targetBookID = book.id
+        let targetChapterIndex = player.currentChapterIndex
+        let cachedURL = AudioEpisodeCache.shared.cachedFileURL(bookID: targetBookID, chapterIndex: targetChapterIndex)
         guard let mediaURL = cachedURL ?? player.activeAudioAssetURL else {
             speechEngine.errorMessage = "请先离线缓存当前集，或播放本地 MP3/M4B 有声书"
             return
         }
-        let key = "audio_\(book.id.uuidString)_ch\(player.currentChapterIndex)_\(selectedLocale.rawValue)"
+        let key = "audio_\(targetBookID.uuidString)_ch\(targetChapterIndex)_\(selectedLocale.rawValue)"
         Task {
             do {
                 let cues = try await speechEngine.generateSubtitles(
@@ -656,6 +744,8 @@ struct AudiobookSpeechSubtitleCard: View {
                     locale: selectedLocale,
                     cacheKey: key
                 )
+                guard player.activeBook?.id == targetBookID,
+                      player.currentChapterIndex == targetChapterIndex else { return }
                 player.applyGeneratedSubtitles(cues)
                 localFeedback = "已同步 \(cues.count) 句时间轴文稿，可切至「文稿」点句跳转"
             } catch {

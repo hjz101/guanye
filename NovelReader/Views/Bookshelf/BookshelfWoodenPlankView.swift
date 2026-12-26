@@ -576,6 +576,10 @@ private struct FeaturedSpineInfoRow: View {
         .buttonStyle(.plain)
         .task(id: cacheKey) {
             let key = cacheKey
+            if let hit = Self.sharedRowChapterCache[key] {
+                cachedInfo = (key, hit.current, hit.latest)
+                return
+            }
             let targetBookID = book.id
             let targetIndex = book.currentChapterIndex
             // Fetch only 2 chapter titles via FetchDescriptor(fetchLimit: 1) instead of faulting all 5,000 chapters.
@@ -594,9 +598,15 @@ private struct FeaturedSpineInfoRow: View {
             latestDesc.fetchLimit = 1
             let currentTitle = (try? modelContext.fetch(currentDesc).first?.title) ?? fallbackCurrentTitle
             let latestTitle = try? modelContext.fetch(latestDesc).first?.title
+            if Self.sharedRowChapterCache.count >= 512 {
+                Self.sharedRowChapterCache.removeAll(keepingCapacity: true)
+            }
+            Self.sharedRowChapterCache[key] = (currentTitle, latestTitle)
             cachedInfo = (key, currentTitle, latestTitle)
         }
     }
+
+    @MainActor private static var sharedRowChapterCache: [String: (current: String, latest: String?)] = [:]
 }
 
 // MARK: - 4-Column Wooden Plank Shelf Row

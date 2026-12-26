@@ -203,7 +203,18 @@ final class ShareInboxCoordinator {
                     importedArticles += 1
                     try? fileManager.removeItem(at: item.url)
                 } catch {
+                    let age = Date.now.timeIntervalSince(payload.createdAt)
+                    let isTransientNetworkError: Bool = {
+                        if error is URLError { return true }
+                        if case WebArticleExtractor.ExtractionError.networkFailure = error { return true }
+                        return false
+                    }()
                     let fallbackBody = (payload.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Keep `.webURL` shares queued up to 7 days on transient offline/network errors unless
+                    // `textContent` already holds a full clipped article passage (> 260 chars).
+                    if isTransientNetworkError && age < 7 * 86_400 && fallbackBody.count <= 260 {
+                        continue
+                    }
                     if !fallbackBody.isEmpty {
                         let fallbackTitle = payload.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             ? urlStr
@@ -229,9 +240,7 @@ final class ShareInboxCoordinator {
                             continue
                         }
                     }
-                    let age = Date.now.timeIntervalSince(payload.createdAt)
-                    if error is URLError, age < 7 * 86_400 {
-                        // Keep queued for automatic retry once connectivity returns.
+                    if isTransientNetworkError && age < 7 * 86_400 {
                         continue
                     }
                     try? fileManager.removeItem(at: item.url)
@@ -308,6 +317,7 @@ final class ShareInboxCoordinator {
                     try? fileManager.removeItem(at: item.url)
                 } catch {
                     try? fileManager.removeItem(at: stagingDir)
+                    try? fileManager.removeItem(at: validatedURL)
                     try? fileManager.removeItem(at: item.url)
                     discarded += 1
                 }

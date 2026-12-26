@@ -8,13 +8,19 @@ enum GuanyeControlActionBridge {
     static let darwinLiveActivityActionName = "com.novelreader.liveActivity.action"
 
     private static func sharedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: WidgetAppGroup.suiteName) ?? .standard
+        WidgetAppGroup.sharedDefaults()
     }
 
     static func enqueueRoute(_ urlString: String, defaults: UserDefaults? = nil) {
         (defaults ?? sharedDefaults()).set(urlString, forKey: pendingRouteKey)
         NotificationCenter.default.post(name: didEnqueueNotification, object: nil)
         postDarwinActionPing()
+    }
+
+    static func peekPendingRoute(defaults: UserDefaults? = nil) -> URL? {
+        let store = defaults ?? sharedDefaults()
+        guard let raw = store.string(forKey: pendingRouteKey), !raw.isEmpty else { return nil }
+        return URL(string: raw)
     }
 
     static func consumePendingRoute(defaults: UserDefaults? = nil) -> URL? {

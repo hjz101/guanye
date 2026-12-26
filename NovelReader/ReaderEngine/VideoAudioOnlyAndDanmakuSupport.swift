@@ -185,27 +185,67 @@ final class DramaDanmakuService {
         "\(seriesKey(for: seriesTitle))#\(max(0, episodeIndex))"
     }
 
+    private nonisolated static func stableLane(for id: String, laneCount: Int) -> Int {
+        let count = max(1, laneCount)
+        var trailingDigits = ""
+        for ch in id.reversed() {
+            if ch.isASCII && ch.isNumber {
+                trailingDigits.insert(ch, at: trailingDigits.startIndex)
+            } else {
+                break
+            }
+        }
+        if !trailingDigits.isEmpty, trailingDigits.count <= 9, let n = Int(trailingDigits), n > 0 {
+            return (n - 1) % count
+        }
+        var hash: UInt64 = 1469598103934665603
+        for byte in id.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return Int(hash % UInt64(count))
+    }
+
     nonisolated static func activeTracks(
         from items: [DramaDanmakuItem],
         at currentTime: Double,
         windowDuration: Double = 6.5,
         laneCount: Int = 4
     ) -> [ActiveDramaDanmakuTrack] {
-        guard currentTime.isFinite, windowDuration > 0.5, laneCount > 0 else { return [] }
-        let sorted = items.sorted {
+        guard currentTime.isFinite, windowDuration > 0.5, laneCount > 0, !items.isEmpty else { return [] }
+        // Check if already sorted monotonically by `timeSec` (default for cached episodes) to avoid per-tick O(N log N) sorting.
+        var isSorted = true
+        for i in 1..<items.count where items[i].timeSec < items[i - 1].timeSec {
+            isSorted = false
+            break
+        }
+        let ordered = isSorted ? items : items.sorted {
             if $0.timeSec != $1.timeSec { return $0.timeSec < $1.timeSec }
             return $0.id < $1.id
         }
+        let minStartTime = currentTime - windowDuration
+        var lo = 0
+        var hi = ordered.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if ordered[mid].timeSec < minStartTime {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
         var result: [ActiveDramaDanmakuTrack] = []
         result.reserveCapacity(12)
-        for (idx, item) in sorted.enumerated() {
+        for idx in lo..<ordered.count {
+            let item = ordered[idx]
+            if item.timeSec > currentTime { break }
             let elapsed = currentTime - item.timeSec
             guard elapsed >= 0, elapsed <= windowDuration else { continue }
             let progress = min(1.0, max(0.0, elapsed / windowDuration))
             result.append(ActiveDramaDanmakuTrack(
                 item: item,
                 progress: progress,
-                lane: idx % laneCount
+                lane: stableLane(for: item.id, laneCount: laneCount)
             ))
             if result.count >= 24 { break }
         }

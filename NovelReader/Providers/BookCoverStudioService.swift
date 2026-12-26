@@ -891,8 +891,13 @@ enum BookCoverStudioService {
         if normalized.hasSuffix("/responses") {
             return URL(string: String(normalized.dropLast("/responses".count)) + "/images/generations")
         }
-        if normalized.hasSuffix("/v1") {
-            return URL(string: normalized + "/images/generations")
+        if let parsed = URL(string: normalized) {
+            let lastSegment = parsed.lastPathComponent.lowercased()
+            let hasVersionedSegment = lastSegment == "openai"
+                || lastSegment.range(of: #"^v\d+(alpha|beta)?$"#, options: .regularExpression) != nil
+            if hasVersionedSegment {
+                return URL(string: normalized + "/images/generations")
+            }
         }
         return URL(string: normalized + "/v1/images/generations")
     }
@@ -900,10 +905,15 @@ enum BookCoverStudioService {
     static func resolveGeminiImageURL(from rawBase: String, model: String) -> URL? {
         let trimmed = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        var normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
         if normalized.contains(":generateContent") {
             return URL(string: normalized)
+        }
+        if normalized.hasSuffix("/v1beta/openai") {
+            normalized = String(normalized.dropLast("/openai".count))
+        } else if normalized.hasSuffix("/v1") {
+            normalized = String(normalized.dropLast("/v1".count))
         }
         if normalized.hasSuffix("/v1beta") {
             return URL(string: "\(normalized)/models/\(encodedModel):generateContent")
@@ -948,6 +958,10 @@ enum BookCoverStudioService {
                 if let rHTTP = retryResp as? HTTPURLResponse, (200...299).contains(rHTTP.statusCode) {
                     return try await parseOpenAIImageResponse(retryData, session: session)
                 }
+            }
+            if http.statusCode == 404 {
+                let host = url.host ?? config.baseURL
+                throw BookCoverStudioError.apiError("接口返回 404（\(msg)）：\(host) 不支持 /images/generations 生图或模型「\(config.modelName)」不存在，请在「生图接口配置」切换支持生图的接口与模型。")
             }
             throw BookCoverStudioError.apiError(msg)
         }
@@ -999,6 +1013,10 @@ enum BookCoverStudioService {
             let msg = extractAPIErrorMessage(from: data) ?? "HTTP \(http.statusCode)"
             if isSafetyRefusalMessage(msg) {
                 throw BookCoverStudioError.safetyBlocked(msg)
+            }
+            if http.statusCode == 404 {
+                let host = url.host ?? config.baseURL
+                throw BookCoverStudioError.apiError("接口返回 404（\(msg)）：\(host) 不支持 Gemini 生图路径或模型「\(config.modelName)」不存在，请在「生图接口配置」检查协议与模型名。")
             }
             throw BookCoverStudioError.apiError(msg)
         }

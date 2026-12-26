@@ -675,7 +675,9 @@ struct CharacterAvatarStudioSheet: View {
     let palette: AppSkinPalette
 
     @State private var store = CharacterAvatarStore.shared
+    @State private var coverConfig = AICoverConfigStore.shared
     @State private var selectedStyle: CharacterAvatarArtStyle = .auto
+    @State private var showAPIConfig = false
     @State private var pickedPhoto: PhotosPickerItem? = nil
     @State private var statusHint: String? = nil
 
@@ -720,16 +722,19 @@ struct CharacterAvatarStudioSheet: View {
                     .studyCard(palette, cornerRadius: 18)
 
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
+                        HStack(spacing: 8) {
                             Text("生成画风")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.inkSecondary)
-                            Spacer()
                             if selectedStyle == .auto {
-                                Text("自动识别为：\(effectiveStyle.displayName)")
+                                Text("自动识别：\(effectiveStyle.displayName)")
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(palette.accent.opacity(0.10), in: Capsule())
                             }
+                            Spacer(minLength: 0)
                         }
 
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -768,6 +773,13 @@ struct CharacterAvatarStudioSheet: View {
                     .padding(14)
                     .studyCard(palette, cornerRadius: 16)
 
+                    AICoverConfigCard(
+                        config: coverConfig,
+                        showConfigPanel: $showAPIConfig,
+                        palette: palette,
+                        fallbackStatusText: store.resolveImageConfig().map { "复用伴读 · \($0.modelName)" }
+                    )
+
                     VStack(spacing: 10) {
                         Button {
                             Task {
@@ -778,7 +790,13 @@ struct CharacterAvatarStudioSheet: View {
                                     bookIntro: bookIntro,
                                     explicitStyle: selectedStyle
                                 )
-                                statusHint = ok ? "已按「\(effectiveStyle.displayName)」生成角色头像" : store.lastErrorByCharacter[entry.id]
+                                let err = store.lastErrorByCharacter[entry.id]
+                                statusHint = ok ? "已按「\(effectiveStyle.displayName)」生成角色头像" : err
+                                if !ok, let err, err.contains("404") || err.contains("配置") {
+                                    withAnimation(AppMotion.snappy) {
+                                        showAPIConfig = true
+                                    }
+                                }
                             }
                         } label: {
                             HStack(spacing: 8) {
@@ -804,7 +822,7 @@ struct CharacterAvatarStudioSheet: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(palette.accent)
                                     .frame(maxWidth: .infinity)
-                                    .frame(minHeight: 40)
+                                    .frame(minHeight: 44)
                                     .background(palette.accent.opacity(0.12), in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -818,7 +836,7 @@ struct CharacterAvatarStudioSheet: View {
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(palette.inkSecondary)
                                         .frame(maxWidth: .infinity)
-                                        .frame(minHeight: 40)
+                                        .frame(minHeight: 44)
                                         .background(palette.cardElevated, in: Capsule())
                                 }
                                 .buttonStyle(.plain)

@@ -847,34 +847,11 @@ private struct CoverAIGenerateSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // 1. Collapsible API Config Card
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    withAnimation(AppMotion.snappy) {
-                        showConfigPanel.toggle()
-                    }
-                } label: {
-                    HStack {
-                        Label("生图接口配置", systemImage: "key.horizontal")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
-                        Spacer()
-                        Text(config.isConfigured ? config.modelName : "未配置")
-                            .font(.caption)
-                            .foregroundStyle(config.isConfigured ? palette.accent : palette.inkMuted)
-                        Image(systemName: showConfigPanel ? "chevron.up" : "chevron.down")
-                            .font(.caption)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                    .frame(minHeight: 36)
-                }
-                .buttonStyle(.plain)
-
-                if showConfigPanel {
-                    aiConfigFields
-                }
-            }
-            .padding(14)
-            .studyCard(palette, cornerRadius: 16)
+            AICoverConfigCard(
+                config: config,
+                showConfigPanel: $showConfigPanel,
+                palette: palette
+            )
 
             // 2. Art Style Selector
             VStack(alignment: .leading, spacing: 10) {
@@ -1000,6 +977,50 @@ private struct CoverAIGenerateSection: View {
             }
         }
     }
+}
+
+/// Shared collapsible image-generation API configuration card used by Book Cover Studio and Character Avatar Studio.
+struct AICoverConfigCard: View {
+    @Bindable var config: AICoverConfigStore
+    @Binding var showConfigPanel: Bool
+    let palette: AppSkinPalette
+    var fallbackStatusText: String? = nil
+
+    private let companionStore = AIReadingCompanionStore.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(AppMotion.snappy) {
+                    showConfigPanel.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Label("生图接口配置", systemImage: "key.horizontal")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer(minLength: 6)
+                    Text(config.isConfigured ? config.modelName : (fallbackStatusText ?? "未配置"))
+                        .font(.caption)
+                        .foregroundStyle(config.isConfigured ? palette.accent : palette.inkMuted)
+                        .lineLimit(1)
+                    Image(systemName: showConfigPanel ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showConfigPanel {
+                aiConfigFields
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .studyCard(palette, cornerRadius: 16)
+    }
 
     @ViewBuilder
     private var aiConfigFields: some View {
@@ -1015,7 +1036,7 @@ private struct CoverAIGenerateSection: View {
                                 .font(.caption2.weight(config.linkedCompanionProfileID.isEmpty ? .semibold : .regular))
                                 .foregroundStyle(config.linkedCompanionProfileID.isEmpty ? palette.primaryButtonFg : palette.inkPrimary)
                                 .padding(.horizontal, 10)
-                                .frame(minHeight: 34)
+                                .frame(minHeight: 36)
                                 .background(
                                     config.linkedCompanionProfileID.isEmpty ? palette.primaryButtonBg : palette.cardElevated,
                                     in: Capsule()
@@ -1032,7 +1053,7 @@ private struct CoverAIGenerateSection: View {
                                     .font(.caption2.weight(linked ? .semibold : .regular))
                                     .foregroundStyle(linked ? palette.primaryButtonFg : palette.inkPrimary)
                                     .padding(.horizontal, 10)
-                                    .frame(minHeight: 34)
+                                    .frame(minHeight: 36)
                                     .background(linked ? palette.primaryButtonBg : palette.cardElevated, in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -1063,7 +1084,7 @@ private struct CoverAIGenerateSection: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .padding(.horizontal, 10)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 SecureField("生图 API Key（存入系统 Keychain）", text: Binding(
@@ -1074,10 +1095,10 @@ private struct CoverAIGenerateSection: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 10)
-                .frame(minHeight: 40)
+                .frame(minHeight: 44)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
-                Text("已复用 AI 伴读接口地址与 Keychain 密钥，只需填写下方生图模型名")
+                Text("已复用 AI 伴读接口地址与 Keychain 密钥，只需填写支持生图的模型名（纯文本接口如 DeepSeek 请改用「独立配置 Key」）")
                     .font(.caption2)
                     .foregroundStyle(palette.inkSecondary)
             }
@@ -1087,8 +1108,9 @@ private struct CoverAIGenerateSection: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 10)
-                .frame(minHeight: 40)
+                .frame(minHeight: 44)
                 .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+        .padding(.bottom, 6)
     }
 }

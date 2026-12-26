@@ -107,7 +107,23 @@ struct BookCoverStudioTests {
             == "https://proxy.example.com/v1/images/generations"
         )
         #expect(
+            BookCoverStudioService.resolveOpenAIImagesURL(from: "https://ark.cn-beijing.volces.com/api/v3")?.absoluteString
+            == "https://ark.cn-beijing.volces.com/api/v3/images/generations"
+        )
+        #expect(
+            BookCoverStudioService.resolveOpenAIImagesURL(from: "https://open.bigmodel.cn/api/paas/v4")?.absoluteString
+            == "https://open.bigmodel.cn/api/paas/v4/images/generations"
+        )
+        #expect(
+            BookCoverStudioService.resolveOpenAIImagesURL(from: "https://generativelanguage.googleapis.com/v1beta/openai")?.absoluteString
+            == "https://generativelanguage.googleapis.com/v1beta/openai/images/generations"
+        )
+        #expect(
             BookCoverStudioService.resolveGeminiImageURL(from: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash-image")?.absoluteString
+            == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
+        )
+        #expect(
+            BookCoverStudioService.resolveGeminiImageURL(from: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash-image")?.absoluteString
             == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
         )
 

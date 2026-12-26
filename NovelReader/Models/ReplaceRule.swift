@@ -3,6 +3,8 @@ import SwiftData
 
 @Model
 final class ReplaceRule {
+    #Index<ReplaceRule>([\.isEnabled, \.createdAt])
+
     @Attribute(.unique) var id: UUID
     var name: String
     var pattern: String

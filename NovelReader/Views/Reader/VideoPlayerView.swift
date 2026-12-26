@@ -259,33 +259,11 @@ struct VideoPlayerView: View {
             }
 
             // 3. Speed-Boost / Gesture Toast Pill
-            if engine.isBoostSpeedActive {
-                VStack {
-                    Label("2.0× 快进中 · 松手恢复", systemImage: "forward.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppSkinPalette.media.ink)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .liquidGlassSurface(palette, in: Capsule())
-                        .padding(.top, 58)
-                    Spacer()
-                }
-                .allowsHitTesting(false)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            } else if let gestureToast {
-                VStack {
-                    Text(gestureToast)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppSkinPalette.media.ink)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .liquidGlassSurface(palette, in: Capsule())
-                        .padding(.top, 58)
-                    Spacer()
-                }
-                .allowsHitTesting(false)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
+            VideoPlayerSpeedToastOverlay(
+                isBoostSpeedActive: engine.isBoostSpeedActive,
+                gestureToast: gestureToast,
+                palette: palette
+            )
 
             // 3.4 Cloud + Local Timed Danmaku Overlay (isolated from VideoPlayerView body)
             if !engine.isAudioOnlyBackgroundMode && !isCleanScreen {
@@ -399,32 +377,24 @@ struct VideoPlayerView: View {
         .animation(AppMotion.gentle, value: activeErrorMessage != nil)
         .animation(AppMotion.gentle, value: privacyRequiresPlay)
         .background {
-            Group {
-                Button("播放或暂停") { togglePlayPause() }
-                    .keyboardShortcut(.space, modifiers: [])
-                Button("快退 10 秒") {
+            VideoPlayerKeyboardShortcutsHost(
+                onTogglePlayPause: { togglePlayPause() },
+                onSkipBackward: {
                     guard engine.duration > 0 else { return }
                     engine.seek(to: max(0, engine.currentTime - 10), accurate: true)
-                }
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                Button("快进 10 秒") {
+                },
+                onSkipForward: {
                     guard engine.duration > 0 else { return }
                     engine.seek(to: min(engine.duration, engine.currentTime + 10), accurate: true)
-                }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                Button("关闭选集或退出") {
+                },
+                onEscape: {
                     if showEpisodesSheet {
                         showEpisodesSheet = false
                     } else {
                         dismiss()
                     }
                 }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
-            .opacity(0.001)
-            .frame(width: 1, height: 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            )
         }
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width > proxy.size.height
@@ -1505,5 +1475,65 @@ private struct VideoSeekBarView: View {
                 .foregroundStyle(AppSkinPalette.media.ink.opacity(0.75))
                 .frame(width: 42, alignment: .trailing)
         }
+    }
+}
+
+private struct VideoPlayerSpeedToastOverlay: View {
+    let isBoostSpeedActive: Bool
+    let gestureToast: String?
+    let palette: AppSkinPalette
+
+    var body: some View {
+        if isBoostSpeedActive {
+            VStack {
+                Label("2.0× 快进中 · 松手恢复", systemImage: "forward.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlassSurface(palette, in: Capsule())
+                    .padding(.top, 58)
+                Spacer()
+            }
+            .allowsHitTesting(false)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else if let gestureToast {
+            VStack {
+                Text(gestureToast)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppSkinPalette.media.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlassSurface(palette, in: Capsule())
+                    .padding(.top, 58)
+                Spacer()
+            }
+            .allowsHitTesting(false)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+private struct VideoPlayerKeyboardShortcutsHost: View {
+    let onTogglePlayPause: () -> Void
+    let onSkipBackward: () -> Void
+    let onSkipForward: () -> Void
+    let onEscape: () -> Void
+
+    var body: some View {
+        Group {
+            Button("播放或暂停", action: onTogglePlayPause)
+                .keyboardShortcut(.space, modifiers: [])
+            Button("快退 10 秒", action: onSkipBackward)
+                .keyboardShortcut(.leftArrow, modifiers: [])
+            Button("快进 10 秒", action: onSkipForward)
+                .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("关闭选集或退出", action: onEscape)
+                .keyboardShortcut(.escape, modifiers: [])
+        }
+        .opacity(0.001)
+        .frame(width: 1, height: 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

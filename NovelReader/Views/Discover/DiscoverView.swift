@@ -195,7 +195,8 @@ struct DiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            // Stack guard: keeps DiscoverView.Body < 8 KB for iOS 1 MB main-thread stack.
+            // Stack guard: keeps DiscoverView.Body < 8 KB for iOS 1 MB main-thread stack while
+            // keeping inner discoverScrollCanvas free of nested AnyView wrappers.
             AnyView(discoverMainStage)
                 .sheet(isPresented: $showCategorySheet) {
                     if let source = activeSingleSource {
@@ -215,7 +216,7 @@ struct DiscoverView: View {
     }
 
     private var discoverMainStage: some View {
-        AnyView(discoverScrollCanvas)
+        discoverScrollCanvas
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
                 activeFilterTask?.cancel()
@@ -280,17 +281,12 @@ struct DiscoverView: View {
                             .padding(.horizontal, 18)
                         }
 
-                        switch selection {
-                        case .allAggregated:
-                            aggregatedStorefrontBody
-                        case .singleSource:
-                            if let source = activeSingleSource {
-                                singleSourceStorefrontBody(for: source)
-                            } else {
-                                aggregatedStorefrontBody
-                            }
-                        case .customAPI:
+                        if case .customAPI = selection {
                             customAPIStorefrontBody
+                        } else if case .singleSource = selection, let source = activeSingleSource {
+                            singleSourceStorefrontBody(for: source)
+                        } else {
+                            aggregatedStorefrontBody
                         }
                     }
                 }

@@ -3,6 +3,8 @@ import SwiftData
 
 @Model
 final class Bookmark {
+    #Index<Bookmark>([\.chapterIndex], [\.createdAt])
+
     @Attribute(.unique) var id: UUID
     var chapterIndex: Int
     var chapterTitle: String

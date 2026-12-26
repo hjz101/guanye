@@ -290,160 +290,21 @@ struct CustomHTTPEndpointEditorSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let feedback {
-                        HStack(spacing: 6) {
-                            Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                                .font(.caption)
-                                .foregroundStyle(feedbackIsError ? palette.destructiveInk : palette.accent)
-                            Text(feedback)
-                                .font(.caption)
-                                .foregroundStyle(palette.inkPrimary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .groupedStudyCard(palette)
-                    }
-
-                    VStack(spacing: 12) {
-                        editorField("接口名称", placeholder: "例如：本地 GPT-SoVITS / 豆包代理", text: Binding(
-                            get: { config.customHTTP.name },
-                            set: { config.customHTTP.name = $0 }
-                        ))
-
-                        HStack {
-                            Text("请求方式")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkSecondary)
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { config.customHTTP.method },
-                                set: { config.customHTTP.method = $0 }
-                            )) {
-                                Text("GET").tag("GET")
-                                Text("POST").tag("POST")
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 150)
-                        }
-
-                        if config.customHTTP.isLegadoJSScript {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("URL / Legado JS 脚本（支持 @js: 与 <js>）")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(palette.inkSecondary)
-                                TextEditor(text: Binding(
-                                    get: { config.customHTTP.urlTemplate },
-                                    set: { config.customHTTP.urlTemplate = $0 }
-                                ))
-                                .font(.caption2.monospaced())
-                                .frame(height: 110)
-                                .scrollContentBackground(.hidden)
-                                .padding(8)
-                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
+                CustomHTTPEndpointFormBody(
+                    config: config,
+                    palette: palette,
+                    feedback: feedback,
+                    feedbackIsError: feedbackIsError,
+                    onSaveAsNew: {
+                        if let created = config.saveCurrentCustomHTTPAsNewProfile() {
+                            onSaved("已另存为「\(created.name)」")
+                            dismiss()
                         } else {
-                            editorField("URL 模板", placeholder: "https://example.com/tts?text={{speakText}}&speed={{speakSpeed}}", text: Binding(
-                                get: { config.customHTTP.urlTemplate },
-                                set: { config.customHTTP.urlTemplate = $0 }
-                            ), isMonospaced: true)
-                        }
-
-                        editorField("默认音色变量 {{voice}}", placeholder: "zh-CN-XiaoxiaoNeural / default", text: Binding(
-                            get: { config.customHTTP.voiceName },
-                            set: { config.customHTTP.voiceName = $0 }
-                        ), isMonospaced: true)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("请求头 JSON（可选）")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkSecondary)
-                            TextEditor(text: Binding(
-                                get: { config.customHTTP.headersJSON },
-                                set: { config.customHTTP.headersJSON = $0 }
-                            ))
-                            .font(.caption.monospaced())
-                            .frame(height: 64)
-                            .scrollContentBackground(.hidden)
-                            .padding(8)
-                            .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-
-                        if config.customHTTP.method.uppercased() == "POST" {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("POST Body 模板")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(palette.inkSecondary)
-                                TextEditor(text: Binding(
-                                    get: { config.customHTTP.bodyTemplate },
-                                    set: { config.customHTTP.bodyTemplate = $0 }
-                                ))
-                                .font(.caption.monospaced())
-                                .frame(height: 78)
-                                .scrollContentBackground(.hidden)
-                                .padding(8)
-                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                        }
-
-                        HStack {
-                            Text("响应解析模式")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkSecondary)
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { config.customHTTP.responseMode },
-                                set: { config.customHTTP.responseMode = $0 }
-                            )) {
-                                ForEach(CustomHTTPResponseMode.allCases) { mode in
-                                    Text(mode.displayName).tag(mode)
-                                }
-                            }
-                            .tint(palette.accent)
-                        }
-
-                        if config.customHTTP.responseMode != .rawAudio {
-                            editorField("JSON 音频字段路径（留空自动探测）", placeholder: "例如：data.audio_url 或 audio", text: Binding(
-                                get: { config.customHTTP.jsonFieldPath },
-                                set: { config.customHTTP.jsonFieldPath = $0 }
-                            ), isMonospaced: true)
-                        }
-
-                        if config.selectedCustomHTTPProfile != nil {
-                            Divider().opacity(0.28)
-                            Button {
-                                if let created = config.saveCurrentCustomHTTPAsNewProfile() {
-                                    onSaved("已另存为「\(created.name)」")
-                                    dismiss()
-                                } else {
-                                    feedbackIsError = true
-                                    feedback = "请先填写 URL 模板后再另存"
-                                }
-                            } label: {
-                                Text("另存为新接口")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.accent)
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .background(palette.accent.opacity(0.12), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                            feedbackIsError = true
+                            feedback = "请先填写 URL 模板后再另存"
                         }
                     }
-                    .padding(14)
-                    .groupedStudyCard(palette)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("支持的模板变量")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkSecondary)
-                        Text("{{speakText}} 朗读正文 · {{urlEncode(speakText)}} URL 编码正文 · {{speakSpeed}} 倍速(0.50~2.00) · {{legadoSpeed}} 阅读语速(5~20) · {{ratePercent}} 百分比(+20%) · {{voice}} 音色名")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.inkMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 4)
-                }
+                )
                 .padding(18)
             }
             .groupedStudyCanvas(palette)
@@ -470,6 +331,163 @@ struct CustomHTTPEndpointEditorSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+}
+
+private struct CustomHTTPEndpointFormBody: View {
+    let config: TTSEngineConfigStore
+    let palette: AppSkinPalette
+    let feedback: String?
+    let feedbackIsError: Bool
+    let onSaveAsNew: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let feedback {
+                HStack(spacing: 6) {
+                    Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                        .font(.caption)
+                        .foregroundStyle(feedbackIsError ? palette.destructiveInk : palette.accent)
+                    Text(feedback)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .groupedStudyCard(palette)
+            }
+
+            VStack(spacing: 12) {
+                editorField("接口名称", placeholder: "例如：本地 GPT-SoVITS / 豆包代理", text: Binding(
+                    get: { config.customHTTP.name },
+                    set: { config.customHTTP.name = $0 }
+                ))
+
+                HStack {
+                    Text("请求方式")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { config.customHTTP.method },
+                        set: { config.customHTTP.method = $0 }
+                    )) {
+                        Text("GET").tag("GET")
+                        Text("POST").tag("POST")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                }
+
+                if config.customHTTP.isLegadoJSScript {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("URL / Legado JS 脚本（支持 @js: 与 <js>）")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        TextEditor(text: Binding(
+                            get: { config.customHTTP.urlTemplate },
+                            set: { config.customHTTP.urlTemplate = $0 }
+                        ))
+                        .font(.caption2.monospaced())
+                        .frame(height: 110)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                } else {
+                    editorField("URL 模板", placeholder: "https://example.com/tts?text={{speakText}}&speed={{speakSpeed}}", text: Binding(
+                        get: { config.customHTTP.urlTemplate },
+                        set: { config.customHTTP.urlTemplate = $0 }
+                    ), isMonospaced: true)
+                }
+
+                editorField("默认音色变量 {{voice}}", placeholder: "zh-CN-XiaoxiaoNeural / default", text: Binding(
+                    get: { config.customHTTP.voiceName },
+                    set: { config.customHTTP.voiceName = $0 }
+                ), isMonospaced: true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("请求头 JSON（可选）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    TextEditor(text: Binding(
+                        get: { config.customHTTP.headersJSON },
+                        set: { config.customHTTP.headersJSON = $0 }
+                    ))
+                    .font(.caption.monospaced())
+                    .frame(height: 64)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                if config.customHTTP.method.uppercased() == "POST" {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("POST Body 模板")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        TextEditor(text: Binding(
+                            get: { config.customHTTP.bodyTemplate },
+                            set: { config.customHTTP.bodyTemplate = $0 }
+                        ))
+                        .font(.caption.monospaced())
+                        .frame(height: 78)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+
+                HStack {
+                    Text("响应解析模式")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { config.customHTTP.responseMode },
+                        set: { config.customHTTP.responseMode = $0 }
+                    )) {
+                        ForEach(CustomHTTPResponseMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .tint(palette.accent)
+                }
+
+                if config.customHTTP.responseMode != .rawAudio {
+                    editorField("JSON 音频字段路径（留空自动探测）", placeholder: "例如：data.audio_url 或 audio", text: Binding(
+                        get: { config.customHTTP.jsonFieldPath },
+                        set: { config.customHTTP.jsonFieldPath = $0 }
+                    ), isMonospaced: true)
+                }
+
+                if config.selectedCustomHTTPProfile != nil {
+                    Divider().opacity(0.28)
+                    Button(action: onSaveAsNew) {
+                        Text("另存为新接口")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .groupedStudyCard(palette)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("支持的模板变量")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                Text("{{speakText}} 朗读正文 · {{urlEncode(speakText)}} URL 编码正文 · {{speakSpeed}} 倍速(0.50~2.00) · {{legadoSpeed}} 阅读语速(5~20) · {{ratePercent}} 百分比(+20%) · {{voice}} 音色名")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(palette.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4)
+        }
     }
 
     private func editorField(
@@ -511,88 +529,15 @@ struct LegadoHttpTTSImportSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("支持 Legado httpTTS 与轻悦时光 HTML TTS 音源（单条或数组批量导入，不覆盖已有配置）；选择文件会自动解析保存。")
-                        .font(.caption)
-                        .foregroundStyle(palette.inkSecondary)
-
-                    HStack(spacing: 10) {
-                        Button {
-                            importFromFile()
-                        } label: {
-                            Label("从文件导入", systemImage: "doc")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(palette.cardElevated, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isImporting)
-
-                        Button {
-                            parseAndSavePastedJSON()
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isImporting {
-                                    ProgressView()
-                                        .tint(palette.primaryButtonFg)
-                                        .scaleEffect(0.8)
-                                }
-                                Text(isImporting ? "解析中..." : "解析并保存")
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.primaryButtonFg)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(palette.accent, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isImporting || rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .opacity(isImporting || rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1)
-                    }
-
-                    if let feedback {
-                        HStack(spacing: 6) {
-                            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(isError ? palette.destructiveInk : palette.accent)
-                            Text(feedback)
-                                .font(.caption)
-                                .foregroundStyle(palette.inkPrimary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .groupedStudyCard(palette)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("粘贴 JSON（可选）")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkSecondary)
-                            Spacer()
-                            if !rawJSON.isEmpty {
-                                Button("清空") {
-                                    rawJSON = ""
-                                }
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.accent)
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        TextEditor(text: $rawJSON)
-                            .font(.caption.monospaced())
-                            .frame(height: 180)
-                            .scrollContentBackground(.hidden)
-                            .padding(10)
-                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(palette.cardBorder, lineWidth: 0.8)
-                            )
-                    }
-                }
+                LegadoHttpTTSImportBody(
+                    palette: palette,
+                    rawJSON: $rawJSON,
+                    feedback: feedback,
+                    isError: isError,
+                    isImporting: isImporting,
+                    onImportFromFile: { importFromFile() },
+                    onParsePastedJSON: { parseAndSavePastedJSON() }
+                )
                 .padding(18)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -670,6 +615,97 @@ struct LegadoHttpTTSImportSheet: View {
                         player.applyEngineSettingsChange()
                     }
                 }
+            }
+        }
+    }
+}
+
+private struct LegadoHttpTTSImportBody: View {
+    let palette: AppSkinPalette
+    @Binding var rawJSON: String
+    let feedback: String?
+    let isError: Bool
+    let isImporting: Bool
+    let onImportFromFile: () -> Void
+    let onParsePastedJSON: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("支持 Legado httpTTS 与轻悦时光 HTML TTS 音源（单条或数组批量导入，不覆盖已有配置）；选择文件会自动解析保存。")
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+
+            HStack(spacing: 10) {
+                Button(action: onImportFromFile) {
+                    Label("从文件导入", systemImage: "doc")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(palette.cardElevated, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isImporting)
+
+                Button(action: onParsePastedJSON) {
+                    HStack(spacing: 6) {
+                        if isImporting {
+                            ProgressView()
+                                .tint(palette.primaryButtonFg)
+                                .scaleEffect(0.8)
+                        }
+                        Text(isImporting ? "解析中..." : "解析并保存")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isImporting || rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(isImporting || rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1)
+            }
+
+            if let feedback {
+                HStack(spacing: 6) {
+                    Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(isError ? palette.destructiveInk : palette.accent)
+                    Text(feedback)
+                        .font(.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .groupedStudyCard(palette)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("粘贴 JSON（可选）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    if !rawJSON.isEmpty {
+                        Button("清空") {
+                            rawJSON = ""
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.accent)
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                TextEditor(text: $rawJSON)
+                    .font(.caption.monospaced())
+                    .frame(height: 180)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(palette.cardBorder, lineWidth: 0.8)
+                    )
             }
         }
     }

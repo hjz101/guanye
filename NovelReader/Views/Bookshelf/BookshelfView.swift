@@ -304,7 +304,7 @@ struct BookshelfView: View {
 
     private var bookshelfPresentationsStage: some View {
         let snapshot = makeShelfDerivedSnapshot()
-        return AnyView(bookshelfCanvasStage(snapshot: snapshot))
+        return bookshelfCanvasStage(snapshot: snapshot)
             .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem, let targetBook = coverPickingBook else { return }
@@ -403,10 +403,10 @@ struct BookshelfView: View {
 
             Group {
                 if shelfEmpty {
-                    AnyView(emptyStudyView)
+                    emptyStudyView
                         .transition(.opacity)
                 } else {
-                    AnyView(bookshelfScrollStage(snapshot: snapshot))
+                    bookshelfScrollStage(snapshot: snapshot)
                         .transition(.opacity)
                 }
             }
@@ -419,10 +419,10 @@ struct BookshelfView: View {
     private func bookshelfScrollStage(snapshot: ShelfDerivedSnapshot) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                AnyView(studyHeader(snapshot: snapshot))
+                studyHeader(snapshot: snapshot)
 
                 if isRadarVisible {
-                    AnyView(updateRadarCard)
+                    updateRadarCard
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
@@ -450,16 +450,16 @@ struct BookshelfView: View {
                 }
 
                 if showSearchBar {
-                    AnyView(searchField)
+                    searchField
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 if isBatchEditing {
-                    AnyView(batchEditToolbar(books: snapshot.displayedBooks))
+                    batchEditToolbar(books: snapshot.displayedBooks)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                AnyView(bookshelfLayoutContent(snapshot: snapshot))
+                bookshelfLayoutContent(snapshot: snapshot)
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)

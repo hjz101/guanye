@@ -163,6 +163,8 @@ struct PendingTXTRecoveryPayload: Codable, Sendable {
 /// A small independent queue, not an active bookmark/note with an unsafe index.
 /// Source IDs, content, ink and dates remain intact inside the portable payload.
 @Model final class PendingTXTRecovery {
+    #Index<PendingTXTRecovery>([\.bookID], [\.createdAt])
+
     @Attribute(.unique) var key: String
     var bookID: UUID
     var bookTitle: String

@@ -200,86 +200,43 @@ struct BookAIArchiveDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Button {
+                BookAIArchiveToolbarMenu(
+                    palette: palette,
+                    hasCharacters: !characters.isEmpty,
+                    hasCharactersOrCodex: !characters.isEmpty || !bookCodex.isEmpty,
+                    isRunningCleanup: isRunningCleanup,
+                    onLocalCleanup: {
                         let report = AICompanionArchiveMaintenance.runLocalCleanup(
                             bookID: book.id,
                             modelContext: modelContext
                         )
                         reloadCharacters()
                         exportMessage = report.summaryText
-                    } label: {
-                        Label("快速本地去重（零消耗）", systemImage: "wand.and.rays")
-                    }
-
-                    Button {
-                        runAICleanup()
-                    } label: {
-                        Label("AI 合并同人分身（如官家/赵玖）", systemImage: "sparkles")
-                    }
-                    .disabled(isRunningCleanup)
-
-                    if !characters.isEmpty {
-                        Button {
-                            let assigned = TTSMultiCharacterCastStore.shared.syncFromCharacterArchive(
-                                entries: characters,
-                                for: book.id
-                            )
-                            exportMessage = assigned > 0
-                                ? "已为 \(assigned) 位角色分配有声剧专属音色，并开启多角色剧场朗读。"
-                                : "本书角色均已配置过有声剧音色，已保持当前配音方案。"
-                        } label: {
-                            Label("同步人物志至有声剧配音", systemImage: "person.wave.2")
-                        }
-                    }
-
-                    if !characters.isEmpty || !bookCodex.isEmpty {
-                        Button {
-                            let count = HighlightRuleStore.shared.importFromAIArchive(
-                                characterNames: characters.map(\.name),
-                                codexNames: bookCodex.map(\.name),
-                                bookTitle: book.title
-                            )
-                            exportMessage = count > 0
-                                ? "已将本书 AI 人物与设定同步为 \(count) 组正文高亮规则。"
-                                : "本书 AI 人物/设定高亮规则已是最新。"
-                        } label: {
-                            Label("同步人物/设定至正文高亮", systemImage: "highlighter")
-                        }
-                    }
-
-                    Button {
-                        showPodcastSheet = true
-                    } label: {
-                        Label {
-                            Text("双人 AI 播客导读（可听音频）")
-                        } icon: {
-                            ThemeSlotIconView(slot: .audioPodcast, size: 15, weight: .semibold, customImageSize: 18)
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        exportBookArchiveMarkdown()
-                    } label: {
-                        Label("导出本书 Markdown 档案", systemImage: "doc.text")
-                    }
-
-                    Button {
-                        exportShareableArchivePackage()
-                    } label: {
-                        Label("分享防剧透档案包 (.guanyearchive)", systemImage: "square.and.arrow.up")
-                    }
-                } label: {
-                    if isRunningCleanup {
-                        ProgressView().controlSize(.mini).tint(palette.accent)
-                    } else {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.subheadline)
-                    }
-                }
-                .accessibilityLabel("档案清洗去重与导出")
+                    },
+                    onAICleanup: { runAICleanup() },
+                    onSyncTTSCast: {
+                        let assigned = TTSMultiCharacterCastStore.shared.syncFromCharacterArchive(
+                            entries: characters,
+                            for: book.id
+                        )
+                        exportMessage = assigned > 0
+                            ? "已为 \(assigned) 位角色分配有声剧专属音色，并开启多角色剧场朗读。"
+                            : "本书角色均已配置过有声剧音色，已保持当前配音方案。"
+                    },
+                    onSyncHighlightRules: {
+                        let count = HighlightRuleStore.shared.importFromAIArchive(
+                            characterNames: characters.map(\.name),
+                            codexNames: bookCodex.map(\.name),
+                            bookTitle: book.title
+                        )
+                        exportMessage = count > 0
+                            ? "已将本书 AI 人物与设定同步为 \(count) 组正文高亮规则。"
+                            : "本书 AI 人物/设定高亮规则已是最新。"
+                    },
+                    onOpenPodcast: { showPodcastSheet = true },
+                    onExportMarkdown: { exportBookArchiveMarkdown() },
+                    onExportPackage: { exportShareableArchivePackage() }
+                )
 
                 Button {
                     openCompanion(seed: "")
@@ -1451,4 +1408,69 @@ private func emptyArchivePlaceholder(
     .padding(22)
     .frame(maxWidth: .infinity)
     .studyCard(palette, cornerRadius: 16)
+}
+
+private struct BookAIArchiveToolbarMenu: View {
+    let palette: AppSkinPalette
+    let hasCharacters: Bool
+    let hasCharactersOrCodex: Bool
+    let isRunningCleanup: Bool
+    let onLocalCleanup: () -> Void
+    let onAICleanup: () -> Void
+    let onSyncTTSCast: () -> Void
+    let onSyncHighlightRules: () -> Void
+    let onOpenPodcast: () -> Void
+    let onExportMarkdown: () -> Void
+    let onExportPackage: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(action: onLocalCleanup) {
+                Label("快速本地去重（零消耗）", systemImage: "wand.and.rays")
+            }
+
+            Button(action: onAICleanup) {
+                Label("AI 合并同人分身（如官家/赵玖）", systemImage: "sparkles")
+            }
+            .disabled(isRunningCleanup)
+
+            if hasCharacters {
+                Button(action: onSyncTTSCast) {
+                    Label("同步人物志至有声剧配音", systemImage: "person.wave.2")
+                }
+            }
+
+            if hasCharactersOrCodex {
+                Button(action: onSyncHighlightRules) {
+                    Label("同步人物/设定至正文高亮", systemImage: "highlighter")
+                }
+            }
+
+            Button(action: onOpenPodcast) {
+                Label {
+                    Text("双人 AI 播客导读（可听音频）")
+                } icon: {
+                    ThemeSlotIconView(slot: .audioPodcast, size: 15, weight: .semibold, customImageSize: 18)
+                }
+            }
+
+            Divider()
+
+            Button(action: onExportMarkdown) {
+                Label("导出本书 Markdown 档案", systemImage: "doc.text")
+            }
+
+            Button(action: onExportPackage) {
+                Label("分享防剧透档案包 (.guanyearchive)", systemImage: "square.and.arrow.up")
+            }
+        } label: {
+            if isRunningCleanup {
+                ProgressView().controlSize(.mini).tint(palette.accent)
+            } else {
+                Image(systemName: "ellipsis.circle")
+                    .font(.subheadline)
+            }
+        }
+        .accessibilityLabel("档案清洗去重与导出")
+    }
 }

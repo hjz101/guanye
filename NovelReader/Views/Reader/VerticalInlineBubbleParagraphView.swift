@@ -7,11 +7,27 @@ import UIKit
 final class ReaderCSSCommentBubbleImageCache: @unchecked Sendable {
     static let shared = ReaderCSSCommentBubbleImageCache()
 
-    private let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 180
-        return c
-    }()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 180
+        cache.totalCostLimit = 8 * 1024 * 1024
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.cache.removeAllObjects()
+        }
+    }
+
+    private static func decodedByteCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        let scale = max(1, image.scale)
+        return max(1, Int(image.size.width * scale * image.size.height * scale * 4))
+    }
 
     struct BubbleRenderResult {
         let image: UIImage
@@ -95,7 +111,7 @@ final class ReaderCSSCommentBubbleImageCache: @unchecked Sendable {
             )
             (label as NSString).draw(at: textOrigin, withAttributes: textAttrs)
         }
-        cache.setObject(rendered, forKey: cacheKey)
+        cache.setObject(rendered, forKey: cacheKey, cost: Self.decodedByteCost(of: rendered))
         return BubbleRenderResult(image: rendered, size: size, baselineOffset: baselineOffset)
     }
 }

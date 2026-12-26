@@ -312,7 +312,7 @@
   - `layoutMode`：`"classicGrid"` \| `"freeCanvas"`（推荐 `"freeCanvas"` 自由拖拽排版）
   - `headerHeight` / `footerHeight`（`14`–`72`，默认 `28` / `26`，控制顶/底页眉页脚区域高度 pt）
   - `useSeparateFirstPageLayout`（`Bool`，是否开启章节首页独立页眉页脚布局）
-  - `freeWidgets` / `firstPageWidgets`（`[ReaderFreeMarginWidget]`，每项含 `kind`、`xRatio` `0`–`1`、`yRatio` `0`–`1`、`anchor` `"leading"|"center"|"trailing"`、可选 `fontSize` `8`–`22`、`opacity` `0.15`–`1.0`、`rotationDegrees` `-180`–`180`、`widthRatio` `0.15`–`1.0`、`customText`、`customDateFormat`）
+  - `freeWidgets` / `firstPageWidgets`（`[ReaderFreeMarginWidget]`，每项含 `kind`、`xRatio` `0`–`1`、`yRatio` `0`–`1`、`anchor` `"leading"|"center"|"trailing"`、可选 `fontSize` `8`–`22`、`opacity` `0.15`–`1.0`、`rotationDegrees` `-180`–`180`、`widthRatio` `0.15`–`1.0`、`customText`、`customDateFormat`；在 `"freeCanvas"` 模式下若省略 `freeWidgets`，导入时会自动按下方经典 6 槽位与进度条生成对应组件）
   - `headerLeft` / `headerCenter` / `headerRight`、`footerLeft` / `footerCenter` / `footerRight`（经典兼容字段）：`"none"` \| `"bookTitle"` \| `"chapterTitle"` \| `"progressPercent"` \| `"pageNumber"` \| `"time"` \| `"battery"` \| `"timeAndBattery"`
   - `fontSize`（`6`–`24`，推荐 `10.5`–`12`）、`opacity`（`0.0`–`1.0`，推荐 `0.42`–`0.58`）、`showHeaderDivider`（`Bool`）、`chromeStyle`（`"minimal"` \| `"glassCapsule"`）
   - **底部阅读进度条自定义字段**：
@@ -876,6 +876,13 @@
     "showHeaderDivider": false,
     "chromeStyle": "glassCapsule",
     "layoutMode": "freeCanvas",
+    "freeWidgets": [
+      { "kind": "chapterTitle", "xRatio": 0.0, "yRatio": 0.0, "anchor": "leading" },
+      { "kind": "progressPercent", "xRatio": 1.0, "yRatio": 0.0, "anchor": "trailing" },
+      { "kind": "pageNumber", "xRatio": 0.0, "yRatio": 0.985, "anchor": "leading" },
+      { "kind": "timeAndBattery", "xRatio": 1.0, "yRatio": 0.985, "anchor": "trailing" },
+      { "kind": "progressBar", "xRatio": 0.5, "yRatio": 1.0, "anchor": "center", "widthRatio": 0.85 }
+    ],
     "headerHeight": 28,
     "footerHeight": 26,
     "progressBarStyle": "glowCapsule",

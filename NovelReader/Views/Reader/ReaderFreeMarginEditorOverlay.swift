@@ -1271,6 +1271,16 @@ struct ReaderFreeMarginEditorOverlay: View {
     private func commitAndExit() {
         var finalDraft = draft
         finalDraft.layoutMode = .freeCanvas
+        // Keep intentional "clear all widgets" empty across JSON decode/fallback hydration.
+        if finalDraft.freeWidgets.isEmpty {
+            finalDraft.headerLeft = .none
+            finalDraft.headerCenter = .none
+            finalDraft.headerRight = .none
+            finalDraft.footerLeft = .none
+            finalDraft.footerCenter = .none
+            finalDraft.footerRight = .none
+            finalDraft.progressBarStyle = .hidden
+        }
         onCommit(finalDraft)
     }
 }

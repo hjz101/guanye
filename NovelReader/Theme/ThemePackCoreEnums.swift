@@ -803,6 +803,15 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
         progressBarWidthRatio = clampedThemeDouble(c, key: .progressBarWidthRatio, fallback: 1.0, min: 0.2, max: 1.0)
         progressBarFillColorHex = try c.decodeIfPresent(String.self, forKey: .progressBarFillColorHex)
         progressBarTrackColorHex = try c.decodeIfPresent(String.self, forKey: .progressBarTrackColorHex)
+        // Imported/AI themes often declare `layoutMode: "freeCanvas"` with only the 6 classic slots
+        // (omitting or leaving `freeWidgets` empty). Hydrate immediately so header/footer render on import
+        // without requiring a round-trip through the free-margin editor.
+        if layoutMode == .freeCanvas && freeWidgets.isEmpty {
+            freeWidgets = seededFreeWidgetsFromClassic()
+        }
+        if layoutMode == .freeCanvas && useSeparateFirstPageLayout && !c.contains(.firstPageWidgets) {
+            firstPageWidgets = seededFirstPageWidgetsFromClassic()
+        }
     }
 
     /// Resolved visual height for the reading progress bar (honors explicit height and style presets).
@@ -831,6 +840,9 @@ struct ReaderHeaderFooterConfig: Codable, Hashable, Sendable {
     func activeFreeWidgets(isChapterFirstPage: Bool) -> [ReaderFreeMarginWidget] {
         if isChapterFirstPage && useSeparateFirstPageLayout {
             return firstPageWidgets
+        }
+        if freeWidgets.isEmpty {
+            return seededFreeWidgetsFromClassic()
         }
         return freeWidgets
     }

@@ -327,4 +327,47 @@ struct ReaderFreeMarginLayoutTests {
         #expect(decoded.freeWidgets[0].yRatio < 0)
         #expect(decoded.freeWidgets[1].yRatio > 1)
     }
+
+    @Test func importedFreeCanvasThemeWithoutFreeWidgetsHydratesFromClassicSlotsImmediately() throws {
+        // Matches AI_THEME_PROMPT_GUIDE.md / imported .qtheme payloads that set `layoutMode: "freeCanvas"`
+        // alongside classic slots while omitting `freeWidgets` (or previously persisted as `[]`).
+        for rawFreeWidgetsFragment in ["", #","freeWidgets": []"#] {
+            let json = """
+            {
+                "headerLeft": "chapterTitle",
+                "headerCenter": "none",
+                "headerRight": "progressPercent",
+                "footerLeft": "pageNumber",
+                "footerCenter": "none",
+                "footerRight": "timeAndBattery",
+                "layoutMode": "freeCanvas",
+                "progressBarStyle": "glowCapsule"\(rawFreeWidgetsFragment)
+            }
+            """.data(using: .utf8)!
+
+            let decoded = try JSONDecoder().decode(ReaderHeaderFooterConfig.self, from: json)
+            #expect(decoded.layoutMode == .freeCanvas)
+            #expect(decoded.freeWidgets.count == 5)
+            #expect(decoded.activeFreeWidgets(isChapterFirstPage: false).count == 5)
+            #expect(decoded.activeFreeWidgets(isChapterFirstPage: true).count == 5)
+        }
+
+        // Intentional blank canvas (user cleared all widgets + classic slots `.none` + `.hidden`) stays empty.
+        let clearedJSON = """
+        {
+            "headerLeft": "none",
+            "headerCenter": "none",
+            "headerRight": "none",
+            "footerLeft": "none",
+            "footerCenter": "none",
+            "footerRight": "none",
+            "layoutMode": "freeCanvas",
+            "progressBarStyle": "hidden",
+            "freeWidgets": []
+        }
+        """.data(using: .utf8)!
+        let cleared = try JSONDecoder().decode(ReaderHeaderFooterConfig.self, from: clearedJSON)
+        #expect(cleared.freeWidgets.isEmpty)
+        #expect(cleared.activeFreeWidgets(isChapterFirstPage: false).isEmpty)
+    }
 }

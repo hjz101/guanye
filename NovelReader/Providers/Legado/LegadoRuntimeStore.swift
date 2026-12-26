@@ -193,6 +193,21 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         return readCredentialLocked(account: Prefix.loginHeaderKeychain + normalizedKey(sourceKey))
     }
 
+    func getLoginHeaderMap(sourceKey: String) -> [String: String] {
+        let raw = getLoginHeader(sourceKey: sourceKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.hasPrefix("{"),
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        var result: [String: String] = [:]
+        for (k, v) in dict {
+            let str = "\(v)"
+            if !str.isEmpty { result[k] = str }
+        }
+        return result
+    }
+
     @discardableResult
     func putLoginHeader(_ header: String, sourceKey: String) -> KeychainWriteResult {
         lock.lock()
@@ -838,6 +853,7 @@ final class LegadoUIBridge {
     }
 
     var toastMessage: String?
+    var toastSourceKey: String?
     var suppressToastOverlayCount: Int = 0
     var suppressExploreCacheInvalidationCount: Int = 0
     var recentLogs: [String] = []
@@ -877,9 +893,10 @@ final class LegadoUIBridge {
     private var verificationCompletion: ((String) -> Void)?
     private var activeVerificationRequestID: UUID?
 
-    func showToast(_ message: String, long: Bool = false) {
+    func showToast(_ message: String, long: Bool = false, sourceKey: String? = nil) {
         let cleaned = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
+        toastSourceKey = sourceKey
         toastMessage = cleaned
         appendLog("[Toast] \(cleaned)")
 
@@ -888,6 +905,7 @@ final class LegadoUIBridge {
             try? await Task.sleep(for: .seconds(long ? 4.0 : 2.5))
             if !Task.isCancelled {
                 toastMessage = nil
+                toastSourceKey = nil
             }
         }
     }
@@ -896,6 +914,7 @@ final class LegadoUIBridge {
         toastDismissTask?.cancel()
         toastDismissTask = nil
         toastMessage = nil
+        toastSourceKey = nil
     }
 
     func appendLog(_ line: String) {

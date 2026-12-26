@@ -148,9 +148,9 @@ struct LegadoWebViewSheet: View {
 
         let finalURL = webView.url?.absoluteString ?? (currentURL.isEmpty ? request.url : currentURL)
 
-        if request.sourceKey != nil {
+        if request.sourceKey != nil && !isInteractiveHTMLModal {
             let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-            if !cookies.isEmpty || LegadoUIBridge.shared.isBrowserRequestActive(request.id) {
+            if !cookies.isEmpty || (webView.url != nil && LegadoUIBridge.shared.isBrowserRequestActive(request.id)) {
                 request.persistBrowserCookies(cookies)
             }
         }
@@ -230,15 +230,20 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
         webView.customUserAgent = parsed.customUserAgent ?? LegadoNetwork.defaultUserAgent
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        config.websiteDataStore.httpCookieStore.add(context.coordinator)
+        let isHTMLModal = !(request.htmlContent?.isEmpty ?? true)
+        if !isHTMLModal {
+            config.websiteDataStore.httpCookieStore.add(context.coordinator)
+        }
 
         DispatchQueue.main.async {
             self.webViewRef = webView
         }
 
         Task { @MainActor in
-            await request.seedCookies(in: config.websiteDataStore.httpCookieStore)
-            context.coordinator.isSeeded = true
+            if !isHTMLModal {
+                await request.seedCookies(in: config.websiteDataStore.httpCookieStore)
+                context.coordinator.isSeeded = true
+            }
             guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
             if let html = request.htmlContent, !html.isEmpty {
                 let validBaseURL: URL? = {
@@ -365,7 +370,7 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping @MainActor () -> Void
         ) {
-            LegadoUIBridge.shared.showToast(message, long: false)
+            LegadoUIBridge.shared.showToast(message, long: false, sourceKey: request.sourceKey)
             completionHandler()
         }
 
@@ -425,7 +430,7 @@ extension LegadoBrowserRequest {
     }
 
     func persistBrowserCookies(_ cookies: [HTTPCookie]) {
-        guard let sourceKey else { return }
+        guard let sourceKey, (htmlContent?.isEmpty ?? true) else { return }
         if enabledCookieJar {
             store.synchronizeBrowserCookies(cookies, sourceKey: sourceKey)
         } else {

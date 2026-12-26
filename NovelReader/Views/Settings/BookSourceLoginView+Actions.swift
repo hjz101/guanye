@@ -316,6 +316,22 @@ extension BookSourceLoginView {
         sourceVariableText = LegadoRuntimeStore.shared.getSourceVariable(sourceKey: source.bookSourceUrl)
     }
 
+    private var currentSourceToast: String? {
+        guard let toast = uiBridge.toastMessage, !toast.isEmpty else { return nil }
+        guard uiBridge.toastSourceKey == nil || uiBridge.toastSourceKey == source.bookSourceUrl else { return nil }
+        return toast
+    }
+
+    static func hasLoginScriptEntry(for source: LegadoBookSource) -> Bool {
+        if source.qingyueHTMLScript != nil { return true }
+        let rawLogin = (source.loginUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerLogin = rawLogin.lowercased()
+        let isHTTP = lowerLogin.hasPrefix("http://") || lowerLogin.hasPrefix("https://")
+        if !rawLogin.isEmpty && !isHTTP { return true }
+        if let jsLib = source.jsLib, jsLib.contains("login") { return true }
+        return false
+    }
+
     func applySelectOption(item: LegadoLoginUIItem, value: String) async {
         selectValues[item.name] = value
         formValues[item.name] = value
@@ -323,6 +339,7 @@ extension BookSourceLoginView {
         activeActionLabel = item.name
         lastActionOutput = nil
         lastActionFailed = false
+        uiBridge.dismissToast()
         defer {
             isRunningAction = false
             activeActionLabel = nil
@@ -336,19 +353,19 @@ extension BookSourceLoginView {
                 selectedValue: value,
                 formValues: formValues
             )
-            let fallbackToast = uiBridge.toastMessage
+            let fallbackToast = currentSourceToast
             if !msg.isEmpty {
                 lastActionOutput = msg
-            } else if let toast = fallbackToast, !toast.isEmpty {
+            } else if let toast = fallbackToast {
                 lastActionOutput = toast
             } else {
                 lastActionOutput = "「\(item.name)」已切换"
             }
-            uiBridge.dismissToast()
+            if fallbackToast != nil { uiBridge.dismissToast() }
         } catch {
             lastActionFailed = true
             lastActionOutput = "切换「\(item.name)」失败：\(error.localizedDescription)"
-            uiBridge.dismissToast()
+            if currentSourceToast != nil { uiBridge.dismissToast() }
         }
         refreshPersistedStateAfterAction()
     }
@@ -364,6 +381,7 @@ extension BookSourceLoginView {
         activeActionLabel = "保存配置"
         lastActionOutput = nil
         lastActionFailed = false
+        uiBridge.dismissToast()
         defer {
             isRunningAction = false
             activeActionLabel = nil
@@ -373,23 +391,26 @@ extension BookSourceLoginView {
         guard persistFormValues() else { return }
 
         let currentSource = activeSource
-        if currentSource.qingyueHTMLScript != nil || (currentSource.loginUrl?.contains("function login(") == true) {
+        if Self.hasLoginScriptEntry(for: currentSource) {
             let provider = LegadoProvider(source: currentSource)
+            let loginAction = currentSource.qingyueHTMLScript != nil
+                ? "login()"
+                : "if (typeof login === 'function') { login(); }"
             do {
-                let output = try await provider.executeLoginAction(action: "login()", formValues: formValues)
-                let fallbackToast = uiBridge.toastMessage
+                let output = try await provider.executeLoginAction(action: loginAction, formValues: formValues)
+                let fallbackToast = currentSourceToast
                 if !output.isEmpty {
                     lastActionOutput = output
-                } else if let toast = fallbackToast, !toast.isEmpty {
+                } else if let toast = fallbackToast {
                     lastActionOutput = toast
                 } else {
                     lastActionOutput = "配置已保存"
                 }
-                uiBridge.dismissToast()
+                if fallbackToast != nil { uiBridge.dismissToast() }
             } catch {
                 lastActionFailed = true
                 lastActionOutput = "配置已保存（login() 提示：\(error.localizedDescription)）"
-                uiBridge.dismissToast()
+                if currentSourceToast != nil { uiBridge.dismissToast() }
             }
             refreshPersistedStateAfterAction()
         } else {
@@ -402,6 +423,7 @@ extension BookSourceLoginView {
         activeActionLabel = label
         lastActionOutput = nil
         lastActionFailed = false
+        uiBridge.dismissToast()
         defer {
             isRunningAction = false
             activeActionLabel = nil
@@ -414,19 +436,19 @@ extension BookSourceLoginView {
         let provider = LegadoProvider(source: activeSource)
         do {
             let output = try await provider.executeLoginAction(action: action, formValues: formValues)
-            let fallbackToast = uiBridge.toastMessage
+            let fallbackToast = currentSourceToast
             if !output.isEmpty {
                 lastActionOutput = output
-            } else if let toast = fallbackToast, !toast.isEmpty {
+            } else if let toast = fallbackToast {
                 lastActionOutput = toast
             } else {
                 lastActionOutput = "「\(label)」执行完成"
             }
-            uiBridge.dismissToast()
+            if fallbackToast != nil { uiBridge.dismissToast() }
         } catch {
             lastActionFailed = true
             lastActionOutput = "「\(label)」执行失败：\(error.localizedDescription)"
-            uiBridge.dismissToast()
+            if currentSourceToast != nil { uiBridge.dismissToast() }
         }
         refreshPersistedStateAfterAction()
         if case .failure(let error) = credentialState {

@@ -157,6 +157,7 @@ struct BookSourceLoginView: View {
         }
         .onChange(of: uiBridge.toastMessage) { _, newToast in
             guard let newToast, !newToast.isEmpty, !isRunningAction else { return }
+            guard uiBridge.toastSourceKey == nil || uiBridge.toastSourceKey == source.bookSourceUrl else { return }
             if lastActionOutput == nil || lastActionOutput != newToast {
                 lastActionOutput = newToast
             }

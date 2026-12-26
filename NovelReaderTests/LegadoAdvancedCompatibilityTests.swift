@@ -482,6 +482,147 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertEqual(secondPass.count, 50)
         XCTAssertEqual(ttsStore.savedCustomHTTPProfiles.count, 50, "Duplicate imports should update in place without duplicating")
     }
+
+    func testLoginHeaderAutoMergeHtmlModalCookiePreservationAndScopedToast() async throws {
+        MowanMockURLProtocol.reset()
+        let suite = "LoginAuthFixes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        final class InMemoryKeychain: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String: Data] = [:]
+            var operations: KeychainHelper.Operations {
+                KeychainHelper.Operations(
+                    copyMatching: { query in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        return self.lock.withLock {
+                            if let data = self.items[account] { return (errSecSuccess, data as NSData) }
+                            return (errSecItemNotFound, nil)
+                        }
+                    },
+                    update: { query, attrs in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        return self.lock.withLock {
+                            guard self.items[account] != nil else { return errSecItemNotFound }
+                            if let data = attrs[kSecValueData as String] as? Data { self.items[account] = data }
+                            return errSecSuccess
+                        }
+                    },
+                    add: { query in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        return self.lock.withLock {
+                            self.items[account] = query[kSecValueData as String] as? Data
+                            return errSecSuccess
+                        }
+                    },
+                    delete: { query in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        return self.lock.withLock {
+                            self.items.removeValue(forKey: account)
+                            return errSecSuccess
+                        }
+                    }
+                )
+            }
+        }
+        let keychain = InMemoryKeychain()
+        let store = LegadoRuntimeStore(defaults: defaults, keychain: keychain.operations, useKeychainForCookies: false)
+        let sourceKey = "https://www.mowan.lol"
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MowanMockURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+
+        let source = LegadoBookSource(
+            bookSourceUrl: sourceKey,
+            bookSourceName: "鉴权测试源",
+            bookSourceType: 0,
+            enabled: true,
+            enabledCookieJar: true,
+            header: #"{"X-Source-Header":"from-source","Authorization":"Bearer stale"}"#,
+            jsLib: """
+            function login() {
+              source.putLoginHeader(JSON.stringify({
+                "Authorization": "Bearer fresh_jwt_123",
+                "X-API-Key": "lp_key_999"
+              }));
+              java.toast("登录成功");
+              return source.getLoginHeaderMap().get("Authorization") + "|" + source.loginHeaderMap["X-API-Key"];
+            }
+            """
+        )
+
+        // 1. `hasLoginScriptEntry` detects jsLib-defined `login` even when `loginUrl` is empty
+        let hasEntry = await MainActor.run { BookSourceLoginView.hasLoginScriptEntry(for: source) }
+        XCTAssertTrue(hasEntry)
+
+        // 2. Running `login()` persists loginHeader JSON and exposes `getLoginHeaderMap()` / `loginHeaderMap`
+        let provider = LegadoProvider(source: source, store: store, session: session)
+        let loginOut = try await provider.executeLoginAction(
+            action: "if (typeof login === 'function') { login(); }",
+            formValues: [:]
+        )
+        XCTAssertEqual(loginOut, "Bearer fresh_jwt_123|lp_key_999")
+
+        // 3. `LegadoNetwork.fetch` merges `loginHeader` above `source.header` and below per-request options
+        _ = try await LegadoNetwork.fetch(
+            urlSpec: "https://www.mowan.lol/api/search?keyword=test",
+            baseUrl: sourceKey,
+            sourceHeaderJSON: source.header,
+            store: store,
+            session: session,
+            sourceKey: sourceKey,
+            enabledCookieJar: true
+        )
+        let captured = MowanMockURLProtocol.lastHeaders(forPathPrefix: "/api/search")
+        XCTAssertEqual(captured["authorization"], "Bearer fresh_jwt_123")
+        XCTAssertEqual(captured["x-api-key"], "lp_key_999")
+        XCTAssertEqual(captured["x-source-header"], "from-source")
+
+        // 4. Raw non-JSON `loginHeader` values remain readable by `getLoginHeader()` without corrupting HTTP headers
+        _ = store.putLoginHeader("raw_base64_token_only", sourceKey: sourceKey)
+        XCTAssertEqual(store.getLoginHeader(sourceKey: sourceKey), "raw_base64_token_only")
+        XCTAssertTrue(store.getLoginHeaderMap(sourceKey: sourceKey).isEmpty)
+
+        // 5. Interactive HTML modals (e.g. help/selector) must NEVER wipe saved login cookies on dismiss
+        let loginCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .name: "loomproxy_token",
+            .value: "jwt_cookie_abc",
+            .domain: "loomproxy.dpdns.org",
+            .path: "/",
+            .secure: "TRUE",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE"
+        ]))
+        store.synchronizeBrowserCookies([loginCookie], sourceKey: sourceKey)
+        XCTAssertEqual(
+            store.requestCookieHeader(for: "https://loomproxy.dpdns.org/fq_novel/search?query=test", sourceKey: sourceKey),
+            "loomproxy_token=jwt_cookie_abc"
+        )
+        let htmlModalReq = LegadoBrowserRequest(
+            id: UUID(),
+            url: "about:blank",
+            title: "syiism 使用说明",
+            htmlContent: "<h1>帮助</h1>",
+            sourceKey: sourceKey,
+            enabledCookieJar: true,
+            store: store
+        )
+        htmlModalReq.persistBrowserCookies([])
+        XCTAssertEqual(
+            store.requestCookieHeader(for: "https://loomproxy.dpdns.org/fq_novel/search?query=test", sourceKey: sourceKey),
+            "loomproxy_token=jwt_cookie_abc",
+            "Dismissing an HTML modal must not wipe saved web-login cookies"
+        )
+
+        // 6. JS `java.toast` carries `toastSourceKey` so cross-source toasts cannot bleed into another source's login UI
+        try await Task.sleep(for: .milliseconds(80))
+        await MainActor.run {
+            XCTAssertEqual(LegadoUIBridge.shared.toastSourceKey, sourceKey)
+            LegadoUIBridge.shared.dismissToast()
+            XCTAssertNil(LegadoUIBridge.shared.toastSourceKey)
+        }
+    }
 }
 
 private final class MowanMockURLProtocol: URLProtocol {

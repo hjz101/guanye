@@ -340,6 +340,14 @@ enum LegadoNetwork {
             }
         }
 
+        // Legado 3.0 merges JSON `loginHeader` (Authorization / X-API-Key / Cookie) above `source.header` and below per-request options.
+        if !sourceKey.isEmpty {
+            let loginHeaders = store.getLoginHeaderMap(sourceKey: sourceKey)
+            for (k, v) in loginHeaders {
+                request.setValue(v, forHTTPHeaderField: k)
+            }
+        }
+
         var explicitCookie = request.value(forHTTPHeaderField: "Cookie")
         // Inject stored cookies unless explicitly overridden by configured headers.
         let savedCookie = enabledCookieJar ? store.requestCookieHeader(for: targetURL.absoluteString, sourceKey: sourceKey) : ""

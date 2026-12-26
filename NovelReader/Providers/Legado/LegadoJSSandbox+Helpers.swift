@@ -26,11 +26,33 @@ extension LegadoJSSandbox {
       return obj;
     }
     (function() {
-      if (typeof source !== 'undefined' && typeof source.getLoginInfoMap === 'function') {
-        var __origGetLoginInfoMap = source.getLoginInfoMap;
-        source.getLoginInfoMap = function() {
-          return __legadoAttachMapGet(__origGetLoginInfoMap() || {});
-        };
+      if (typeof source !== 'undefined') {
+        if (typeof source.getLoginInfoMap === 'function') {
+          var __origGetLoginInfoMap = source.getLoginInfoMap;
+          source.getLoginInfoMap = function() {
+            return __legadoAttachMapGet(__origGetLoginInfoMap() || {});
+          };
+          try {
+            Object.defineProperty(source, 'loginInfoMap', {
+              configurable: true,
+              enumerable: true,
+              get: function() { return source.getLoginInfoMap(); }
+            });
+          } catch (e) {}
+        }
+        if (typeof source.getLoginHeaderMap === 'function') {
+          var __origGetLoginHeaderMap = source.getLoginHeaderMap;
+          source.getLoginHeaderMap = function() {
+            return __legadoAttachMapGet(__origGetLoginHeaderMap() || {});
+          };
+          try {
+            Object.defineProperty(source, 'loginHeaderMap', {
+              configurable: true,
+              enumerable: true,
+              get: function() { return source.getLoginHeaderMap(); }
+            });
+          } catch (e) {}
+        }
       }
     })();
     var Packages = {

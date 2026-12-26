@@ -272,11 +272,11 @@ extension LegadoJSSandbox {
             }
             let toastFn: @convention(block) (JSValue?) -> Void = { val in
                 let msg = LegadoJSSandbox.jsValueToString(val)
-                Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: false) }
+                Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: false, sourceKey: sourceKey) }
             }
             let longToastFn: @convention(block) (JSValue?) -> Void = { val in
                 let msg = LegadoJSSandbox.jsValueToString(val)
-                Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: true) }
+                Task { @MainActor in LegadoUIBridge.shared.showToast(msg, long: true, sourceKey: sourceKey) }
             }
             let base64EncodeFn: @convention(block) (String) -> String = { text in
                 Data(text.utf8).base64EncodedString()
@@ -760,6 +760,13 @@ extension LegadoJSSandbox {
                 }
                 return header
             }
+            let getLoginHeaderMapFn: @convention(block) () -> [String: String] = { [weak context] in
+                let map = config.store.getLoginHeaderMap(sourceKey: sourceKey)
+                if let error = config.store.credentialState(sourceKey: sourceKey).readFailure, let context {
+                    context.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: context)
+                }
+                return map
+            }
             let putLoginHeaderFn: @convention(block) (JSValue?) -> Void = { val in
                 config.store.putLoginHeader(LegadoJSSandbox.jsValueToString(val), sourceKey: sourceKey)
             }
@@ -780,6 +787,7 @@ extension LegadoJSSandbox {
                 "putLoginInfo": putLoginInfoFn,
                 "removeLoginInfo": removeLoginInfoFn,
                 "getLoginHeader": getLoginHeaderFn,
+                "getLoginHeaderMap": getLoginHeaderMapFn,
                 "putLoginHeader": putLoginHeaderFn,
                 "removeLoginHeader": removeLoginHeaderFn,
                 "getKey": getSourceKeyFn,

@@ -710,7 +710,7 @@ extension BookshelfView {
             Label("更换 / 补齐封面", systemImage: "photo.badge.plus")
         }
 
-        if let oldPath = book.coverLocalPath {
+        if book.coverLocalPath != nil {
             Button {
                 BookCoverStudioService.clearCustomCover(for: book, modelContext: modelContext)
             } label: {

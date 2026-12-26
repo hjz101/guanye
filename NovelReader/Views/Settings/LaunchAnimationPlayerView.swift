@@ -454,7 +454,7 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         view.backgroundColor = .black
         let videoURL = url
         Task.detached(priority: .userInitiated) { [weak view] in
-            guard let poster = Self.loadOrGeneratePoster(for: videoURL) else { return }
+            guard let poster = await Self.loadOrGeneratePoster(for: videoURL) else { return }
             await MainActor.run {
                 view?.setPoster(poster)
             }
@@ -471,7 +471,7 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         return view
     }
 
-    nonisolated private static func loadOrGeneratePoster(for videoURL: URL) -> UIImage? {
+    nonisolated private static func loadOrGeneratePoster(for videoURL: URL) async -> UIImage? {
         let posterDir = videoURL.deletingLastPathComponent().appendingPathComponent("posters", isDirectory: true)
         let posterURL = posterDir.appendingPathComponent(videoURL.lastPathComponent + ".jpg")
         if let data = try? Data(contentsOf: posterURL), let cached = UIImage(data: data) {
@@ -481,7 +481,7 @@ private struct SplashVideoPlayerRepresentable: UIViewRepresentable {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1200, height: 1200)
-        guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else { return nil }
+        guard let cgImage = try? await generator.image(at: .zero).image else { return nil }
         let image = UIImage(cgImage: cgImage)
         if let jpeg = image.jpegData(compressionQuality: 0.85) {
             try? FileManager.default.createDirectory(at: posterDir, withIntermediateDirectories: true)

@@ -615,6 +615,14 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             "Dismissing an HTML modal must not wipe saved web-login cookies"
         )
 
+        // 5b. Deleting a source (`purgeAllData`) must wipe active v3 cookie storage and memory cache too
+        store.purgeAllData(forSourceKey: sourceKey)
+        XCTAssertEqual(
+            store.requestCookieHeader(for: "https://loomproxy.dpdns.org/fq_novel/search?query=test", sourceKey: sourceKey),
+            "",
+            "purgeAllData must clear active cookie3 entries so deleted sources leave no residual session"
+        )
+
         // 6. JS `java.toast` carries `toastSourceKey` so cross-source toasts cannot bleed into another source's login UI
         try await Task.sleep(for: .milliseconds(80))
         await MainActor.run {

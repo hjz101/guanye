@@ -1169,7 +1169,9 @@ struct MainTabView: View {
         let content: Content
 
         nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.key == rhs.key
+            MainActor.assumeIsolated {
+                lhs.key == rhs.key
+            }
         }
 
         var body: some View {

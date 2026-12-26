@@ -718,21 +718,22 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
     /// Mounts the offscreen `WKWebView` behind the active key window with non-zero alpha (0.01) so
     /// WebKit keeps its tile compositor active instead of stalling `takeSnapshot` on a detached view.
     private func attachToHostWindowIfNeeded(_ wv: WKWebView) {
+        let activeWindowScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
         let activeWindow: UIWindow? = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first(where: { $0.isKeyWindow })
-            ?? UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows)
-                .first
+            ?? activeWindowScene?.windows.first
 
         let targetWindow: UIWindow
         if let activeWindow {
             targetWindow = activeWindow
-        } else {
+        } else if let scene = activeWindowScene {
             let win = fallbackWindow ?? {
-                let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 420))
+                let w = UIWindow(windowScene: scene)
+                w.frame = CGRect(x: 0, y: 0, width: 420, height: 420)
                 w.windowLevel = .normal - 100
                 w.isHidden = false
                 w.alpha = 0.01
@@ -741,6 +742,8 @@ final class HTMLWidgetSnapshotEngine: NSObject, WKNavigationDelegate {
             }()
             fallbackWindow = win
             targetWindow = win
+        } else {
+            return
         }
 
         let container: UIView

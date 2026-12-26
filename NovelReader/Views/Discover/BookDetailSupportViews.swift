@@ -299,6 +299,7 @@ enum BookDetailUseWebIntroHelper {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    @MainActor
     static func buildSandboxedDocument(
         raw: String,
         palette: AppSkinPalette,
@@ -333,6 +334,7 @@ enum BookDetailUseWebIntroHelper {
         """
     }
 
+    @MainActor
     private static func hexString(from color: Color, fallback: String) -> String {
         BookDetailSandboxedHTMLCard.hexString(from: color, fallback: fallback)
     }

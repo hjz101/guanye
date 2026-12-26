@@ -291,27 +291,25 @@ struct CardNineSliceEditorSheet: View {
                             .foregroundStyle(palette.inkPrimary)
                             .tint(palette.accent)
 
+                        let lightPickerTitle = config.lightImageFilename == nil ? "选浅色底图" : "换浅色底图"
+                        let darkPickerTitle = config.darkImageFilename == nil ? "选深色底图" : "换深色底图"
+                        let inkPrimary = palette.inkPrimary
+                        let cardElevated = palette.cardElevated
                         HStack(spacing: 8) {
                             PhotosPicker(selection: $lightPhotoItem, matching: .images) {
-                                Label(
-                                    config.lightImageFilename == nil ? "选浅色底图" : "换浅色底图",
-                                    systemImage: "sun.max"
-                                )
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Label(lightPickerTitle, systemImage: "sun.max")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(inkPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
 
                             PhotosPicker(selection: $darkPhotoItem, matching: .images) {
-                                Label(
-                                    config.darkImageFilename == nil ? "选深色底图" : "换深色底图",
-                                    systemImage: "moon"
-                                )
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(palette.inkPrimary)
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Label(darkPickerTitle, systemImage: "moon")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(inkPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                         }
 

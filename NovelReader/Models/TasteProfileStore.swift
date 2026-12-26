@@ -208,6 +208,7 @@ final class TasteProfileStore {
 
     private let defaults: UserDefaults
     private let configKey: String
+    private var lastRebuiltAt: Date?
 
     var config: TasteProfileConfig {
         didSet { persist() }
@@ -252,6 +253,16 @@ final class TasteProfileStore {
             .map { (tag: $0.key, weight: $0.value) }
     }
 
+    static func effectiveReadChapters(for book: Book, readingMinutes: Double) -> Int {
+        let hasReadingProgress = book.currentChapterIndex > 0
+            || book.currentCharOffset > 0
+            || book.lastFinishedChapterIndex != nil
+            || readingMinutes > 0
+            || book.readingStatus == .finished
+            || book.readingStatus == .masterpiece
+        return hasReadingProgress ? max(1, book.currentChapterIndex + 1) : 0
+    }
+
     func rebuild(
         from books: [Book],
         sessions: [ReadingSession] = [],
@@ -261,6 +272,7 @@ final class TasteProfileStore {
         guard !shelfBooks.isEmpty else {
             tagWeights = [:]
             preferredWordCountRangeHint = nil
+            lastRebuiltAt = Date()
             return
         }
 
@@ -276,6 +288,7 @@ final class TasteProfileStore {
                 intro: book.intro,
                 title: book.title
             )
+            let readMins = minutesByBook[book.id] ?? 0
             return TasteBookSample(
                 title: book.title,
                 intro: book.intro,
@@ -283,8 +296,8 @@ final class TasteProfileStore {
                 wordCountWan: book.totalChapters > 0 ? Double(book.totalChapters) * 0.3 : nil,
                 readingStatus: book.readingStatus,
                 starRating: meta.starRating,
-                readChapters: max(0, book.currentChapterIndex + (book.lastReadAt != nil ? 1 : 0)),
-                readingMinutes: minutesByBook[book.id] ?? 0
+                readChapters: Self.effectiveReadChapters(for: book, readingMinutes: readMins),
+                readingMinutes: readMins
             )
         }
         rebuild(fromSamples: samples)
@@ -292,13 +305,17 @@ final class TasteProfileStore {
 
     /// Rebuilds taste weights from persisted SwiftData books & reading sessions so Discover
     /// and AI Companion recommendations automatically learn from real reading depth.
-    func rebuildIfNeeded(modelContext: ModelContext) {
+    func rebuildIfNeeded(modelContext: ModelContext, force: Bool = false) {
+        if !force, let updated = lastRebuiltAt, Date().timeIntervalSince(updated) < 120 {
+            return
+        }
         let books = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
         let sessions = (try? modelContext.fetch(FetchDescriptor<ReadingSession>())) ?? []
         rebuild(from: books, sessions: sessions)
     }
 
     func rebuild(fromSamples samples: [TasteBookSample]) {
+        lastRebuiltAt = Date()
         let nextWeights = TasteProfileEngine.computeTagWeights(from: samples)
         let likedWordCounts = samples
             .filter { $0.readingStatus == .masterpiece || $0.readingStatus == .finished || $0.starRating >= 4 }

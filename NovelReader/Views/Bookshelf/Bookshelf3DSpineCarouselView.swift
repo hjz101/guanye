@@ -650,13 +650,15 @@ private struct OrbitMemoizedCoverArt: View, Equatable {
     let palette: AppSkinPalette
 
     nonisolated static func == (lhs: OrbitMemoizedCoverArt, rhs: OrbitMemoizedCoverArt) -> Bool {
-        lhs.book.id == rhs.book.id
-            && lhs.book.title == rhs.book.title
-            && lhs.book.author == rhs.book.author
-            && lhs.book.coverLocalPath == rhs.book.coverLocalPath
-            && lhs.book.coverRemoteURL == rhs.book.coverRemoteURL
-            && lhs.palette.isDarkAppearance == rhs.palette.isDarkAppearance
-            && lhs.palette.accent == rhs.palette.accent
+        MainActor.assumeIsolated {
+            lhs.book.id == rhs.book.id
+                && lhs.book.title == rhs.book.title
+                && lhs.book.author == rhs.book.author
+                && lhs.book.coverLocalPath == rhs.book.coverLocalPath
+                && lhs.book.coverRemoteURL == rhs.book.coverRemoteURL
+                && lhs.palette.isDarkAppearance == rhs.palette.isDarkAppearance
+                && lhs.palette.accent == rhs.palette.accent
+        }
     }
 
     var body: some View {

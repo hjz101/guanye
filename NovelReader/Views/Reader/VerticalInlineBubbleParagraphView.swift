@@ -167,10 +167,9 @@ struct VerticalInlineBubbleParagraphView: View {
     private var combinedText: Text {
         let base = Text(styledText)
         guard let bubbleRender else { return base }
-        let spacer = Text(" ")
         let attachment = Text(Image(uiImage: bubbleRender.image))
             .baselineOffset(bubbleRender.baselineOffset)
-        return base + spacer + attachment
+        return Text("\(base) \(attachment)")
     }
 
     private var baseTextView: some View {

@@ -280,7 +280,8 @@ final class QingYueTTSRuntime: NSObject {
             return
         }
 
-        let task = Task<Void, Error> { @MainActor in
+        let task = Task<Void, Error> { @MainActor [weak self] in
+            guard let self else { return }
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
 

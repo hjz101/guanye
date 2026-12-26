@@ -75,4 +75,34 @@ struct TasteProfileStoreTests {
         )
         #expect(verdict == .neutral)
     }
+
+    @Test("未读新书不误计为已读 1 章")
+    @MainActor
+    func unreadBookDoesNotInflateTasteWeights() {
+        let suite = "TasteUnread.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let unread = Book(
+            title: "未读玄幻测试",
+            author: "作者A",
+            intro: "系统修真长生飞升",
+            sourceType: .legadoSource,
+            sourceIdentifier: "src",
+            bookURL: "https://example.com/1",
+            totalChapters: 200
+        )
+        #expect(TasteProfileStore.effectiveReadChapters(for: unread, readingMinutes: 0) == 0)
+
+        let store = TasteProfileStore(defaults: defaults, configKey: "test.taste.unread")
+        store.rebuild(from: [unread], sessions: [])
+        let unreadWeight = store.tagWeights["修真"] ?? 0
+
+        unread.currentChapterIndex = 25
+        #expect(TasteProfileStore.effectiveReadChapters(for: unread, readingMinutes: 0) == 26)
+        store.rebuild(from: [unread], sessions: [])
+        let readWeight = store.tagWeights["修真"] ?? 0
+
+        #expect(readWeight > unreadWeight)
+    }
 }

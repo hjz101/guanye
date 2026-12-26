@@ -343,16 +343,16 @@ final class WiFiTransferServer: @unchecked Sendable {
             let session = generation
             // 上传处理串行执行：并发拖入多个文件时，前一个请求仍在 await 中也不会让后一个请求读到陈旧的书籍状态。
             let previous = uploadTail
-            uploadTail = Task {
+            uploadTail = Task { [weak self] in
                 defer {
                     try? FileManager.default.removeItem(at: file.tempDir)
-                    self.queue.async { [weak self] in
+                    self?.queue.async { [weak self] in
                         guard let self, self.generation == session else { return }
                         self.pendingUploadsCount = max(0, self.pendingUploadsCount - 1)
                     }
                 }
                 _ = await previous?.value
-                guard !Task.isCancelled, self.isCurrentSession(session) else { return }
+                guard let self, !Task.isCancelled, self.isCurrentSession(session) else { return }
                 let outcome = await self.uploadHandler(uploaded)
                 guard !Task.isCancelled, self.isCurrentSession(session) else { return }
                 switch outcome {
@@ -459,7 +459,7 @@ final class WiFiTransferServer: @unchecked Sendable {
                     var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     getnameinfo(addr, socklen_t(addr.pointee.sa_len),
                                 &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
-                    let ip = String(cString: hostname)
+                    let ip = String(decoding: hostname.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
                     if !ip.isEmpty && !ip.hasPrefix("169.254.") {
                         address = ip
                         if name == "en0" { break }

@@ -333,18 +333,20 @@ struct Archive3DBookBox: View, Equatable {
     let isDark: Bool
 
     nonisolated static func == (lhs: Archive3DBookBox, rhs: Archive3DBookBox) -> Bool {
-        lhs.book.id == rhs.book.id
-            && lhs.displayNumber == rhs.displayNumber
-            && lhs.isLifted == rhs.isLifted
-            && lhs.isDark == rhs.isDark
-            && lhs.book.title == rhs.book.title
-            && lhs.book.coverLocalPath == rhs.book.coverLocalPath
-            && lhs.book.coverRemoteURL == rhs.book.coverRemoteURL
-            && lhs.book.unreadUpdateCount == rhs.book.unreadUpdateCount
-            && lhs.book.totalChapters == rhs.book.totalChapters
-            && lhs.book.currentChapterIndex == rhs.book.currentChapterIndex
-            && lhs.palette.accent == rhs.palette.accent
-            && lhs.palette.cardSurface == rhs.palette.cardSurface
+        MainActor.assumeIsolated {
+            lhs.book.id == rhs.book.id
+                && lhs.displayNumber == rhs.displayNumber
+                && lhs.isLifted == rhs.isLifted
+                && lhs.isDark == rhs.isDark
+                && lhs.book.title == rhs.book.title
+                && lhs.book.coverLocalPath == rhs.book.coverLocalPath
+                && lhs.book.coverRemoteURL == rhs.book.coverRemoteURL
+                && lhs.book.unreadUpdateCount == rhs.book.unreadUpdateCount
+                && lhs.book.totalChapters == rhs.book.totalChapters
+                && lhs.book.currentChapterIndex == rhs.book.currentChapterIndex
+                && lhs.palette.accent == rhs.palette.accent
+                && lhs.palette.cardSurface == rhs.palette.cardSurface
+        }
     }
 
     static let intrinsicSpineWidth: CGFloat = 26

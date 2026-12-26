@@ -225,11 +225,6 @@ final class NovelReaderAppDelegate: NSObject, UIApplicationDelegate {
         config.delegateClass = NovelReaderSceneDelegate.self
         return config
     }
-
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        ExternalURLRelay.shared.enqueue(url)
-        return true
-    }
 }
 
 @main
@@ -284,12 +279,9 @@ struct NovelReaderApp: App {
             PendingTXTRecovery.self,
             BookCharacterEntry.self
         ])
-        var inMemory = false
-        #if DEBUG
-        inMemory = FeatureUITestFixture.enabled
-        #endif
         let configuration: ModelConfiguration
-        if inMemory {
+        #if DEBUG
+        if FeatureUITestFixture.enabled {
             configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         } else {
             let sandboxURL = SwiftDataStoreResolver.defaultSandboxStoreURL()
@@ -303,6 +295,18 @@ struct NovelReaderApp: App {
             )
             configuration = ModelConfiguration(schema: schema, url: resolvedURL, cloudKitDatabase: .none)
         }
+        #else
+        let sandboxURL = SwiftDataStoreResolver.defaultSandboxStoreURL()
+        let legacyURLs = SwiftDataStoreResolver.defaultLegacyCandidateURLs(
+            schema: schema,
+            sandboxURL: sandboxURL
+        )
+        let resolvedURL = SwiftDataStoreResolver.resolveCanonicalStoreURL(
+            sandboxURL: sandboxURL,
+            candidateLegacyURLs: legacyURLs
+        )
+        configuration = ModelConfiguration(schema: schema, url: resolvedURL, cloudKitDatabase: .none)
+        #endif
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
         } catch {

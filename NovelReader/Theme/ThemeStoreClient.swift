@@ -509,7 +509,7 @@ final class ThemeStoreClient {
             targetURLs.insert(normalized)
         }
         for url in targetURLs {
-            _ = try? await refreshCatalog(urlString: url)
+            _ = await refreshCatalog(urlString: url)
         }
         return availableUpdates(for: installedPacks)
     }

@@ -26,6 +26,17 @@ struct AICompanionHubView: View {
     @State private var showAddBookSheet = false
     @State private var showWeeklySheet = false
     @State private var showKnowledgeBrain = false
+    @State private var cachedHubSnapshot: CachedHubSnapshot?
+
+    private struct CachedHubSnapshot {
+        let signature: String
+        let archived: [BookArchiveSummary]
+        let unarchived: [Book]
+        let totalArchiveItems: Int
+        let todayMinutes: Int
+        let dailyEcho: DailyMemoryEcho?
+        let catchupBriefs: [SerialCatchupBriefItem]
+    }
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -166,26 +177,62 @@ struct AICompanionHubView: View {
         }
     }
 
+    private var hubSnapshotSignature: String {
+        let todayKey = AICompanionButlerStore.todayKey()
+        let firstBook = books.first
+        let firstSession = readingSessions.first
+        let firstNote = localNotes.first
+        let activeCollecting = collector.statusByBook
+            .filter(\.value.isRunning)
+            .map(\.key.uuidString)
+            .sorted()
+            .joined(separator: ",")
+        return "\(todayKey)|b:\(books.count):\(firstBook?.id.uuidString ?? ""):\(firstBook?.currentChapterIndex ?? -1):\(firstBook?.unreadUpdateCount ?? 0)|c:\(allCharacters.count)|cl:\(clueStore.clues.count)|cx:\(codexStore.allEntries.count)|m:\(memoryStore.revision)|s:\(readingSessions.count):\(firstSession?.durationSeconds ?? 0)|n:\(localNotes.count):\(firstNote?.id.uuidString ?? "")|col:\(activeCollecting)"
+    }
+
+    private func buildHubSnapshot(signature: String) -> CachedHubSnapshot {
+        let archived = archivedSummaries
+        let archivedIDs = Set(archived.map(\.id))
+        let unarchived = readableBooks.filter { !archivedIDs.contains($0.id) }
+        let totalArchiveItems = archived.reduce(0) { $0 + $1.totalItems }
+        return CachedHubSnapshot(
+            signature: signature,
+            archived: archived,
+            unarchived: unarchived,
+            totalArchiveItems: totalArchiveItems,
+            todayMinutes: todayReadingMinutes,
+            dailyEcho: dailyEcho(from: archived),
+            catchupBriefs: serialCatchupBriefs
+        )
+    }
+
     var body: some View {
+        let sig = hubSnapshotSignature
+        let hubSnapshot = (cachedHubSnapshot?.signature == sig ? cachedHubSnapshot : nil) ?? buildHubSnapshot(signature: sig)
         NavigationStack(path: $navigationPath) {
             GeometryReader { proxy in
                 let isWideSplit = proxy.size.width >= 820
-                let archived = archivedSummaries
+                let archived = hubSnapshot.archived
                 if isWideSplit {
                     HStack(spacing: 0) {
-                        bookListScrollView(isSplitMode: true, archived: archived)
+                        bookListScrollView(isSplitMode: true, snapshot: hubSnapshot)
                             .frame(width: min(390, proxy.size.width * 0.42))
                         Divider().opacity(0.35)
                         splitDetailPane(archived: archived)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
-                    bookListScrollView(isSplitMode: false, archived: archived)
+                    bookListScrollView(isSplitMode: false, snapshot: hubSnapshot)
                 }
             }
             .tabForegroundEntrance(for: .aiCompanion)
             .studyCanvas(palette)
             .toolbar(.hidden, for: .navigationBar)
+            .task(id: sig) {
+                if cachedHubSnapshot?.signature != sig {
+                    cachedHubSnapshot = hubSnapshot
+                }
+            }
             .navigationDestination(for: UUID.self) { bookID in
                 if let book = readableBooks.first(where: { $0.id == bookID }) {
                     BookAIArchiveDetailView(book: book, palette: palette)
@@ -199,7 +246,7 @@ struct AICompanionHubView: View {
             }
             .sheet(isPresented: $showAddBookSheet) {
                 AICompanionAddBookArchiveSheet(
-                    unarchivedBooks: unarchivedBooks,
+                    unarchivedBooks: hubSnapshot.unarchived,
                     palette: palette
                 ) { book in
                     collector.collect(
@@ -306,10 +353,9 @@ struct AICompanionHubView: View {
         .padding(.top, 4)
     }
 
-    private func bookListScrollView(isSplitMode: Bool, archived: [BookArchiveSummary]) -> some View {
-        let totalArchiveItems = archived.reduce(0) { $0 + $1.totalItems }
-        let archivedIDs = Set(archived.map(\.id))
-        let hasUnarchived = readableBooks.contains { !archivedIDs.contains($0.id) }
+    private func bookListScrollView(isSplitMode: Bool, snapshot: CachedHubSnapshot) -> some View {
+        let archived = snapshot.archived
+        let hasUnarchived = !snapshot.unarchived.isEmpty
         let filtered = filteredSummaries(from: archived)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -318,10 +364,10 @@ struct AICompanionHubView: View {
                 AICompanionButlerCarouselCard(
                     shelfTitles: readableBooks.map(\.title),
                     collectedBooksCount: archived.count,
-                    totalArchiveItemsCount: totalArchiveItems,
-                    todayMinutes: todayReadingMinutes,
-                    dailyEcho: dailyEcho(from: archived),
-                    catchupBriefs: serialCatchupBriefs,
+                    totalArchiveItemsCount: snapshot.totalArchiveItems,
+                    todayMinutes: snapshot.todayMinutes,
+                    dailyEcho: snapshot.dailyEcho,
+                    catchupBriefs: snapshot.catchupBriefs,
                     palette: palette,
                     onTapMascot: { showMascotPicker = true },
                     onOpenWeeklyReport: { showWeeklySheet = true },

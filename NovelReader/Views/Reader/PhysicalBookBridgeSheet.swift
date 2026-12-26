@@ -76,17 +76,20 @@ struct PhysicalBookBridgeSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .studyCard(palette, cornerRadius: 16)
 
+                    let pickButtonTitle = isRecognizing ? "正在离线识别纸页文字…" : "从相册选择纸质书页面照片"
+                    let pickFg = palette.primaryButtonFg
+                    let pickBg = palette.accent
                     PhotosPicker(selection: $selectedItem, matching: .images) {
                         HStack(spacing: 8) {
                             Image(systemName: "photo.badge.plus")
                                 .font(.subheadline.weight(.semibold))
-                            Text(isRecognizing ? "正在离线识别纸页文字…" : "从相册选择纸质书页面照片")
+                            Text(pickButtonTitle)
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .foregroundStyle(palette.primaryButtonFg)
+                        .foregroundStyle(pickFg)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(palette.accent, in: Capsule())
+                        .background(pickBg, in: Capsule())
                     }
                     .disabled(isRecognizing)
                     .onChange(of: selectedItem) { _, newItem in

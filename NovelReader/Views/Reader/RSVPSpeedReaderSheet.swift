@@ -175,9 +175,10 @@ struct RSVPSpeedReaderSheet: View {
         let prefix = String(chars[0..<pivot])
         let focus = String(chars[pivot])
         let suffix = pivot + 1 < chars.count ? String(chars[(pivot + 1)...]) : ""
-        return Text(prefix).foregroundStyle(palette.inkPrimary)
-            + Text(focus).foregroundStyle(palette.accent)
-            + Text(suffix).foregroundStyle(palette.inkPrimary)
+        let prefixText = Text(prefix).foregroundStyle(palette.inkPrimary)
+        let focusText = Text(focus).foregroundStyle(palette.accent)
+        let suffixText = Text(suffix).foregroundStyle(palette.inkPrimary)
+        return Text("\(prefixText)\(focusText)\(suffixText)")
     }
 
     private func togglePlayback() {

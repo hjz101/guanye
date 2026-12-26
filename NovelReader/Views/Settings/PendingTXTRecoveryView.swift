@@ -7,11 +7,15 @@ struct PendingTXTRecoveryView: View {
     @Environment(ThemeManager.self) private var themes
     @Query(sort: \PendingTXTRecovery.createdAt, order: .reverse) private var pending: [PendingTXTRecovery]
     @State private var message: String?
+    @State private var decodedPayloads: [String: PendingTXTRecoveryPayload] = [:]
     private var palette: AppSkinPalette { themes.resolvedPalette(colorScheme: scheme) }
+    private var pendingSignature: String {
+        pending.map { "\($0.key):\($0.payloadData.count)" }.joined(separator: "|")
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                 StudyPageHeader(subtitle: "WebDAV · TXT 目录身份核对", title: "待恢复定位", palette: palette)
                 if pending.isEmpty {
                     Text("暂无待恢复的 TXT 定位记录。")
@@ -22,7 +26,7 @@ struct PendingTXTRecoveryView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(record.bookTitle).font(.bookSerif(size: 20, weight: .semibold))
                         Text(record.reason).font(.subheadline).foregroundStyle(palette.inkSecondary)
-                        if let payload = try? JSONDecoder().decode(PendingTXTRecoveryPayload.self, from: record.payloadData) {
+                        if let payload = decodedPayloads[record.key] {
                             Text("原进度：第 \(payload.book.currentChapterIndex + 1) 章 · 位置 \(payload.book.currentCharOffset)")
                                 .font(.caption.monospacedDigit())
                             ForEach(Array(payload.book.bookmarks.enumerated()), id: \.offset) { _, mark in
@@ -57,6 +61,20 @@ struct PendingTXTRecoveryView: View {
         .foregroundStyle(palette.inkPrimary).tint(palette.accent).studyCanvas(palette)
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .task(id: pendingSignature) {
+            let items = pending.map { ($0.key, $0.payloadData) }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                var map: [String: PendingTXTRecoveryPayload] = [:]
+                let decoder = JSONDecoder()
+                for (key, data) in items {
+                    if let payload = try? decoder.decode(PendingTXTRecoveryPayload.self, from: data) {
+                        map[key] = payload
+                    }
+                }
+                return map
+            }.value
+            decodedPayloads = decoded
+        }
     }
 
     private func retry(_ record: PendingTXTRecovery, _ payload: PendingTXTRecoveryPayload) {

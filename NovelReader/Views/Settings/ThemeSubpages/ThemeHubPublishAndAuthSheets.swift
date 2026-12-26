@@ -216,17 +216,16 @@ struct ThemeHubPublishSheet: View {
                         .lineLimit(2...4)
                         Toggle("自动生成双模色卡预览图上传", isOn: $includePosterPreview)
 
+                        let screenshotLabel = extraPreviewJPEGs.isEmpty ? "附带真机实景截图（最多 3 张）" : "已选 \(extraPreviewJPEGs.count) 张实景截图（点击重选）"
+                        let pickerAccent = palette.accent
                         PhotosPicker(
                             selection: $pickedPhotoItems,
                             maxSelectionCount: 3,
                             matching: .images
                         ) {
-                            Label(
-                                extraPreviewJPEGs.isEmpty ? "附带真机实景截图（最多 3 张）" : "已选 \(extraPreviewJPEGs.count) 张实景截图（点击重选）",
-                                systemImage: "photo.on.rectangle.angled"
-                            )
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(palette.accent)
+                            Label(screenshotLabel, systemImage: "photo.on.rectangle.angled")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(pickerAccent)
                         }
 
                         if !extraPreviewJPEGs.isEmpty {

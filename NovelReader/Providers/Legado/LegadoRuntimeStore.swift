@@ -126,6 +126,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let normalized = normalizedKey(trimmed)
+        let activeCookieKey = cookieStorageKey(trimmed)
         lock.lock()
         defer { lock.unlock() }
         _ = saveCredentialLocked("", account: Prefix.loginKeychain + normalized)
@@ -133,11 +134,19 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         if useKeychainForCookies {
             _ = saveCredentialLocked("", account: Prefix.variable + normalized)
             _ = saveCredentialLocked("", account: Prefix.cookieV2 + normalized)
+            _ = saveCredentialLocked("", account: activeCookieKey)
         }
         defaults.removeObject(forKey: Prefix.variable + normalized)
         defaults.removeObject(forKey: Prefix.cookie + normalized)
         defaults.removeObject(forKey: Prefix.cookieV2 + normalized)
+        defaults.removeObject(forKey: activeCookieKey)
         cookieRecordCache.removeValue(forKey: Prefix.cookieV2 + normalized)
+        cookieRecordCache.removeValue(forKey: activeCookieKey)
+        if self === LegadoRuntimeStore.shared {
+            Task { @MainActor in
+                await LegadoBrowserRequest.removePersistentWebData(for: trimmed)
+            }
+        }
     }
 
     /// Persists `java.put(key, value)` / `java.get(key)` per source so flags like `java.put("dev", "ios")`

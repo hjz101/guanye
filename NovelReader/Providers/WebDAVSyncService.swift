@@ -119,14 +119,18 @@ struct WebDAVSyncService: Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func remoteFileExists(at url: URL) async -> Bool {
+    private func remoteFileMatchesKnownVersion(at url: URL, expectedVersion: WebDAVRemoteVersion?) async -> Bool {
         var req = authorizedRequest(url: url, method: "HEAD")
         req.timeoutInterval = 12
         guard let (_, resp) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
-              let http = resp as? HTTPURLResponse else {
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else {
             return false
         }
-        return (200...299).contains(http.statusCode)
+        if let expectedVersion, let actual = WebDAVRemoteVersion.from(http) {
+            return actual == expectedVersion
+        }
+        return expectedVersion != nil
     }
 
     /// 唯一的上传入口：支持增量跳过未变更的快照/主题素材/本地书籍，并默认允许本地覆盖云端。
@@ -190,7 +194,7 @@ struct WebDAVSyncService: Sendable {
                         }
                         payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
                     }
-                } else if let existingRemote = try? await fetchExistingRemoteSnapshotIfPresent() {
+                } else if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
                     payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
                 }
             }
@@ -205,9 +209,10 @@ struct WebDAVSyncService: Sendable {
                 Self.normalizedPayloadHash(payloadForHash)
             }.value
             let lastHash = incremental ? await versionStore.snapshotHash(for: scopeKey) : nil
+            let lastVersion = incremental ? await versionStore.version(for: scopeKey) : nil
             let shouldSkipUnchangedSnapshot: Bool
             if incremental, let contentHash, lastHash == contentHash {
-                shouldSkipUnchangedSnapshot = await remoteFileExists(at: fileURL)
+                shouldSkipUnchangedSnapshot = await remoteFileMatchesKnownVersion(at: fileURL, expectedVersion: lastVersion)
             } else {
                 shouldSkipUnchangedSnapshot = false
             }
@@ -552,6 +557,7 @@ struct WebDAVSyncService: Sendable {
                 scope: scope
             )
             await versionStore.replace(downloaded.version, for: downloaded.scope, expected: downloaded.base)
+            await versionStore.setSnapshotHash(nil, for: downloaded.scope)
             emit(WebDAVSyncProgress(
                 phase: .mergingData,
                 currentItem: restoreHasWarnings ? "恢复完成（云端清单缺少本地书籍记录）" : "恢复完成",
@@ -726,10 +732,10 @@ struct WebDAVSyncService: Sendable {
                     guard !Task.isCancelled else { return (item.name, item.fingerprint, false) }
                     if let fileSize = (try? item.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
                        fileSize > 12 * 1024 * 1024 {
-                        return (item.name, item.fingerprint, true)
+                        return (item.name, item.fingerprint, false)
                     }
                     guard let data = try? Data(contentsOf: item.url, options: .mappedIfSafe),
-                          data.count <= 12 * 1024 * 1024 else { return (item.name, item.fingerprint, true) }
+                          data.count <= 12 * 1024 * 1024 else { return (item.name, item.fingerprint, false) }
                     let remoteURL = assetsDirURL.appendingPathComponent(item.name)
                     if needHeadCheck && !item.isModified {
                         let headReq = authorizedRequest(url: remoteURL, method: "HEAD")

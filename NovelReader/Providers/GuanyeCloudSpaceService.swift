@@ -127,18 +127,38 @@ final class GuanyeCloudSpaceService {
         }
     }
 
-    private var lastUploadedContentHash: String? {
-        get { UserDefaults.standard.string(forKey: "guanye.cloudspace.lastContentHash") }
-        set {
-            if let newValue {
-                UserDefaults.standard.set(newValue, forKey: "guanye.cloudspace.lastContentHash")
-            } else {
-                UserDefaults.standard.removeObject(forKey: "guanye.cloudspace.lastContentHash")
-            }
+    private func hashDefaultsKey(prefix: String, catalogURL: String) -> String {
+        let origin = Self.resolveBaseOrigin(fromCatalogURL: catalogURL)
+        let tokenSuffix = String((ThemeStoreClient.shared.savedHubSessionToken(forCatalogURL: catalogURL) ?? "anon").prefix(12))
+        return "\(prefix).\(origin).\(tokenSuffix)"
+    }
+
+    private func lastUploadedHashes(for catalogURL: String) -> (contentHash: String?, remoteSHA256: String?) {
+        let defaults = UserDefaults.standard
+        return (
+            defaults.string(forKey: hashDefaultsKey(prefix: "guanye.cloudspace.contentHash", catalogURL: catalogURL)),
+            defaults.string(forKey: hashDefaultsKey(prefix: "guanye.cloudspace.remoteSHA256", catalogURL: catalogURL))
+        )
+    }
+
+    private func setLastUploadedHashes(contentHash: String?, remoteSHA256: String?, for catalogURL: String) {
+        let defaults = UserDefaults.standard
+        let contentKey = hashDefaultsKey(prefix: "guanye.cloudspace.contentHash", catalogURL: catalogURL)
+        let remoteKey = hashDefaultsKey(prefix: "guanye.cloudspace.remoteSHA256", catalogURL: catalogURL)
+        if let contentHash {
+            defaults.set(contentHash, forKey: contentKey)
+        } else {
+            defaults.removeObject(forKey: contentKey)
+        }
+        if let remoteSHA256 {
+            defaults.set(remoteSHA256, forKey: remoteKey)
+        } else {
+            defaults.removeObject(forKey: remoteKey)
         }
     }
 
     func uploadCurrentSnapshot(modelContext: ModelContext, catalogURL: String? = nil) async throws {
+        guard !isBusy else { return }
         let targetCatalog = catalogURL ?? activeCatalogURL
         isBusy = true
         errorMessage = nil
@@ -152,9 +172,12 @@ final class GuanyeCloudSpaceService {
                 scope: .all
             )
             let contentHash = WebDAVSyncService.normalizedPayloadHash(payload)
+            let stored = lastUploadedHashes(for: targetCatalog)
             if let contentHash,
                status?.hasSnapshot == true,
-               lastUploadedContentHash == contentHash {
+               stored.contentHash == contentHash,
+               let remoteSHA = status?.sha256,
+               stored.remoteSHA256 == remoteSHA {
                 statusBanner = "云空间已是最新，无新增变更（已增量跳过）"
                 return
             }
@@ -191,7 +214,7 @@ final class GuanyeCloudSpaceService {
             )
             statusBanner = "已增量上传云空间（本地覆盖云端）：\(uploaded.summary.booksCount) 本书 · \(uploaded.summary.notesCount) 条笔记"
             if let contentHash {
-                lastUploadedContentHash = contentHash
+                setLastUploadedHashes(contentHash: contentHash, remoteSHA256: uploaded.sha256, for: targetCatalog)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -201,6 +224,9 @@ final class GuanyeCloudSpaceService {
 
     @discardableResult
     func downloadAndMergeSnapshot(into modelContext: ModelContext, catalogURL: String? = nil) async throws -> WebDAVRestoreSummary {
+        guard !isBusy else {
+            throw NSError(domain: "GuanyeCloudSpace", code: 409, userInfo: [NSLocalizedDescriptionKey: "云空间正在执行同步任务，请稍候"])
+        }
         let targetCatalog = catalogURL ?? activeCatalogURL
         isBusy = true
         errorMessage = nil
@@ -218,6 +244,7 @@ final class GuanyeCloudSpaceService {
             decoder.dateDecodingStrategy = .iso8601
             let payload = try decoder.decode(NovelReaderBackupPayload.self, from: data)
             let summary = try WebDAVSyncService.mergeRestore(payload, into: modelContext)
+            setLastUploadedHashes(contentHash: nil, remoteSHA256: nil, for: targetCatalog)
             statusBanner = "已合并云端快照：更新 \(summary.booksUpdated) 本 · 新增 \(summary.booksAdded) 本 · 笔记 +\(summary.notesAdded)"
             return summary
         } catch {
@@ -227,6 +254,7 @@ final class GuanyeCloudSpaceService {
     }
 
     func deleteCloudSnapshot(catalogURL: String? = nil) async throws {
+        guard !isBusy else { return }
         let targetCatalog = catalogURL ?? activeCatalogURL
         isBusy = true
         errorMessage = nil
@@ -249,7 +277,7 @@ final class GuanyeCloudSpaceService {
                 sha256: nil,
                 summary: nil
             )
-            lastUploadedContentHash = nil
+            setLastUploadedHashes(contentHash: nil, remoteSHA256: nil, for: targetCatalog)
             statusBanner = "已清空云端快照"
         } catch {
             errorMessage = error.localizedDescription

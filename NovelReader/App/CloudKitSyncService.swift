@@ -99,12 +99,27 @@ final class CloudKitSyncService {
         }
     }
 
-    /// Deterministic record ID derived from normalized book title + author so two devices
-    /// holding the same book merge progress even when their local SwiftData UUIDs differ.
-    nonisolated static func deterministicRecordName(title: String, author: String) -> String {
-        let key = "\(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(author.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    /// Deterministic record ID derived from normalized book title + author (+ non-novel media category)
+    /// so two devices holding the same book merge progress without colliding across audiobook/manga/video adaptations.
+    nonisolated static func deterministicRecordName(
+        title: String,
+        author: String,
+        mediaCategory: BookMediaCategory = .novel
+    ) -> String {
+        let baseKey = "\(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(author.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        let key = mediaCategory == .novel ? baseKey : "\(baseKey)|\(mediaCategory.rawValue)"
         let digest = SHA256.hash(data: Data(key.utf8))
         return "book_" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated static let maxModifyBatchSize = 350
+
+    nonisolated static func chunkedBatches<T>(_ items: [T], size: Int = maxModifyBatchSize) -> [[T]] {
+        let step = max(1, size)
+        guard !items.isEmpty else { return [] }
+        return stride(from: 0, to: items.count, by: step).map { start in
+            Array(items[start..<min(start + step, items.count)])
+        }
     }
 
     /// Bidirectional incremental sync: pulls newer remote progress into local SwiftData books,
@@ -131,16 +146,10 @@ final class CloudKitSyncService {
 
         let db = CKContainer.default().privateCloudDatabase
         let descriptor = FetchDescriptor<Book>()
-        let localBooks = ((try? modelContext.fetch(descriptor)) ?? []).filter(\.isInBookshelf)
-        guard !localBooks.isEmpty else {
+        let initialBooks = ((try? modelContext.fetch(descriptor)) ?? []).filter(\.isInBookshelf)
+        guard !initialBooks.isEmpty else {
             lastMessage = "书架暂无藏书需要同步"
             return
-        }
-
-        var localByRecordName: [String: Book] = [:]
-        for book in localBooks {
-            let recName = Self.deterministicRecordName(title: book.title, author: book.author)
-            localByRecordName[recName] = book
         }
 
         // 1. Fetch all existing remote records in private DB with cursor pagination
@@ -163,6 +172,21 @@ final class CloudKitSyncService {
             lastMessage = "拉取云端记录失败：\(error.localizedDescription)"
             AppDiagnosticLog.shared.error(.sync, "iCloud \(lastMessage)")
             return
+        }
+
+        // Re-fetch live books after suspension points so concurrent deletions or active reader progress are respected
+        let localBooks = ((try? modelContext.fetch(descriptor)) ?? []).filter(\.isInBookshelf)
+        var localByRecordName: [String: Book] = [:]
+        for book in localBooks {
+            let recName = Self.deterministicRecordName(
+                title: book.title,
+                author: book.author,
+                mediaCategory: book.resolvedMediaCategory
+            )
+            if let existing = localByRecordName[recName], existing.lastReadAt >= book.lastReadAt {
+                continue
+            }
+            localByRecordName[recName] = book
         }
 
         // 2. Reconcile last-write-wins by `lastReadAt`
@@ -190,6 +214,9 @@ final class CloudKitSyncService {
                     if let pinned = remote["isPinned"] as? Int64 {
                         book.isPinned = (pinned != 0)
                     }
+                    if let statusRaw = remote["readingStatusRaw"] as? String, !statusRaw.isEmpty {
+                        book.readingStatusRaw = statusRaw
+                    }
                     book.lastReadAt = remoteDate
                     pulledCount += 1
                 } else if book.lastReadAt > remoteDate.addingTimeInterval(2) {
@@ -205,19 +232,27 @@ final class CloudKitSyncService {
         }
 
         if pulledCount > 0 {
-            try? modelContext.save()
+            do {
+                try modelContext.save()
+            } catch {
+                lastMessage = "保存云端进度到本地失败：\(error.localizedDescription)"
+                AppDiagnosticLog.shared.error(.sync, "iCloud \(lastMessage)")
+                return
+            }
         }
 
         var pushedCount = 0
         var failedCount = 0
         if !recordsToSave.isEmpty {
             do {
-                let (saveResults, _) = try await db.modifyRecords(saving: recordsToSave, deleting: [], savePolicy: .changedKeys)
-                for res in saveResults.values {
-                    if case .success = res {
-                        pushedCount += 1
-                    } else {
-                        failedCount += 1
+                for batch in Self.chunkedBatches(recordsToSave) {
+                    let (saveResults, _) = try await db.modifyRecords(saving: batch, deleting: [], savePolicy: .changedKeys)
+                    for res in saveResults.values {
+                        if case .success = res {
+                            pushedCount += 1
+                        } else {
+                            failedCount += 1
+                        }
                     }
                 }
             } catch {
@@ -248,6 +283,7 @@ final class CloudKitSyncService {
         record["audioResumeSeconds"] = book.audioResumeSeconds as CKRecordValue
         record["shelfGroup"] = book.shelfGroup as CKRecordValue
         record["isPinned"] = Int64(book.isPinned ? 1 : 0) as CKRecordValue
+        record["readingStatusRaw"] = book.readingStatus.rawValue as CKRecordValue
         record["lastReadAt"] = book.lastReadAt as CKRecordValue
     }
 

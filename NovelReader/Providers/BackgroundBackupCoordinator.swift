@@ -173,7 +173,14 @@ final class BackgroundBackupCoordinator {
         endOSBackgroundTask(for: channel)
         let id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             Task { @MainActor in
-                self?.endOSBackgroundTask(for: channel)
+                guard let self else { return }
+                switch channel {
+                case .webdav: self.webdavTask?.cancel()
+                case .local: self.localTask?.cancel()
+                case .cloudSpace: self.cloudSpaceTask?.cancel()
+                case .iCloud: self.iCloudTask?.cancel()
+                }
+                self.endOSBackgroundTask(for: channel)
             }
         }
         if id != .invalid {

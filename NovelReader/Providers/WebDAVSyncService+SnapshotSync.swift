@@ -169,7 +169,7 @@ extension WebDAVSyncService {
             preferencesDTO = nil
         }
 
-        let hasAnyExtendedScope = scope.booksAndProgress || scope.sourcesAndRules || scope.notesAndStudy || scope.readerPreferences || scope.customTemplates
+        let hasAnyExtendedScope = scope.booksAndProgress || scope.sourcesAndRules || scope.notesAndStudy || scope.readerPreferences || scope.customTemplates || scope.themes
         let extendedDTO = hasAnyExtendedScope
             ? ExtendedUserBackupCoordinator.export(from: modelContext, scope: scope, defaults: defaults)
             : nil

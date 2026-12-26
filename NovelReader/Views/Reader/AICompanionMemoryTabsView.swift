@@ -34,7 +34,7 @@ struct AICompanionForeshadowingTabView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 filterPill(title: "待回收 \(pendingCount)", active: !showResolved) { showResolved = false }
                 filterPill(title: "已回收 \(resolvedCount)", active: showResolved) { showResolved = true }
@@ -236,7 +236,7 @@ struct AICompanionWorldbuildingTabView: View {
 
     var body: some View {
         let activeGenre = genre
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -367,7 +367,7 @@ struct AICompanionSeriesLinkTabView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Text("勾选同系列或同世界观的前作后，AI 会以只读方式参考前作已读的剧情记忆、人物志与设定词条（严格遵守前作阅读进度，绝不剧透）。")
                 .font(.caption2)
                 .foregroundStyle(palette.inkMuted)

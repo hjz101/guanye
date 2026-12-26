@@ -148,7 +148,7 @@ struct WorldbuildingCodexSheet: View {
                         .frame(maxWidth: .infinity)
                         .studyCard(palette, cornerRadius: 18)
                     } else {
-                        VStack(spacing: 10) {
+                        LazyVStack(spacing: 10) {
                             ForEach(visibleEntries) { entry in
                                 HStack(alignment: .top, spacing: 10) {
                                     if entry.category == .realm, let rank = entry.tierRank {

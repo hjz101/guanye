@@ -185,12 +185,11 @@ struct BookAIArchiveDetailView: View {
                 SeriesUniverseSharedArchiveCard(book: book, palette: palette)
 
                 sectionTabBar
+                    .animation(AppMotion.snappy, value: selectedSection)
 
                 activeSectionContent
                     .id(selectedSection)
-                    .transition(.opacity)
             }
-            .animation(AppMotion.snappy, value: selectedSection)
             .animation(AppMotion.snappy, value: exportMessage)
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -938,10 +937,10 @@ private struct BookArchiveCluesSection: View {
                 let pending = clues.filter { $0.status == .pending }.count
                 let resolved = clues.filter { $0.status == .resolved }.count
                 pill("待回收 \(pending)", active: !showResolved) {
-                    withAnimation(AppMotion.snappy) { showResolved = false }
+                    showResolved = false
                 }
                 pill("已回收 \(resolved)", active: showResolved) {
-                    withAnimation(AppMotion.snappy) { showResolved = true }
+                    showResolved = true
                 }
                 Spacer()
             }
@@ -1051,21 +1050,22 @@ private struct BookArchiveCodexSection: View {
 
     var body: some View {
         let activeGenre = genre
-        VStack(alignment: .leading, spacing: 10) {
+        let visibleItems = filtered
+        LazyVStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     chip("全部", active: selectedCategory == nil) {
-                        withAnimation(AppMotion.snappy) { selectedCategory = nil }
+                        selectedCategory = nil
                     }
                     ForEach(WorldbuildingCategory.allCases) { cat in
                         chip(cat.displayName(for: activeGenre), active: selectedCategory == cat) {
-                            withAnimation(AppMotion.snappy) { selectedCategory = cat }
+                            selectedCategory = cat
                         }
                     }
                 }
             }
 
-            if filtered.isEmpty {
+            if visibleItems.isEmpty {
                 emptyArchivePlaceholder(
                     icon: "books.vertical",
                     title: "暂无世界观设定",
@@ -1073,7 +1073,7 @@ private struct BookArchiveCodexSection: View {
                     palette: palette
                 )
             } else {
-                ForEach(filtered) { item in
+                ForEach(visibleItems) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text(item.name)
@@ -1143,7 +1143,7 @@ private struct BookArchiveDigestsSection: View {
     let onDelete: (UUID) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 10) {
             if digests.isEmpty {
                 emptyArchivePlaceholder(
                     icon: "text.book.closed",
@@ -1192,7 +1192,7 @@ private struct BookArchiveSessionsSection: View {
     let onDelete: (UUID) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 10) {
             if sessions.isEmpty {
                 emptyArchivePlaceholder(
                     icon: "bubble.left.and.text.bubble.right",

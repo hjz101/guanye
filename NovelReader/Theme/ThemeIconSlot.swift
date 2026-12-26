@@ -745,13 +745,14 @@ struct ThemeSlotIconView: View {
         }
         .task(id: resolvedName ?? "") {
             guard let resolvedName, !resolvedName.isEmpty else {
-                loadedKey = ""
-                loadedIcon = nil
+                if !loadedKey.isEmpty || loadedIcon != nil {
+                    loadedKey = ""
+                    loadedIcon = nil
+                }
                 return
             }
-            if let hit = themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) {
-                loadedKey = resolvedName
-                loadedIcon = hit
+            if themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) != nil {
+                // Already rendered synchronously on frame 0 via `cachedImg`; avoid extra @State churn on tab switches.
                 return
             }
             let decoded = await ThemeAssetImagePipeline.shared.thumbnail(
@@ -826,13 +827,14 @@ struct SettingsThemedIconBadge: View {
         }
         .task(id: resolvedName ?? "") {
             guard let resolvedName, !resolvedName.isEmpty else {
-                loadedKey = ""
-                loadedIcon = nil
+                if !loadedKey.isEmpty || loadedIcon != nil {
+                    loadedKey = ""
+                    loadedIcon = nil
+                }
                 return
             }
-            if let hit = themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) {
-                loadedKey = resolvedName
-                loadedIcon = hit
+            if themeManager.assetStore.cachedThumbnail(named: resolvedName, maxPixelSize: 96) != nil {
+                // Already rendered synchronously on frame 0 via `cachedImg`; avoid extra @State churn on tab switches.
                 return
             }
             let decoded = await ThemeAssetImagePipeline.shared.thumbnail(

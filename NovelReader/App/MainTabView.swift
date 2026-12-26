@@ -109,51 +109,6 @@ extension EnvironmentValues {
     }
 }
 
-private struct TabForegroundEntranceModifier: ViewModifier {
-    let tab: MainTabView.RootTab
-    let enabled: Bool
-
-    @Environment(\.tabTransitionState) private var transition
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var settledToken: Int = 0
-
-    private var isSettled: Bool {
-        !enabled || reduceMotion || transition.activeTab != tab || settledToken == transition.token
-    }
-
-    func body(content: Content) -> some View {
-        let settled = isSettled
-        let dx: CGFloat = settled ? 0 : (transition.horizontalDirection * 7)
-        let dy: CGFloat = settled ? 0 : (transition.horizontalDirection == 0 ? 4 : 0)
-        content
-            .offset(x: dx, y: dy)
-            // Keep incoming tab content immediately visible on frame 0 (never blank to opacity 0).
-            .opacity(settled ? 1 : 0.96)
-            .animation(
-                settled ? .spring(response: 0.19, dampingFraction: 0.92) : nil,
-                value: settled
-            )
-            .onAppear {
-                if enabled, transition.activeTab == tab, settledToken != transition.token {
-                    scheduleSettle(for: transition.token)
-                }
-            }
-            .onChange(of: transition.token) { _, newToken in
-                guard enabled, transition.activeTab == tab, !reduceMotion else {
-                    settledToken = newToken
-                    return
-                }
-                scheduleSettle(for: newToken)
-            }
-    }
-
-    private func scheduleSettle(for token: Int) {
-        Task { @MainActor in
-            settledToken = token
-        }
-    }
-}
-
 private struct TrackDockScrollCollapseModifier: ViewModifier {
     @Environment(DockVisibilityStore.self) private var dockVisibility: DockVisibilityStore?
 
@@ -177,7 +132,9 @@ extension View {
     }
 
     func tabForegroundEntrance(for tab: MainTabView.RootTab, enabled: Bool = true) -> some View {
-        modifier(TabForegroundEntranceModifier(tab: tab, enabled: enabled))
+        // Instant frame-0 tab swap (matching native iOS TabView): avoid delayed Task settle
+        // and full-screen offset/opacity offscreen compositing over wallpaper + Liquid Glass.
+        self
     }
 }
 
@@ -260,7 +217,6 @@ struct MainTabView: View {
     @State private var pendingAudioReaderBook: Book?
     @State private var dockVisibility = DockVisibilityStore()
     @State private var selectedTab: RootTab = .bookshelf
-    @State private var tabTransitionState = TabTransitionState()
     @State private var lastPrimaryTab: RootTab = .bookshelf
     @State private var visitedTabs: Set<RootTab> = [.bookshelf]
     @State private var externalSearchKeyword = ""
@@ -796,13 +752,12 @@ struct MainTabView: View {
 
     private func selectTab(_ newTab: RootTab) {
         guard newTab != selectedTab else { return }
-        let dir = Self.transitionDirection(from: selectedTab, to: newTab)
-        tabTransitionState = TabTransitionState(
-            activeTab: newTab,
-            token: tabTransitionState.token &+ 1,
-            horizontalDirection: dir
-        )
+        visitedTabs.insert(newTab)
+        if newTab != .search {
+            lastPrimaryTab = newTab
+        }
         selectedTab = newTab
+        dockVisibility.resetScroll()
     }
 
     private var mountedTabsStage: some View {
@@ -831,30 +786,31 @@ struct MainTabView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
 
-                tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf) {
+                tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf, barrierKey: 0) {
                     BookshelfView()
                 }
-                tabRootPage(for: .discover, active: selectedTab == .discover) {
+                tabRootPage(for: .discover, active: selectedTab == .discover, barrierKey: 0) {
                     DiscoverView()
                 }
-                tabRootPage(for: .aiCompanion, active: selectedTab == .aiCompanion) {
+                tabRootPage(for: .aiCompanion, active: selectedTab == .aiCompanion, barrierKey: 0) {
                     AICompanionHubView()
                 }
-                tabRootPage(for: .journal, active: selectedTab == .journal) {
+                tabRootPage(for: .journal, active: selectedTab == .journal, barrierKey: 0) {
                     NavigationStack {
                         ReadingStatsView(isRootTab: true)
                     }
                 }
-                tabRootPage(for: .settings, active: selectedTab == .settings) {
+                tabRootPage(for: .settings, active: selectedTab == .settings, barrierKey: 0) {
                     SettingsView()
                 }
-                tabRootPage(for: .search, active: selectedTab == .search) {
+                let searchBarrierKey = "\(externalSearchKeyword)|\(searchSubmitToken.uuidString)|\(searchFocusToken.uuidString)"
+                tabRootPage(for: .search, active: selectedTab == .search, barrierKey: searchBarrierKey) {
                     SourceSearchView(
                         externalSearchKeyword: externalSearchKeyword,
                         submitToken: searchSubmitToken,
                         focusToken: searchFocusToken,
                         onOpenLocalBook: { book, readingTarget in
-                            selectedTab = .bookshelf
+                            selectTab(.bookshelf)
                             if ingress.isLocked { pendingLocalSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
                             else { localSearchTarget = LocalSearchTarget(book: book, readingTarget: readingTarget) }
                         }
@@ -955,18 +911,14 @@ struct MainTabView: View {
         .animation(AppMotion.snappy, value: isFileDropTargeted)
         .tint(palette.accent)
         .environment(dockVisibility)
-        .onChange(of: selectedTab) { oldValue, newValue in
-            if tabTransitionState.activeTab != newValue {
-                tabTransitionState = TabTransitionState(
-                    activeTab: newValue,
-                    token: tabTransitionState.token &+ 1,
-                    horizontalDirection: Self.transitionDirection(from: oldValue, to: newValue)
-                )
+        .onChange(of: selectedTab) { _, newValue in
+            // Fallback for programmatic `selectedTab = ...` assignments outside `selectTab(_:)`.
+            if !visitedTabs.contains(newValue) {
+                visitedTabs.insert(newValue)
             }
-            if newValue != .search {
+            if newValue != .search && lastPrimaryTab != newValue {
                 lastPrimaryTab = newValue
             }
-            visitedTabs.insert(newValue)
             dockVisibility.resetScroll()
         }
     }
@@ -1210,15 +1162,14 @@ struct MainTabView: View {
         searchSubmitToken = UUID()
     }
 
-    /// Short-circuits parent-driven SwiftUI diffing into hidden background tabs while keeping their
-    /// `NavigationStack` path & scroll position alive in memory.
-    private struct InactiveTabHost<Content: View>: View, Equatable {
-        let active: Bool
-        let themeKey: String
+    /// Short-circuits ALL parent-driven SwiftUI diffing into root tabs during `selectedTab` flips
+    /// (both outgoing and incoming tabs) while keeping each tab's `@Environment` / `@Query` / `@State` live.
+    private struct TabContentBarrier<Key: Equatable, Content: View>: View, Equatable {
+        let key: Key
         let content: Content
 
         nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-            !lhs.active && !rhs.active && lhs.themeKey == rhs.themeKey
+            lhs.key == rhs.key
         }
 
         var body: some View {
@@ -1227,19 +1178,16 @@ struct MainTabView: View {
     }
 
     @ViewBuilder
-    private func tabRootPage<Content: View>(
+    private func tabRootPage<Key: Equatable, Content: View>(
         for tab: RootTab,
         active: Bool,
+        barrierKey: Key,
         @ViewBuilder content: () -> Content
     ) -> some View {
         if active || visitedTabs.contains(tab) {
-            let themeKey = "\(themeManager.activePackID)|\(colorScheme == .dark ? "d" : "l")"
-            // Instant tab swap (matching native iOS TabView): pass `tabTransitionState` only to the
-            // active tab so switching between two tabs never invalidates the other 4 hidden tabs.
-            InactiveTabHost(active: active, themeKey: themeKey, content: content())
+            TabContentBarrier(key: barrierKey, content: content())
                 .equatable()
                 .environment(\.dockOwnerTab, tab)
-                .environment(\.tabTransitionState, active ? tabTransitionState : TabTransitionState(activeTab: tab))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(active ? 1 : 0)
                 .allowsHitTesting(active)
@@ -1264,25 +1212,10 @@ private struct FloatingMorphTabDock: View {
     @Binding var selectedTab: MainTabView.RootTab
     let palette: AppSkinPalette
     let onSelectSearch: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var dockNamespace
-    @State private var bouncingTab: MainTabView.RootTab? = nil
-    @State private var bounceResetTask: Task<Void, Never>? = nil
 
-    private func triggerTabFeedback(for tab: MainTabView.RootTab) {
+    private func triggerTabFeedback() {
         AppHaptics.soft(intensity: 0.45)
-        guard !reduceMotion else { return }
-        bounceResetTask?.cancel()
-        withAnimation(.spring(response: 0.16, dampingFraction: 0.52)) {
-            bouncingTab = tab
-        }
-        bounceResetTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(130))
-            guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
-                bouncingTab = nil
-            }
-        }
     }
 
     var body: some View {
@@ -1306,7 +1239,7 @@ private struct FloatingMorphTabDock: View {
                                 dockVisibility.setCollapsed(false)
                             }
                             if selectedTab != tab {
-                                triggerTabFeedback(for: tab)
+                                triggerTabFeedback()
                             }
                             selectedTab = tab
                         } label: {
@@ -1320,7 +1253,6 @@ private struct FloatingMorphTabDock: View {
                                             customImageSize: 26,
                                             isSelected: isSelected
                                         )
-                                        .scaleEffect(bouncingTab == tab ? 1.14 : 1.0)
                                         Text(tab.title)
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
@@ -1336,7 +1268,6 @@ private struct FloatingMorphTabDock: View {
                                             customImageSize: customIconSize,
                                             isSelected: isSelected
                                         )
-                                        .scaleEffect(bouncingTab == tab ? 1.14 : 1.0)
                                         .frame(height: 25)
                                         Text(tab.title)
                                             .font(.system(size: labelFontSize, weight: isSelected ? .semibold : .medium))
@@ -1360,7 +1291,7 @@ private struct FloatingMorphTabDock: View {
                         .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
                     }
                 }
-                .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
+                .animation(.spring(response: 0.22, dampingFraction: 0.88), value: selectedTab)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 4)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
@@ -1374,7 +1305,7 @@ private struct FloatingMorphTabDock: View {
                         dockVisibility.setCollapsed(false)
                     }
                     if selectedTab != .search {
-                        triggerTabFeedback(for: .search)
+                        triggerTabFeedback()
                     }
                     onSelectSearch()
                 } label: {
@@ -1385,7 +1316,6 @@ private struct FloatingMorphTabDock: View {
                         customImageSize: isFivePlusOne ? 27 : 30,
                         isSelected: selectedTab == .search
                     )
-                        .scaleEffect(bouncingTab == .search ? 1.14 : 1.0)
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
                         .frame(width: searchOrbSize, height: searchOrbSize)
                         .background {
@@ -1394,7 +1324,7 @@ private struct FloatingMorphTabDock: View {
                                     .fill(palette.accent.opacity(0.14))
                             }
                         }
-                        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab == .search)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.88), value: selectedTab == .search)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

@@ -447,6 +447,8 @@ struct BookAIArchiveDetailView: View {
             )
         case .codex:
             BookArchiveCodexSection(
+                bookTitle: book.title,
+                bookIntro: book.intro,
                 entries: bookCodex,
                 palette: palette,
                 onDelete: { codexStore.delete(id: $0) },
@@ -526,9 +528,10 @@ struct BookAIArchiveDetailView: View {
         let digestItems = bookDigests.map {
             ObsidianBookExportPayload.PlotDigestItem(rangeLabel: $0.rangeLabel, summary: $0.summary)
         }
+        let genre = BookWorldbuildingGenre.detect(bookTitle: book.title, bookIntro: book.intro, entries: bookCodex)
         let codexItems = bookCodex.map {
             ObsidianBookExportPayload.WorldbuildingItem(
-                categoryName: $0.category.displayName,
+                categoryName: $0.category.displayName(for: genre),
                 name: $0.name,
                 summary: $0.summary
             )
@@ -1028,6 +1031,8 @@ private struct BookArchiveCluesSection: View {
 }
 
 private struct BookArchiveCodexSection: View {
+    let bookTitle: String
+    let bookIntro: String
     let entries: [WorldbuildingEntry]
     let palette: AppSkinPalette
     let onDelete: (UUID) -> Void
@@ -1035,12 +1040,17 @@ private struct BookArchiveCodexSection: View {
 
     @State private var selectedCategory: WorldbuildingCategory? = nil
 
+    private var genre: BookWorldbuildingGenre {
+        BookWorldbuildingGenre.detect(bookTitle: bookTitle, bookIntro: bookIntro, entries: entries)
+    }
+
     private var filtered: [WorldbuildingEntry] {
         guard let selectedCategory else { return entries }
         return entries.filter { $0.category == selectedCategory }
     }
 
     var body: some View {
+        let activeGenre = genre
         VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -1048,7 +1058,7 @@ private struct BookArchiveCodexSection: View {
                         withAnimation(AppMotion.snappy) { selectedCategory = nil }
                     }
                     ForEach(WorldbuildingCategory.allCases) { cat in
-                        chip(cat.displayName, active: selectedCategory == cat) {
+                        chip(cat.displayName(for: activeGenre), active: selectedCategory == cat) {
                             withAnimation(AppMotion.snappy) { selectedCategory = cat }
                         }
                     }
@@ -1059,29 +1069,39 @@ private struct BookArchiveCodexSection: View {
                 emptyArchivePlaceholder(
                     icon: "books.vertical",
                     title: "暂无世界观设定",
-                    subtitle: "境界阶梯、势力宗门、法宝器物与地名疆域会自动归类在此。",
+                    subtitle: activeGenre.codexEmptySubtitle,
                     palette: palette
                 )
             } else {
                 ForEach(filtered) { item in
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text(item.name)
                                 .font(.bookSerif(size: 15, weight: .semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                            Text(item.category.displayName)
+                            Text(item.category.displayName(for: activeGenre))
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(palette.accent)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(palette.accent.opacity(0.10), in: Capsule())
+                            Spacer(minLength: 28)
+                        }
+                        if !item.summary.isEmpty {
+                            Text(item.summary)
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineSpacing(2.5)
+                        }
+                        HStack(spacing: 12) {
                             Spacer()
                             Button {
                                 onAskTerm(item.name)
                             } label: {
-                                Image(systemName: "bubble.left")
-                                    .font(.caption)
+                                Label("追问", systemImage: "bubble.left")
+                                    .font(.caption2.weight(.medium))
                                     .foregroundStyle(palette.accent)
+                                    .frame(minHeight: 28)
                             }
                             .buttonStyle(.plain)
                             Button(role: .destructive) {
@@ -1090,14 +1110,10 @@ private struct BookArchiveCodexSection: View {
                                 Image(systemName: "trash")
                                     .font(.caption2)
                                     .foregroundStyle(palette.inkMuted)
+                                    .frame(minWidth: 28, minHeight: 28)
                             }
                             .buttonStyle(.plain)
-                        }
-                        if !item.summary.isEmpty {
-                            Text(item.summary)
-                                .font(.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                                .lineSpacing(2.5)
+                            .accessibilityLabel("删除设定「\(item.name)」")
                         }
                     }
                     .padding(13)

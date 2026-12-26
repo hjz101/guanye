@@ -295,14 +295,38 @@ final class AICompanionRefactorTests: XCTestCase {
         XCTAssertTrue(matches[0].resolutionNote.contains("第七十九章"))
 
         let loreReply = """
-        1. 御营司｜宗门势力｜官家直辖的精锐中军核心机构
-        2. 金丹期｜境界阶梯｜凝结金丹后的宗门中坚战力
+        1. 御营司｜军政势力｜官家直辖的精锐中军核心机构
+        2. 密札批答制｜典章器物｜官家亲批军政密札的日常机要制度
+        3. 从一品｜官职爵阶｜朝堂宰执最高文官品级
+        4. 杏冈茅亭｜地理城池｜武学近旁城墙边的歇脚亭
+        5. 金丹期｜境界阶梯｜凝结金丹后的宗门中坚战力
         """
         let loreDrafts = AIWorldbuildingDraft.parse(loreReply)
-        XCTAssertEqual(loreDrafts.count, 2)
+        XCTAssertEqual(loreDrafts.count, 5)
         XCTAssertEqual(loreDrafts[0].category, .faction)
-        XCTAssertEqual(loreDrafts[1].category, .realm)
-        XCTAssertEqual(loreDrafts[1].tierRank, 1)
+        XCTAssertEqual(loreDrafts[1].category, .artifact)
+        XCTAssertEqual(loreDrafts[2].category, .realm)
+        XCTAssertEqual(loreDrafts[2].tierRank, 1)
+        XCTAssertEqual(loreDrafts[3].category, .location)
+        XCTAssertEqual(loreDrafts[4].category, .realm)
+        XCTAssertEqual(loreDrafts[4].tierRank, 2)
+
+        // Genre-adaptive taxonomy prevents Xianxia labels on historical novels like 《绍宋》
+        let songGenre = BookWorldbuildingGenre.detect(bookTitle: "绍宋", bookIntro: "南宋官家北伐女真")
+        XCTAssertEqual(songGenre, .historical)
+        XCTAssertEqual(WorldbuildingCategory.realm.displayName(for: songGenre), "官职爵阶")
+        XCTAssertEqual(WorldbuildingCategory.faction.displayName(for: songGenre), "军政势力")
+        XCTAssertEqual(WorldbuildingCategory.artifact.displayName(for: songGenre), "典章器物")
+        XCTAssertEqual(WorldbuildingCategory.location.displayName(for: songGenre), "地理城池")
+        let songPrompt = AIReadingCompanionStore.buildWorldbuildingExtractionPrompt(
+            bookTitle: "绍宋",
+            currentChapterTitle: "第345章",
+            contextExcerpt: "官家于杏冈茅亭批答御营后备军密札。"
+        )
+        XCTAssertTrue(songPrompt.system.contains("官职爵阶"))
+        XCTAssertTrue(songPrompt.system.contains("典章器物"))
+        XCTAssertFalse(songPrompt.system.contains("宗门势力"))
+        XCTAssertFalse(songPrompt.system.contains("功法道具"))
 
         // Zero-latency local lookup must enforce spoiler boundary strictly
         let bookID = UUID()

@@ -222,18 +222,27 @@ struct AICompanionWorldbuildingTabView: View {
     @State private var codexStore = WorldbuildingCodexStore.shared
     @State private var selectedCategory: WorldbuildingCategory? = nil
 
+    private var allBookEntries: [WorldbuildingEntry] {
+        codexStore.entries(for: book.id)
+    }
+
+    private var genre: BookWorldbuildingGenre {
+        BookWorldbuildingGenre.detect(bookTitle: book.title, bookIntro: book.intro, entries: allBookEntries)
+    }
+
     private var entries: [WorldbuildingEntry] {
         codexStore.entries(for: book.id, category: selectedCategory)
     }
 
     var body: some View {
+        let activeGenre = genre
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         categoryChip(title: "全部", active: selectedCategory == nil) { selectedCategory = nil }
                         ForEach(WorldbuildingCategory.allCases) { cat in
-                            categoryChip(title: cat.displayName, active: selectedCategory == cat) { selectedCategory = cat }
+                            categoryChip(title: cat.displayName(for: activeGenre), active: selectedCategory == cat) { selectedCategory = cat }
                         }
                     }
                 }
@@ -269,7 +278,7 @@ struct AICompanionWorldbuildingTabView: View {
                     Text("还没有世界观词条")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(palette.inkPrimary)
-                    Text("提取的境界、宗门、官职、法宝会自动注入伴读上下文，且在阅读页划词时支持零延迟本地秒查。")
+                    Text("\(activeGenre.codexEmptySubtitle) 提取结果会自动注入伴读上下文，且阅读页划词支持零延迟秒查。")
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .multilineTextAlignment(.center)
@@ -281,13 +290,13 @@ struct AICompanionWorldbuildingTabView: View {
                 ForEach(entries) { entry in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
-                            Image(systemName: entry.category.systemImage)
+                            Image(systemName: entry.category.systemImage(for: activeGenre))
                                 .font(.caption2)
                                 .foregroundStyle(palette.accent)
                             Text(entry.name)
                                 .font(.bookSerif(size: 15, weight: .semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                            Text(entry.category.displayName)
+                            Text(entry.category.displayName(for: activeGenre))
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(palette.inkMuted)
                                 .padding(.horizontal, 6)

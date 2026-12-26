@@ -301,16 +301,22 @@ extension AIReadingCompanionStore {
     }
 
     /// Structured worldbuilding / lore extraction prompt (`名称｜类别｜简介`).
-    static func buildWorldbuildingExtractionPrompt(
+    nonisolated static func buildWorldbuildingExtractionPrompt(
         bookTitle: String,
+        bookIntro: String = "",
         currentChapterTitle: String,
         contextExcerpt: String
     ) -> (system: String, user: String) {
+        let genre = BookWorldbuildingGenre.detect(
+            bookTitle: bookTitle,
+            bookIntro: bookIntro,
+            sampleText: contextExcerpt
+        )
         let system = """
-        你是严谨的小说世界观词条整理员。请从已读文本中提取读者容易忘记的重要设定词条（境界阶梯/宗门势力/功法道具/地图地名/官职制度），严禁剧透未读内容。
+        你是严谨的小说世界观词条整理员。请结合本书题材从已读文本中提取读者容易忘记的重要持久设定词条，严禁剧透未读内容，不把临时议题、口头方案或单章计划/时间表当作设定收录。
         严格按以下格式逐行输出 4-8 条（不要输出开场白）：
         1. 词条名称｜类别｜40字以内精炼释义
-        类别仅从以下四项中选择：境界阶梯、宗门势力、功法道具、地图地名。
+        \(genre.extractionCategoryHint)
         """
         let user = """
         书名：《\(bookTitle)》，截至：\(currentChapterTitle)

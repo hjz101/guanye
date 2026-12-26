@@ -809,6 +809,10 @@ final class AICompanionAutoCollector {
         existingClues: [ForeshadowingClue],
         existingCodex: [WorldbuildingEntry]
     ) -> (system: String, user: String) {
+        let sampleText = batch.chapters.map(\.text).joined(separator: "\n")
+        let genre = BookWorldbuildingGenre.detect(bookTitle: bookTitle, sampleText: sampleText, entries: existingCodex)
+        let codexCategories = WorldbuildingCategory.allCases.map { $0.displayName(for: genre) }.joined(separator: "/")
+
         let system = """
         你是「观页」书房的 AI 伴读档案收集助手。严格只依据提供的已读正文片段提炼资料，绝不编造或剧透未读剧情。
         请严格按以下 4 个区块输出（没有新增内容的区块写「无」即可，不要输出多余寒暄）：
@@ -820,7 +824,8 @@ final class AICompanionAutoCollector {
         类别（伏笔线索/未解悬念/世界规则/人物隐情）｜一句话线索描述｜原文关键词（可选）
 
         [设定]
-        名称｜类别（境界阶梯/势力宗门/器物法宝/地名疆域/功法规则）｜一句话简介
+        名称｜类别（\(codexCategories)）｜一句话简介
+        （注意：必须贴合本书题材，严禁跨题材错贴标签；只收录持久有效的专有名词设定，不把临时议题、口头提议或单章工作计划/时间表收录为设定。）
 
         [摘要]
         用 120–240 字浓缩本段章节的核心事件推进、关键转折与人物状态变化。

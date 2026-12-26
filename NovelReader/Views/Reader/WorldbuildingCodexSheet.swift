@@ -27,11 +27,21 @@ struct WorldbuildingCodexSheet: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    private var genre: BookWorldbuildingGenre {
+        BookWorldbuildingGenre.detect(
+            bookTitle: bookTitle,
+            bookIntro: book?.intro ?? "",
+            sampleText: currentChapterText,
+            entries: store.entries(for: bookID)
+        )
+    }
+
     private var visibleEntries: [WorldbuildingEntry] {
         store.entries(for: bookID, category: selectedCategory)
     }
 
     var body: some View {
+        let activeGenre = genre
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -42,7 +52,7 @@ struct WorldbuildingCodexSheet: View {
                                 selectedCategory = nil
                             }
                             ForEach(WorldbuildingCategory.allCases) { cat in
-                                filterChip(title: cat.displayName, isSelected: selectedCategory == cat) {
+                                filterChip(title: cat.displayName(for: activeGenre), isSelected: selectedCategory == cat) {
                                     selectedCategory = cat
                                 }
                             }
@@ -52,8 +62,8 @@ struct WorldbuildingCodexSheet: View {
                     // Quick tools: scan chapter + starter templates
                     HStack(spacing: 10) {
                         Button {
-                            let added = store.scanAndImport(from: currentChapterText, bookID: bookID)
-                            toastMessage = added > 0 ? "已从本章离线提取 \(added) 条设定" : "本章未发现新的高频宗门/道具/地名"
+                            let added = store.scanAndImport(from: currentChapterText, bookID: bookID, genre: activeGenre)
+                            toastMessage = added > 0 ? "已从本章离线提取 \(added) 条设定" : "本章未发现新的高频设定词条"
                         } label: {
                             Label("扫描本章设定", systemImage: "wand.and.stars")
                                 .font(.caption.weight(.semibold))
@@ -89,14 +99,14 @@ struct WorldbuildingCodexSheet: View {
                             .background(palette.accent.opacity(0.1), in: Capsule())
                     }
 
-                    // Starter realm templates strip
+                    // Starter templates strip
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("一键导入境界阶梯模板")
+                        Text(activeGenre == .historical ? "一键导入官制 / 体系参考模板" : "一键导入体系模板")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.inkMuted)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
-                                ForEach(WorldbuildingStarterTemplate.presets) { preset in
+                                ForEach(WorldbuildingStarterTemplate.presets(for: activeGenre)) { preset in
                                     Button {
                                         let added = store.applyTemplate(preset, to: bookID)
                                         toastMessage = added > 0 ? "已导入「\(preset.title)」(\(added) 阶)" : "「\(preset.title)」已在设定集中"
@@ -129,7 +139,7 @@ struct WorldbuildingCodexSheet: View {
                             Text("《\(bookTitle)》暂无世界观设定")
                                 .font(.bookSerif(size: 16, weight: .semibold))
                                 .foregroundStyle(palette.inkPrimary)
-                            Text("可一键套用上方境界模板，或点击「扫描本章设定」自动提取宗门、功法与地名。")
+                            Text(activeGenre.codexEmptySubtitle)
                                 .font(.caption)
                                 .foregroundStyle(palette.inkMuted)
                                 .multilineTextAlignment(.center)
@@ -149,7 +159,7 @@ struct WorldbuildingCodexSheet: View {
                                             .padding(.vertical, 4)
                                             .background(palette.accent, in: Capsule())
                                     } else {
-                                        Image(systemName: entry.category.systemImage)
+                                        Image(systemName: entry.category.systemImage(for: activeGenre))
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(palette.accent)
                                             .frame(width: 26, height: 26)
@@ -161,7 +171,7 @@ struct WorldbuildingCodexSheet: View {
                                             Text(entry.name)
                                                 .font(.bookSerif(size: 15.5, weight: .semibold))
                                                 .foregroundStyle(palette.inkPrimary)
-                                            Text(entry.category.displayName)
+                                            Text(entry.category.displayName(for: activeGenre))
                                                 .font(.caption2)
                                                 .foregroundStyle(palette.inkMuted)
                                                 .padding(.horizontal, 6)
@@ -208,7 +218,7 @@ struct WorldbuildingCodexSheet: View {
                 .padding(16)
             }
             .studyCanvas(palette)
-            .navigationTitle("世界观与境界词典")
+            .navigationTitle(activeGenre == .historical ? "历史设定与典章词典" : "世界观设定词典")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -237,12 +247,12 @@ struct WorldbuildingCodexSheet: View {
                     Form {
                         Picker("分类", selection: $newCategory) {
                             ForEach(WorldbuildingCategory.allCases) { cat in
-                                Text(cat.displayName).tag(cat)
+                                Text(cat.displayName(for: activeGenre)).tag(cat)
                             }
                         }
-                        TextField("词条名称（如：金丹期 / 青云宗）", text: $newName)
+                        TextField(activeGenre == .historical ? "词条名称（如：御营司 / 密札批答制）" : "词条名称（如：金丹期 / 青云宗）", text: $newName)
                         if newCategory == .realm {
-                            Stepper("战力阶梯：第 \(newTierRank) 阶", value: $newTierRank, in: 1...30)
+                            Stepper(activeGenre == .historical ? "品阶排序：第 \(newTierRank) 阶" : "战力阶梯：第 \(newTierRank) 阶", value: $newTierRank, in: 1...30)
                         }
                         TextField("设定说明", text: $newSummary, axis: .vertical)
                             .lineLimit(3...6)

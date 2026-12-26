@@ -115,13 +115,19 @@ struct AIWorldbuildingDraft: Equatable, Sendable {
     }
 
     private nonisolated static func parseCategory(_ raw: String) -> WorldbuildingCategory {
-        if raw.contains("境界") || raw.contains("阶梯") || raw.contains("品阶") || raw.contains("序列") || raw.contains("官阶") {
+        if raw.contains("境界") || raw.contains("阶梯") || raw.contains("品阶") || raw.contains("序列")
+            || raw.contains("官阶") || raw.contains("官职") || raw.contains("爵阶") || raw.contains("职级")
+            || raw.contains("等级") || raw.contains("体系") {
             return .realm
         }
-        if raw.contains("宗门") || raw.contains("势力") || raw.contains("组织") || raw.contains("门派") || raw.contains("朝廷") || raw.contains("官职") {
+        if raw.contains("宗门") || raw.contains("势力") || raw.contains("组织") || raw.contains("门派")
+            || raw.contains("朝廷") || raw.contains("军政") || raw.contains("机构") || raw.contains("阵营")
+            || raw.contains("军队") || raw.contains("兵马") {
             return .faction
         }
-        if raw.contains("地名") || raw.contains("地图") || raw.contains("城") || raw.contains("地理") || raw.contains("秘境") {
+        if raw.contains("地名") || raw.contains("地图") || raw.contains("城池") || raw.contains("地理")
+            || raw.contains("秘境") || raw.contains("疆域") || raw.contains("星域") || raw.contains("地标")
+            || raw.contains("地点") || raw.contains("场景") || raw.contains("城") {
             return .location
         }
         return .artifact

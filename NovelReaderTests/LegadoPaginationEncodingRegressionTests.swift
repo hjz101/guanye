@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import NovelReader
 
-private final class AuditProviderURLProtocol: URLProtocol, @unchecked Sendable {
+private final class AuditProviderURLProtocol: URLProtocol {
     private final class State: @unchecked Sendable {
         let lock = NSLock()
         var responses: [String: String] = [:]

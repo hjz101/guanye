@@ -157,23 +157,45 @@ struct ReadingStatsView: View {
         let recentBooks = metrics.recentBooks
         let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
 
-        AnyView(
-            ZStack {
-                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if isRootTab {
-                        rootHeaderBar(calendarDiaryOn: calendarDiaryOn)
+                        ReadingStatsRootHeaderBar(
+                            isEditingBoard: $isEditingBoard,
+                            calendarDiaryOn: calendarDiaryOn,
+                            palette: palette,
+                            onAddWidget: { showWidgetGallery = true },
+                            onToggleCalendarDiary: {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    widgetStore.toggleBuiltIn(.calendarDiary)
+                                }
+                            },
+                            onOpenNotesHub: { showNotesHub = true },
+                            onOpenVocabulary: { showVocabularyBook = true },
+                            onOpenSealWall: { showSealWall = true },
+                            onOpenDailyQuote: { showDailyQuoteReview = true },
+                            onOpenBooklistPoster: { showBooklistPoster = true },
+                            onOpenAnnualReport: { showAnnualReport = true },
+                            onOpenMonthlyReport: { showMonthlyReport = true }
+                        )
                     }
 
                     if isEditingBoard {
-                        editModeHintBar
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                        ReadingStatsEditModeHintBar(palette: palette) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                widgetStore.resetBoardToDefault()
+                            }
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     if boardRows.isEmpty {
-                        emptyBoardCard
+                        ReadingStatsEmptyBoardCard(palette: palette) {
+                            showWidgetGallery = true
+                        }
                     } else {
                         ForEach(boardRows) { row in
                             switch row {
@@ -237,7 +259,6 @@ struct ReadingStatsView: View {
             .trackDockScrollCollapse()
             .tabForegroundEntrance(for: .journal, enabled: isRootTab)
         }
-        )
         .navigationTitle("阅读手帐")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isRootTab ? .hidden : .visible, for: .navigationBar)
@@ -359,188 +380,6 @@ struct ReadingStatsView: View {
         } message: {
             Text(exportError ?? "")
         }
-    }
-
-    // MARK: - Top Header & Edit Bar
-
-    private func rootHeaderBar(calendarDiaryOn: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(isEditingBoard ? "编辑手帐" : "阅读手帐")
-                .font(.appTitle(size: 30, weight: .bold, palette: palette))
-                .foregroundStyle(palette.inkPrimary)
-
-            Spacer()
-
-            Button {
-                showWidgetGallery = true
-            } label: {
-                ThemeSlotIconView(slot: .journalAddWidget, size: 15, weight: .semibold)
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 36, height: 36)
-                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("添加或导入小组件")
-
-            Button {
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                    isEditingBoard.toggle()
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    if isEditingBoard {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.semibold))
-                    } else {
-                        ThemeSlotIconView(slot: .journalEditLayout, size: 12, weight: .semibold)
-                    }
-                    Text(isEditingBoard ? "完成" : "编辑")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(isEditingBoard ? palette.primaryButtonFg : palette.inkPrimary)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .background {
-                        if isEditingBoard {
-                            Capsule().fill(palette.primaryButtonBg)
-                        }
-                    }
-                    .liquidGlassSurface(
-                        palette,
-                        in: Capsule(),
-                        interactive: true,
-                        tintOverride: isEditingBoard ? palette.primaryButtonBg.opacity(0.24) : nil
-                    )
-            }
-            .buttonStyle(.plain)
-
-            if !isEditingBoard {
-                Menu {
-                    Button {
-                        showNotesHub = true
-                    } label: {
-                        Label("书摘与批注中心", systemImage: "highlighter")
-                    }
-                    Button {
-                        showVocabularyBook = true
-                    } label: {
-                        Label("外文生词本", systemImage: "character.book.closed")
-                    }
-                    Button {
-                        showSealWall = true
-                    } label: {
-                        Label("书房篆刻成就印章", systemImage: "seal.fill")
-                    }
-                    Button {
-                        showDailyQuoteReview = true
-                    } label: {
-                        Label("每日一签 · 书摘复习", systemImage: "quote.opening")
-                    }
-                    Divider()
-                    Button {
-                        showBooklistPoster = true
-                    } label: {
-                        Label("生成书单海报", systemImage: "rectangle.grid.3x2")
-                    }
-                    Button {
-                        showAnnualReport = true
-                    } label: {
-                        Label("年度阅读报告", systemImage: "calendar.badge.clock")
-                    }
-                    Button {
-                        showMonthlyReport = true
-                    } label: {
-                        Label("本月阅读报告", systemImage: "doc.richtext")
-                    }
-                } label: {
-                    ThemeSlotIconView(slot: .journalTools, size: 14, weight: .semibold)
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 36, height: 36)
-                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
-                }
-                .accessibilityLabel("书单海报与年度报告")
-
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        widgetStore.toggleBuiltIn(.calendarDiary)
-                    }
-                } label: {
-                    ThemeSlotIconView(
-                        slot: .journalCalendar,
-                        size: 14,
-                        weight: .semibold,
-                        fallbackSymbol: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar"
-                    )
-                    .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
-                    .frame(width: 36, height: 36)
-                        .liquidGlassSurface(
-                            palette,
-                            in: Circle(),
-                            interactive: true,
-                            tintOverride: calendarDiaryOn ? palette.accent.opacity(0.14) : nil
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(calendarDiaryOn ? "隐藏手账日历" : "显示手账日历")
-            }
-        }
-        .padding(.horizontal, 2)
-        .padding(.top, 4)
-    }
-
-    private var editModeHintBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "hand.tap")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.accent)
-            Text("点卡片右上角切换 小/中/大 尺寸、排序或编辑，点 + 添加第三方小组件")
-                .font(.caption2)
-                .foregroundStyle(palette.inkSecondary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button("重置") {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                    widgetStore.resetBoardToDefault()
-                }
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(palette.accent)
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private var emptyBoardCard: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "square.grid.2x2")
-                .font(.system(size: 34))
-                .foregroundStyle(palette.inkMuted)
-            Text("手帐面板还没有小组件")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.inkPrimary)
-            Button {
-                showWidgetGallery = true
-            } label: {
-                Label("打开小组件库 / 导入第三方", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 42)
-                    .background(palette.primaryButtonBg, in: Capsule())
-                    .liquidGlassSurface(
-                        palette,
-                        in: Capsule(),
-                        interactive: true,
-                        tintOverride: palette.primaryButtonBg.opacity(0.24)
-                    )
-            }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
-        .studyCard(palette, cornerRadius: 22)
     }
 
     // MARK: - Unified Board Entry Wrapper (Long-Press Context Menu + iOS Edit Mode Chrome)
@@ -798,11 +637,13 @@ struct ReadingStatsView: View {
                 customTitleOverride: entry.customTitle
             )
         } else if let module = entry.builtinModule {
-            builtInModuleView(
-                module,
+            ReadingStatsBuiltInModuleView(
+                module: module,
                 size: entry.size,
                 customTitle: entry.customTitle,
                 snapshots: snapshots,
+                books: books,
+                notes: notes,
                 todayMins: todayMins,
                 goalMins: goalMins,
                 goalSummary: goalSummary,
@@ -810,36 +651,263 @@ struct ReadingStatsView: View {
                 streak: streak,
                 weekPoints: weekPoints,
                 maxDayMins: maxDayMins,
-                rankings: rankings
+                rankings: rankings,
+                goals: goals,
+                palette: palette,
+                onOpenMonthlyReport: { showMonthlyReport = true }
             )
         }
     }
 
-    @ViewBuilder
-    private func builtInModuleView(
-        _ module: ReadingJournalModule,
-        size: JournalWidgetSize,
-        customTitle: String?,
+    // MARK: - Live Snapshot Builder for Custom & Third-Party Widgets
+
+    private func buildWidgetSnapshot(
         snapshots: [ReadingSessionSnapshot],
         todayMins: Int,
         goalMins: Int,
-        goalSummary: ReadingGoalSummary,
         totalMins: Int,
         streak: Int,
+        longestStreak: Int,
         weekPoints: [DailyReadingPoint],
-        maxDayMins: Int,
-        rankings: [BookReadingRank]
-    ) -> some View {
+        recentBooks: [Book]
+    ) -> JournalStatsSnapshot {
+        let shelf = shelfBooks
+        let calDays = ReadingStatsCalculator.calendarHeatmap(sessions: snapshots, weeks: 4)
+        let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: shelf)
+        let topMedia = media.first
+        let latestNoteText = notes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt } ?? ""
+        let cal = Calendar.current
+        let now = Date()
+        let month = cal.component(.month, from: now)
+        let day = cal.component(.day, from: now)
+        let year = cal.component(.year, from: now)
+
+        return JournalStatsSnapshot(
+            todayMinutes: todayMins,
+            goalMinutes: goalMins,
+            streakDays: streak,
+            longestStreakDays: longestStreak,
+            totalMinutes: totalMins,
+            weekDays: weekPoints.map(\.minutes),
+            heatmapLevels: calDays.map(\.level),
+            booksCount: shelf.count,
+            notesCount: notes.count,
+            recentBookTitle: recentBooks.first?.title ?? "",
+            latestQuote: latestNoteText,
+            topMediaLabel: topMedia?.category.label ?? "小说",
+            topMediaPercent: Int(((topMedia?.share ?? 0) * 100).rounded()),
+            todayDateText: "\(month)月\(day)日",
+            monthLabel: "\(year).\(String(format: "%02d", month))"
+        )
+    }
+}
+
+/// Separate typed View boundary for built-in journal modules so `ReadingStatsView.Body`
+/// avoids inlining the 12-way switch three times while keeping full static SwiftUI diffing (no `AnyView`).
+private struct ReadingStatsRootHeaderBar: View {
+    @Binding var isEditingBoard: Bool
+    let calendarDiaryOn: Bool
+    let palette: AppSkinPalette
+    let onAddWidget: () -> Void
+    let onToggleCalendarDiary: () -> Void
+    let onOpenNotesHub: () -> Void
+    let onOpenVocabulary: () -> Void
+    let onOpenSealWall: () -> Void
+    let onOpenDailyQuote: () -> Void
+    let onOpenBooklistPoster: () -> Void
+    let onOpenAnnualReport: () -> Void
+    let onOpenMonthlyReport: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(isEditingBoard ? "编辑手帐" : "阅读手帐")
+                .font(.appTitle(size: 30, weight: .bold, palette: palette))
+                .foregroundStyle(palette.inkPrimary)
+
+            Spacer()
+
+            Button(action: onAddWidget) {
+                ThemeSlotIconView(slot: .journalAddWidget, size: 15, weight: .semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassSurface(palette, in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加或导入小组件")
+
+            Button {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    isEditingBoard.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if isEditingBoard {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                    } else {
+                        ThemeSlotIconView(slot: .journalEditLayout, size: 12, weight: .semibold)
+                    }
+                    Text(isEditingBoard ? "完成" : "编辑")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(isEditingBoard ? palette.primaryButtonFg : palette.inkPrimary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background {
+                    if isEditingBoard {
+                        Capsule().fill(palette.primaryButtonBg)
+                    }
+                }
+                .liquidGlassSurface(
+                    palette,
+                    in: Capsule(),
+                    interactive: true,
+                    tintOverride: isEditingBoard ? palette.primaryButtonBg.opacity(0.24) : nil
+                )
+            }
+            .buttonStyle(.plain)
+
+            if !isEditingBoard {
+                Menu {
+                    Button(action: onOpenNotesHub) {
+                        Label("书摘与批注中心", systemImage: "highlighter")
+                    }
+                    Button(action: onOpenVocabulary) {
+                        Label("外文生词本", systemImage: "character.book.closed")
+                    }
+                    Button(action: onOpenSealWall) {
+                        Label("书房篆刻成就印章", systemImage: "seal.fill")
+                    }
+                    Button(action: onOpenDailyQuote) {
+                        Label("每日一签 · 书摘复习", systemImage: "quote.opening")
+                    }
+                    Divider()
+                    Button(action: onOpenBooklistPoster) {
+                        Label("生成书单海报", systemImage: "rectangle.grid.3x2")
+                    }
+                    Button(action: onOpenAnnualReport) {
+                        Label("年度阅读报告", systemImage: "calendar.badge.clock")
+                    }
+                    Button(action: onOpenMonthlyReport) {
+                        Label("本月阅读报告", systemImage: "doc.richtext")
+                    }
+                } label: {
+                    ThemeSlotIconView(slot: .journalTools, size: 14, weight: .semibold)
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 36, height: 36)
+                        .liquidGlassSurface(palette, in: Circle(), interactive: true)
+                }
+                .accessibilityLabel("书单海报与年度报告")
+
+                Button(action: onToggleCalendarDiary) {
+                    ThemeSlotIconView(
+                        slot: .journalCalendar,
+                        size: 14,
+                        weight: .semibold,
+                        fallbackSymbol: calendarDiaryOn ? "calendar.badge.checkmark" : "calendar"
+                    )
+                    .foregroundStyle(calendarDiaryOn ? palette.accent : palette.inkSecondary)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassSurface(
+                        palette,
+                        in: Circle(),
+                        interactive: true,
+                        tintOverride: calendarDiaryOn ? palette.accent.opacity(0.14) : nil
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(calendarDiaryOn ? "隐藏手账日历" : "显示手账日历")
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.top, 4)
+    }
+}
+
+private struct ReadingStatsEditModeHintBar: View {
+    let palette: AppSkinPalette
+    let onReset: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.tap")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+            Text("点卡片右上角切换 小/中/大 尺寸、排序或编辑，点 + 添加第三方小组件")
+                .font(.caption2)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button("重置", action: onReset)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct ReadingStatsEmptyBoardCard: View {
+    let palette: AppSkinPalette
+    let onOpenGallery: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 34))
+                .foregroundStyle(palette.inkMuted)
+            Text("手帐面板还没有小组件")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
+            Button(action: onOpenGallery) {
+                Label("打开小组件库 / 导入第三方", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.primaryButtonFg)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 42)
+                    .background(palette.primaryButtonBg, in: Capsule())
+                    .liquidGlassSurface(
+                        palette,
+                        in: Capsule(),
+                        interactive: true,
+                        tintOverride: palette.primaryButtonBg.opacity(0.24)
+                    )
+            }
+            .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+        .studyCard(palette, cornerRadius: 22)
+    }
+}
+
+private struct ReadingStatsBuiltInModuleView: View {
+    let module: ReadingJournalModule
+    let size: JournalWidgetSize
+    let customTitle: String?
+    let snapshots: [ReadingSessionSnapshot]
+    let books: [Book]
+    let notes: [LocalReaderNote]
+    let todayMins: Int
+    let goalMins: Int
+    let goalSummary: ReadingGoalSummary
+    let totalMins: Int
+    let streak: Int
+    let weekPoints: [DailyReadingPoint]
+    let maxDayMins: Int
+    let rankings: [BookReadingRank]
+    let goals: ReadingGoalStore
+    let palette: AppSkinPalette
+    let onOpenMonthlyReport: () -> Void
+
+    var body: some View {
         let isCompact = (size == .small)
         switch module {
         case .kpiSummary:
             if size == .small {
-                compactHeroSmallCard(
-                    title: customTitle ?? "今日阅读",
-                    todayMins: todayMins,
-                    goalSummary: goalSummary,
-                    streak: streak
-                )
+                compactHeroSmallCard(title: customTitle ?? "今日阅读")
             } else {
                 ReadingJournalHeroRingCard(
                     todayMinutes: todayMins,
@@ -847,10 +915,9 @@ struct ReadingStatsView: View {
                     goalSummary: goalSummary,
                     streakDays: streak,
                     totalMinutes: totalMins,
-                    palette: palette
-                ) {
-                    showMonthlyReport = true
-                }
+                    palette: palette,
+                    onOpenMonthlyReport: onOpenMonthlyReport
+                )
             }
         case .calendarDiary:
             ReadingJournalCalendarDiaryCard(
@@ -888,11 +955,9 @@ struct ReadingStatsView: View {
                 )
             }
         case .bookLeaderboard:
-            bookLeaderboardCard(title: customTitle ?? "阅读时长榜", rankings: rankings, limit: size == .medium ? 4 : 8)
+            bookLeaderboardCard(title: customTitle ?? "阅读时长榜", limit: size == .medium ? 4 : 8)
         case .monthlyReport:
-            Button {
-                showMonthlyReport = true
-            } label: {
+            Button(action: onOpenMonthlyReport) {
                 HStack(spacing: 10) {
                     Image(systemName: "sparkles.rectangle.stack")
                         .font(.subheadline.weight(.semibold))
@@ -952,9 +1017,7 @@ struct ReadingStatsView: View {
         }
     }
 
-    // MARK: - 1×1 Small Adaptations for Built-In Cards
-
-    private func compactHeroSmallCard(title: String, todayMins: Int, goalSummary: ReadingGoalSummary, streak: Int) -> some View {
+    private func compactHeroSmallCard(title: String) -> some View {
         let ratio = goalSummary.hasConfiguredGoal ? goalSummary.progressFraction : (todayMins > 0 ? 1.0 : 0.0)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -1031,7 +1094,7 @@ struct ReadingStatsView: View {
         .buttonStyle(.plain)
     }
 
-    private func bookLeaderboardCard(title: String, rankings: [BookReadingRank], limit: Int) -> some View {
+    private func bookLeaderboardCard(title: String, limit: Int) -> some View {
         let booksByTitle = Dictionary(grouping: books, by: \.title).compactMapValues(\.first)
         return VStack(alignment: .leading, spacing: 12) {
             Text(title)
@@ -1089,47 +1152,5 @@ struct ReadingStatsView: View {
         }
         .padding(16)
         .studyCard(palette, cornerRadius: 22)
-    }
-
-    // MARK: - Live Snapshot Builder for Custom & Third-Party Widgets
-
-    private func buildWidgetSnapshot(
-        snapshots: [ReadingSessionSnapshot],
-        todayMins: Int,
-        goalMins: Int,
-        totalMins: Int,
-        streak: Int,
-        longestStreak: Int,
-        weekPoints: [DailyReadingPoint],
-        recentBooks: [Book]
-    ) -> JournalStatsSnapshot {
-        let shelf = shelfBooks
-        let calDays = ReadingStatsCalculator.calendarHeatmap(sessions: snapshots, weeks: 4)
-        let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: shelf)
-        let topMedia = media.first
-        let latestNoteText = notes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt } ?? ""
-        let cal = Calendar.current
-        let now = Date()
-        let month = cal.component(.month, from: now)
-        let day = cal.component(.day, from: now)
-        let year = cal.component(.year, from: now)
-
-        return JournalStatsSnapshot(
-            todayMinutes: todayMins,
-            goalMinutes: goalMins,
-            streakDays: streak,
-            longestStreakDays: longestStreak,
-            totalMinutes: totalMins,
-            weekDays: weekPoints.map(\.minutes),
-            heatmapLevels: calDays.map(\.level),
-            booksCount: shelf.count,
-            notesCount: notes.count,
-            recentBookTitle: recentBooks.first?.title ?? "",
-            latestQuote: latestNoteText,
-            topMediaLabel: topMedia?.category.label ?? "小说",
-            topMediaPercent: Int(((topMedia?.share ?? 0) * 100).rounded()),
-            todayDateText: "\(month)月\(day)日",
-            monthLabel: "\(year).\(String(format: "%02d", month))"
-        )
     }
 }

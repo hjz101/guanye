@@ -51,6 +51,8 @@ struct BookSourceRuleSignature: Hashable {
 
 @Model
 final class BookSourceRecord {
+    #Index<BookSourceRecord>([\.enabled, \.updatedAt])
+
     @Attribute(.unique) var sourceURL: String
     var name: String
     var groupName: String

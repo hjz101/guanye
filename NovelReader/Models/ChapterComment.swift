@@ -340,6 +340,8 @@ enum HighlightInkColor: String, CaseIterable, Identifiable, Codable, Sendable {
 /// Persists user's own local paragraph highlights, notes & chapter reviews for any book (local TXT/EPUB or online).
 @Model
 final class LocalReaderNote {
+    #Index<LocalReaderNote>([\.bookID], [\.createdAt])
+
     @Attribute(.unique) var id: UUID
     var bookID: UUID
     var chapterIndex: Int

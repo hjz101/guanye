@@ -245,7 +245,7 @@ final class ShortDramaSourceAdaptationTests: XCTestCase {
     }
 }
 
-private final class ShortDramaMockURLProtocol: URLProtocol, @unchecked Sendable {
+private final class ShortDramaMockURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var responses: [String: String] = [:]
     private nonisolated(unsafe) static var requests: [String] = []

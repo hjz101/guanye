@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import NovelReader
 
-private final class LegadoStalledProtocol: URLProtocol, @unchecked Sendable {
+private final class LegadoStalledProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var started: Set<String> = []
     nonisolated(unsafe) private static var stopped: Set<String> = []

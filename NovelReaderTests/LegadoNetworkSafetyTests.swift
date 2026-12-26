@@ -3,7 +3,7 @@ import XCTest
 import WebKit
 @testable import NovelReader
 
-private final class LegadoCookieProtocol: URLProtocol, @unchecked Sendable {
+private final class LegadoCookieProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {

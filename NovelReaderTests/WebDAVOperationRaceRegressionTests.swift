@@ -164,7 +164,7 @@ private final class AuditDAVGate: @unchecked Sendable {
     }
 }
 
-private final class AuditDAVGateProtocol: URLProtocol, @unchecked Sendable {
+private final class AuditDAVGateProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: AuditDAVGate] = [:]
     static func register(_ fixture: AuditDAVGate, host: String) { lock.withLock { fixtures[host] = fixture } }

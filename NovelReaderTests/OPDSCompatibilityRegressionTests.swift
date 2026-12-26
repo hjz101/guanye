@@ -438,7 +438,7 @@ final class OPDSCompatibilityRegressionTests: XCTestCase {
     }
 }
 
-private final class OPDSCompatibilityProtocol: URLProtocol, @unchecked Sendable {
+private final class OPDSCompatibilityProtocol: URLProtocol {
     struct Response {
         let type: String
         let body: Data

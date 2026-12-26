@@ -165,6 +165,7 @@ final class CharacterAvatarStore {
     private let memoryCache = NSCache<NSString, UIImage>()
     @ObservationIgnored private var existingAvatarIDs: Set<UUID> = []
     @ObservationIgnored private var didSeedAvatarIndex = false
+    @ObservationIgnored nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
 
     var globalStyle: CharacterAvatarArtStyle {
         didSet { defaults.set(globalStyle.rawValue, forKey: Keys.globalStyle) }
@@ -199,6 +200,30 @@ final class CharacterAvatarStore {
         self.bookStyleOverrides = (defaults.dictionary(forKey: Keys.bookStyleOverrides) as? [String: String]) ?? [:]
         self.autoGenerateOnCollect = defaults.bool(forKey: Keys.autoGenerateOnCollect)
         self.memoryCache.countLimit = 120
+        self.memoryCache.totalCostLimit = 16 * 1024 * 1024
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.memoryCache.removeAllObjects()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    private static func decodedByteCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        let scale = max(1, image.scale)
+        return max(1, Int(image.size.width * scale * image.size.height * scale * 4))
     }
 
     // MARK: - Style Resolution
@@ -272,7 +297,7 @@ final class CharacterAvatarStore {
             return UIImage(data: data)
         }.value
         if let decoded {
-            memoryCache.setObject(decoded, forKey: key)
+            memoryCache.setObject(decoded, forKey: key, cost: Self.decodedByteCost(of: decoded))
         }
         return decoded
     }
@@ -288,7 +313,7 @@ final class CharacterAvatarStore {
               let img = UIImage(data: data) else {
             return nil
         }
-        memoryCache.setObject(img, forKey: key)
+        memoryCache.setObject(img, forKey: key, cost: Self.decodedByteCost(of: img))
         return img
     }
 
@@ -309,7 +334,7 @@ final class CharacterAvatarStore {
         do {
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             try jpegData.write(to: fileURL(for: characterID), options: [.atomic])
-            memoryCache.setObject(square, forKey: characterID.uuidString as NSString)
+            memoryCache.setObject(square, forKey: characterID.uuidString as NSString, cost: Self.decodedByteCost(of: square))
             existingAvatarIDs.insert(characterID)
             lastErrorByCharacter.removeValue(forKey: characterID)
             revision &+= 1

@@ -132,6 +132,8 @@ enum BookReadingStatus: String, CaseIterable, Identifiable, Codable, Sendable {
 
 @Model
 final class Book {
+    #Index<Book>([\.lastReadAt], [\.sourceIdentifier])
+
     @Attribute(.unique) var id: UUID
     var title: String
     var author: String

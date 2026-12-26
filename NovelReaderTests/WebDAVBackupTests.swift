@@ -1030,7 +1030,7 @@ private final class DAVFixture: @unchecked Sendable {
     }
 }
 
-private final class DAVProtocol: URLProtocol, @unchecked Sendable {
+private final class DAVProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: DAVFixture] = [:]
     static func register(_ fixture: DAVFixture, host: String) { lock.withLock { fixtures[host] = fixture } }

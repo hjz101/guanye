@@ -10,6 +10,22 @@ final class PaperTextureRenderer: @unchecked Sendable {
 
     private init() {
         tileCache.countLimit = 16
+        tileCache.totalCostLimit = 8 * 1024 * 1024
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.tileCache.removeAllObjects()
+        }
+    }
+
+    private static func decodedByteCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        let scale = max(1, image.scale)
+        return max(1, Int(image.size.width * scale * image.size.height * scale * 4))
     }
 
     /// Returns a cached seamless 256×256 transparent procedural paper texture tile.
@@ -131,7 +147,7 @@ final class PaperTextureRenderer: @unchecked Sendable {
             }
         }
 
-        tileCache.setObject(image, forKey: key)
+        tileCache.setObject(image, forKey: key, cost: Self.decodedByteCost(of: image))
         return image
     }
 

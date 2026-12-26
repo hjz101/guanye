@@ -558,7 +558,7 @@ private final class MediaNetworkFixture: @unchecked Sendable {
     }
 }
 
-private final class MediaURLProtocol: URLProtocol, @unchecked Sendable {
+private final class MediaURLProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fixtures: [String: MediaNetworkFixture] = [:]
 

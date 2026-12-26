@@ -3,6 +3,8 @@ import SwiftData
 
 @Model
 final class ReadingSession {
+    #Index<ReadingSession>([\.recordedAt], [\.dayKey], [\.bookID])
+
     @Attribute(.unique) var id: UUID
     var bookID: UUID
     var bookTitle: String

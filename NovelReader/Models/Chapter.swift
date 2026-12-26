@@ -3,6 +3,8 @@ import SwiftData
 
 @Model
 final class Chapter {
+    #Index<Chapter>([\.index])
+
     @Attribute(.unique) var id: UUID
     var index: Int
     var title: String

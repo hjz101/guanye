@@ -7,6 +7,8 @@ import SwiftData
 /// current chapter ceiling. The top-level fields retain the latest version for persistence.
 @Model
 final class BookCharacterEntry {
+    #Index<BookCharacterEntry>([\.bookID], [\.bookID, \.firstSeenChapterIndex])
+
     @Attribute(.unique) var id: UUID
     var bookID: UUID
     var bookTitle: String

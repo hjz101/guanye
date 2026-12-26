@@ -273,7 +273,7 @@ final class ThemeEditorRenderingTests: XCTestCase {
         let host = UIHostingController(rootView: root)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
         window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
         window.rootViewController = host
         window.makeKeyAndVisible()

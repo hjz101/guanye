@@ -312,7 +312,7 @@ final class TextPaginatorTests: XCTestCase {
     func testHostedPageControllerWithSafeAreaInsetsReportsExactAvailableSizeAndDrawsZeroClippedChars() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
 
         let longParagraph = String(repeating: "细雨打湿了青石板，书斋里的油灯摇曳不定，纸页翻动时发出沙沙轻响。", count: 5)
         let body = (1...14).map { "第\($0)段：" + longParagraph }.joined(separator: "\n")
@@ -504,7 +504,7 @@ final class TextPaginatorTests: XCTestCase {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         )
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
 
         var reportedSize: CGSize?
         let probe = InteractiveReaderPageRepresentable(
@@ -723,7 +723,7 @@ final class TextPaginatorTests: XCTestCase {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         )
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
 
         let godCSS = """
         .god-comment { background: linear-gradient(135deg, rgba(247, 241, 229, 0.95), rgba(244, 237, 224, 0.92)); border: 0.8px solid rgba(201, 169, 110, 0.78); border-radius: 16px; padding: 12px 52px 12px 14px; }
@@ -923,7 +923,7 @@ final class TextPaginatorTests: XCTestCase {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         )
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
         guard window.safeAreaInsets.top + window.safeAreaInsets.bottom > 10 else { return }
 
         let longPara = "“郑卿，正要借你名重诸国之势，压一压女真威风……你且去见女真人，告诉兀术，承蒙他配合，朕已经殄灭西夏，并携御营各部至此。”"
@@ -1125,7 +1125,7 @@ final class TextPaginatorTests: XCTestCase {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         )
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
         guard window.safeAreaInsets.top + window.safeAreaInsets.bottom > 10 else { return }
 
         let para = "宣德楼正门缓缓开启，门外百僚士民皆好奇张望，不知道此门为何而开？又有何等人物要从此门中出来？"

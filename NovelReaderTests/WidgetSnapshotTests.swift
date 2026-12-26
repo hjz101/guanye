@@ -6,12 +6,14 @@ import UIKit
 
 @MainActor
 struct WidgetSnapshotTests {
-    @Test(.timeLimit(.minutes(1))) func mountedBookshelfObserverPublishesChapterChangesWithoutCountChanges() async {
+    @Test(.timeLimit(.minutes(1))) func mountedBookshelfObserverPublishesChapterChangesWithoutCountChanges() async throws {
         let probe = WidgetPublicationProbe()
         let publisher = ReadingWidgetSnapshotPublisher(sleep: {}, thumbnail: { _ in nil }, save: { probe.record($0) })
         let book = Book(title: "Observed", sourceType: .localTXT, totalChapters: 10)
         let host = UIHostingController(rootView: Color.clear.modifier(ReadingWidgetSnapshotModifier(books: [book], publisher: publisher)))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        let windowScene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: windowScene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }

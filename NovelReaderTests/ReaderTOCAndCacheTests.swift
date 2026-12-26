@@ -30,7 +30,7 @@ final class ReaderTOCAndCacheTests: XCTestCase {
                 let host = UIHostingController(rootView: root)
                 let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
                 let window = UIWindow(windowScene: scene)
-                window.frame = scene.coordinateSpace.bounds
+                window.frame = scene.effectiveGeometry.coordinateSpace.bounds
                 window.rootViewController = host
                 window.makeKeyAndVisible()
                 defer { window.isHidden = true; window.rootViewController = nil }

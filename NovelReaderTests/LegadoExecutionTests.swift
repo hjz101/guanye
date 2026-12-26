@@ -73,6 +73,12 @@ final class LegadoExecutionTests: XCTestCase {
 
     @MainActor
     func testBrowserWaitDeadlineAndCancellationCloseOnlyTheirOwnRequest() async throws {
+        // Warm JavaScriptCore once so cold-start compilation does not eat the 0.2s deadline test budget.
+        _ = try await LegadoJSSandbox.evaluateAsync(
+            script: "'ready';",
+            result: "",
+            config: LegadoJSContextConfig(baseUrl: "https://browser-deadline-warmup.test", executionTimeout: 5)
+        )
         for shouldCancel in [false, true] {
             let url = "https://browser-deadline.test/" + UUID().uuidString
             let task = Task { try await LegadoJSSandbox.evaluateAsync(script: "java.startBrowserAwait('\(url)', 'test').body();", result: "", config: LegadoJSContextConfig(baseUrl: url, executionTimeout: shouldCancel ? 3 : 0.2)) }
@@ -82,7 +88,10 @@ final class LegadoExecutionTests: XCTestCase {
             if shouldCancel { task.cancel() }
             do { _ = try await task.value; XCTFail("Browser waiter ignored cancellation/deadline") }
             catch { if shouldCancel { XCTAssertTrue(error is CancellationError) } }
-            try await Task.sleep(for: .milliseconds(100))
+            let clearDeadline = Date().addingTimeInterval(1)
+            while LegadoUIBridge.shared.activeBrowserRequest != nil, Date() < clearDeadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
             XCTAssertNil(LegadoUIBridge.shared.activeBrowserRequest)
             if let request = LegadoUIBridge.shared.activeBrowserRequest {
                 LegadoUIBridge.shared.cancelBrowserRequest(request.id)

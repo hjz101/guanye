@@ -6,8 +6,8 @@ import XCTest
 
 @MainActor
 final class NewReadingFeaturesTests: XCTestCase {
-    private var tempDirs: [URL] = []
-    private var suiteNames: [String] = []
+    nonisolated(unsafe) private var tempDirs: [URL] = []
+    nonisolated(unsafe) private var suiteNames: [String] = []
 
     override func tearDown() {
         for dir in tempDirs {

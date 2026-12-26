@@ -57,7 +57,7 @@ final class WebDAVOperationRaceRegressionTests: XCTestCase {
         let restoredBase = await versionStore.version(for: scope)
         XCTAssertEqual(restoredBase, .etag("\"v2\""))
 
-        do { try await upload.value } catch { /* A rejected stale operation is safe. */ }
+        do { _ = try await upload.value } catch { /* A rejected stale operation is safe. */ }
         XCTAssertFalse(fixture.sawEmptyPUTBody, "Fixture could not read the production PUT body")
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

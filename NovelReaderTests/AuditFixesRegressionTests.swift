@@ -915,7 +915,7 @@ final class AuditFixesRegressionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(40))
         XCTAssertTrue(vm.isLoading)
         vm.cancelChapterLoading()
-        await loadTask.value
+        _ = await loadTask.value
         XCTAssertFalse(vm.isLoading)
         XCTAssertFalse(vm.isChapterLoadInFlight)
         XCTAssertNil(vm.errorMessage)

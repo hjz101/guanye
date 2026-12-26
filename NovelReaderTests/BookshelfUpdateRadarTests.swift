@@ -336,10 +336,11 @@ final class BookshelfUpdateRadarTests: XCTestCase {
     func testReaderRefreshDiscoveryInterleavesWithBatchCompletionsWithoutPromotionOnNoGrowthOrFailure() async throws {
         let f = try Fixture(count: 3)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
-        var fails = false
+        final class FailBox: @unchecked Sendable { var fails = false }
+        let failBox = FailBox()
         let vm = ReaderViewModel(book: f.books[1], modelContext: f.context, settings: ReaderSettingsStore(defaults: defaults),
             chapterListResolver: {
-                if fails { throw BookProviderError.networkError("离线") }
+                if failBox.fails { throw BookProviderError.networkError("离线") }
                 return Self.directory(4)
             }, now: { f.clock.date })
         f.start()
@@ -357,7 +358,7 @@ final class BookshelfUpdateRadarTests: XCTestCase {
         XCTAssertEqual(order, [f.books[0].id, f.books[1].id, f.books[2].id])
         f.clock.date = Date(timeIntervalSince1970: 120)
         await vm.refreshTOC()
-        fails = true
+        failBox.fails = true
         await vm.refreshTOC()
         XCTAssertEqual(f.books[1].lastChapterDiscoveredAt, Date(timeIntervalSince1970: 105))
         XCTAssertEqual(f.books.sorted(by: Book.recentlyUpdatedBefore).map(\.id), order)

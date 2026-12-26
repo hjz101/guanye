@@ -300,13 +300,14 @@ final class AuditBatch4FixesTests: XCTestCase {
         let themePack = ThemePack(id: "folder.theme.\(UUID().uuidString)", name: "文件夹测试主题", baseSkin: .pureGlass)
         try JSONEncoder().encode(themePack).write(to: themeFile)
 
-        var notificationCount = 0
+        final class CountBox: @unchecked Sendable { var value = 0 }
+        let notificationCount = CountBox()
         let token = NotificationCenter.default.addObserver(
             forName: ExternalURLRelay.didEnqueueNotification,
             object: nil,
             queue: .main
         ) { _ in
-            notificationCount += 1
+            notificationCount.value += 1
         }
         defer { NotificationCenter.default.removeObserver(token) }
 
@@ -316,7 +317,7 @@ final class AuditBatch4FixesTests: XCTestCase {
         XCTAssertEqual(drained.count, 1)
         XCTAssertEqual(drained.first?.url, sampleFile)
         XCTAssertNotNil(drained.first?.access)
-        XCTAssertEqual(notificationCount, 1)
+        XCTAssertEqual(notificationCount.value, 1)
 
         // 2. Prepare & commit entire folder containing both a book source JSON and a theme JSON
         let prepared = try await AppFileImport.prepareExternal(tempDir)

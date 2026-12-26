@@ -254,7 +254,7 @@ struct ReaderViewModelTests {
         #expect(fixture.vm.errorMessage != nil)
         committed.expectUnchanged(fixture.vm)
         gate.finish(ReaderFixture.content("Late B"))
-        await pending.value
+        _ = await pending.value
         committed.expectUnchanged(fixture.vm)
         #expect(!fixture.vm.isLoading)
         let savedOffset = fixture.vm.book.currentCharOffset
@@ -277,7 +277,7 @@ struct ReaderViewModelTests {
         #expect(fixture.vm.currentChapterText.hasPrefix("C"))
         let committed = CommittedReaderState(fixture.vm)
         gate.finish(ReaderFixture.content("Late B"))
-        await pending.value
+        _ = await pending.value
         committed.expectUnchanged(fixture.vm)
         #expect(fixture.vm.errorMessage == nil)
         #expect(!fixture.vm.isLoading)
@@ -295,7 +295,7 @@ struct ReaderViewModelTests {
         await gate.waitUntilRequested()
         pending.cancel()
         gate.finish(ReaderFixture.content("Cancelled B"))
-        await pending.value
+        _ = await pending.value
         committed.expectUnchanged(fixture.vm)
         #expect(!fixture.vm.isLoading)
         #expect(fixture.vm.errorMessage == nil)

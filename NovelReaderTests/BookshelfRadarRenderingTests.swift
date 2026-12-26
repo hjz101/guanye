@@ -37,7 +37,7 @@ final class BookshelfRadarRenderingTests: XCTestCase {
                 .environment(tts).modelContainer(container).environment(\.colorScheme, scheme)
             let host = UIHostingController(rootView: root)
             let window = UIWindow(windowScene: scene)
-            window.frame = scene.coordinateSpace.bounds
+            window.frame = scene.effectiveGeometry.coordinateSpace.bounds
             window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
             window.rootViewController = host
             window.makeKeyAndVisible()
@@ -87,7 +87,7 @@ final class BookshelfRadarRenderingTests: XCTestCase {
                 .environment(TTSPlayer()).modelContainer(container).environment(\.colorScheme, scheme)
             let host = UIHostingController(rootView: root)
             let window = UIWindow(windowScene: scene)
-            window.frame = scene.coordinateSpace.bounds
+            window.frame = scene.effectiveGeometry.coordinateSpace.bounds
             window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
             window.rootViewController = host
             window.makeKeyAndVisible()

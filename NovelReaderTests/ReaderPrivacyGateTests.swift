@@ -82,7 +82,7 @@ struct ReaderPrivacyGateTests {
         #expect(fixture.book.currentCharOffset == offset)
         #expect(!vm.hasPendingProgressSave)
         gate.finish(.success(Self.content("尚未显示的下一章")))
-        await pending.value
+        _ = await pending.value
         #expect(fixture.book.currentChapterIndex == 0)
         #expect(fixture.book.currentCharOffset == offset)
     }
@@ -150,12 +150,13 @@ struct ReaderPrivacyGateTests {
         let gate = PrivacyRequestGate<ParsedStructuredChapter>()
         let fixture = try PrivacyReaderFixture()
         defer { fixture.cleanup() }
-        var liveLocked = false
-        let vm = fixture.makeViewModel(privacyStateProvider: { (liveLocked, liveLocked ? 1 : 0) }) { _ in try await gate.resolve() }
+        final class LockBox: @unchecked Sendable { var locked = false }
+        let liveLock = LockBox()
+        let vm = fixture.makeViewModel(privacyStateProvider: { (liveLock.locked, liveLock.locked ? 1 : 0) }) { _ in try await gate.resolve() }
         let savedAt = fixture.book.lastReadAt
         let pending = Task { await vm.loadInitialChapter() }
         await gate.waitUntilRequested()
-        liveLocked = true
+        liveLock.locked = true
         gate.finish(.success(Self.content("实时锁定后的迟到正文")))
         await pending.value
         #expect(vm.currentChapterText.isEmpty)
@@ -169,15 +170,16 @@ struct ReaderPrivacyGateTests {
         let gate = PrivacyRequestGate<[ChapterMeta]>()
         let fixture = try PrivacyReaderFixture(emptyOnline: true)
         defer { fixture.cleanup() }
-        var liveLocked = false
+        final class LockBox: @unchecked Sendable { var locked = false }
+        let liveLock = LockBox()
         var bodyRequests = 0
-        let vm = fixture.makeViewModel(chapterListResolver: { try await gate.resolve() }, privacyStateProvider: { (liveLocked, liveLocked ? 1 : 0) }) { _ in
+        let vm = fixture.makeViewModel(chapterListResolver: { try await gate.resolve() }, privacyStateProvider: { (liveLock.locked, liveLock.locked ? 1 : 0) }) { _ in
             bodyRequests += 1
             return Self.content("不应加载的正文")
         }
         let pending = Task { await vm.loadInitialChapter() }
         await gate.waitUntilRequested()
-        liveLocked = true
+        liveLock.locked = true
         gate.finish(.success([ChapterMeta(index: 0, title: "实时锁定后的目录", url: "late")]))
         await pending.value
         #expect(vm.chapters.isEmpty)
@@ -206,7 +208,7 @@ struct ReaderPrivacyGateTests {
         #expect(!vm.isLoading)
         vm.setPrivacyLocked(false)
         gate.finish(.success(Self.content("锁定前的迟到正文")))
-        await pending.value
+        _ = await pending.value
         #expect(vm.currentChapterIndex == 0)
         #expect(vm.currentChapterText == text)
         #expect(vm.renderToken == token)

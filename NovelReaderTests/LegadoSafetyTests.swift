@@ -241,6 +241,7 @@ final class LegadoSafetyTests: XCTestCase {
         XCTAssertEqual(afterRemove, "")
     }
 
+    @MainActor
     func testMergedLoginInfoPreservesScriptManagedKeysAndDropsDeletedKeys() {
         let items = [
             LegadoLoginUIItem(name: "邮箱", type: "text"),
@@ -248,15 +249,23 @@ final class LegadoSafetyTests: XCTestCase {
             LegadoLoginUIItem(name: "检测登录", type: "button", action: "checkStatus()")
         ]
 
-        // Existing store has script-written `密钥`, while UI form only has email/password.
+        // Existing store has script-written `密钥`, while UI form leaves password blank (must preserve saved password).
         let merged = BookSourceLoginView.mergedLoginInfoForPersist(
             existing: ["邮箱": "old@qq.com", "密码": "old", "密钥": "token-abc"],
             formValues: ["邮箱": "new@qq.com", "密码": ""],
             uiItems: items
         )
         XCTAssertEqual(merged["邮箱"], "new@qq.com")
-        XCTAssertEqual(merged["密码"], "")
+        XCTAssertEqual(merged["密码"], "old")
         XCTAssertEqual(merged["密钥"], "token-abc")
+
+        // Entering a new non-empty password explicitly updates it.
+        let updatedPassword = BookSourceLoginView.mergedLoginInfoForPersist(
+            existing: ["邮箱": "old@qq.com", "密码": "old", "密钥": "token-abc"],
+            formValues: ["邮箱": "new@qq.com", "密码": "new-secret"],
+            uiItems: items
+        )
+        XCTAssertEqual(updatedPassword["密码"], "new-secret")
 
         // After logout removes `密钥` from store, stale formValues must not resurrect it.
         let afterLogout = BookSourceLoginView.mergedLoginInfoForPersist(

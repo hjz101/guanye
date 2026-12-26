@@ -323,11 +323,14 @@ final class OfflineDownloadTests: XCTestCase {
             context.insert(chapter)
             try context.save()
             let task = try XCTUnwrap(OfflineDownloadTask.chapterTasks(for: book, positions: [0]).first)
-            var locked = false
-            var generation: UInt64 = 0
+            final class PrivacyStateBox: @unchecked Sendable {
+                var locked = false
+                var generation: UInt64 = 0
+            }
+            let privacyBox = PrivacyStateBox()
             let executor = OfflineDownloadExecutor(modelContext: context, apiSnapshot: {
                 CustomAPISettingsSnapshot(baseURL: server.baseURL.absoluteString, bearerToken: "", isEnabled: true)
-            }, privacyState: { (locked, generation) })
+            }, privacyState: { (privacyBox.locked, privacyBox.generation) })
             let pending = Task { try await executor.run(task) }
             for _ in 0..<200 where !server.hasHeldOldRequest { try await Task.sleep(nanoseconds: 10_000_000) }
             XCTAssertTrue(server.hasHeldOldRequest)
@@ -341,7 +344,7 @@ final class OfflineDownloadTests: XCTestCase {
             case 5: book.sourceIdentifier = "new-source"
             case 6: book.bookURL = "new-book-url"
             case 7: book.tocURL = "new-toc-url"
-            default: locked = true; generation += 1
+            default: privacyBox.locked = true; privacyBox.generation += 1
             }
             server.releaseOldResponse()
             do { _ = try await pending.value; XCTFail("失效响应不得成功：\(field)") } catch {}

@@ -145,6 +145,7 @@ final class ReaderOptimizationTests: XCTestCase {
         XCTAssertNil(LocalCoverImageCache.memoryImage(bookID: bookID, relativePath: relPath))
     }
 
+    @MainActor
     func testDiscoverScrollOptimizationLimitsAndShelfEquality() {
         XCTAssertGreaterThanOrEqual(DiscoverView.maxConcurrentAggregatedShelves, 2)
         XCTAssertLessThanOrEqual(DiscoverView.maxConcurrentAggregatedShelves, 6)

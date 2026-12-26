@@ -89,7 +89,7 @@ final class ShareSheetLifecycleTests: XCTestCase {
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
         let root = content.environment(manager).environment(settings).environment(api).environment(tts).modelContainer(container)
         let host = UIHostingController(rootView: root)
         window.rootViewController = host

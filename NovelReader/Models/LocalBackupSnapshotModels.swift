@@ -1,0 +1,274 @@
+import CryptoKit
+import Foundation
+import Observation
+import SwiftData
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import ZIPFoundation
+
+extension UTType {
+    static let guanyeBackup = UTType(exportedAs: "com.novelreader.guanyebackup", conformingTo: .archive)
+}
+
+/// Streams an existing `.guanyebackup` archive on disk directly to iOS Files app via `.fileExporter`
+/// without loading multi-megabyte archives into RAM.
+struct LocalBackupFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.guanyeBackup, .zip, .data] }
+
+    let fileURL: URL
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        throw LocalBackupError.invalidArchive("仅支持导出备份文件")
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        try FileWrapper(url: fileURL, options: [])
+    }
+}
+
+// MARK: - Snapshot Models
+
+struct BackupSnapshotManifest: Codable, Sendable, Equatable {
+    static let currentSchemaVersion = 2
+
+    let schemaVersion: Int
+    let deviceName: String
+    let createdAt: Date
+    let label: String
+    let isEncrypted: Bool
+    let moduleCounts: [String: Int]
+    let sha256Checksums: [String: String]
+    var includedScope: WebDAVBackupScope? = nil
+}
+
+struct BackupBookProgressRecord: Codable, Sendable, Equatable {
+    let id: UUID
+    let title: String
+    let author: String
+    let currentChapterIndex: Int
+    let currentCharOffset: Int
+    let audioResumeSeconds: Int
+    let readingStatusRaw: String
+    let shelfGroup: String
+    let isPinned: Bool
+    let fattenTargetChapters: Int?
+    let lastReadAt: Date
+}
+
+struct BackupBookmarkRecord: Codable, Sendable, Equatable {
+    let id: UUID
+    let bookID: UUID
+    let chapterIndex: Int
+    let chapterTitle: String
+    let charOffset: Int
+    let excerpt: String
+    let note: String
+    let createdAt: Date
+}
+
+struct BackupReplaceRuleRecord: Codable, Sendable, Equatable {
+    let id: UUID
+    let name: String
+    let pattern: String
+    let replacement: String
+    let isRegex: Bool
+    let isEnabled: Bool
+    let scope: String
+}
+
+struct BackupBooksProgressPayload: Codable, Sendable, Equatable {
+    let books: [BackupBookProgressRecord]
+    let bookmarks: [BackupBookmarkRecord]
+    let reviewMeta: [String: BookReviewMeta]
+}
+
+struct BackupReaderSettingsPayload: Codable, Sendable, Equatable {
+    let fontSize: Double
+    let lineSpacing: Double
+    let paragraphSpacing: Double
+    let verticalWritingEnabled: Bool
+    let verticalWritingStandardTapDirection: Bool
+    let chapterPreloadCount: Int
+    let shelfLayoutModeRaw: String
+}
+
+struct BackupThemeIndexEntry: Codable, Sendable, Equatable {
+    let id: String
+    let name: String
+    let baseSkinRaw: String
+}
+
+struct LocalBackupFileInfo: Identifiable, Sendable, Equatable {
+    let id: String
+    let url: URL
+    let fileName: String
+    let fileSizeBytes: Int64
+    let createdAt: Date
+    let isEncrypted: Bool
+}
+
+struct BackupRestoreDiffPreview: Sendable, Equatable {
+    let fileURL: URL
+    let manifest: BackupSnapshotManifest
+    let booksToRestore: Int
+    let bookmarksToRestore: Int
+    let templatesToRestore: Int
+    let replaceRulesToRestore: Int
+    let highlightRulesToRestore: Int
+    var bookSourcesToRestore: Int = 0
+    var notesToRestore: Int = 0
+    var readingSessionsToRestore: Int = 0
+    var themesToRestore: Int = 0
+    var localBooksToRestore: Int = 0
+    var hasFullPayload: Bool = false
+
+    var summaryText: String {
+        var parts: [String] = []
+        if booksToRestore > 0 || !hasFullPayload { parts.append("\(booksToRestore) 本书进度") }
+        if bookmarksToRestore > 0 { parts.append("\(bookmarksToRestore) 条书签") }
+        if bookSourcesToRestore > 0 { parts.append("\(bookSourcesToRestore) 条书源") }
+        if replaceRulesToRestore > 0 { parts.append("\(replaceRulesToRestore) 条净化规则") }
+        if notesToRestore > 0 { parts.append("\(notesToRestore) 条批注笔记") }
+        if readingSessionsToRestore > 0 { parts.append("\(readingSessionsToRestore) 条阅读记录") }
+        if themesToRestore > 0 { parts.append("\(themesToRestore) 套自定义主题") }
+        if templatesToRestore > 0 { parts.append("\(templatesToRestore) 个模板") }
+        if localBooksToRestore > 0 { parts.append("\(localBooksToRestore) 本本地书原文件") }
+        if parts.isEmpty { return "将恢复应用偏好与扩展配置" }
+        return "将恢复 " + parts.joined(separator: "、")
+    }
+}
+
+struct BackupRestoreSummary: Sendable, Equatable {
+    let safetyPointURL: URL
+    let restoredBooksCount: Int
+    let restoredBookmarksCount: Int
+    let restoredReplaceRulesCount: Int
+    var restoredBookSourcesCount: Int = 0
+    var restoredNotesCount: Int = 0
+    var restoredSessionsCount: Int = 0
+    var restoredThemesCount: Int = 0
+    var restoredLocalBooksCount: Int = 0
+    var localBooksRequiringImport: [String] = []
+
+    var formattedMessage: String {
+        var parts: [String] = []
+        if restoredBooksCount > 0 { parts.append("\(restoredBooksCount) 本书进度") }
+        if restoredLocalBooksCount > 0 { parts.append("\(restoredLocalBooksCount) 本本地书原文件") }
+        if restoredBookmarksCount > 0 { parts.append("\(restoredBookmarksCount) 条书签") }
+        if restoredBookSourcesCount > 0 { parts.append("\(restoredBookSourcesCount) 条书源") }
+        if restoredReplaceRulesCount > 0 { parts.append("\(restoredReplaceRulesCount) 条净化规则") }
+        if restoredNotesCount > 0 { parts.append("\(restoredNotesCount) 条批注") }
+        if restoredSessionsCount > 0 { parts.append("\(restoredSessionsCount) 条阅读记录") }
+        if restoredThemesCount > 0 { parts.append("\(restoredThemesCount) 套自定义主题") }
+        var msg = parts.isEmpty
+            ? "恢复完成：已同步配置与扩展档案，并自动保存了安全点快照。"
+            : "恢复完成：已同步 \(parts.joined(separator: "、"))，并自动保存了安全点快照。"
+        if !localBooksRequiringImport.isEmpty {
+            msg += " 以下本地书未附带原文件，需手动导入：\(localBooksRequiringImport.joined(separator: "、"))。"
+        }
+        return msg
+    }
+}
+
+struct FullLocalBackupResult: Sendable, Equatable {
+    let fileURL: URL
+    let fileSizeBytes: Int64
+    let includedLocalBooksCount: Int
+    let skippedOversizedLocalBookTitles: [String]
+    var mirroredToAuthorizedFolder: Bool = false
+    var mirrorErrorMessage: String? = nil
+}
+
+enum LocalBackupError: LocalizedError {
+    case invalidArchive(String)
+    case checksumMismatch(String)
+    case passwordRequired
+    case wrongPasswordOrCorrupted
+    case encryptionFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidArchive(let detail): return "备份文件格式无效：\(detail)"
+        case .checksumMismatch(let file): return "备份校验失败：\(file) SHA-256 不匹配"
+        case .passwordRequired: return "该时光机快照已加密，请输入备份口令"
+        case .wrongPasswordOrCorrupted: return "口令错误或加密备份已损坏"
+        case .encryptionFailed: return "备份加密失败"
+        }
+    }
+}
+
+// MARK: - AES-GCM Envelope Helper (CryptoKit)
+
+enum LocalBackupCrypto {
+    /// 8-byte magic header distinguishing AES-GCM encrypted `.guanyebackup` files from plain ZIPs.
+    static let magicHeader = Data("GYBKENC1".utf8)
+    private static let saltLength = 16
+
+    static func isEncryptedEnvelope(_ data: Data) -> Bool {
+        data.count > magicHeader.count + saltLength && data.prefix(magicHeader.count) == magicHeader
+    }
+
+    static func encrypt(_ plaintext: Data, password: String) throws -> Data {
+        var saltBytes = [UInt8](repeating: 0, count: saltLength)
+        for i in 0..<saltLength {
+            saltBytes[i] = UInt8.random(in: 0...255)
+        }
+        let salt = Data(saltBytes)
+        let key = deriveKey(password: password, salt: salt)
+        let sealed = try AES.GCM.seal(plaintext, using: key)
+        guard let combined = sealed.combined else {
+            throw LocalBackupError.encryptionFailed
+        }
+        var output = Data()
+        output.reserveCapacity(magicHeader.count + salt.count + combined.count)
+        output.append(magicHeader)
+        output.append(salt)
+        output.append(combined)
+        return output
+    }
+
+    static func decrypt(_ envelope: Data, password: String) throws -> Data {
+        guard isEncryptedEnvelope(envelope) else {
+            return envelope
+        }
+        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LocalBackupError.passwordRequired
+        }
+        let saltStart = magicHeader.count
+        let saltEnd = saltStart + saltLength
+        let salt = envelope[saltStart..<saltEnd]
+        let combined = envelope[saltEnd...]
+        let key = deriveKey(password: trimmed, salt: Data(salt))
+        do {
+            let box = try AES.GCM.SealedBox(combined: combined)
+            return try AES.GCM.open(box, using: key)
+        } catch {
+            throw LocalBackupError.wrongPasswordOrCorrupted
+        }
+    }
+
+    private static func deriveKey(password: String, salt: Data) -> SymmetricKey {
+        // Multi-round SHA-256 stretching (lightweight & deterministic on all Apple platforms).
+        var material = Data(password.utf8)
+        material.append(salt)
+        var digest = Data(SHA256.hash(data: material))
+        for _ in 0..<10_000 {
+            var next = Data()
+            next.reserveCapacity(digest.count + salt.count)
+            next.append(digest)
+            next.append(salt)
+            digest = Data(SHA256.hash(data: next))
+        }
+        return SymmetricKey(data: digest)
+    }
+
+    static func sha256Hex(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}

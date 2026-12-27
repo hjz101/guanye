@@ -1,4 +1,5 @@
 import SwiftData
+import CryptoKit
 import XCTest
 import WebKit
 @testable import NovelReader
@@ -631,6 +632,188 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             XCTAssertNil(LegadoUIBridge.shared.toastSourceKey)
         }
     }
+
+    func testJMAESDecryptSourceKVAndDirectURLConnectionCompatibility() async throws {
+        MowanMockURLProtocol.reset()
+        let suite = "test.legado.jm.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = LegadoRuntimeStore(defaults: defaults, useKeychainForCookies: false)
+        let sourceKey = "https://www.cdnhjk.net"
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [JMMockURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+        JMMockURLProtocol.reset()
+
+        let source = LegadoBookSource(
+            bookSourceUrl: sourceKey,
+            bookSourceName: "禁漫兼容测试",
+            bookSourceType: 2,
+            enabled: true,
+            enabledCookieJar: true,
+            jsLib: """
+            var TOKEN = '185Hcomic3PAPP7R';
+            var KEYSEED = 'diosfjckwpqpdfjkvnqQjsik';
+            function decViaJava(b64, key) {
+              return java.aesBase64DecodeToString(b64, key, 'AES/ECB/PKCS5Padding', '');
+            }
+            function decViaPackages(b64, key) {
+              var raw = Packages.java.util.Base64.getDecoder().decode(b64);
+              var ks = new Packages.java.lang.String(String(key)).getBytes('UTF-8');
+              var spec = new Packages.javax.crypto.spec.SecretKeySpec(ks, 'AES');
+              var ci = Packages.javax.crypto.Cipher.getInstance('AES/ECB/PKCS5Padding');
+              ci.init(Packages.javax.crypto.Cipher.DECRYPT_MODE, spec);
+              var out = ci.doFinal(raw);
+              return String(new Packages.java.lang.String(out, 'UTF-8'));
+            }
+            function doLogin() {
+              var info = source.getLoginInfoMap();
+              var t = 1700000000;
+              var raw = java.ajax('https://www.cdnhjk.net/login?lang=TW,{"method":"POST","body":"username=' + info.get('账号') + '&password=' + info.get('密码') + '"}');
+              var j = JSON.parse(raw);
+              var k = java.md5Encode(String(t) + TOKEN);
+              var d1 = JSON.parse(decViaJava(j.data, k));
+              var d2 = JSON.parse(decViaPackages(j.data, k));
+              source.put('jm_avs', d1.s);
+              source.put('jm_uid', d1.uid);
+              source.putLoginHeader(JSON.stringify({ "Authorization": "Bearer secret_jwt", "Cookie": "AVS=" + d1.s }));
+              return d1.s + '|' + d2.uid;
+            }
+            function fetchTosAndPing() {
+              var u = new Packages.java.net.URL('https://tos.jm.test/newsvr-2025.txt');
+              var conn = u.openConnection();
+              conn.setRequestMethod('GET');
+              conn.setConnectTimeout(5000);
+              conn.setReadTimeout(5000);
+              conn.setRequestProperty('User-Agent', 'okhttp/4.9.3');
+              var code = conn.getResponseCode();
+              var rd = new Packages.java.io.BufferedReader(new Packages.java.io.InputStreamReader(conn.getInputStream(), 'UTF-8'));
+              var sb = '', ln = '';
+              while ((ln = rd.readLine()) !== null) { sb += ln; }
+              rd.close();
+              conn.disconnect();
+              var hosts = JSON.parse(decViaJava(sb, java.md5Encode(KEYSEED))).Server.join(',');
+
+              var pu = new Packages.java.net.URL('https://cdn.jm.test/media/albums/1.jpg');
+              var pconn = pu.openConnection();
+              pconn.setRequestMethod('HEAD');
+              var pcode = pconn.getResponseCode();
+              var pct = pconn.getContentType();
+              var pcl = pconn.getContentLength();
+              pconn.disconnect();
+
+              var cResp = java.connect('https://tos.jm.test/newsvr-2025.txt', '{"User-Agent":"okhttp/4.9.3"}', 5000);
+              return code + '|' + hosts + '|' + pcode + '|' + pct + '|' + pcl + '|' + (cResp.body().length > 0 ? 'ok' : 'empty');
+            }
+            """,
+            loginUrl: "function login() { return doLogin(); }"
+        )
+
+        _ = store.putLoginInfo(#"{"账号":"caohuanmm","密码":"pw123"}"#, sourceKey: sourceKey)
+        let provider = LegadoProvider(source: source, store: store, session: session)
+
+        // 1. Login decrypts AES/ECB/PKCS5Padding via both `java.aesBase64DecodeToString` and `Packages.javax.crypto.Cipher`, and persists via `source.put`
+        let loginOut = try await provider.executeLoginAction(
+            action: "login()",
+            formValues: ["账号": "caohuanmm", "密码": "pw123"]
+        )
+        XCTAssertEqual(loginOut, "avs_session_789|u42")
+
+        // 2. `source.get` persists across fresh JSContexts and `source.put(k, '')` clears keys cleanly
+        let persisted = try await provider.executeLoginAction(
+            action: "source.get('jm_avs') + ':' + source.get('jm_uid')",
+            formValues: [:]
+        )
+        XCTAssertEqual(persisted, "avs_session_789:u42")
+
+        // 3. `Packages.java.net.URL.openConnection()` (GET + HEAD) and 3-arg `java.connect(url, headers, timeout)` work without leaking `Authorization`
+        let netOut = try await provider.executeLoginAction(action: "fetchTosAndPing()", formValues: [:])
+        XCTAssertEqual(netOut, "200|www.cdnhjk.net,www.cdnutc.cc|200|image/jpeg|4096|ok")
+        XCTAssertNil(JMMockURLProtocol.lastAuthHeader(forHost: "tos.jm.test"))
+        XCTAssertNil(JMMockURLProtocol.lastAuthHeader(forHost: "cdn.jm.test"))
+
+        // 4. Clearing a key removes it cleanly; non-JSON `sourceVariable` is never clobbered by `source.put`
+        _ = try await provider.executeLoginAction(action: "source.put('jm_avs', '')", formValues: [:])
+        XCTAssertEqual(store.getSourceVariableKey("jm_avs", sourceKey: sourceKey), "")
+        store.setSourceVariable("https://raw-legacy-host.example", sourceKey: sourceKey)
+        store.putSourceVariableKey("extra", value: "val1", sourceKey: sourceKey)
+        XCTAssertEqual(store.getSourceVariable(sourceKey: sourceKey), "https://raw-legacy-host.example")
+        XCTAssertEqual(store.getSourceVariableKey("extra", sourceKey: sourceKey), "val1")
+    }
+}
+
+private final class JMMockURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var authByHost: [String: String] = [:]
+
+    private static func md5Hex(_ text: String) -> String {
+        Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func reset() {
+        lock.withLock { authByHost.removeAll() }
+    }
+
+    static func lastAuthHeader(forHost host: String) -> String? {
+        lock.withLock { authByHost[host] }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let host = request.url?.host else { return false }
+        return host == "www.cdnhjk.net" || host == "tos.jm.test" || host == "cdn.jm.test"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let host = url.host else { return }
+        if let auth = request.value(forHTTPHeaderField: "Authorization") {
+            Self.lock.withLock { Self.authByHost[host] = auth }
+        }
+
+        if host == "www.cdnhjk.net", url.path == "/login" {
+            let key = Self.md5Hex("1700000000185Hcomic3PAPP7R")
+            let plain = #"{"uid":"u42","username":"caohuanmm","s":"avs_session_789"}"#
+            let cipher = LegadoJSSandbox.symmetricCryptBase64(input: plain, key: key, iv: "", transformation: "AES/ECB/PKCS5Padding", decrypt: false)
+            let body = #"{"code":200,"data":"\#(cipher)"}"#
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+
+        if host == "tos.jm.test" {
+            let key = Self.md5Hex("diosfjckwpqpdfjkvnqQjsik")
+            let plain = #"{"Server":["www.cdnhjk.net","www.cdnutc.cc"]}"#
+            let cipher = LegadoJSSandbox.symmetricCryptBase64(input: plain, key: key, iv: "", transformation: "AES/ECB/PKCS5Padding", decrypt: false)
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/plain"])!
+            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(cipher.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+
+        if host == "cdn.jm.test" {
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "image/jpeg",
+                "Content-Length": "4096"
+            ])!
+            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data())
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+
+        let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class MowanMockURLProtocol: URLProtocol {

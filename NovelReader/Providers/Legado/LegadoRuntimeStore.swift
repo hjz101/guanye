@@ -89,6 +89,62 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func getSourceVariable(sourceKey: String) -> String {
         lock.lock()
         defer { lock.unlock() }
+        return getSourceVariableLocked(sourceKey: sourceKey)
+    }
+
+    func setSourceVariable(_ value: String, sourceKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        setSourceVariableLocked(value, sourceKey: sourceKey)
+    }
+
+    /// Reads a key from the per-source JSON variable map (`source.get(key)` in Legado 3.0),
+    /// falling back to `runtimeVar` only when `sourceVariable` holds a non-JSON string.
+    func getSourceVariableKey(_ key: String, sourceKey: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let raw = getSourceVariableLocked(sourceKey: sourceKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return "" }
+        if raw.hasPrefix("{"),
+           let data = raw.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            guard let val = dict[key], !(val is NSNull) else { return "" }
+            return "\(val)"
+        }
+        return defaults.string(forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key)) ?? ""
+    }
+
+    /// Persists a key in the Keychain-backed per-source JSON variable map (`source.put(key, value)` in Legado 3.0),
+    /// falling back to `runtimeVar` only when `sourceVariable` already holds a non-JSON string.
+    func putSourceVariableKey(_ key: String, value: String, sourceKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let raw = getSourceVariableLocked(sourceKey: sourceKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        var dict: [String: Any]
+        if raw.isEmpty {
+            dict = [:]
+        } else if raw.hasPrefix("{"),
+                  let data = raw.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            dict = parsed
+        } else {
+            defaults.set(value, forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key))
+            return
+        }
+        if value.isEmpty {
+            dict.removeValue(forKey: key)
+        } else {
+            dict[key] = value
+        }
+        if dict.isEmpty {
+            setSourceVariableLocked("", sourceKey: sourceKey)
+        } else if let encoded = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
+                  let json = String(data: encoded, encoding: .utf8) {
+            setSourceVariableLocked(json, sourceKey: sourceKey)
+        }
+    }
+
+    private func getSourceVariableLocked(sourceKey: String) -> String {
         let normalized = normalizedKey(sourceKey)
         let legacyKey = Prefix.variable + normalized
         if useKeychainForCookies {
@@ -108,9 +164,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         return defaults.string(forKey: legacyKey) ?? ""
     }
 
-    func setSourceVariable(_ value: String, sourceKey: String) {
-        lock.lock()
-        defer { lock.unlock() }
+    private func setSourceVariableLocked(_ value: String, sourceKey: String) {
         let normalized = normalizedKey(sourceKey)
         let legacyKey = Prefix.variable + normalized
         if useKeychainForCookies {

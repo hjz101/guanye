@@ -166,19 +166,78 @@ extension LegadoJSSandbox {
                 ]
             }
 
-            let connectFn: @convention(block) (String) -> [String: Any] = { urlSpec in
+            let connectFn: @convention(block) (String, JSValue?, JSValue?) -> [String: Any] = { urlSpec, headersVal, timeoutVal in
+                let hasExplicitHeaders = headersVal != nil && !(headersVal!.isUndefined) && !(headersVal!.isNull)
+                let effectiveSpec: String
+                if hasExplicitHeaders {
+                    var optDict: [String: Any] = ["method": "GET"]
+                    if let hObj = headersVal?.toObject() as? [String: Any], !hObj.isEmpty {
+                        optDict["headers"] = hObj
+                    } else if let hStr = headersVal?.toString(),
+                              hStr.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{"),
+                              let hData = hStr.data(using: .utf8),
+                              let parsedH = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+                        optDict["headers"] = parsedH
+                    }
+                    let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
+                        .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                    effectiveSpec = "\(urlSpec),\(optJSON)"
+                } else {
+                    effectiveSpec = urlSpec
+                }
+                let timeoutSec: TimeInterval? = {
+                    guard let timeoutVal, !timeoutVal.isUndefined, !timeoutVal.isNull else { return nil }
+                    let raw = timeoutVal.toDouble()
+                    guard raw.isFinite, raw > 0 else { return nil }
+                    return raw > 100 ? (raw / 1000.0) : raw
+                }()
                 do {
                     let resp = try LegadoNetwork.fetchSync(
-                        urlSpec: urlSpec,
+                        urlSpec: effectiveSpec,
                         baseUrl: config.baseUrl,
-                        sourceHeaderJSON: sourceHeader,
+                        sourceHeaderJSON: hasExplicitHeaders ? nil : sourceHeader,
                         keyword: config.keyword,
                         page: config.page,
                         store: config.store,
                         session: config.session,
                         sourceKey: sourceKey,
-                        enabledCookieJar: config.source?.enabledCookieJar ?? false,
-                        concurrentRate: config.source?.concurrentRate
+                        enabledCookieJar: hasExplicitHeaders ? false : (config.source?.enabledCookieJar ?? false),
+                        concurrentRate: config.source?.concurrentRate,
+                        includeLoginHeader: !hasExplicitHeaders,
+                        timeoutOverride: timeoutSec
+                    )
+                    return makeResponseBridge(resp)
+                } catch {
+                    return makeResponseBridge(nil)
+                }
+            }
+
+            let headFn: @convention(block) (String, JSValue?) -> [String: Any] = { url, headersVal in
+                var optDict: [String: Any] = ["method": "HEAD"]
+                let hasExplicitHeaders = headersVal != nil && !(headersVal!.isUndefined) && !(headersVal!.isNull)
+                if let hObj = headersVal?.toObject() as? [String: Any], !hObj.isEmpty {
+                    optDict["headers"] = hObj
+                } else if let hStr = headersVal?.toString(),
+                          hStr.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{"),
+                          let hData = hStr.data(using: .utf8),
+                          let parsedH = try? JSONSerialization.jsonObject(with: hData) as? [String: Any] {
+                    optDict["headers"] = parsedH
+                }
+                let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                do {
+                    let resp = try LegadoNetwork.fetchSync(
+                        urlSpec: "\(url),\(optJSON)",
+                        baseUrl: config.baseUrl,
+                        sourceHeaderJSON: hasExplicitHeaders ? nil : sourceHeader,
+                        keyword: config.keyword,
+                        page: config.page,
+                        store: config.store,
+                        session: config.session,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: hasExplicitHeaders ? false : (config.source?.enabledCookieJar ?? false),
+                        concurrentRate: config.source?.concurrentRate,
+                        includeLoginHeader: !hasExplicitHeaders
                     )
                     return makeResponseBridge(resp)
                 } catch {
@@ -255,12 +314,12 @@ extension LegadoJSSandbox {
                     }
                     let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
                         .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-                    return connectFn("\(k),\(optJSON)")
+                    return connectFn("\(k),\(optJSON)", nil, nil)
                 }
                 let trimmedKey = k.trimmingCharacters(in: .whitespacesAndNewlines)
                 let lowerKey = trimmedKey.lowercased()
                 if lowerKey.hasPrefix("http://") || lowerKey.hasPrefix("https://") {
-                    return connectFn(trimmedKey)
+                    return connectFn(trimmedKey, nil, nil)
                 }
                 let local = config.varBag.get(k)
                 if !local.isEmpty { return local }
@@ -367,6 +426,62 @@ extension LegadoJSSandbox {
                     "decrypt": decryptFn,
                     "decryptStr": decryptFn
                 ]
+            }
+            let aesBase64DecodeToStringFn: @convention(block) (String, String, JSValue?, JSValue?) -> String = { b64, keyStr, transVal, ivVal in
+                let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                return LegadoJSSandbox.symmetricCryptBase64(
+                    input: b64,
+                    key: keyStr,
+                    iv: ivStr,
+                    transformation: transformation,
+                    decrypt: true
+                )
+            }
+            let aesBase64DecodeToByteArrayFn: @convention(block) (String, String, JSValue?, JSValue?) -> [Int] = { b64, keyStr, transVal, ivVal in
+                let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                guard let cipher = Data(base64Encoded: b64.trimmingCharacters(in: .whitespacesAndNewlines), options: .ignoreUnknownCharacters),
+                      let plain = LegadoJSSandbox.symmetricCryptRawBytes(
+                          cipher,
+                          keyData: Data(keyStr.utf8),
+                          ivData: Data(ivStr.utf8),
+                          transformation: transformation,
+                          decrypt: true
+                      ) else {
+                    return []
+                }
+                return plain.map { Int($0) }
+            }
+            let aesDecodeToStringFn: @convention(block) (JSValue?, String, JSValue?, JSValue?) -> String = { inputVal, keyStr, transVal, ivVal in
+                let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                if let nums = inputVal?.toObject() as? [NSNumber] {
+                    let bytes = Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                    return LegadoJSSandbox.symmetricCryptData(bytes, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                }
+                return LegadoJSSandbox.symmetricCryptBase64(
+                    input: LegadoJSSandbox.jsValueToString(inputVal),
+                    key: keyStr,
+                    iv: ivStr,
+                    transformation: transformation,
+                    decrypt: true
+                )
+            }
+            let aesEncodeToBase64StringFn: @convention(block) (String, String, JSValue?, JSValue?) -> String = { plain, keyStr, transVal, ivVal in
+                let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
+                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                return LegadoJSSandbox.symmetricCryptBase64(
+                    input: plain,
+                    key: keyStr,
+                    iv: ivStr,
+                    transformation: transformation,
+                    decrypt: false
+                )
             }
             let tripleDESEncodeFn: @convention(block) (String, String, JSValue?, JSValue?, JSValue?) -> String = { plain, keyStr, modeVal, paddingVal, ivVal in
                 let mode = LegadoJSSandbox.jsValueToString(modeVal)
@@ -682,6 +797,7 @@ extension LegadoJSSandbox {
                 "getElements": getElementsFn,
                 "ajax": ajaxFn,
                 "connect": connectFn,
+                "head": headFn,
                 "post": postFn,
                 "put": putFn,
                 "get": getFn,
@@ -705,6 +821,10 @@ extension LegadoJSSandbox {
                 "getWebViewUA": getWebViewUAFn,
                 "getCookie": javaGetCookieFn,
                 "createSymmetricCrypto": symmetricCryptoFn,
+                "aesBase64DecodeToString": aesBase64DecodeToStringFn,
+                "aesBase64DecodeToByteArray": aesBase64DecodeToByteArrayFn,
+                "aesDecodeToString": aesDecodeToStringFn,
+                "aesEncodeToBase64String": aesEncodeToBase64StringFn,
                 "tripleDESEncodeBase64Str": tripleDESEncodeFn,
                 "tripleDESDecodeStr": tripleDESDecodeFn,
                 "getThemeMode": getThemeModeFn,
@@ -716,6 +836,7 @@ extension LegadoJSSandbox {
                 "getVerificationCode": getVerificationCodeFn,
                 "queryTTF": queryTTFFn,
                 "refreshExplore": refreshExploreFn,
+                "refreshBookInfo": noopFn,
                 "reLoginView": reLoginViewFn,
                 "refreshContent": noopFn,
                 "searchBook": searchBookFn,
@@ -730,6 +851,14 @@ extension LegadoJSSandbox {
             let setSourceVarFn: @convention(block) (JSValue?) -> String = { val in
                 let str = LegadoJSSandbox.jsValueToString(val)
                 config.store.setSourceVariable(str, sourceKey: sourceKey)
+                return str
+            }
+            let sourceGetKeyValFn: @convention(block) (String) -> String = { key in
+                config.store.getSourceVariableKey(key, sourceKey: sourceKey)
+            }
+            let sourcePutKeyValFn: @convention(block) (String, JSValue?) -> String = { key, val in
+                let str = LegadoJSSandbox.jsValueToString(val)
+                config.store.putSourceVariableKey(key, value: str, sourceKey: sourceKey)
                 return str
             }
             let getLoginInfoFn: @convention(block) () -> String = { [weak context] in
@@ -781,6 +910,9 @@ extension LegadoJSSandbox {
                 "getVariable": getSourceVarFn,
                 "setVariable": setSourceVarFn,
                 "putVariable": setSourceVarFn,
+                "get": sourceGetKeyValFn,
+                "put": sourcePutKeyValFn,
+                "refreshExplore": refreshExploreFn,
                 "getLoginInfo": getLoginInfoFn,
                 "getLoginInfoMap": getLoginInfoMapFn,
                 "loginInfoMap": savedLoginMap,
@@ -955,6 +1087,56 @@ extension LegadoJSSandbox {
                 let decrypted = LegadoJSSandbox.aesGcmDecryptBytes(key: keyData, iv: ivData, combinedCipherAndTag: combinedData, tagBitLength: tagBits)
                 return decrypted.map { Int($0) }
             }
+            let symmetricCryptBytesFn: @convention(block) ([NSNumber], [NSNumber], [NSNumber], String, Bool) -> Any = { inNums, keyNums, ivNums, transformation, decrypt in
+                let inData = Data(inNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                let keyData = Data(keyNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                let ivData = Data(ivNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+                guard let out = LegadoJSSandbox.symmetricCryptRawBytes(
+                    inData,
+                    keyData: keyData,
+                    ivData: ivData,
+                    transformation: transformation,
+                    decrypt: decrypt
+                ) else {
+                    return NSNull()
+                }
+                return out.map { Int($0) }
+            }
+            let directHTTPFn: @convention(block) (String, String, JSValue?, Double, Bool) -> [String: Any] = { method, urlStr, headersVal, timeoutMs, followRedirects in
+                var optDict: [String: Any] = ["method": method.isEmpty ? "GET" : method.uppercased()]
+                if let hObj = headersVal?.toObject() as? [String: Any], !hObj.isEmpty {
+                    optDict["headers"] = hObj
+                }
+                let optJSON = (try? JSONSerialization.data(withJSONObject: optDict))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                let timeoutSec = timeoutMs.isFinite && timeoutMs > 0 ? max(1.0, min(timeoutMs / 1000.0, 30.0)) : 15.0
+                do {
+                    let resp = try LegadoNetwork.fetchSync(
+                        urlSpec: "\(urlStr),\(optJSON)",
+                        baseUrl: config.baseUrl,
+                        sourceHeaderJSON: nil,
+                        store: config.store,
+                        session: config.session,
+                        sourceKey: sourceKey,
+                        enabledCookieJar: false,
+                        concurrentRate: nil,
+                        followRedirects: followRedirects,
+                        includeLoginHeader: false,
+                        timeoutOverride: timeoutSec
+                    )
+                    let contentType = resp.headers["content-type"] ?? ""
+                    let contentLength = Int(resp.headers["content-length"] ?? "") ?? -1
+                    return [
+                        "statusCode": resp.statusCode,
+                        "body": resp.body,
+                        "contentType": contentType,
+                        "contentLength": contentLength,
+                        "headers": resp.headers
+                    ]
+                } catch {
+                    return ["statusCode": 0, "body": "", "contentType": "", "contentLength": -1, "headers": [:] as [String: String]]
+                }
+            }
             let topPrivateDomainFn: @convention(block) (String) -> String = { urlString in
                 LegadoJSSandbox.topPrivateDomain(for: urlString)
             }
@@ -963,6 +1145,8 @@ extension LegadoJSSandbox {
             context.setObject(strToCharsetBytesFn, forKeyedSubscript: "__legadoStrToBytes" as NSString)
             context.setObject(utf8BytesToStrFn, forKeyedSubscript: "__legadoUtf8ToStr" as NSString)
             context.setObject(aesGcmOpenFn, forKeyedSubscript: "__legadoAesGcmOpen" as NSString)
+            context.setObject(symmetricCryptBytesFn, forKeyedSubscript: "__legadoSymmetricCryptBytes" as NSString)
+            context.setObject(directHTTPFn, forKeyedSubscript: "__legadoDirectHTTP" as NSString)
             context.setObject(topPrivateDomainFn, forKeyedSubscript: "__legadoTopPrivateDomain" as NSString)
             context.setObject(jsoupParseFn, forKeyedSubscript: "__legadoJsoupParse" as NSString)
             context.setObject(jsoupSelectFn, forKeyedSubscript: "__legadoJsoupSelect" as NSString)

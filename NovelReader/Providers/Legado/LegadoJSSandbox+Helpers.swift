@@ -150,6 +150,46 @@ extension LegadoJSSandbox {
               }
               return out;
             }
+          },
+          Base64: {
+            __javaSimpleName: 'Base64',
+            getDecoder: function() {
+              return {
+                decode: function(input) {
+                  return Packages.android.util.Base64.decode(input, 0);
+                }
+              };
+            },
+            getUrlDecoder: function() {
+              return {
+                decode: function(input) {
+                  return Packages.android.util.Base64.decode(input, 8);
+                }
+              };
+            },
+            getEncoder: function() {
+              return {
+                encodeToString: function(bytes) {
+                  return Packages.android.util.Base64.encodeToString(bytes, 2);
+                }
+              };
+            }
+          }
+        },
+        io: {
+          InputStreamReader: function(stream, charset) {
+            this._text = (stream && typeof stream._text === 'string') ? stream._text : String(stream == null ? '' : stream);
+            this._charset = charset || 'UTF-8';
+          },
+          BufferedReader: function(reader) {
+            var raw = (reader && typeof reader._text === 'string') ? reader._text : '';
+            this._lines = raw.length > 0 ? raw.replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n').split('\\n') : [];
+            this._idx = 0;
+            this.readLine = function() {
+              if (this._idx >= this._lines.length) return null;
+              return this._lines[this._idx++];
+            };
+            this.close = function() { this._idx = this._lines.length; };
           }
         },
         net: {
@@ -167,6 +207,44 @@ extension LegadoJSSandbox {
             this.getHost = function() { return this.host; };
             this.getProtocol = function() { return this.protocol; };
             this.getPath = function() { return this.path; };
+            this.openConnection = function() {
+              var targetUrl = this._raw;
+              var conn = {
+                _method: 'GET',
+                _headers: {},
+                _connectTimeout: 15000,
+                _readTimeout: 15000,
+                _followRedirects: true,
+                _resp: null,
+                setRequestMethod: function(m) { this._method = String(m || 'GET').toUpperCase(); },
+                setConnectTimeout: function(ms) { this._connectTimeout = Number(ms) || 15000; },
+                setReadTimeout: function(ms) { this._readTimeout = Number(ms) || 15000; },
+                setInstanceFollowRedirects: function(v) { this._followRedirects = Boolean(v); },
+                setRequestProperty: function(k, v) { if (k) this._headers[String(k)] = String(v == null ? '' : v); },
+                _ensure: function() {
+                  if (!this._resp) {
+                    var tmo = Math.max(this._connectTimeout, this._readTimeout);
+                    this._resp = __legadoDirectHTTP(this._method, targetUrl, this._headers, tmo, this._followRedirects) || { statusCode: 0, body: '', contentType: '', contentLength: -1, headers: {} };
+                  }
+                  return this._resp;
+                },
+                getResponseCode: function() { return Number(this._ensure().statusCode) || 0; },
+                getContentType: function() { return String(this._ensure().contentType || ''); },
+                getContentLength: function() {
+                  var n = Number(this._ensure().contentLength);
+                  return isNaN(n) ? -1 : n;
+                },
+                getHeaderField: function(k) {
+                  var h = this._ensure().headers || {};
+                  return h[String(k || '').toLowerCase()] || '';
+                },
+                getInputStream: function() {
+                  return { _text: String(this._ensure().body || '') };
+                },
+                disconnect: function() { this._resp = null; }
+              };
+              return conn;
+            };
             this.toString = function() { return this._raw; };
           }
         }
@@ -192,6 +270,9 @@ extension LegadoJSSandbox {
               this.keyBytes = keyBytes;
               this.algo = algo;
             },
+            IvParameterSpec: function(ivBytes) {
+              this.ivBytes = ivBytes;
+            },
             GCMParameterSpec: function(tLen, ivBytes) {
               this.tLen = tLen;
               this.ivBytes = ivBytes;
@@ -212,7 +293,8 @@ extension LegadoJSSandbox {
                   this._paramSpec = paramSpec;
                 },
                 doFinal: function(inputBytes) {
-                  if (this._transformation.toUpperCase().indexOf('GCM') >= 0 && this._mode === 2) {
+                  var upper = this._transformation.toUpperCase();
+                  if (upper.indexOf('GCM') >= 0 && this._mode === 2) {
                     var res = __legadoAesGcmOpen(
                       this._keySpec.keyBytes,
                       this._paramSpec.ivBytes,
@@ -221,6 +303,18 @@ extension LegadoJSSandbox {
                     );
                     if (!res || res.length === 0) throw new Error('AES-GCM decrypt failed');
                     return res;
+                  }
+                  if (upper.indexOf('AES') >= 0 || upper.indexOf('DES') >= 0) {
+                    var ivBytes = (this._paramSpec && this._paramSpec.ivBytes) ? this._paramSpec.ivBytes : [];
+                    var out = __legadoSymmetricCryptBytes(
+                      inputBytes,
+                      this._keySpec.keyBytes,
+                      ivBytes,
+                      this._transformation,
+                      this._mode === 2
+                    );
+                    if (!out) throw new Error('Cipher failed: ' + this._transformation);
+                    return out;
                   }
                   throw new Error('Unsupported Cipher: ' + this._transformation);
                 }
@@ -505,6 +599,23 @@ extension LegadoJSSandbox {
     }
 
     static func symmetricCryptData(_ inputData: Data, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        guard let outData = symmetricCryptRawBytes(
+            inputData,
+            keyData: Data(key.utf8),
+            ivData: Data(iv.utf8),
+            transformation: transformation,
+            decrypt: decrypt
+        ) else {
+            return ""
+        }
+        if decrypt {
+            return String(data: outData, encoding: .utf8) ?? ""
+        } else {
+            return outData.base64EncodedString()
+        }
+    }
+
+    static func symmetricCryptRawBytes(_ inputData: Data, keyData rawKey: Data, ivData rawIV: Data, transformation: String, decrypt: Bool) -> Data? {
         let upper = transformation.uppercased()
         let is3DES = upper.contains("DESEDE") || upper.contains("3DES") || upper.contains("TRIPLEDES")
         let isDES = !is3DES && (upper == "DES" || upper.hasPrefix("DES/"))
@@ -513,7 +624,6 @@ extension LegadoJSSandbox {
         let keySize: Int
         let blockSize: Int
 
-        let rawKey = Data(key.utf8)
         var paddedKey = rawKey
 
         if is3DES {
@@ -552,14 +662,14 @@ extension LegadoJSSandbox {
         }
 
         let isECB = upper.contains("ECB")
-        let isCBC = upper.contains("CBC") || (!isECB && !iv.isEmpty)
+        let isCBC = upper.contains("CBC") || (!isECB && !rawIV.isEmpty)
         let noPadding = upper.contains("NOPADDING")
         var options: CCOptions = noPadding ? 0 : CCOptions(kCCOptionPKCS7Padding)
         if !isCBC {
             options |= CCOptions(kCCOptionECBMode)
         }
 
-        var ivData = Data(iv.utf8)
+        var ivData = rawIV
         if isCBC {
             if ivData.count < blockSize {
                 ivData.append(Data(repeating: 0, count: blockSize - ivData.count))
@@ -592,13 +702,8 @@ extension LegadoJSSandbox {
             }
         }
 
-        guard status == kCCSuccess else { return "" }
-        let outData = Data(bytes: outBytes, count: outLength)
-        if decrypt {
-            return String(data: outData, encoding: .utf8) ?? ""
-        } else {
-            return outData.base64EncodedString()
-        }
+        guard status == kCCSuccess else { return nil }
+        return Data(bytes: outBytes, count: outLength)
     }
 
     static func encodeStringBytes(_ text: String, charset: String) -> [Int] {

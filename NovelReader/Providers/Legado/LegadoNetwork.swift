@@ -168,7 +168,9 @@ enum LegadoNetwork {
         sourceKey: String,
         enabledCookieJar: Bool,
         concurrentRate: String? = nil,
-        followRedirects: Bool = true
+        followRedirects: Bool = true,
+        includeLoginHeader: Bool = true,
+        timeoutOverride: TimeInterval? = nil
     ) throws -> LegadoHTTPResponse {
         let execution = LegadoExecutor.current ?? LegadoExecution(timeout: 45)
         try execution.check()
@@ -190,10 +192,12 @@ enum LegadoNetwork {
             page: page,
             store: store,
             sourceKey: sourceKey,
-            enabledCookieJar: enabledCookieJar
+            enabledCookieJar: enabledCookieJar,
+            includeLoginHeader: includeLoginHeader
         )
         var request = prepared.request
-        request.timeoutInterval = min(request.timeoutInterval, execution.remaining)
+        let requestedTimeout = timeoutOverride.map { max(1.0, min($0, 45.0)) } ?? request.timeoutInterval
+        request.timeoutInterval = min(requestedTimeout, execution.remaining)
 
         if option?.webView == true && !Thread.isMainThread {
             final class WebViewSyncBox: @unchecked Sendable {
@@ -311,7 +315,8 @@ enum LegadoNetwork {
         page: Int,
         store: LegadoRuntimeStore,
         sourceKey: String,
-        enabledCookieJar: Bool
+        enabledCookieJar: Bool,
+        includeLoginHeader: Bool = true
     ) throws -> (request: URLRequest, explicitCookie: String?) {
         let charsetName = option?.charset?.lowercased() ?? "utf-8"
         let encodedKey = encodeKeyword(keyword, charset: charsetName)
@@ -341,7 +346,7 @@ enum LegadoNetwork {
         }
 
         // Legado 3.0 merges JSON `loginHeader` (Authorization / X-API-Key / Cookie) above `source.header` and below per-request options.
-        if !sourceKey.isEmpty {
+        if includeLoginHeader && !sourceKey.isEmpty {
             let loginHeaders = store.getLoginHeaderMap(sourceKey: sourceKey)
             for (k, v) in loginHeaders {
                 request.setValue(v, forHTTPHeaderField: k)

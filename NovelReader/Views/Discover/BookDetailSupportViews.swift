@@ -262,14 +262,82 @@ private struct BookDetailOfflineWebView: UIViewRepresentable {
     }
 }
 
-// MARK: - `<useweb>` Book-Info HTML Card Support (Offline Sandboxed, Zero-JS)
+// MARK: - `<useweb>` / `<usehtml>` Book-Info HTML Support
+
+struct BookDetailUseHTMLButton: Identifiable, Equatable {
+    let id: Int
+    let title: String
+    let script: String
+}
 
 enum BookDetailUseWebIntroHelper {
     private static let openTagRegex = try? NSRegularExpression(pattern: #"(?i)<\s*useweb\b[^>]*>"#)
     private static let closeTagRegex = try? NSRegularExpression(pattern: #"(?i)</\s*useweb\s*>"#)
+    private static let openHTMLTagRegex = try? NSRegularExpression(pattern: #"(?i)<\s*usehtml\b[^>]*>"#)
+    private static let closeHTMLTagRegex = try? NSRegularExpression(pattern: #"(?i)</\s*usehtml\s*>"#)
+    private static let buttonTagRegex = try? NSRegularExpression(pattern: #"(?is)<\s*button\b[^>]*>(.*?)</\s*button\s*>"#)
+    private static let brTagRegex = try? NSRegularExpression(pattern: #"(?i)<\s*br\s*/?\s*>"#)
+    private static let stripTagsRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
 
     static func isUseWeb(_ raw: String) -> Bool {
         raw.range(of: "<useweb", options: [.caseInsensitive]) != nil
+    }
+
+    static func isUseHTML(_ raw: String) -> Bool {
+        raw.range(of: "<usehtml", options: [.caseInsensitive]) != nil
+    }
+
+    static func parseUseHTML(_ raw: String) -> (bodyText: String, buttons: [BookDetailUseHTMLButton]) {
+        var html = raw
+        if let open = openHTMLTagRegex {
+            html = open.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+        if let close = closeHTMLTagRegex {
+            html = close.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+
+        var buttons: [BookDetailUseHTMLButton] = []
+        if let regex = buttonTagRegex {
+            let matches = regex.matches(in: html, range: NSRange(html.startIndex..., in: html))
+            for (idx, match) in matches.enumerated() {
+                guard match.numberOfRanges >= 2, let innerRange = Range(match.range(at: 1), in: html) else { continue }
+                let inner = String(html[innerRange])
+                if let sep = inner.range(of: "@onclick:", options: [.caseInsensitive]) {
+                    let label = unescapeHTML(String(inner[..<sep.lowerBound])).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let script = unescapeHTML(String(inner[sep.upperBound...])).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !label.isEmpty && !script.isEmpty {
+                        buttons.append(BookDetailUseHTMLButton(id: idx, title: label, script: script))
+                    }
+                }
+            }
+            html = regex.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+
+        if let br = brTagRegex {
+            html = br.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "\n")
+        }
+        if let tags = stripTagsRegex {
+            html = tags.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html), withTemplate: "")
+        }
+        var text = unescapeHTML(html)
+        // Drop standalone trailing "收藏" header label left behind after button extraction
+        if !buttons.isEmpty {
+            text = text.replacingOccurrences(of: #"(?:\n|\s)*收藏\s*$"#, with: "", options: .regularExpression)
+        }
+        text = text
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text, buttons)
+    }
+
+    private static func unescapeHTML(_ s: String) -> String {
+        s
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
     static func unwrapInnerHTML(_ raw: String) -> String {
@@ -284,6 +352,9 @@ enum BookDetailUseWebIntroHelper {
     }
 
     static func plainText(from raw: String) -> String {
+        if isUseHTML(raw) {
+            return parseUseHTML(raw).bodyText
+        }
         guard isUseWeb(raw) else { return raw }
         let inner = unwrapInnerHTML(raw)
         guard !inner.isEmpty else { return "" }
@@ -356,6 +427,51 @@ struct BookDetailUseWebIntroView: View {
         AutoSizingOfflineIntroWebView(htmlDocument: document, measuredHeight: $contentHeight)
             .frame(maxWidth: .infinity)
             .frame(height: max(120, min(contentHeight, 960)))
+    }
+}
+
+struct BookDetailUseHTMLButtonsBar: View {
+    let buttons: [BookDetailUseHTMLButton]
+    let palette: AppSkinPalette
+    let isRunning: Bool
+    let onTap: (BookDetailUseHTMLButton) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(buttons) { item in
+                    let isDestructive = item.title.contains("取消") || item.title.contains("移除")
+                    let isActive = item.title.contains("★") || item.title.contains("已在")
+                    Button {
+                        onTap(item)
+                    } label: {
+                        Text(item.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(
+                                isActive ? palette.primaryButtonFg :
+                                    (isDestructive ? palette.inkSecondary : palette.accent)
+                            )
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(
+                                isActive ? palette.accent : palette.cardElevated,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        isActive ? Color.clear : palette.cardBorder.opacity(0.65),
+                                        lineWidth: 0.7
+                                    )
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                    .disabled(isRunning)
+                }
+            }
+        }
     }
 }
 

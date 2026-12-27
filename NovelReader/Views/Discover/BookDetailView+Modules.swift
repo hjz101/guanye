@@ -372,6 +372,11 @@ extension BookDetailView {
 
     func introModuleCard(style: ResolvedBookDetailStyle) -> some View {
         let isUseWeb = BookDetailUseWebIntroHelper.isUseWeb(activeResult.intro)
+        let parsedHTML: (bodyText: String, buttons: [BookDetailUseHTMLButton])? =
+            (!isUseWeb && BookDetailUseWebIntroHelper.isUseHTML(activeResult.intro))
+                ? BookDetailUseWebIntroHelper.parseUseHTML(activeResult.intro)
+                : nil
+        let displayIntro = parsedHTML?.bodyText ?? activeResult.intro
         return styledCardContainer {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -379,7 +384,7 @@ extension BookDetailView {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                     Spacer()
-                    if !isUseWeb && activeResult.intro.count > 72 {
+                    if !isUseWeb && displayIntro.count > 72 {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
                         } label: {
@@ -404,16 +409,26 @@ extension BookDetailView {
                         isDark: colorScheme == .dark
                     )
                 } else {
-                    Text(activeResult.intro)
+                    Text(displayIntro)
                         .font(.subheadline)
                         .foregroundStyle(palette.inkSecondary)
                         .lineSpacing(5)
                         .lineLimit(introExpanded ? nil : style.introLineLimit)
                         .onTapGesture {
-                            if activeResult.intro.count > 72 {
+                            if displayIntro.count > 72 {
                                 withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
                             }
                         }
+
+                    if let buttons = parsedHTML?.buttons, !buttons.isEmpty {
+                        BookDetailUseHTMLButtonsBar(
+                            buttons: buttons,
+                            palette: palette,
+                            isRunning: isLoadingChapters
+                        ) { tapped in
+                            Task { await executeUseHTMLButtonAction(tapped) }
+                        }
+                    }
                 }
             }
         }

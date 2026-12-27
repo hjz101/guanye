@@ -741,6 +741,30 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         store.putSourceVariableKey("extra", value: "val1", sourceKey: sourceKey)
         XCTAssertEqual(store.getSourceVariable(sourceKey: sourceKey), "https://raw-legacy-host.example")
         XCTAssertEqual(store.getSourceVariableKey("extra", sourceKey: sourceKey), "val1")
+
+        // 5. Discover `rankingKinds` preserves `{{jmBase()}}/...` URL templates while skipping pure JS action URLs,
+        //    and `preferredInitialKind` skips empty `· 0` / `未登录` personal tabs in favor of `最新更新`
+        let sampleKinds: [LegadoExploreKind] = [
+            LegadoExploreKind(id: "h1", title: "📁 我的收藏", url: "", isHeader: true),
+            LegadoExploreKind(id: "f0", title: "全部收藏 · 0", url: "https://www.cdnhjk.net/favorite?folder_id=0&page={{page}}", isHeader: false),
+            LegadoExploreKind(id: "k1", title: "🔥 最新更新", url: "{{jmBase()}}/latest?page={{page}}&_k=latest", isHeader: false),
+            LegadoExploreKind(id: "a1", title: "打开网页", url: "{{java.startBrowser('https://example.com')}}", isHeader: false)
+        ]
+        let ranked = await MainActor.run { DiscoverView.rankingKinds(in: sampleKinds) }
+        XCTAssertEqual(ranked.map(\.title), ["全部收藏 · 0", "🔥 最新更新"])
+        let preferred = await MainActor.run { DiscoverView.preferredInitialKind(in: sampleKinds) }
+        XCTAssertEqual(preferred?.title, "🔥 最新更新")
+
+        // 6. `<usehtml>` book intro strips tags & extracts `<button>@onclick:` cleanly
+        let rawHTML = "<usehtml>更新时间　　2026-11-30<br>禁漫码　　JM1075073<br><br>正义 &amp; 无畏<br><br><b>收藏</b> <button>＋ 全部收藏@onclick:favTapAdd('1075073','0')</button> <button>✕ 取消收藏@onclick:favTapDel('1075073')</button></usehtml>"
+        XCTAssertTrue(BookDetailUseWebIntroHelper.isUseHTML(rawHTML))
+        let parsed = BookDetailUseWebIntroHelper.parseUseHTML(rawHTML)
+        XCTAssertFalse(parsed.bodyText.contains("<usehtml"))
+        XCTAssertFalse(parsed.bodyText.contains("<br"))
+        XCTAssertTrue(parsed.bodyText.contains("正义 & 无畏"))
+        XCTAssertEqual(parsed.buttons.map(\.title), ["＋ 全部收藏", "✕ 取消收藏"])
+        XCTAssertEqual(parsed.buttons.first?.script, "favTapAdd('1075073','0')")
+        XCTAssertEqual(BookDetailUseWebIntroHelper.plainText(from: rawHTML), parsed.bodyText)
     }
 }
 

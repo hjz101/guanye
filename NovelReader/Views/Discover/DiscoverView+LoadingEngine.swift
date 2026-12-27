@@ -538,14 +538,42 @@ extension DiscoverView {
             || t.hasPrefix("登陆")
     }
 
+    static func isPureJSActionURL(_ rawURL: String) -> Bool {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{{") && trimmed.hasSuffix("}}") else { return false }
+        // URL templates like `{{jmBase()}}/latest?page={{page}}` contain `}}/` before the end;
+        // pure JS action items like `{{java.startBrowser(...)}}` have no path segment outside `{{...}}`.
+        if let close = trimmed.range(of: "}}"), close.upperBound < trimmed.endIndex {
+            return false
+        }
+        return true
+    }
+
     static func rankingKinds(in loaded: [LegadoExploreKind]) -> [LegadoExploreKind] {
-        let primary = loaded.filter { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !isSettingsActionKind($0) && !$0.url.hasPrefix("{{") }
+        let primary = loaded.filter {
+            !$0.isHeader
+                && !$0.isSelectFilter
+                && !$0.isActionButton
+                && !$0.isTextInput
+                && !isSettingsActionKind($0)
+                && !isPureJSActionURL($0.url)
+        }
         if !primary.isEmpty { return primary }
         return loaded.filter { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !isSettingsActionKind($0) }
     }
 
     static func preferredInitialKind(in loaded: [LegadoExploreKind]) -> LegadoExploreKind? {
-        rankingKinds(in: loaded).first ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !$0.url.isEmpty })
+        let ranked = rankingKinds(in: loaded)
+        let nonEmptyPersonal = ranked.first(where: { kind in
+            let t = kind.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !t.contains("未登录")
+                && !t.contains("取不到")
+                && !t.hasSuffix("· 0")
+                && !t.hasSuffix("·0")
+        })
+        return nonEmptyPersonal
+            ?? ranked.first
+            ?? loaded.first(where: { !$0.isHeader && !$0.isSelectFilter && !$0.isActionButton && !$0.isTextInput && !$0.url.isEmpty })
     }
 
     /// Trims noisy emoji/version suffixes from long Legado source names for crisp pills and shelf titles.

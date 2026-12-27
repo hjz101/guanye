@@ -468,4 +468,49 @@ extension BookDetailView {
         book.recalculateUnreadChapters()
         try? modelContext.save()
     }
+
+    func executeUseHTMLButtonAction(_ button: BookDetailUseHTMLButton) async {
+        guard let source = matchingLegadoSource else { return }
+        let bookSnapshot = LegadoJSBookSnapshot(
+            name: activeResult.title,
+            author: activeResult.author,
+            intro: BookDetailUseWebIntroHelper.plainText(from: activeResult.intro),
+            bookUrl: activeResult.bookURL,
+            tocUrl: activeResult.tocURL,
+            type: source.bookSourceType
+        )
+        let config = LegadoJSContextConfig(
+            source: source,
+            baseUrl: activeResult.bookURL.isEmpty ? source.bookSourceUrl : activeResult.bookURL,
+            book: bookSnapshot,
+            store: .shared,
+            executionTimeout: 30
+        )
+        let rawLogin = (source.loginUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let prelude: String = {
+            if rawLogin.hasPrefix("@js:") { return String(rawLogin.dropFirst(4)) }
+            let lower = rawLogin.lowercased()
+            if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return "" }
+            return rawLogin
+        }()
+        LegadoUIBridge.shared.dismissToast()
+        do {
+            let output = try await LegadoJSSandbox.evaluateAsync(
+                script: button.script,
+                result: "",
+                config: config,
+                extraPrelude: prelude
+            )
+            let toast = LegadoUIBridge.shared.toastMessage
+            let message = !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? output
+                : (toast ?? "「\(button.title)」已执行")
+            if toast != nil { LegadoUIBridge.shared.dismissToast() }
+            shelfFeedback = message
+            DiscoverExploreCache.shared.invalidate(sourceURL: source.bookSourceUrl)
+            await loadChapters(preserveExistingChaptersOnError: true)
+        } catch {
+            shelfFeedback = "操作失败：\(error.localizedDescription)"
+        }
+    }
 }

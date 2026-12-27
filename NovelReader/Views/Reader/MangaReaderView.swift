@@ -891,7 +891,9 @@ struct MangaReaderView: View {
                 HStack(spacing: 10) {
                     Text("\(min(displayPage + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
                         .font(.system(.caption, design: .monospaced).weight(.semibold))
-                        .foregroundStyle(palette.inkSecondary)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .fixedSize()
                     Slider(
                         value: Binding(
                             get: { scrubbingPageIndex ?? Double(min(max(visiblePageIndex, 0), visibleChapterTotalPages - 1)) },
@@ -910,20 +912,25 @@ struct MangaReaderView: View {
                     .accessibilityLabel("本话页码")
                     .accessibilityValue("第 \(displayPage + 1) 页，共 \(visibleChapterTotalPages) 页")
                     .accessibilityIdentifier("manga-page-slider")
+                    Text("第 \(currentChapterIndex + 1)/\(max(1, chapters.count)) 话")
+                        .font(.system(.caption, design: .monospaced).weight(.medium))
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 6)
             }
             chapterControls
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.bottom, 12)
     }
 
     private var chapterControls: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Button {
                 if currentChapterIndex > 0 {
                     Task { await jumpToChapter(currentChapterIndex - 1) }
@@ -944,10 +951,14 @@ struct MangaReaderView: View {
                 Label("目录", systemImage: "list.bullet")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
                 let all = MangaReadingMode.allCases
@@ -1054,11 +1065,15 @@ struct MangaReaderView: View {
                 .accessibilityLabel(isAutoScrolling ? "停止自动滚动" : "开启条漫自动滚动")
             }
 
-            Text("第 \(currentChapterIndex + 1)/\(max(1, chapters.count)) 话")
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(palette.inkSecondary)
+            if visibleChapterTotalPages <= 1 {
+                Text("第 \(currentChapterIndex + 1)/\(max(1, chapters.count)) 话")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
                 if currentChapterIndex + 1 < chapters.count {

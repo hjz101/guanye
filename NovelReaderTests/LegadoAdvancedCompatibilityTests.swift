@@ -765,6 +765,61 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertEqual(parsed.buttons.map(\.title), ["＋ 全部收藏", "✕ 取消收藏"])
         XCTAssertEqual(parsed.buttons.first?.script, "favTapAdd('1075073','0')")
         XCTAssertEqual(BookDetailUseWebIntroHelper.plainText(from: rawHTML), parsed.bodyText)
+
+        // 7. JMComic3 vertical-strip unscrambler matches official strip counts & restores pixel-exact rows (including non-divisible remainder height)
+        XCTAssertNil(JMMangaImageUnscrambler.stripCount(for: URL(string: "https://cdn-msp.jmapiproxy1.cc/media/photos/220979/00001.webp")!))
+        XCTAssertNil(JMMangaImageUnscrambler.stripCount(for: URL(string: "https://cdn-msp.jmapiproxy1.cc/media/photos/1502106/00001.gif")!))
+        XCTAssertNil(JMMangaImageUnscrambler.stripCount(for: URL(string: "https://cdn-msp.jmapiproxy1.cc/media/albums/1502106.jpg")!))
+        XCTAssertEqual(JMMangaImageUnscrambler.stripCount(for: URL(string: "https://cdn-msp.jmapiproxy1.cc/media/photos/250000/00001.webp")!), 10)
+
+        let probeURL = URL(string: "https://cdn-msp3.jmapiproxy1.cc/media/photos/1502106/00001.webp?t=123")!
+        let probeDigest = Insecure.MD5.hash(data: Data("150210600001".utf8)).map { String(format: "%02x", $0) }.joined()
+        let expectedBucket = Int(probeDigest.utf8.last!) % 8
+        let expectedStrips = [2, 4, 6, 8, 10, 12, 14, 16][expectedBucket]
+        XCTAssertEqual(JMMangaImageUnscrambler.stripCount(for: probeURL), expectedStrips)
+
+        // Build a synthetic scrambled 4x15 image (num=4, copyH=3, rem=3 -> strip 0 at bottom is 6px tall, strips 1..3 are 3px tall)
+        // Scrambled top-to-bottom bands: [y 0..2]=band3(blue), [y 3..5]=band2(green), [y 6..8]=band1(yellow), [y 9..14]=band0(red)
+        // Unscrambled top-to-bottom MUST be: [y 0..5]=red, [y 6..8]=yellow, [y 9..11]=green, [y 12..14]=blue
+        let w = 4, h = 15
+        var rawPixels = [UInt8](repeating: 0, count: w * h * 4)
+        func fillRows(_ range: Range<Int>, _ r: UInt8, _ g: UInt8, _ b: UInt8) {
+            for row in range {
+                for col in 0..<w {
+                    let off = (row * w + col) * 4
+                    rawPixels[off] = r; rawPixels[off + 1] = g; rawPixels[off + 2] = b; rawPixels[off + 3] = 255
+                }
+            }
+        }
+        fillRows(0..<3, 0, 0, 255)      // band 3 (blue) at top of scrambled
+        fillRows(3..<6, 0, 255, 0)      // band 2 (green)
+        fillRows(6..<9, 255, 255, 0)    // band 1 (yellow)
+        fillRows(9..<15, 255, 0, 0)     // band 0 (red, 6px with remainder) at bottom of scrambled
+
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bi = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let scrambledCG = rawPixels.withUnsafeMutableBytes { buf in
+            CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bi)?.makeImage()
+        }
+        let restoredCG = try XCTUnwrap(JMMangaImageUnscrambler.unscramble(try XCTUnwrap(scrambledCG), stripCount: 4, maxPixelSize: 2400))
+        XCTAssertEqual(restoredCG.width, w)
+        XCTAssertEqual(restoredCG.height, h)
+        var outPixels = [UInt8](repeating: 0, count: w * h * 4)
+        outPixels.withUnsafeMutableBytes { buf in
+            if let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bi) {
+                ctx.draw(restoredCG, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        func rgb(atTopRow row: Int) -> [UInt8] {
+            let off = row * w * 4
+            return [outPixels[off], outPixels[off + 1], outPixels[off + 2]]
+        }
+        XCTAssertEqual(rgb(atTopRow: 0), [255, 0, 0])     // band 0 top
+        XCTAssertEqual(rgb(atTopRow: 5), [255, 0, 0])     // band 0 bottom (6px tall!)
+        XCTAssertEqual(rgb(atTopRow: 6), [255, 255, 0])   // band 1
+        XCTAssertEqual(rgb(atTopRow: 9), [0, 255, 0])     // band 2
+        XCTAssertEqual(rgb(atTopRow: 12), [0, 0, 255])    // band 3
+        XCTAssertEqual(rgb(atTopRow: 14), [0, 0, 255])    // band 3 bottom
     }
 }
 

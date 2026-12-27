@@ -1,3 +1,4 @@
+import CryptoKit
 import ImageIO
 import SwiftUI
 import UIKit
@@ -155,7 +156,7 @@ final class MangaImageCache: @unchecked Sendable {
             if item.url.isFileURL {
                 let data = try Data(contentsOf: item.url)
                 try token.check()
-                guard let image = Self.decode(data) else {
+                guard let image = Self.decode(data, url: item.url) else {
                     throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
                 }
                 try token.commit { memory.setObject(image, forKey: key as NSString, cost: Self.memoryCost(for: image)) }
@@ -163,7 +164,7 @@ final class MangaImageCache: @unchecked Sendable {
             }
             let file = disk.directory.appendingPathComponent(key + ".img")
             if let data = disk.read(file) {
-                if let image = Self.decode(data) {
+                if let image = Self.decode(data, url: item.url) {
                     try token.commit { memory.setObject(image, forKey: key as NSString, cost: Self.memoryCost(for: image)) }
                     return image
                 }
@@ -174,7 +175,7 @@ final class MangaImageCache: @unchecked Sendable {
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 throw NSError(domain: "MangaImageCache", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "图片加载失败（HTTP \(http.statusCode)）"])
             }
-            guard let image = Self.decode(data) else {
+            guard let image = Self.decode(data, url: item.url) else {
                 throw NSError(domain: "MangaImageCache", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码漫画图片"])
             }
             let imageCost = Self.memoryCost(for: image)
@@ -196,7 +197,15 @@ final class MangaImageCache: @unchecked Sendable {
         }
     }
 
-    private static func decode(_ data: Data) -> UIImage? {
+    private static func decode(_ data: Data, url: URL? = nil) -> UIImage? {
+        if let url, let strips = JMMangaImageUnscrambler.stripCount(for: url), strips > 1 {
+            if let source = CGImageSourceCreateWithData(data as CFData, nil),
+               let fullCG = CGImageSourceCreateImageAtIndex(source, 0, nil),
+               let restored = JMMangaImageUnscrambler.unscramble(fullCG, stripCount: strips, maxPixelSize: 2400) {
+                let image = UIImage(cgImage: restored)
+                return image.preparingForDisplay() ?? image
+            }
+        }
         if let source = CGImageSourceCreateWithData(data as CFData, nil) {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -446,5 +455,101 @@ struct MangaPageTileView: View {
         }, failure: { error in
             loadError = error.localizedDescription
         })
+    }
+}
+
+/// Native CoreGraphics unscrambler for JMComic3 vertical-strip-scrambled manga pages
+/// (`/media/photos/<aid>/<page>.(webp|jpg|jpeg|png)` with `aid >= 220980`), matching
+/// the official client strip-count and remainder-at-first-strip layout.
+enum JMMangaImageUnscrambler {
+    private static let scrambleStartAlbumID = 220_980
+    private static let photoPathRegex = try? NSRegularExpression(
+        pattern: #"/media/photos/(\d+)/(\d+)\.(?:webp|jpe?g|png)$"#,
+        options: [.caseInsensitive]
+    )
+    private static let stripCounts = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+
+    static func stripCount(for url: URL) -> Int? {
+        guard url.pathExtension.lowercased() != "gif",
+              let regex = photoPathRegex else { return nil }
+        let path = url.path
+        let nsRange = NSRange(path.startIndex..<path.endIndex, in: path)
+        guard let match = regex.firstMatch(in: path, range: nsRange),
+              match.numberOfRanges >= 3,
+              let aidRange = Range(match.range(at: 1), in: path),
+              let pageRange = Range(match.range(at: 2), in: path) else {
+            return nil
+        }
+        let aidStr = String(path[aidRange])
+        let pageStr = String(path[pageRange])
+        guard let aid = Int(aidStr), aid >= scrambleStartAlbumID else { return nil }
+
+        let digest = Insecure.MD5.hash(data: Data((aidStr + pageStr).utf8))
+        guard let lastByte = Array(digest).last else { return 10 }
+        let lastNibble = lastByte & 0x0F
+        let lastHexASCII = Int(lastNibble < 10 ? (48 + lastNibble) : (87 + lastNibble))
+        let bucket: Int
+        if aid >= 268_850 && aid <= 421_925 {
+            bucket = lastHexASCII % 10
+        } else if aid >= 421_926 {
+            bucket = lastHexASCII % 8
+        } else {
+            return 10
+        }
+        guard (0..<stripCounts.count).contains(bucket) else { return 10 }
+        return stripCounts[bucket]
+    }
+
+    static func unscramble(_ cgImage: CGImage, stripCount num: Int, maxPixelSize: Int = 2400) -> CGImage? {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard num > 1, w > 0, h >= num else { return cgImage }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+
+        let copyH = h / num
+        let rem = h % num
+        var dy = 0
+        for i in 0..<num {
+            let sh = (i == 0) ? (copyH + rem) : copyH
+            // `cropping(to:)` uses top-left origin (`srcTopY`), while `ctx.draw` uses bottom-left origin
+            // (`dstBottomY = h - dstTopY - sh`). Because `dstTopY == dy` and `srcTopY == h - dy - sh`,
+            // both rects share the exact same Y coordinate in opposite coordinate systems.
+            let y = h - dy - sh
+            if let strip = cgImage.cropping(to: CGRect(x: 0, y: y, width: w, height: sh)) {
+                ctx.draw(strip, in: CGRect(x: 0, y: y, width: w, height: sh))
+            }
+            dy += sh
+        }
+
+        guard let fullRestored = ctx.makeImage() else { return nil }
+        let longest = max(w, h)
+        guard maxPixelSize > 0, longest > maxPixelSize else { return fullRestored }
+
+        let scale = Double(maxPixelSize) / Double(longest)
+        let targetW = max(1, Int((Double(w) * scale).rounded()))
+        let targetH = max(1, Int((Double(h) * scale).rounded()))
+        guard let scaledCtx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return fullRestored }
+        scaledCtx.interpolationQuality = .high
+        scaledCtx.draw(fullRestored, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        return scaledCtx.makeImage() ?? fullRestored
     }
 }

@@ -229,6 +229,18 @@ final class NovelReaderAppDelegate: NSObject, UIApplicationDelegate {
 
 @main
 struct NovelReaderApp: App {
+    static let appSchema = Schema([
+        Book.self,
+        Chapter.self,
+        Bookmark.self,
+        BookSourceRecord.self,
+        ReplaceRule.self,
+        ReadingSession.self,
+        LocalReaderNote.self,
+        PendingTXTRecovery.self,
+        BookCharacterEntry.self
+    ])
+
     @UIApplicationDelegateAdaptor(NovelReaderAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var settings = ReaderSettingsStore()
@@ -237,8 +249,17 @@ struct NovelReaderApp: App {
     @State private var globalFont = AppGlobalFontStore.shared
     @State private var eyeCare = EyeCareSettingsStore.shared
     @State private var ttsPlayer = TTSPlayer()
+    @State private var storeBootstrap: AppModelContainerBootstrap
 
     init() {
+        #if DEBUG
+        let inMemoryOnly = FeatureUITestFixture.enabled
+        #else
+        let inMemoryOnly = false
+        #endif
+        let bootstrap = AppModelContainerBootstrap.launch(schema: Self.appSchema, inMemoryOnly: inMemoryOnly)
+        _storeBootstrap = State(initialValue: bootstrap)
+
         var priorityFonts: Set<String> = []
         if let activeReaderFont = UserDefaults.standard.string(forKey: "reader.customFontPSName"),
            !activeReaderFont.isEmpty {
@@ -258,80 +279,42 @@ struct NovelReaderApp: App {
         }
         AppDiagnosticLog.shared.installRuntimeMonitors()
         CustomFontManager.registerStoredFontsForLaunch(priorityPostScriptNames: priorityFonts)
-        BackgroundUpdateNotifier.shared.registerHandler(modelContainer: sharedModelContainer)
+        if bootstrap.recoveryContext == nil {
+            BackgroundUpdateNotifier.shared.registerHandler(modelContainer: bootstrap.container)
+        }
         #if DEBUG
         if FeatureUITestFixture.enabled {
-            do { try FeatureUITestFixture.install(in: sharedModelContainer.mainContext) }
+            do { try FeatureUITestFixture.install(in: bootstrap.container.mainContext) }
             catch { fatalError("UI fixture failed: \(error)") }
         }
         #endif
     }
 
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Book.self,
-            Chapter.self,
-            Bookmark.self,
-            BookSourceRecord.self,
-            ReplaceRule.self,
-            ReadingSession.self,
-            LocalReaderNote.self,
-            PendingTXTRecovery.self,
-            BookCharacterEntry.self
-        ])
-        let configuration: ModelConfiguration
-        #if DEBUG
-        if FeatureUITestFixture.enabled {
-            configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        } else {
-            let sandboxURL = SwiftDataStoreResolver.defaultSandboxStoreURL()
-            let legacyURLs = SwiftDataStoreResolver.defaultLegacyCandidateURLs(
-                schema: schema,
-                sandboxURL: sandboxURL
-            )
-            let resolvedURL = SwiftDataStoreResolver.resolveCanonicalStoreURL(
-                sandboxURL: sandboxURL,
-                candidateLegacyURLs: legacyURLs
-            )
-            configuration = ModelConfiguration(schema: schema, url: resolvedURL, cloudKitDatabase: .none)
-        }
-        #else
-        let sandboxURL = SwiftDataStoreResolver.defaultSandboxStoreURL()
-        let legacyURLs = SwiftDataStoreResolver.defaultLegacyCandidateURLs(
-            schema: schema,
-            sandboxURL: sandboxURL
-        )
-        let resolvedURL = SwiftDataStoreResolver.resolveCanonicalStoreURL(
-            sandboxURL: sandboxURL,
-            candidateLegacyURLs: legacyURLs
-        )
-        configuration = ModelConfiguration(schema: schema, url: resolvedURL, cloudKitDatabase: .none)
-        #endif
-        do {
-            return try ModelContainer(for: schema, configurations: [configuration])
-        } catch {
-            fatalError("无法初始化 SwiftData ModelContainer: \(error)")
-        }
-    }()
-
     var body: some Scene {
         WindowGroup {
-            MainTabView()
-                .eyeCareDisplay(eyeCare, surface: .global)
-                .fontDesign(globalFont.resolvedFontDesign)
-                .environment(\.font, globalFont.resolvedEnvironmentFont)
-                .environment(settings)
-                .environment(apiConfig)
-                .environment(themeManager)
-                .environment(globalFont)
-                .environment(eyeCare)
-                .environment(ttsPlayer)
-                .preferredColorScheme(themeManager.effectivePreferredColorScheme)
-                .onOpenURL { url in
-                    ExternalURLRelay.shared.enqueue(url)
+            Group {
+                if storeBootstrap.recoveryContext != nil {
+                    SwiftDataStoreRecoveryView(bootstrap: storeBootstrap)
+                } else {
+                    MainTabView()
                 }
+            }
+            .id(storeBootstrap.containerGeneration)
+            .modelContainer(storeBootstrap.container)
+            .eyeCareDisplay(eyeCare, surface: .global)
+            .fontDesign(globalFont.resolvedFontDesign)
+            .environment(\.font, globalFont.resolvedEnvironmentFont)
+            .environment(settings)
+            .environment(apiConfig)
+            .environment(themeManager)
+            .environment(globalFont)
+            .environment(eyeCare)
+            .environment(ttsPlayer)
+            .preferredColorScheme(themeManager.effectivePreferredColorScheme)
+            .onOpenURL { url in
+                ExternalURLRelay.shared.enqueue(url)
+            }
         }
-        .modelContainer(sharedModelContainer)
         .commands {
             GuanyeIPadCommands(settings: settings, themeManager: themeManager)
         }
@@ -355,6 +338,8 @@ struct NovelReaderApp: App {
 
         WindowGroup("独立阅读窗口", id: BookWindowReaderScene.windowID, for: UUID.self) { $bookID in
             BookWindowReaderScene(bookID: bookID)
+                .id(storeBootstrap.containerGeneration)
+                .modelContainer(storeBootstrap.container)
                 .eyeCareDisplay(eyeCare, surface: .global)
                 .fontDesign(globalFont.resolvedFontDesign)
                 .environment(\.font, globalFont.resolvedEnvironmentFont)
@@ -366,6 +351,5 @@ struct NovelReaderApp: App {
                 .environment(ttsPlayer)
                 .preferredColorScheme(themeManager.effectivePreferredColorScheme)
         }
-        .modelContainer(sharedModelContainer)
     }
 }

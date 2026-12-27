@@ -571,27 +571,13 @@ extension WebDAVSyncService {
 
             for rawPack in themeBackup.customPacks where !rawPack.isBuiltIn {
                 let existingLocal = themeManager.customPacks.first(where: { $0.id == rawPack.id })
-                var pack = rawPack
-                pack.chrome.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.backgroundImageFilename)
-                    ?? existingLocal?.chrome.backgroundImageFilename
-                pack.chrome.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.chrome.darkBackgroundImageFilename)
-                    ?? existingLocal?.chrome.darkBackgroundImageFilename
-                pack.chrome.settingsCard.backgroundImageFilename = resolveRestoredAsset(rawPack.chrome.settingsCard.backgroundImageFilename)
-                    ?? existingLocal?.chrome.settingsCard.backgroundImageFilename
-                pack.readerPaper.backgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.backgroundImageFilename)
-                    ?? existingLocal?.readerPaper.backgroundImageFilename
-                pack.readerPaper.darkBackgroundImageFilename = resolveRestoredAsset(rawPack.readerPaper.darkBackgroundImageFilename)
-                    ?? existingLocal?.readerPaper.darkBackgroundImageFilename
-                var icons: [String: ThemeIconOverride] = [:]
-                for (slotKey, ov) in rawPack.iconOverrides {
-                    var copy = ov
-                    copy.imageFilename = resolveRestoredAsset(ov.imageFilename)
-                        ?? existingLocal?.iconOverrides[slotKey]?.imageFilename
-                    if copy.imageFilename != nil || (copy.symbolName?.isEmpty == false) {
-                        icons[slotKey] = copy
-                    }
+                let existingBySlot: [ThemePack.AssetSlot: String] = Dictionary(
+                    (existingLocal?.assetReferences ?? []).map { ($0.slot, $0.filename) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                let pack = rawPack.remappingAssetFilenames(pruneEmptyIconOverrides: true) { filename, slot in
+                    resolveRestoredAsset(filename) ?? existingBySlot[slot]
                 }
-                pack.iconOverrides = icons
                 guard themeManager.updatePack(pack, pruneOrphans: false) else {
                     throw themeManager.persistenceFailure
                 }

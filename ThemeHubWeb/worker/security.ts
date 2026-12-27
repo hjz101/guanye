@@ -65,6 +65,22 @@ export function constantTimeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+export function isInviteOnlyEnabled(env: Env): boolean {
+  return Boolean(env.INVITE_CODE?.trim());
+}
+
+export async function verifyInviteCode(candidate: string | null | undefined, env: Env): Promise<boolean> {
+  const configured = env.INVITE_CODE?.trim() ?? "";
+  if (!configured) return true;
+  const provided = (candidate ?? "").trim();
+  if (!provided) return false;
+  const [expectedHash, providedHash] = await Promise.all([
+    sha256Hex(`invite:${configured}`),
+    sha256Hex(`invite:${provided}`),
+  ]);
+  return constantTimeEqualHex(expectedHash, providedHash);
+}
+
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }

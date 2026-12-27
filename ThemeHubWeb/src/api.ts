@@ -4,6 +4,7 @@ export interface HubConfig {
   githubOAuthEnabled: boolean;
   turnstileSiteKey: string | null;
   emailDeliveryMode: "smtp" | "resend" | "dev" | "unconfigured";
+  inviteOnly?: boolean;
 }
 
 export interface HubUser {
@@ -112,17 +113,26 @@ export const hubApi = {
   getConfig: () => apiJson<HubConfig>("/api/v1/config"),
   getMe: () => apiJson<{ user: HubUser | null }>("/api/v1/auth/me"),
   logout: () => apiJson<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" }),
-  sendOtp: (email: string, turnstileToken?: string) =>
+  sendOtp: (email: string, turnstileToken?: string, inviteCode?: string) =>
     apiJson<{ ok: boolean; message: string; devCode?: string }>("/api/v1/auth/email/send-otp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(turnstileToken ? { email, turnstileToken } : { email }),
+      body: JSON.stringify({
+        email,
+        ...(turnstileToken ? { turnstileToken } : {}),
+        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+      }),
     }),
-  verifyOtp: (email: string, code: string, displayName?: string) =>
+  verifyOtp: (email: string, code: string, displayName?: string, inviteCode?: string) =>
     apiJson<{ ok: boolean; user: HubUser }>("/api/v1/auth/email/verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, code, displayName }),
+      body: JSON.stringify({
+        email,
+        code,
+        displayName,
+        ...(inviteCode?.trim() ? { inviteCode: inviteCode.trim() } : {}),
+      }),
     }),
   listThemes: (mine = false) => apiJson<{ themes: ThemeItem[] }>(`/api/v1/themes${mine ? "?mine=1" : ""}`),
   listLikedThemes: () => apiJson<{ themes: ThemeItem[] }>("/api/v1/themes?liked=1"),

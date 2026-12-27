@@ -125,10 +125,15 @@ extension ThemeStoreClient {
         hubUser = decoded.user
     }
 
-    func sendHubOTP(email: String, catalogURL: String) async throws -> String {
+    func sendHubOTP(email: String, inviteCode: String = "", catalogURL: String) async throws -> String {
         var req = try makeHubRequest(path: "/api/v1/auth/email/send-otp", catalogURL: catalogURL, method: "POST")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["email": email.trimmingCharacters(in: .whitespacesAndNewlines)])
+        var payload: [String: String] = ["email": email.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let trimmedInvite = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedInvite.isEmpty {
+            payload["inviteCode"] = trimmedInvite
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, response) = try await apiSession.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw ThemeStoreError.badHTTPStatus(0) }
         guard (200...299).contains(http.statusCode) else {
@@ -149,15 +154,21 @@ extension ThemeStoreClient {
         email: String,
         code: String,
         displayName: String,
+        inviteCode: String = "",
         catalogURL: String
     ) async throws -> ThemeStoreHubUser {
         var req = try makeHubRequest(path: "/api/v1/auth/email/verify", catalogURL: catalogURL, method: "POST")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
+        var payload: [String: String] = [
             "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
             "code": code.trimmingCharacters(in: .whitespacesAndNewlines),
             "displayName": displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        ])
+        ]
+        let trimmedInvite = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedInvite.isEmpty {
+            payload["inviteCode"] = trimmedInvite
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, response) = try await apiSession.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw ThemeStoreError.badHTTPStatus(0) }
         guard (200...299).contains(http.statusCode) else {

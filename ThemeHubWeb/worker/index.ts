@@ -22,6 +22,7 @@ import {
   constantTimeEqualHex,
   detectImageContentType,
   isAdminEmail,
+  isInviteOnlyEnabled,
   isLocalDevRequest,
   randomSixDigitOtp,
   randomTokenHex,
@@ -31,6 +32,7 @@ import {
   sha256Hex,
   slugifyThemeId,
   validateResourcePayload,
+  verifyInviteCode,
   verifyTurnstileIfConfigured,
 } from "./security";
 import type { Env, ThemeCommentRow, ThemeRevisionRow, ThemeRow, UserRow } from "./types";
@@ -141,6 +143,7 @@ app.get("/api/v1/config", (c) => {
     githubOAuthEnabled: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
     turnstileSiteKey: c.env.TURNSTILE_SITE_KEY || null,
     emailDeliveryMode: deliveryMode,
+    inviteOnly: isInviteOnlyEnabled(c.env),
   });
 });
 
@@ -208,12 +211,21 @@ app.post("/api/v1/auth/logout", async (c) => {
 });
 
 app.post("/api/v1/auth/email/send-otp", async (c) => {
-  const body: { email?: string; turnstileToken?: string } = await c.req
-    .json<{ email?: string; turnstileToken?: string }>()
+  const body: { email?: string; turnstileToken?: string; inviteCode?: string } = await c.req
+    .json<{ email?: string; turnstileToken?: string; inviteCode?: string }>()
     .catch(() => ({}));
   const email = (body.email ?? "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return c.json({ error: "请输入有效的邮箱地址" }, 400);
+  }
+
+  if (isInviteOnlyEnabled(c.env) && !isAdminEmail(email, c.env)) {
+    const existingUser = await c.env.DB.prepare(`SELECT id FROM users WHERE email = ?`)
+      .bind(email)
+      .first<{ id: string }>();
+    if (!existingUser && !(await verifyInviteCode(body.inviteCode, c.env))) {
+      return c.json({ error: "本站当前为邀请制，新账号请输入有效邀请码" }, 403);
+    }
   }
 
   const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
@@ -321,8 +333,8 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
 });
 
 app.post("/api/v1/auth/email/verify", async (c) => {
-  const body: { email?: string; code?: string; displayName?: string } = await c.req
-    .json<{ email?: string; code?: string; displayName?: string }>()
+  const body: { email?: string; code?: string; displayName?: string; inviteCode?: string } = await c.req
+    .json<{ email?: string; code?: string; displayName?: string; inviteCode?: string }>()
     .catch(() => ({}));
   const email = (body.email ?? "").trim().toLowerCase();
   const code = (body.code ?? "").trim();
@@ -374,6 +386,9 @@ app.post("/api/v1/auth/email/verify", async (c) => {
   const role: "user" | "admin" = isAdminEmail(email, c.env) ? "admin" : "user";
 
   if (!user) {
+    if (isInviteOnlyEnabled(c.env) && role !== "admin" && !(await verifyInviteCode(body.inviteCode, c.env))) {
+      return c.json({ error: "本站当前为邀请制，新账号请输入有效邀请码" }, 403);
+    }
     const userId = crypto.randomUUID();
     const defaultName = (body.displayName ?? "").trim().slice(0, 24) || email.split("@")[0].slice(0, 20);
     await c.env.DB.prepare(
@@ -404,7 +419,7 @@ app.post("/api/v1/auth/email/verify", async (c) => {
   });
 });
 
-app.get("/api/v1/auth/github", (c) => {
+app.get("/api/v1/auth/github", async (c) => {
   const clientId = c.env.GITHUB_CLIENT_ID;
   if (!clientId || !c.env.GITHUB_CLIENT_SECRET) {
     return c.json({ error: "未启用 GitHub 登录" }, 501);
@@ -418,6 +433,18 @@ app.get("/api/v1/auth/github", (c) => {
     path: "/",
     maxAge: 600,
   });
+  if (isInviteOnlyEnabled(c.env) && (await verifyInviteCode(c.req.query("inviteCode"), c.env))) {
+    const inviteSig = await sha256Hex(`gh-invite:${state}:${c.env.INVITE_CODE!.trim()}`);
+    setCookie(c, "guanye_gh_invite", inviteSig, {
+      httpOnly: true,
+      secure: c.req.url.startsWith("https://"),
+      sameSite: "Lax",
+      path: "/",
+      maxAge: 600,
+    });
+  } else {
+    deleteCookie(c, "guanye_gh_invite", { path: "/" });
+  }
   const redirectUri = `${baseUrl}/api/v1/auth/github/callback`;
   const url = new URL("https://github.com/login/oauth/authorize");
   url.searchParams.set("client_id", clientId);
@@ -431,7 +458,9 @@ app.get("/api/v1/auth/github/callback", async (c) => {
   const code = c.req.query("code");
   const state = c.req.query("state");
   const savedState = getCookie(c, "guanye_gh_state");
+  const savedInviteSig = getCookie(c, "guanye_gh_invite");
   deleteCookie(c, "guanye_gh_state", { path: "/" });
+  deleteCookie(c, "guanye_gh_invite", { path: "/" });
 
   if (!code || !state || !savedState || !constantTimeEqualHex(state, savedState)) {
     return c.redirect("/?authError=invalid_state");
@@ -494,6 +523,12 @@ app.get("/api/v1/auth/github/callback", async (c) => {
     }
   }
   if (!user) {
+    if (isInviteOnlyEnabled(c.env) && role !== "admin") {
+      const expectedInviteSig = await sha256Hex(`gh-invite:${state}:${c.env.INVITE_CODE!.trim()}`);
+      if (!savedInviteSig || !constantTimeEqualHex(savedInviteSig, expectedInviteSig)) {
+        return c.redirect("/?authError=invite_required");
+      }
+    }
     const userId = crypto.randomUUID();
     await c.env.DB.prepare(
       `INSERT INTO users (id, email, github_id, display_name, avatar_url, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -1223,6 +1258,10 @@ app.delete("/api/v1/themes/:id", async (c) => {
 // MARK: - Moderation (Reports & Admin Takedown)
 
 app.post("/api/v1/themes/:id/report", async (c) => {
+  if (isInviteOnlyEnabled(c.env)) {
+    const auth = requireAuth(c.get("user"));
+    if (!auth.ok) return c.json({ error: auth.message }, auth.status);
+  }
   const themeId = c.req.param("id");
   const body: { reason?: string } = await c.req.json<{ reason?: string }>().catch(() => ({}));
   const reason = (body.reason ?? "").trim().slice(0, 200);

@@ -20,6 +20,7 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
   TURNSTILE_SECRET_KEY?: string;
   TURNSTILE_SITE_KEY?: string;
+  INVITE_CODE?: string;
 }
 
 export interface UserRow {

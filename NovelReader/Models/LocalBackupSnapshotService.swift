@@ -13,6 +13,8 @@ final class LocalBackupSnapshotService {
     static let shared = LocalBackupSnapshotService()
     nonisolated static let fileExtension = "guanyebackup"
     nonisolated static let maxRollingSnapshots = 5
+    nonisolated static let defaultExternalFolderRetentionCount = 12
+    nonisolated static let maxExternalFolderRetentionCount = 50
     private static let lastAutoBackupDayKey = "backup.lastDailyAutoSnapshotDay.v1"
     private static let authorizedFolderBookmarkKey = "backup.authorizedFolderBookmark.v1"
     private static let authorizedFolderNameKey = "backup.authorizedFolderName.v1"
@@ -31,9 +33,9 @@ final class LocalBackupSnapshotService {
             UserDefaults.standard.set(autoMirrorToAuthorizedFolder, forKey: Self.authorizedFolderAutoMirrorKey)
         }
     }
-    var authorizedFolderRetentionCount: Int = 5 {
+    var authorizedFolderRetentionCount: Int = defaultExternalFolderRetentionCount {
         didSet {
-            let clamped = min(max(authorizedFolderRetentionCount, 1), 20)
+            let clamped = min(max(authorizedFolderRetentionCount, 1), Self.maxExternalFolderRetentionCount)
             if clamped != authorizedFolderRetentionCount {
                 authorizedFolderRetentionCount = clamped
                 return
@@ -56,7 +58,9 @@ final class LocalBackupSnapshotService {
             autoMirrorToAuthorizedFolder = true
         }
         let storedKeep = defaults.integer(forKey: Self.authorizedFolderRetentionCountKey)
-        authorizedFolderRetentionCount = storedKeep > 0 ? min(max(storedKeep, 1), 20) : Self.maxRollingSnapshots
+        authorizedFolderRetentionCount = storedKeep > 0
+            ? min(max(storedKeep, 1), Self.maxExternalFolderRetentionCount)
+            : Self.defaultExternalFolderRetentionCount
         lastExternalSyncAt = defaults.object(forKey: Self.authorizedFolderLastSyncAtKey) as? Date
     }
 

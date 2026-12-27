@@ -509,7 +509,7 @@ private struct LocalBackupAuthorizedFolderCard: View {
 
                 HStack(spacing: 8) {
                     Menu {
-                        ForEach([3, 5, 10, 15], id: \.self) { count in
+                        ForEach([5, 12, 20, 30, 50], id: \.self) { count in
                             Button {
                                 service.authorizedFolderRetentionCount = count
                             } label: {

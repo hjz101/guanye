@@ -112,6 +112,7 @@ const state: {
         email: string;
         code: string;
         displayName: string;
+        inviteCode: string;
         turnstileToken?: string;
         hint: string | null;
         busy: boolean;
@@ -288,7 +289,7 @@ async function loadAll(): Promise<void> {
 }
 
 function openAuthModal(): void {
-  state.modal = { type: "auth", step: "email", email: "", code: "", displayName: "", hint: null, busy: false };
+  state.modal = { type: "auth", step: "email", email: "", code: "", displayName: "", inviteCode: "", hint: null, busy: false };
   render();
 }
 
@@ -753,13 +754,18 @@ function renderModal(): string {
           <div class="form-stack">
             ${
               state.config?.githubOAuthEnabled
-                ? `<a class="btn" style="justify-content:center;padding:10px 14px" href="/api/v1/auth/github">使用 GitHub 一键登录</a>`
+                ? `<a class="btn" id="auth-github-link" style="justify-content:center;padding:10px 14px" href="/api/v1/auth/github${m.inviteCode.trim() ? `?inviteCode=${encodeURIComponent(m.inviteCode.trim())}` : ""}">使用 GitHub 一键登录</a>`
                 : ""
             }
             <div class="field">
               <label>邮箱地址</label>
               <input id="auth-email" type="email" value="${esc(m.email)}" ${m.step === "verify" ? "disabled" : ""} placeholder="name@example.com" />
             </div>
+            ${
+              state.config?.inviteOnly && m.step === "email"
+                ? `<div class="field"><label>邀请码（新账号必填，管理员或已有账号可留空）</label><input id="auth-invite" value="${esc(m.inviteCode)}" autocomplete="off" placeholder="请输入站点邀请码" /></div>`
+                : ""
+            }
             ${
               m.step === "verify"
                 ? `<div class="field"><label>6 位数字验证码</label><input id="auth-code" value="${esc(m.code)}" maxlength="6" placeholder="123456" /></div>
@@ -1346,6 +1352,13 @@ function bindEvents(): void {
     (document.getElementById("auth-email") as HTMLInputElement | null)?.addEventListener("input", (e) => {
       m.email = (e.target as HTMLInputElement).value;
     });
+    (document.getElementById("auth-invite") as HTMLInputElement | null)?.addEventListener("input", (e) => {
+      m.inviteCode = (e.target as HTMLInputElement).value;
+      const ghLink = document.getElementById("auth-github-link") as HTMLAnchorElement | null;
+      if (ghLink) {
+        ghLink.href = `/api/v1/auth/github${m.inviteCode.trim() ? `?inviteCode=${encodeURIComponent(m.inviteCode.trim())}` : ""}`;
+      }
+    });
     (document.getElementById("auth-code") as HTMLInputElement | null)?.addEventListener("input", (e) => {
       m.code = (e.target as HTMLInputElement).value;
     });
@@ -1369,7 +1382,7 @@ function bindEvents(): void {
       m.hint = null;
       render();
       try {
-        const res = await hubApi.sendOtp(m.email, turnstileToken);
+        const res = await hubApi.sendOtp(m.email, turnstileToken, m.inviteCode);
         m.step = "verify";
         m.hint = res.devCode ? `${res.message}（验证码：${res.devCode}）` : res.message;
       } catch (e) {
@@ -1385,7 +1398,7 @@ function bindEvents(): void {
       m.hint = null;
       render();
       try {
-        const res = await hubApi.verifyOtp(m.email, m.code, m.displayName);
+        const res = await hubApi.verifyOtp(m.email, m.code, m.displayName, m.inviteCode);
         state.user = res.user;
         state.modal = null;
         state.banner = `欢迎回来，${res.user.displayName}`;

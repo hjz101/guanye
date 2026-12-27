@@ -12,6 +12,7 @@ struct ThemeHubAuthSheet: View {
     @State private var email = ""
     @State private var code = ""
     @State private var displayName = ""
+    @State private var inviteCode = ""
     @State private var step = 0 // 0 = email, 1 = verify
     @State private var busy = false
     @State private var hint: String?
@@ -42,6 +43,12 @@ struct ThemeHubAuthSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .disabled(step == 1)
+
+                        if step == 0 {
+                            TextField("邀请码（新账号邀请制填写，已有账号留空）", text: $inviteCode)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
 
                         if step == 1 {
                             TextField("6 位数字验证码", text: $code)
@@ -106,7 +113,7 @@ struct ThemeHubAuthSheet: View {
         hint = nil
         defer { busy = false }
         do {
-            hint = try await store.sendHubOTP(email: email, catalogURL: catalogURL)
+            hint = try await store.sendHubOTP(email: email, inviteCode: inviteCode, catalogURL: catalogURL)
             step = 1
         } catch {
             hint = error.localizedDescription
@@ -118,7 +125,7 @@ struct ThemeHubAuthSheet: View {
         hint = nil
         defer { busy = false }
         do {
-            let user = try await store.verifyHubOTP(email: email, code: code, displayName: displayName, catalogURL: catalogURL)
+            let user = try await store.verifyHubOTP(email: email, code: code, displayName: displayName, inviteCode: inviteCode, catalogURL: catalogURL)
             onAuthenticated(user)
             dismiss()
         } catch {

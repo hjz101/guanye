@@ -1127,3 +1127,77 @@ test("buildFullCloudNotesMarkdown exports >80 notes and >400-char bodies without
   assert.ok(md.includes(`${longExcerpt}#95`));
   assert.ok(md.includes(`${longBody}#95`));
 });
+
+test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes, and locks anonymous reports", async () => {
+  const { env, otps } = createMockEnv({
+    INVITE_CODE: "GUANYE-2026",
+    ADMIN_EMAILS: "owner@huaiju.xyz",
+  });
+
+  // 1. /api/v1/config exposes inviteOnly=true without leaking the secret
+  const cfgRes = await app.fetch(new Request("http://127.0.0.1:8787/api/v1/config"), env);
+  assert.equal(cfgRes.status, 200);
+  const cfgText = await cfgRes.text();
+  assert.equal(cfgText.includes("GUANYE-2026"), false);
+  const cfg = JSON.parse(cfgText) as { inviteOnly?: boolean };
+  assert.equal(cfg.inviteOnly, true);
+
+  // 2. Stranger without inviteCode -> 403 and no OTP inserted
+  const noCode = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.10" },
+      body: JSON.stringify({ email: "stranger@example.com" }),
+    }),
+    env
+  );
+  assert.equal(noCode.status, 403);
+  assert.equal(otps.length, 0);
+
+  // 3. Stranger with wrong inviteCode -> 403
+  const badCode = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.10" },
+      body: JSON.stringify({ email: "stranger@example.com", inviteCode: "WRONG-CODE" }),
+    }),
+    env
+  );
+  assert.equal(badCode.status, 403);
+  assert.equal(otps.length, 0);
+
+  // 4. Stranger with valid inviteCode -> 200
+  const okFriend = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.11" },
+      body: JSON.stringify({ email: "friend@example.com", inviteCode: "GUANYE-2026" }),
+    }),
+    env
+  );
+  assert.equal(okFriend.status, 200);
+  assert.equal(otps.length, 1);
+
+  // 5. Admin email bypasses inviteCode requirement -> 200
+  const okAdmin = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.12" },
+      body: JSON.stringify({ email: "owner@huaiju.xyz" }),
+    }),
+    env
+  );
+  assert.equal(okAdmin.status, 200);
+  assert.equal(otps.length, 2);
+
+  // 6. Anonymous theme report is blocked (401) in invite-only mode
+  const anonReport = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/themes/theme_1/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "spam test" }),
+    }),
+    env
+  );
+  assert.equal(anonReport.status, 401);
+});

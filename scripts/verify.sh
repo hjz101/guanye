@@ -23,7 +23,14 @@ print(max(candidates)[-1])
 verification_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/guanye-verify.XXXXXX")"
 printf 'Simulator: %s\nResults: %s\n' "$simulator_id" "$verification_dir/Tests.xcresult"
 xcodebuild -version
-xcodebuild test \
+# Build first with a generic destination so the simulator does not boot
+# (and compete for CPU) while the app and tests are still compiling.
+xcodebuild build-for-testing \
+  -project NovelReader.xcodeproj \
+  -scheme NovelReader \
+  -destination "generic/platform=iOS Simulator" \
+  "$@"
+xcodebuild test-without-building \
   -project NovelReader.xcodeproj \
   -scheme NovelReader \
   -destination "platform=iOS Simulator,id=$simulator_id" \

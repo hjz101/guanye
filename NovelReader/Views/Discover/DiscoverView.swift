@@ -200,14 +200,14 @@ struct DiscoverView: View {
             AnyView(discoverMainStage)
                 .sheet(isPresented: $showCategorySheet) {
                     if let source = activeSingleSource {
-                        categoryPickerSheet(for: source)
+                        AnyView(categoryPickerSheet(for: source))
                             .presentationDetents([.medium, .large])
                             .presentationDragIndicator(.visible)
                             .presentationCornerRadius(28)
                     }
                 }
                 .sheet(isPresented: $showSourceOrderSheet) {
-                    discoverSourceOrderSheet
+                    AnyView(discoverSourceOrderSheet)
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
                         .presentationCornerRadius(28)
@@ -216,7 +216,8 @@ struct DiscoverView: View {
     }
 
     private var discoverMainStage: some View {
-        discoverScrollCanvas
+        // iOS 1 MB stack guard: breaks swift_getTypeByMangledName generic nesting depth on real devices.
+        AnyView(discoverScrollCanvas)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
                 activeFilterTask?.cancel()

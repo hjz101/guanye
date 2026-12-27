@@ -107,7 +107,8 @@ struct VideoPlayerView: View {
 
 
     var body: some View {
-        ZStack {
+        // iOS 1 MB stack guard: separates player ZStack from 20+ outer animation/sheet modifiers.
+        AnyView(ZStack {
             AppSkinPalette.media.canvas.ignoresSafeArea()
 
             // 1. Native Vertical-Swipe 3-Slot AVPlayerLayer Feed
@@ -366,7 +367,7 @@ struct VideoPlayerView: View {
                 }
                 .zIndex(40)
             }
-        }
+        })
         .animation(AppMotion.snappy, value: showEpisodesSheet)
         .animation(AppMotion.snappy, value: showHUD)
         .animation(AppMotion.snappy, value: isCleanScreen)
@@ -409,7 +410,7 @@ struct VideoPlayerView: View {
             get: { showEpisodesSheet && !(horizontalSizeClass == .regular || isLandscapeFullscreen) },
             set: { if !$0 { showEpisodesSheet = false } }
         )) {
-            episodesDrawerSheet
+            AnyView(episodesDrawerSheet)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -419,7 +420,7 @@ struct VideoPlayerView: View {
             }
         }
         .sheet(isPresented: $showSkipConfigSheet) {
-            skipIntroOutroSheet
+            AnyView(skipIntroOutroSheet)
                 .presentationDetents([.height(310)])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)

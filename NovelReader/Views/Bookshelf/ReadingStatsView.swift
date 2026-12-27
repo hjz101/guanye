@@ -157,7 +157,8 @@ struct ReadingStatsView: View {
         let recentBooks = metrics.recentBooks
         let calendarDiaryOn = widgetStore.isBuiltInOnBoard(.calendarDiary)
 
-        ZStack {
+        // iOS 1 MB stack guard: separates inner ZStack from outer sheet/toolbar modifier chain.
+        AnyView(ZStack {
             StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
                 ScrollView {
@@ -258,7 +259,7 @@ struct ReadingStatsView: View {
             }
             .trackDockScrollCollapse()
             .tabForegroundEntrance(for: .journal, enabled: isRootTab)
-        }
+        })
         .navigationTitle("阅读手帐")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(isRootTab ? .hidden : .visible, for: .navigationBar)

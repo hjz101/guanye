@@ -151,7 +151,8 @@ struct BookAIArchiveDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
+        // iOS 1 MB stack guard: separates ScrollView content from outer toolbar/sheet chain.
+        AnyView(ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 BookAIArchiveHeaderCard(
                     book: book,
@@ -194,7 +195,7 @@ struct BookAIArchiveDetailView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 32)
-        }
+        })
         .studyCanvas(palette)
         .navigationTitle(book.title)
         .navigationBarTitleDisplayMode(.inline)

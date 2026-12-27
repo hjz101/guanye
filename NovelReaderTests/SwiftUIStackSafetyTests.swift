@@ -87,7 +87,8 @@ struct SwiftUIStackSafetyTests {
             ("MangaPanelExcerptSheet", MemoryLayout<MangaPanelExcerptSheet.Body>.size),
             ("VideoPlayerView", MemoryLayout<VideoPlayerView.Body>.size),
             ("DramaHighlightAndDanmakuSheet", MemoryLayout<DramaHighlightAndDanmakuSheet.Body>.size),
-            ("DiagnosticLogsView", MemoryLayout<DiagnosticLogsView.Body>.size)
+            ("DiagnosticLogsView", MemoryLayout<DiagnosticLogsView.Body>.size),
+            ("SwiftDataStoreRecoveryView", MemoryLayout<SwiftDataStoreRecoveryView.Body>.size)
         ]
 
         for (name, bytes) in sizes.sorted(by: { $0.1 > $1.1 }) {
@@ -101,19 +102,93 @@ struct SwiftUIStackSafetyTests {
         }
     }
 
-    @Test("SettingsView and ReaderSettingsSheet mount and lay out cleanly in UIHostingController")
+    @Test("Major SwiftUI screens keep generic type nesting depth below iOS 1 MB decodeMangledType limit")
+    @MainActor
+    func measureMajorViewGenericNestingDepths() {
+        func maxGenericDepth(of type: Any.Type) -> Int {
+            let desc = String(reflecting: type)
+            var current = 0
+            var maximum = 0
+            for ch in desc {
+                if ch == "<" {
+                    current += 1
+                    if current > maximum { maximum = current }
+                } else if ch == ">" {
+                    current = max(0, current - 1)
+                }
+            }
+            return maximum
+        }
+
+        let depths: [(String, Int)] = [
+            ("MainTabView", maxGenericDepth(of: MainTabView.Body.self)),
+            ("BookshelfView", maxGenericDepth(of: BookshelfView.Body.self)),
+            ("DiscoverView", maxGenericDepth(of: DiscoverView.Body.self)),
+            ("ReadingStatsView", maxGenericDepth(of: ReadingStatsView.Body.self)),
+            ("SettingsView", maxGenericDepth(of: SettingsView.Body.self)),
+            ("ReaderView", maxGenericDepth(of: ReaderView.Body.self)),
+            ("BookDetailView", maxGenericDepth(of: BookDetailView.Body.self)),
+            ("BookAIArchiveDetailView", maxGenericDepth(of: BookAIArchiveDetailView.Body.self)),
+            ("VideoPlayerView", maxGenericDepth(of: VideoPlayerView.Body.self)),
+            ("SwiftDataStoreRecoveryView", maxGenericDepth(of: SwiftDataStoreRecoveryView.Body.self))
+        ]
+        for (name, depth) in depths {
+            #expect(depth <= 35, "\(name).Body generic depth \(depth) exceeds 35, risking swift_getTypeByMangledName stack overflow on iOS 1 MB stack")
+        }
+    }
+
+    @Test("Root tabs (Bookshelf with books, Discover, ReadingStats, Settings) mount and lay out cleanly")
     @MainActor
     func settingsViewsMountCleanly() throws {
-        let schema = Schema([
-            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
-            ReplaceRule.self, ReadingSession.self, LocalReaderNote.self,
-            PendingTXTRecovery.self, BookCharacterEntry.self
-        ])
+        let schema = NovelReaderApp.appSchema
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(title: "绍宋", author: "榴弹怕水", sourceType: .localTXT, currentChapterIndex: 10)
+        container.mainContext.insert(book)
+        try container.mainContext.save()
+
         let settings = ReaderSettingsStore()
         let apiConfig = CustomAPIConfigStore()
         let themeManager = ThemeManager.shared
         let ttsPlayer = TTSPlayer()
+
+        let bookshelfHost = UIHostingController(
+            rootView: BookshelfView()
+                .environment(settings)
+                .environment(apiConfig)
+                .environment(themeManager)
+                .environment(ttsPlayer)
+                .modelContainer(container)
+        )
+        bookshelfHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        bookshelfHost.view.setNeedsLayout()
+        bookshelfHost.view.layoutIfNeeded()
+        #expect(bookshelfHost.view.bounds.width == 390)
+
+        let discoverHost = UIHostingController(
+            rootView: DiscoverView()
+                .environment(settings)
+                .environment(apiConfig)
+                .environment(themeManager)
+                .environment(ttsPlayer)
+                .modelContainer(container)
+        )
+        discoverHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        discoverHost.view.setNeedsLayout()
+        discoverHost.view.layoutIfNeeded()
+        #expect(discoverHost.view.bounds.width == 390)
+
+        let statsHost = UIHostingController(
+            rootView: ReadingStatsView(isRootTab: true)
+                .environment(settings)
+                .environment(apiConfig)
+                .environment(themeManager)
+                .environment(ttsPlayer)
+                .modelContainer(container)
+        )
+        statsHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        statsHost.view.setNeedsLayout()
+        statsHost.view.layoutIfNeeded()
+        #expect(statsHost.view.bounds.width == 390)
 
         let settingsHost = UIHostingController(
             rootView: SettingsView()

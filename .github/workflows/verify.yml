@@ -33,8 +33,26 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      - name: Cache DerivedData
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Developer/Xcode/DerivedData
+            ~/Library/Caches/org.swift.swiftpm
+          key: deriveddata-${{ hashFiles('**/Package.resolved', 'NovelReader.xcodeproj/project.pbxproj') }}-${{ github.sha }}
+          restore-keys: |
+            deriveddata-${{ hashFiles('**/Package.resolved', 'NovelReader.xcodeproj/project.pbxproj') }}-
+            deriveddata-
       - name: Build app and run tests
         run: ./scripts/verify.sh COMPILER_INDEX_STORE_ENABLE=NO
+      - name: Save DerivedData cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Developer/Xcode/DerivedData
+            ~/Library/Caches/org.swift.swiftpm
+          key: deriveddata-${{ hashFiles('**/Package.resolved', 'NovelReader.xcodeproj/project.pbxproj') }}-${{ github.sha }}
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v6

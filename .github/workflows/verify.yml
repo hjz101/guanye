@@ -44,7 +44,7 @@ jobs:
             deriveddata-${{ hashFiles('**/Package.resolved', 'NovelReader.xcodeproj/project.pbxproj') }}-
             deriveddata-
       - name: Build app and run tests
-        run: ./scripts/verify.sh COMPILER_INDEX_STORE_ENABLE=NO
+        run: ./scripts/verify.sh COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES
       - name: Save DerivedData cache
         if: always()
         uses: actions/cache/save@v4

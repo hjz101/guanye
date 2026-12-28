@@ -29,6 +29,7 @@ xcodebuild build-for-testing \
   -project NovelReader.xcodeproj \
   -scheme NovelReader \
   -destination "generic/platform=iOS Simulator" \
+  ARCHS="$(uname -m)" \
   "$@"
 xcodebuild test-without-building \
   -project NovelReader.xcodeproj \

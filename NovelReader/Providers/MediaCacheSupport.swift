@@ -37,21 +37,20 @@ private final class MediaWaiter<Value: Sendable>: @unchecked Sendable {
     var isFinished: Bool { lock.withLock { result != nil } }
 
     func install(_ continuation: CheckedContinuation<Value, Error>) {
-        let result = lock.withLock { () -> Result<Value, Error>? in
-            if let result { return result }
-            self.continuation = continuation
-            return nil as Result<Value, Error>?
-        }
+        lock.lock()
+        let result = self.result
+        if result == nil { self.continuation = continuation }
+        lock.unlock()
         if let result { continuation.resume(with: result) }
     }
 
     func finish(_ result: Result<Value, Error>) {
-        let continuation = lock.withLock {
-            guard self.result == nil else { return nil as CheckedContinuation<Value, Error>? }
-            self.result = result
-            defer { self.continuation = nil }
-            return self.continuation
-        }
+        lock.lock()
+        guard self.result == nil else { lock.unlock(); return }
+        self.result = result
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
         continuation?.resume(with: result)
     }
 }

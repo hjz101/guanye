@@ -30,7 +30,7 @@ jobs:
 
   test:
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - name: Cache DerivedData

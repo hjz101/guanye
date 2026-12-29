@@ -439,8 +439,19 @@ extension DiscoverView {
         focusedLoadGeneration = UUID()
         focusedKind = kind
         focusedPage = 1
+        focusedHasMore = true
+        focusedError = nil
         focusedLoadTask = Task {
             await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: false)
+        }
+    }
+
+    func loadNextFocusedPage(kind: LegadoExploreKind, source: LegadoBookSource) {
+        guard !isLoadingFocused, focusedHasMore else { return }
+        let nextPage = focusedPage + 1
+        focusedLoadTask?.cancel()
+        focusedLoadTask = Task {
+            await loadFocusedBooks(kind: kind, source: source, page: nextPage, append: true, forceRefresh: true)
         }
     }
 
@@ -460,7 +471,9 @@ extension DiscoverView {
         if !append && !forceRefresh,
            cache.isFreshBooks(forKey: key, interval: settings.discoverRefreshInterval),
            let cached = cache.booksByKey[key], !cached.isEmpty {
-            focusedBooks = cached
+            focusedBooks = Self.mergeUniqueBooks(existing: [], incoming: cached).merged
+            focusedPage = 1
+            focusedHasMore = true
             focusedError = nil
             isLoadingFocused = false
             return
@@ -468,7 +481,10 @@ extension DiscoverView {
 
         isLoadingFocused = true
         focusedError = nil
-        if !append { focusedBooks = [] }
+        if !append {
+            focusedBooks = []
+            focusedHasMore = true
+        }
         defer {
             if loadGeneration == generation && focusedLoadGeneration == focusedGen {
                 isLoadingFocused = false
@@ -482,11 +498,20 @@ extension DiscoverView {
                   focusedLoadGeneration == focusedGen,
                   focusedKind?.id == kind.id else { return }
             if append {
-                let existing = Set(focusedBooks.map(\.id))
-                focusedBooks.append(contentsOf: fetched.filter { !existing.contains($0.id) })
+                let result = Self.mergeUniqueBooks(existing: focusedBooks, incoming: fetched)
+                if result.addedCount > 0 {
+                    focusedBooks = result.merged
+                    focusedPage = page
+                    focusedHasMore = true
+                } else {
+                    focusedHasMore = false
+                }
             } else {
-                focusedBooks = fetched
-                if !fetched.isEmpty { cache.storeBooks(fetched, forKey: key) }
+                let result = Self.mergeUniqueBooks(existing: [], incoming: fetched)
+                focusedBooks = result.merged
+                focusedPage = page
+                focusedHasMore = !result.merged.isEmpty
+                if !result.merged.isEmpty { cache.storeBooks(result.merged, forKey: key) }
             }
         } catch where Self.isCancellationError(error) {
             return
@@ -524,18 +549,45 @@ extension DiscoverView {
 
     // MARK: - Helpers
 
+    static func mergeUniqueBooks(
+        existing: [SearchBookResult],
+        incoming: [SearchBookResult]
+    ) -> (merged: [SearchBookResult], addedCount: Int) {
+        var seen = Set<String>(existing.map(\.id))
+        var merged = existing
+        var addedCount = 0
+        for item in incoming {
+            if seen.insert(item.id).inserted {
+                merged.append(item)
+                addedCount += 1
+            }
+        }
+        return (merged, addedCount)
+    }
+
     static func isSettingsActionKind(_ kind: LegadoExploreKind) -> Bool {
         if kind.isSelectFilter || kind.isActionButton || kind.isTextInput { return true }
-        let u = kind.url
-        let t = kind.title
-        return u.contains("setVariable")
+        let u = kind.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = kind.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.contains("setVariable")
             || u.contains("putVariable")
             || u.contains("refreshExplore")
             || u.contains("startBrowser")
-            || u.contains("longToast")
-            || t.contains("个人中心")
-            || t.hasPrefix("登录")
-            || t.hasPrefix("登陆")
+            || u.contains("longToast") {
+            return true
+        }
+        // Real bookshelf endpoints (e.g. "番茄个人中心" -> /bookshelf, "大灰狼个人中心" -> /get_book_shelf)
+        // must remain in Discover shelves; only treat "个人中心" as an action when it has no HTTP/template URL.
+        let lowerURL = u.lowercased()
+        let isBookListEndpoint = !u.isEmpty && !isPureJSActionURL(u) && (
+            lowerURL.hasPrefix("http://")
+                || lowerURL.hasPrefix("https://")
+                || u.contains("}}/")
+        )
+        if t.contains("个人中心") {
+            return !isBookListEndpoint
+        }
+        return t.hasPrefix("登录") || t.hasPrefix("登陆")
     }
 
     static func isPureJSActionURL(_ rawURL: String) -> Bool {

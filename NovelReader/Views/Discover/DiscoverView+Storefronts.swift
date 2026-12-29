@@ -671,20 +671,55 @@ extension DiscoverView {
             }
             .padding(.horizontal, 18)
 
-            Button {
-                focusedPage += 1
-                Task { await loadFocusedBooks(kind: kind, source: source, page: focusedPage, append: true, forceRefresh: true) }
-            } label: {
-                HStack(spacing: 8) {
-                    if isLoadingFocused { ProgressView() }
-                    Text(isLoadingFocused ? "加载中..." : "加载下一页（第 \(focusedPage + 1) 页）")
+            if let err = focusedError {
+                HStack(spacing: 10) {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(palette.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("重试") {
+                        loadNextFocusedPage(kind: kind, source: source)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(minWidth: 44, minHeight: 44)
                 }
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(
+                    palette.cardSurface.opacity(palette.hasCustomWallpaper ? 0.88 : 1.0),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
+                )
+                .padding(.horizontal, 18)
             }
-            .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
-            .disabled(isLoadingFocused)
-            .adaptiveCenteredContent(maxWidth: 420)
-            .padding(.horizontal, 18)
+
+            if focusedHasMore {
+                Button {
+                    loadNextFocusedPage(kind: kind, source: source)
+                } label: {
+                    HStack(spacing: 8) {
+                        if isLoadingFocused { ProgressView() }
+                        Text(isLoadingFocused ? "加载中..." : "加载下一页（第 \(focusedPage + 1) 页）")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(StudyPrimaryPillButtonStyle(palette: palette))
+                .disabled(isLoadingFocused)
+                .adaptiveCenteredContent(maxWidth: 420)
+                .padding(.horizontal, 18)
+            } else {
+                Text("已加载全部（共 \(focusedBooks.count) 本）")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 18)
+            }
         }
     }
 

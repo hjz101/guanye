@@ -87,6 +87,7 @@ struct DiscoverView: View {
     @State var focusedKind: LegadoExploreKind?
     @State var focusedBooks: [SearchBookResult] = []
     @State var focusedPage = 1
+    @State var focusedHasMore = true
     @State var isLoadingFocused = false
     @State var focusedError: String?
 
@@ -292,7 +293,7 @@ struct DiscoverView: View {
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, 34)
+                .padding(.bottom, 104)
                 .adaptiveCenteredContent(maxWidth: 960)
             }
             .trackDockScrollCollapse()

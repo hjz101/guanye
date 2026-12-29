@@ -821,6 +821,130 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertEqual(rgb(atTopRow: 12), [0, 0, 255])    // band 3
         XCTAssertEqual(rgb(atTopRow: 14), [0, 0, 255])    // band 3 bottom
     }
+
+    func testDiscoverPersonalBookshelfAndFocusedPaginationDeduplication() async throws {
+        // 1. Personal bookshelf endpoints with real HTTP URLs (大灰狼: 番茄个人中心 / 大灰狼个人中心)
+        //    stay in Discover `rankingKinds`, while login/JS-action/empty 个人中心 stay filtered as settings actions.
+        let kinds: [LegadoExploreKind] = [
+            LegadoExploreKind(id: "dhl", title: "大灰狼个人中心", url: #"https://v5.langge.uk/get_book_shelf,{"headers":{"cookie":"k=v"}}"#, isHeader: false),
+            LegadoExploreKind(id: "fq", title: "番茄个人中心", url: "https://v5.langge.uk/bookshelf?page={{page}}&ssionid=abc", isHeader: false),
+            LegadoExploreKind(id: "ungrouped", title: "未分组", url: #"https://v5.langge.uk/bookshelf,{"method":"POST","body":{"book_ids":["1","2"],"page":"{{page}}"}}"#, isHeader: false),
+            LegadoExploreKind(id: "login_fq", title: "登录番茄", url: #"{{java.startBrowser("https://fanqienovel.com/","番茄登录");}}"#, isHeader: false),
+            LegadoExploreKind(id: "empty_center", title: "个人中心", url: "", isHeader: false),
+            LegadoExploreKind(id: "js_center", title: "个人中心", url: "{{java.longToast('hi')}}", isHeader: false)
+        ]
+
+        let ranked = await MainActor.run { DiscoverView.rankingKinds(in: kinds) }
+        XCTAssertEqual(ranked.map(\.title), ["大灰狼个人中心", "番茄个人中心", "未分组"])
+        let emptyIsAction = await MainActor.run { DiscoverView.isSettingsActionKind(kinds[4]) }
+        let jsIsAction = await MainActor.run { DiscoverView.isSettingsActionKind(kinds[5]) }
+        let loginIsAction = await MainActor.run { DiscoverView.isSettingsActionKind(kinds[3]) }
+        XCTAssertTrue(emptyIsAction)
+        XCTAssertTrue(jsIsAction)
+        XCTAssertTrue(loginIsAction)
+
+        // 2. Full `LegadoProvider.explore(urlSpec:page:)` POST JSON bookshelf pagination expands `{{page}}` to `"2"`
+        //    and sets `application/json` automatically.
+        BookshelfPostMockURLProtocol.reset()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BookshelfPostMockURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let dummySource = LegadoBookSource(
+            bookSourceUrl: "https://bookshelf.dhl.test",
+            bookSourceName: "大灰狼",
+            ruleExplore: LegadoRuleSearch(bookList: "$.data", name: "$.book_name", author: "$.author", bookUrl: "$.book_id")
+        )
+        let rawSpec = #"https://bookshelf.dhl.test/bookshelf,{"method":"POST","body":{"book_ids":["7123","7456"],"page":"{{page}}"}}"#
+        let booksP2 = try await LegadoProvider(source: dummySource, session: mockSession).explore(urlSpec: rawSpec, page: 2)
+        XCTAssertEqual(booksP2.map(\.title), ["第2页书"])
+        let captured = try XCTUnwrap(BookshelfPostMockURLProtocol.lastBodyData)
+        let bodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: captured) as? [String: Any])
+        XCTAssertEqual(bodyJSON["page"] as? String, "2")
+        XCTAssertEqual(bodyJSON["book_ids"] as? [String], ["7123", "7456"])
+        XCTAssertEqual(BookshelfPostMockURLProtocol.lastMethod, "POST")
+        XCTAssertTrue(BookshelfPostMockURLProtocol.lastContentType?.lowercased().contains("application/json") == true)
+
+        // 3. `mergeUniqueBooks` deduplicates both within-page and cross-page items and signals exhaustion (`addedCount == 0`)
+        func makeBook(_ id: String) -> SearchBookResult {
+            SearchBookResult(
+                id: id, title: "Book \(id)", author: "A", intro: "", coverURL: nil,
+                bookURL: "https://example.com/\(id)", tocURL: "https://example.com/\(id)",
+                latestChapter: nil, sourceName: "大灰狼", sourceIdentifier: "https://v5.langge.uk",
+                sourceType: .legadoSource
+            )
+        }
+        let page1 = await MainActor.run {
+            DiscoverView.mergeUniqueBooks(existing: [], incoming: [makeBook("1"), makeBook("2"), makeBook("1")])
+        }
+        XCTAssertEqual(page1.merged.map(\.id), ["1", "2"])
+        XCTAssertEqual(page1.addedCount, 2)
+
+        let page2 = await MainActor.run {
+            DiscoverView.mergeUniqueBooks(existing: page1.merged, incoming: [makeBook("2"), makeBook("3"), makeBook("3")])
+        }
+        XCTAssertEqual(page2.merged.map(\.id), ["1", "2", "3"])
+        XCTAssertEqual(page2.addedCount, 1)
+
+        let page3Exhausted = await MainActor.run {
+            DiscoverView.mergeUniqueBooks(existing: page2.merged, incoming: [makeBook("1"), makeBook("3")])
+        }
+        XCTAssertEqual(page3Exhausted.merged.map(\.id), ["1", "2", "3"])
+        XCTAssertEqual(page3Exhausted.addedCount, 0)
+    }
+}
+
+private final class BookshelfPostMockURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var _lastBodyData: Data?
+    private nonisolated(unsafe) static var _lastMethod: String?
+    private nonisolated(unsafe) static var _lastContentType: String?
+
+    static var lastBodyData: Data? { lock.withLock { _lastBodyData } }
+    static var lastMethod: String? { lock.withLock { _lastMethod } }
+    static var lastContentType: String? { lock.withLock { _lastContentType } }
+
+    static func reset() {
+        lock.withLock {
+            _lastBodyData = nil
+            _lastMethod = nil
+            _lastContentType = nil
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "bookshelf.dhl.test"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        var bodyData = request.httpBody
+        if bodyData == nil, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var collected = Data()
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buf, maxLength: buf.count)
+                if n <= 0 { break }
+                collected.append(buf, count: n)
+            }
+            bodyData = collected
+        }
+        Self.lock.withLock {
+            Self._lastBodyData = bodyData
+            Self._lastMethod = request.httpMethod
+            Self._lastContentType = request.value(forHTTPHeaderField: "Content-Type")
+        }
+        let payload = #"{"data":[{"book_id":"b2","book_name":"第2页书","author":"作者"}]}"#
+        let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class JMMockURLProtocol: URLProtocol {

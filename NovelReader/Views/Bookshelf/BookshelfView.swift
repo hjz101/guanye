@@ -464,7 +464,7 @@ struct BookshelfView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
-            .padding(.bottom, 32)
+            .padding(.bottom, 48)
         }
         .trackDockScrollCollapse()
         .animation(AppMotion.snappy, value: isRadarVisible)

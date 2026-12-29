@@ -503,6 +503,22 @@ extension View {
             }
         }
     }
+
+    /// Lightweight non-glass card surface for tall/dynamically growing `LazyVStack` / `LazyVGrid`
+    /// containers and dense 200+ item lists: avoids native `.glassEffect` backdrop size caps and
+    /// scroll stalls under custom wallpapers while strictly honoring `AppSkinPalette`.
+    func lightweightStudySurface(
+        _ palette: AppSkinPalette,
+        cornerRadius: CGFloat? = nil
+    ) -> some View {
+        let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
+        let shape = RoundedRectangle(cornerRadius: baseRadius, style: .continuous)
+        return self.background {
+            shape
+                .fill(palette.cardSurface.opacity(palette.hasCustomWallpaper ? 0.88 : 1.0))
+                .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
+        }
+    }
 }
 
 /// Hosts card ornaments strictly BEHIND card text & buttons while supporting 3 display modes:

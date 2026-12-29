@@ -207,7 +207,7 @@ struct TXTTOCRepairView: View {
             if !preview.canApply { Text("全部疑难项明确定位后可应用。没有记录会被删除。")
                     .font(.caption).foregroundStyle(palette.inkSecondary) }
         }
-        .padding(18).studyCard(palette)
+        .padding(18).lightweightStudySurface(palette)
     }
 
     private func scan() {
@@ -540,7 +540,7 @@ private struct TXTManualChapterEditorPanel: View {
             }
         }
         .padding(18)
-        .studyCard(palette)
+        .lightweightStudySurface(palette)
         .sheet(item: $splitTarget) { item in
             TXTChapterSplitPickerSheet(
                 book: book,

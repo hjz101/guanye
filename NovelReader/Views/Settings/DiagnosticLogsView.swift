@@ -1014,7 +1014,7 @@ struct DiagnosticLogsView: View {
             entry.level == .error ? Color.red.opacity(palette.isDarkAppearance ? 0.12 : 0.05) : Color.clear,
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .studyCard(palette, cornerRadius: 14, showOrnament: false)
+        .lightweightStudySurface(palette, cornerRadius: 14)
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(highlighted ? palette.accent : Color.clear, lineWidth: highlighted ? 1.5 : 0)

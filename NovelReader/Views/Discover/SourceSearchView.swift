@@ -382,7 +382,7 @@ struct SourceSearchView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 48)
                     .adaptiveCenteredContent(maxWidth: 920)
                     .animation(AppMotion.snappy, value: selectedMediaCategory)
                     .animation(AppMotion.snappy, value: scope)

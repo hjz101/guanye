@@ -727,7 +727,7 @@ private struct CoverCandidateSearchSection: View {
                     }
                 }
                 .padding(12)
-                .studyCard(palette, cornerRadius: 16)
+                .lightweightStudySurface(palette, cornerRadius: 16)
             }
         }
     }

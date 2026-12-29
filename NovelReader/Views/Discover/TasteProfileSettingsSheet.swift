@@ -514,7 +514,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(lightweightSurface(cornerRadius: 18))
+                            .lightweightStudySurface(palette, cornerRadius: 18)
                         }
                         .buttonStyle(.plain)
                         .ipadHoverLift()
@@ -550,7 +550,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
-                .background(lightweightSurface(cornerRadius: 20))
+                .lightweightStudySurface(palette, cornerRadius: 20)
             }
 
             if !split.blocked.isEmpty {
@@ -598,7 +598,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
-                    .background(lightweightSurface(cornerRadius: 20))
+                    .lightweightStudySurface(palette, cornerRadius: 20)
                 }
             }
         }
@@ -609,16 +609,6 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                 containerWidth = newWidth
             }
         }
-    }
-
-    /// Lightweight non-glass surface for dynamically growing `LazyVStack` / `LazyVGrid` feeds:
-    /// avoids applying native `.glassEffect` to multi-thousand-pixel lazy containers (which stalls scrolling on pagination).
-    private func lightweightSurface(cornerRadius: CGFloat) -> some View {
-        let radius = palette.scaledCornerRadius(base: cornerRadius)
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return shape
-            .fill(palette.cardSurface.opacity(palette.hasCustomWallpaper ? 0.88 : 1.0))
-            .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
     }
 }
 

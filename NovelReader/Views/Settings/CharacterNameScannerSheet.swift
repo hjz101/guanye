@@ -208,7 +208,7 @@ struct CharacterNameScannerSheet: View {
             }
         }
         .padding(14)
-        .studyCard(palette, cornerRadius: 16)
+        .lightweightStudySurface(palette, cornerRadius: 16)
     }
 
     private var optionsCard: some View {

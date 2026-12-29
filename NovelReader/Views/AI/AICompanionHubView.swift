@@ -449,7 +449,7 @@ struct AICompanionHubView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
-            .padding(.bottom, 28)
+            .padding(.bottom, 48)
         }
         .trackDockScrollCollapse()
     }

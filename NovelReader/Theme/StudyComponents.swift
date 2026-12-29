@@ -505,18 +505,58 @@ extension View {
     }
 
     /// Lightweight non-glass card surface for tall/dynamically growing `LazyVStack` / `LazyVGrid`
-    /// containers and dense 200+ item lists: avoids native `.glassEffect` backdrop size caps and
-    /// scroll stalls under custom wallpapers while strictly honoring `AppSkinPalette`.
+    /// containers and dense 200+ item lists: preserves custom theme tint, opacity, corner radius,
+    /// border, and specular rim while intentionally omitting native `.glassEffect`, nine-slice/bg
+    /// images, and `GeometryReader` ornaments so pagination and scrolling stay 120Hz stall-free.
     func lightweightStudySurface(
         _ palette: AppSkinPalette,
-        cornerRadius: CGFloat? = nil
+        cornerRadius: CGFloat? = nil,
+        elevated: Bool = false
     ) -> some View {
         let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
-        let shape = RoundedRectangle(cornerRadius: baseRadius, style: .continuous)
+        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
+        let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
+        let clampedOpacity = min(max(compiled.effectiveOpacity, 0.0), 1.0)
+        let isWallpaperGlass = palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid
+        let fillAlpha: Double = {
+            guard isWallpaperGlass else { return clampedOpacity }
+            if palette.glassMaterialStyle == .clear && clampedOpacity < 0.45 {
+                return clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
+            }
+            return min(max(clampedOpacity * 0.88, 0.18), 0.94)
+        }()
+        let borderColor: Color = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderColor : palette.cardBorder
+        let borderWidth: CGFloat = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderWidth : (isWallpaperGlass ? max(palette.cardBorderWidth, 0.5) : 0)
+
         return self.background {
-            shape
-                .fill(palette.cardSurface.opacity(palette.hasCustomWallpaper ? 0.88 : 1.0))
-                .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth))
+            ZStack {
+                if fillAlpha > 0.004 {
+                    shape.fill(surfaceBase.opacity(fillAlpha))
+                }
+                if palette.specularHighlightEnabled && isWallpaperGlass {
+                    let topAlpha = palette.isDarkAppearance
+                        ? palette.specularRimIntensity * 0.72
+                        : min(palette.specularRimIntensity * 1.45, 0.60)
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(topAlpha),
+                                Color.white.opacity(topAlpha * 0.15),
+                                .clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                }
+                if borderWidth > 0 {
+                    shape.strokeBorder(borderColor, lineWidth: borderWidth)
+                }
+            }
+            .allowsHitTesting(false)
         }
     }
 }

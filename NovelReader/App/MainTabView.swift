@@ -199,6 +199,7 @@ struct MainTabView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
@@ -219,6 +220,8 @@ struct MainTabView: View {
     @State private var selectedTab: RootTab = .bookshelf
     @State private var lastPrimaryTab: RootTab = .bookshelf
     @State private var visitedTabs: Set<RootTab> = [.bookshelf]
+    @State private var tabArrivalTokens: [RootTab: Int] = [:]
+    @State private var tabArrivalDirection: [RootTab: CGFloat] = [:]
     @State private var externalSearchKeyword = ""
     @State private var searchSubmitToken = UUID()
     @State private var searchFocusToken = UUID()
@@ -752,10 +755,13 @@ struct MainTabView: View {
 
     private func selectTab(_ newTab: RootTab) {
         guard newTab != selectedTab else { return }
+        let dir = Self.transitionDirection(from: selectedTab, to: newTab)
         visitedTabs.insert(newTab)
         if newTab != .search {
             lastPrimaryTab = newTab
         }
+        tabArrivalDirection[newTab] = dir
+        tabArrivalTokens[newTab, default: 0] &+= 1
         selectedTab = newTab
         dockVisibility.resetScroll()
     }
@@ -782,9 +788,15 @@ struct MainTabView: View {
             }
 
             ZStack {
-                palette.canvasTop
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
+                Group {
+                    if palette.hasCustomWallpaper {
+                        StudyCanvasBackgroundView(palette: palette)
+                    } else {
+                        palette.canvasTop
+                    }
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
                 tabRootPage(for: .bookshelf, active: selectedTab == .bookshelf, barrierKey: 0) {
                     BookshelfView()
@@ -1187,10 +1199,28 @@ struct MainTabView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         if active || visitedTabs.contains(tab) {
+            let arrivalToken = reduceMotion ? 0 : (tabArrivalTokens[tab] ?? 0)
+            let arrivalDir = tabArrivalDirection[tab] ?? 0
+            // Pure-GPU arrival transform outside `TabContentBarrier`:
+            // - Zero child subtree diffing (`TabContentBarrier.equatable()` stays intact)
+            // - No `opacity` animation on the active tab (avoids whole-screen offscreen compositing)
+            // - Only the newly-selected tab's token increments; the 5 inactive tabs never animate.
             TabContentBarrier(key: barrierKey, content: content())
                 .equatable()
                 .environment(\.dockOwnerTab, tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .keyframeAnimator(initialValue: CGSize.zero, trigger: arrivalToken) { view, offset in
+                    view.offset(x: offset.width, y: offset.height)
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        MoveKeyframe(
+                            arrivalToken == 0
+                                ? .zero
+                                : CGSize(width: arrivalDir * 8, height: arrivalDir == 0 ? 6 : 0)
+                        )
+                        SpringKeyframe(.zero, duration: 0.20, spring: .snappy(duration: 0.20, extraBounce: 0.0))
+                    }
+                }
                 .opacity(active ? 1 : 0)
                 .allowsHitTesting(active)
                 .accessibilityHidden(!active)
@@ -1215,9 +1245,11 @@ private struct FloatingMorphTabDock: View {
     let palette: AppSkinPalette
     let onSelectSearch: () -> Void
     @Namespace private var dockNamespace
+    @State private var bounceCountByTab: [MainTabView.RootTab: Int] = [:]
 
-    private func triggerTabFeedback() {
+    private func triggerTabFeedback(for tab: MainTabView.RootTab) {
         AppHaptics.soft(intensity: 0.45)
+        bounceCountByTab[tab, default: 0] &+= 1
     }
 
     var body: some View {
@@ -1241,19 +1273,20 @@ private struct FloatingMorphTabDock: View {
                                 dockVisibility.setCollapsed(false)
                             }
                             if selectedTab != tab {
-                                triggerTabFeedback()
+                                triggerTabFeedback(for: tab)
                             }
                             selectedTab = tab
                         } label: {
                             Group {
                                 if collapsed {
                                     HStack(spacing: 7) {
-                                        ThemeSlotIconView(
+                                        DockBounceIcon(
                                             slot: tab.iconSlot,
                                             size: 20,
                                             weight: .semibold,
                                             customImageSize: 26,
-                                            isSelected: isSelected
+                                            isSelected: isSelected,
+                                            bounceTrigger: bounceCountByTab[tab] ?? 0
                                         )
                                         Text(tab.title)
                                             .font(.caption.weight(.semibold))
@@ -1263,12 +1296,13 @@ private struct FloatingMorphTabDock: View {
                                     .frame(height: 50)
                                 } else {
                                     VStack(spacing: 2) {
-                                        ThemeSlotIconView(
+                                        DockBounceIcon(
                                             slot: tab.iconSlot,
                                             size: iconSize,
                                             weight: isSelected ? .semibold : .medium,
                                             customImageSize: customIconSize,
-                                            isSelected: isSelected
+                                            isSelected: isSelected,
+                                            bounceTrigger: bounceCountByTab[tab] ?? 0
                                         )
                                         .frame(height: 25)
                                         Text(tab.title)
@@ -1307,16 +1341,17 @@ private struct FloatingMorphTabDock: View {
                         dockVisibility.setCollapsed(false)
                     }
                     if selectedTab != .search {
-                        triggerTabFeedback()
+                        triggerTabFeedback(for: .search)
                     }
                     onSelectSearch()
                 } label: {
-                    ThemeSlotIconView(
+                    DockBounceIcon(
                         slot: .tabSearch,
                         size: isFivePlusOne ? 20 : 22,
                         weight: .semibold,
                         customImageSize: isFivePlusOne ? 27 : 30,
-                        isSelected: selectedTab == .search
+                        isSelected: selectedTab == .search,
+                        bounceTrigger: bounceCountByTab[.search] ?? 0
                     )
                         .foregroundStyle(selectedTab == .search ? palette.accent : palette.inkPrimary)
                         .frame(width: searchOrbSize, height: searchOrbSize)
@@ -1347,6 +1382,36 @@ private struct FloatingMorphTabDock: View {
             )
             .animation(.spring(response: 0.34, dampingFraction: 0.84), value: collapsed)
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: primaryTabs.count)
+        }
+    }
+}
+
+/// Isolated GPU-only bounce wrapper for a single dock icon (both SF Symbols and custom theme icons).
+private struct DockBounceIcon: View {
+    let slot: ThemeIconSlot
+    let size: CGFloat
+    let weight: Font.Weight
+    let customImageSize: CGFloat
+    let isSelected: Bool
+    let bounceTrigger: Int
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ThemeSlotIconView(
+            slot: slot,
+            size: size,
+            weight: weight,
+            customImageSize: customImageSize,
+            isSelected: isSelected
+        )
+        .keyframeAnimator(initialValue: CGFloat(1.0), trigger: reduceMotion ? 0 : bounceTrigger) { content, scale in
+            content.scaleEffect(scale)
+        } keyframes: { _ in
+            KeyframeTrack {
+                SpringKeyframe(1.15, duration: 0.11, spring: .snappy(duration: 0.11, extraBounce: 0.18))
+                SpringKeyframe(1.0, duration: 0.18, spring: .snappy(duration: 0.18, extraBounce: 0.08))
+            }
         }
     }
 }

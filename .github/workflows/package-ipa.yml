@@ -1,0 +1,42 @@
+name: Package IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build unsigned Release IPA
+        id: package
+        run: ./scripts/package_ipa.sh
+      - name: Write build summary
+        run: |
+          {
+            echo "### Unsigned IPA Artifact"
+            echo "- **File**: \`${{ steps.package.outputs.ipa_name }}\`"
+            echo "- **Version**: \`${{ steps.package.outputs.version }}\`"
+            echo "- **Size**: \`${{ steps.package.outputs.size_bytes }}\` bytes"
+            echo "- **SHA-256**: \`${{ steps.package.outputs.sha256 }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Guanye-v${{ steps.package.outputs.version }}-unsigned-ipa
+          path: |
+            build/${{ steps.package.outputs.ipa_name }}
+            build/${{ steps.package.outputs.ipa_name }}.sha256
+          if-no-files-found: error
+          retention-days: 14

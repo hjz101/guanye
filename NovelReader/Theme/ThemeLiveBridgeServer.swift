@@ -375,7 +375,7 @@ private enum LiveBridgeAssetUploadSlot: Sendable {
         return false
     }
 
-    static func parse(_ rawSlot: String) -> Result<LiveBridgeAssetUploadSlot, String> {
+    static func parse(_ rawSlot: String) -> Result<LiveBridgeAssetUploadSlot, LiveBridgeAssetUploadError> {
         switch rawSlot {
         case "chrome_bg", "global_light":
             return .success(.chromeLight)
@@ -396,10 +396,12 @@ private enum LiveBridgeAssetUploadSlot: Sendable {
         default:
             if rawSlot.hasPrefix("icon:") {
                 let iconKey = String(rawSlot.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !iconKey.isEmpty else { return .failure("图标槽位名称为空") }
+                guard !iconKey.isEmpty else {
+                    return .failure(LiveBridgeAssetUploadError(response: .error("图标槽位名称为空")))
+                }
                 return .success(.icon(iconKey))
             }
-            return .failure("不支持的素材槽位：\(rawSlot)")
+            return .failure(LiveBridgeAssetUploadError(response: .error("不支持的素材槽位：\(rawSlot)")))
         }
     }
 }
@@ -659,8 +661,8 @@ final class ThemeLiveBridgeCoordinator {
         switch LiveBridgeAssetUploadSlot.parse(slot) {
         case .success(let resolved):
             parsedSlot = resolved
-        case .failure(let message):
-            return .failure(LiveBridgeAssetUploadError(response: .error(message)))
+        case .failure(let err):
+            return .failure(err)
         }
         do {
             let savedName = parsedSlot.isIcon

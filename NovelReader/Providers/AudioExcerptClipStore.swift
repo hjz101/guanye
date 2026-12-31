@@ -178,8 +178,10 @@ final class AudioExcerptClipStore: NSObject {
 
 extension AudioExcerptClipStore: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            if self.activePlayer === player {
+        let finishedID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.activePlayer.map(ObjectIdentifier.init) == finishedID {
                 self.activePlayer = nil
                 self.playingNoteID = nil
             }

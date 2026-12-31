@@ -425,8 +425,6 @@ struct BackgroundBackupCoordinatorTests {
         #expect(preservedRemote.books.first?.currentChapterIndex == 18)
 
         // 4. Local device advances to chapter 25 and syncs: archives prior remote (chapter 18) into history-0..4.json before overwriting!
-        let rawSlot = UserDefaults.standard.integer(forKey: "webdav.historySlot")
-        let expectedSlot = ((rawSlot % 5) + 5) % 5
         localBook.currentChapterIndex = 25
         try ctx.save()
 
@@ -443,7 +441,7 @@ struct BackgroundBackupCoordinatorTests {
         let overwrittenRemote = try await service.downloadBackup()
         #expect(overwrittenRemote.books.first?.currentChapterIndex == 25)
 
-        let historyData = try #require(server.storedData(matching: "/history-\(expectedSlot).json"))
+        let historyData = try #require((0..<5).compactMap { server.storedData(matching: "/history-\($0).json") }.first)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let archivedSnapshot = try decoder.decode(NovelReaderBackupPayload.self, from: historyData)

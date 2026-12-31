@@ -20,7 +20,7 @@ jobs:
         working-directory: ThemeHubWeb
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -28,7 +28,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck && npm test && npm run build
       - name: Verify MCP server
-        run: python3 -B -m py_compile ../tools/guanye-theme-mcp/server.py && python3 -B -m unittest ../tools/guanye-theme-mcp/test_server.py
+        run: python3 -B -m py_compile ../tools/guanye-theme-mcp/server.py && python3 -B ../tools/guanye-theme-mcp/test_server.py
 
   test:
     runs-on: macos-26

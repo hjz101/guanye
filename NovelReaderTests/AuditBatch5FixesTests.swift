@@ -30,7 +30,7 @@ final class AuditBatch5FixesTests: XCTestCase {
             【人物】
             林墨｜小墨｜初入青云门的少年
             【设定】
-            境界｜凝气境｜1｜入门基础境界
+            凝气境｜境界｜1｜入门基础境界
             """,
             """
             【剧情摘要】

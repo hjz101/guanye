@@ -358,31 +358,9 @@ struct SwiftDataStoreRecoveryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    headerCard
-                    actionsCard
-                    if !localSnapshots.isEmpty {
-                        localBackupsCard
-                    }
-                    if let statusMessage {
-                        Text(statusMessage)
-                            .font(.footnote)
-                            .foregroundStyle(palette.inkSecondary)
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
-                                    .stroke(palette.cardBorder, lineWidth: max(0.5, palette.cardBorderWidth))
-                            )
-                    }
-                }
-                .padding(16)
-            }
-            .background(palette.canvasTop.ignoresSafeArea())
-            .navigationTitle("书库启动急救")
-            .navigationBarTitleDisplayMode(.inline)
+            recoveryScrollContent
+                .navigationTitle("书库启动急救")
+                .navigationBarTitleDisplayMode(.inline)
         }
         .onAppear {
             localSnapshots = LocalBackupSnapshotService.listSnapshots(
@@ -426,6 +404,34 @@ struct SwiftDataStoreRecoveryView: View {
             Text("该本地备份已加密，校验密码通过后才会重置并恢复书库。")
         }
         .studyPrivacyProtected()
+    }
+
+    private var recoveryScrollContent: AnyView {
+        AnyView(
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    headerCard
+                    actionsCard
+                    if !localSnapshots.isEmpty {
+                        localBackupsCard
+                    }
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.footnote)
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: palette.cardCornerRadius, style: .continuous)
+                                    .stroke(palette.cardBorder, lineWidth: max(0.5, palette.cardBorderWidth))
+                            )
+                    }
+                }
+                .padding(16)
+            }
+            .background(palette.canvasTop.ignoresSafeArea())
+        )
     }
 
     private var headerCard: some View {

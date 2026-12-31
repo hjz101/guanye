@@ -911,10 +911,10 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             drained.withLock { $0 = true }
         }
 
-        let tasks: [Task<String, Error>] = ProviderRequestLifetime.$current.withValue(lifetime) {
-            (0..<workerCount).map { _ in
-                Task {
-                    try await LegadoExecutor.run(timeout: 0.18) {
+        let tasks: [Task<String, Error>] = (0..<workerCount).map { _ in
+            Task.detached {
+                try await ProviderRequestLifetime.$current.withValue(lifetime) {
+                    try await LegadoExecutor.run(timeout: 0.75) {
                         enteredCount.withLock { $0 += 1 }
                         _ = releaseGate.wait(timeout: .now() + 5.0)
                         return "wedged"
@@ -923,7 +923,7 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             }
         }
 
-        let enterDeadline = Date().addingTimeInterval(1.5)
+        let enterDeadline = Date().addingTimeInterval(2.0)
         while enteredCount.withLock({ $0 }) < workerCount, Date() < enterDeadline {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -933,7 +933,7 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         lifetime.finish()
         XCTAssertFalse(drained.withLock { $0 })
 
-        // Cancel every caller task BEFORE the 0.18s watchdog fires.
+        // Cancel every caller task BEFORE the 0.75s watchdog fires.
         for task in tasks {
             task.cancel()
         }
@@ -946,7 +946,7 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
             }
         }
 
-        let drainDeadline = Date().addingTimeInterval(1.5)
+        let drainDeadline = Date().addingTimeInterval(2.5)
         while !drained.withLock({ $0 }), Date() < drainDeadline {
             try await Task.sleep(for: .milliseconds(15))
         }

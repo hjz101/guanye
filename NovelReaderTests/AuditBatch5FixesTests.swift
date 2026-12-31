@@ -199,7 +199,7 @@ final class AuditBatch5FixesTests: XCTestCase {
         )
 
         let richAtCh3 = AIReadingContext.buildRichContext(
-            mode: .explain,
+            mode: .characterLookup,
             chapters: [AIReadingContext.ChapterExcerpt(index: 0, title: "第一章", text: "前文内容")],
             currentChapterIndex: 3,
             currentChapterTitle: "第四章",
@@ -242,10 +242,9 @@ final class AuditBatch5FixesTests: XCTestCase {
         let descriptor = BookDescriptor(
             id: bookID,
             title: "悬疑测试",
-            author: "作者",
             sourceType: .customAPI,
             sourceIdentifier: "https://example.test",
-            remoteBookID: "b1"
+            bookURL: "b1"
         )
         let chapters: [SpoilerFreeRecallService.ChapterInput] = [
             .init(
@@ -284,7 +283,7 @@ final class AuditBatch5FixesTests: XCTestCase {
             chapters: chapters,
             currentChapterVisibleText: "沈砚推开木门，只看见满地灰尘。"
         )
-        XCTAssertEqual(keyRecall.hits.map(\.chapterIndex), [0])
+        XCTAssertEqual(keyRecall.hits.map { $0.chapterIndex }, [0])
         XCTAssertEqual(keyRecall.totalOccurrences, 1)
 
         // Empty visible text on ceiling chapter returns zero hits from ceiling chapter.

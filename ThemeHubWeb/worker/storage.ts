@@ -59,12 +59,12 @@ export const blobStorage = {
       };
     }
     if (env.STORAGE_KV) {
-      const res = await env.STORAGE_KV.getWithMetadata<{ contentType?: string; size?: number }>(key, "arrayBuffer");
+      const res = await env.STORAGE_KV.getWithMetadata<{ contentType?: string; size?: number }>(key, "stream");
       if (!res.value) return null;
       return {
         body: res.value,
         contentType: res.metadata?.contentType ?? "application/octet-stream",
-        size: res.metadata?.size ?? res.value.byteLength,
+        size: res.metadata?.size,
       };
     }
     return null;

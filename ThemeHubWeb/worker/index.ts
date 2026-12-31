@@ -15,6 +15,8 @@ import {
   DAILY_UPLOAD_LIMIT,
   MAX_PREVIEW_BYTES,
   MAX_PREVIEW_COUNT,
+  MAX_QTHEME_BYTES,
+  MAX_RESOURCE_TEXT_BYTES,
   OTP_IP_MAX_REQUESTS,
   OTP_IP_WINDOW_MS,
   SESSION_COOKIE_NAME,
@@ -24,13 +26,16 @@ import {
   isAdminEmail,
   isInviteOnlyEnabled,
   isLocalDevRequest,
+  parseMultipartFormWithLimit,
   randomSixDigitOtp,
   randomTokenHex,
   sanitizeHexColor,
   sanitizeResourceKind,
   sanitizeTags,
+  scheduleBackground,
   sha256Hex,
   slugifyThemeId,
+  timingSafeEqualStrings,
   validateResourcePayload,
   verifyInviteCode,
   verifyTurnstileIfConfigured,
@@ -42,6 +47,19 @@ type Variables = {
 };
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+app.onError((err, c) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(
+    JSON.stringify({
+      event: "unhandled_error",
+      method: c.req.method,
+      path: c.req.path,
+      message,
+    })
+  );
+  return c.json({ error: "服务器内部错误，请稍后重试" }, 500);
+});
 
 // Public read-only endpoints consumed by the iOS app without cookies
 app.use("/catalog.json", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
@@ -55,11 +73,20 @@ app.use("/api/v1/authors/:id", cors({ origin: "*", allowMethods: ["GET", "OPTION
 app.use("/api/*", async (c, next) => {
   const method = c.req.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const secFetchSite = c.req.header("Sec-Fetch-Site")?.trim().toLowerCase();
+    if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+      return c.json({ error: "不允许跨站提交请求" }, 403);
+    }
     const origin = c.req.header("Origin");
     if (origin) {
       const requestOrigin = new URL(c.req.url).origin;
-      const publicOrigin = new URL(resolvePublicBaseUrl(c.req.url, c.env)).origin;
-      if (origin !== requestOrigin && origin !== publicOrigin) {
+      let publicOrigin: string | null = null;
+      try {
+        publicOrigin = new URL(resolvePublicBaseUrl(c.req.url, c.env)).origin;
+      } catch {
+        publicOrigin = null;
+      }
+      if (origin !== requestOrigin && (!publicOrigin || origin !== publicOrigin)) {
         return c.json({ error: "不允许跨站提交请求" }, 403);
       }
     }
@@ -113,17 +140,6 @@ function requireAuth(user: UserRow | null): { ok: true; user: UserRow } | { ok: 
   if (!user) return { ok: false, status: 401, message: "请先登录账号后再操作" };
   if (user.is_banned) return { ok: false, status: 403, message: "当前账号已被限制发布，请联系管理员" };
   return { ok: true, user };
-}
-
-function scheduleBackground(
-  c: { executionCtx: { waitUntil(promise: Promise<unknown>): void } },
-  promise: Promise<unknown>
-): void {
-  try {
-    c.executionCtx.waitUntil(promise.catch(() => {}));
-  } catch {
-    void promise.catch(() => {});
-  }
 }
 
 // MARK: - Public Config & Static Catalog / Files
@@ -219,19 +235,37 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
     return c.json({ error: "请输入有效的邮箱地址" }, 400);
   }
 
+  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
+  const turnstileOk = await verifyTurnstileIfConfigured(body.turnstileToken, remoteIp, c.env);
+  if (!turnstileOk) {
+    return c.json({ error: "人机验证未通过，请重试" }, 400);
+  }
+
+  // Throttle: max 5 OTP/invite attempts per 10 minutes per client IP across all target emails
+  const ipHash = await sha256Hex(remoteIp ?? "unknown");
+  const ipCutoff = new Date(Date.now() - OTP_IP_WINDOW_MS).toISOString();
+  const ipQuota = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM auth_otps WHERE ip_hash = ? AND created_at > ?`
+  )
+    .bind(ipHash, ipCutoff)
+    .first<{ cnt: number }>();
+  if ((ipQuota?.cnt ?? 0) >= OTP_IP_MAX_REQUESTS) {
+    return c.json({ error: "当前网络请求验证码过于频繁，请 10 分钟后再试" }, 429);
+  }
+
   if (isInviteOnlyEnabled(c.env) && !isAdminEmail(email, c.env)) {
     const existingUser = await c.env.DB.prepare(`SELECT id FROM users WHERE email = ?`)
       .bind(email)
       .first<{ id: string }>();
     if (!existingUser && !(await verifyInviteCode(body.inviteCode, c.env))) {
+      const nowIso = new Date().toISOString();
+      await c.env.DB.prepare(
+        `INSERT INTO auth_otps (id, email, code_hash, ip_hash, expires_at, consumed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(crypto.randomUUID(), email, "invite_rejected", ipHash, nowIso, 1, nowIso)
+        .run();
       return c.json({ error: "本站当前为邀请制，新账号请输入有效邀请码" }, 403);
     }
-  }
-
-  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
-  const turnstileOk = await verifyTurnstileIfConfigured(body.turnstileToken, remoteIp, c.env);
-  if (!turnstileOk) {
-    return c.json({ error: "人机验证未通过，请重试" }, 400);
   }
 
   const hasMailProvider = Boolean((c.env.SMTP_USER && c.env.SMTP_PASS) || c.env.RESEND_API_KEY);
@@ -243,24 +277,12 @@ app.post("/api/v1/auth/email/send-otp", async (c) => {
   // Throttle: max 1 OTP per 45 seconds per email
   const recentCutoff = new Date(Date.now() - 45_000).toISOString();
   const recent = await c.env.DB.prepare(
-    `SELECT id FROM auth_otps WHERE email = ? AND created_at > ? LIMIT 1`
+    `SELECT id FROM auth_otps WHERE email = ? AND created_at > ? AND code_hash != 'invite_rejected' LIMIT 1`
   )
     .bind(email, recentCutoff)
     .first();
   if (recent) {
     return c.json({ error: "验证码发送过于频繁，请 45 秒后再试" }, 429);
-  }
-
-  // Throttle: max 5 OTPs per 10 minutes per client IP across all target emails
-  const ipHash = await sha256Hex(remoteIp ?? "unknown");
-  const ipCutoff = new Date(Date.now() - OTP_IP_WINDOW_MS).toISOString();
-  const ipQuota = await c.env.DB.prepare(
-    `SELECT COUNT(*) AS cnt FROM auth_otps WHERE ip_hash = ? AND created_at > ?`
-  )
-    .bind(ipHash, ipCutoff)
-    .first<{ cnt: number }>();
-  if ((ipQuota?.cnt ?? 0) >= OTP_IP_MAX_REQUESTS) {
-    return c.json({ error: "当前网络请求验证码过于频繁，请 10 分钟后再试" }, 429);
   }
 
   const code = randomSixDigitOtp();
@@ -462,7 +484,7 @@ app.get("/api/v1/auth/github/callback", async (c) => {
   deleteCookie(c, "guanye_gh_state", { path: "/" });
   deleteCookie(c, "guanye_gh_invite", { path: "/" });
 
-  if (!code || !state || !savedState || !constantTimeEqualHex(state, savedState)) {
+  if (!code || !state || !savedState || !(await timingSafeEqualStrings(state, savedState))) {
     return c.redirect("/?authError=invalid_state");
   }
   if (!c.env.GITHUB_CLIENT_ID || !c.env.GITHUB_CLIENT_SECRET) {
@@ -498,13 +520,21 @@ app.get("/api/v1/auth/github/callback", async (c) => {
     avatar_url?: string | null;
   };
 
-  let email = profile.email?.toLowerCase() ?? null;
-  if (!email) {
-    const emailsRes = await fetch("https://api.github.com/user/emails", { headers: ghHeaders });
-    if (emailsRes.ok) {
-      const emails = (await emailsRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
-      const primary = emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified);
-      email = primary?.email.toLowerCase() ?? null;
+  let email: string | null = null;
+  const emailsRes = await fetch("https://api.github.com/user/emails", { headers: ghHeaders });
+  if (emailsRes.ok) {
+    const emails = (await emailsRes.json().catch(() => [])) as Array<{
+      email?: string;
+      primary?: boolean;
+      verified?: boolean;
+    }>;
+    if (Array.isArray(emails)) {
+      const verifiedEmails = emails.filter(
+        (e): e is { email: string; primary?: boolean; verified: true } =>
+          Boolean(e && e.verified === true && typeof e.email === "string" && e.email.trim())
+      );
+      const chosen = verifiedEmails.find((e) => e.primary) ?? verifiedEmails[0];
+      email = chosen ? chosen.email.trim().toLowerCase() : null;
     }
   }
 
@@ -525,7 +555,7 @@ app.get("/api/v1/auth/github/callback", async (c) => {
   if (!user) {
     if (isInviteOnlyEnabled(c.env) && role !== "admin") {
       const expectedInviteSig = await sha256Hex(`gh-invite:${state}:${c.env.INVITE_CODE!.trim()}`);
-      if (!savedInviteSig || !constantTimeEqualHex(savedInviteSig, expectedInviteSig)) {
+      if (!savedInviteSig || !(await timingSafeEqualStrings(savedInviteSig, expectedInviteSig))) {
         return c.redirect("/?authError=invite_required");
       }
     }
@@ -536,6 +566,9 @@ app.get("/api/v1/auth/github/callback", async (c) => {
       .bind(userId, email, githubId, displayName, profile.avatar_url ?? null, role, nowIso)
       .run();
     user = await c.env.DB.prepare(`SELECT * FROM users WHERE id = ?`).bind(userId).first<UserRow>();
+  } else if (role === "admin" && user.role !== "admin") {
+    await c.env.DB.prepare(`UPDATE users SET role = 'admin' WHERE id = ?`).bind(user.id).run();
+    user.role = "admin";
   }
 
   if (!user || user.is_banned) {
@@ -705,12 +738,16 @@ app.post("/api/v1/themes/:id/like", async (c) => {
     liked = true;
   }
 
-  const countRow = await c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM theme_likes WHERE theme_id = ?`)
+  await c.env.DB.prepare(
+    `UPDATE themes SET likes_count = (SELECT COUNT(*) FROM theme_likes WHERE theme_id = ?) WHERE id = ?`
+  )
+    .bind(themeId, themeId)
+    .run();
+  const updatedTheme = await c.env.DB.prepare(`SELECT likes_count FROM themes WHERE id = ?`)
     .bind(themeId)
-    .first<{ cnt: number }>();
-  const likesCount = Number(countRow?.cnt ?? 0);
-  await c.env.DB.prepare(`UPDATE themes SET likes_count = ? WHERE id = ?`).bind(likesCount, themeId).run();
-  scheduleBackground(c, rebuildAndPublishCatalog(c.env, c.req.url));
+    .first<{ likes_count?: number }>();
+  const likesCount = Number(updatedTheme?.likes_count ?? 0);
+  scheduleBackground(c, rebuildAndPublishCatalog(c.env, c.req.url), "rebuild_catalog_after_like");
 
   return c.json({ ok: true, liked, likesCount });
 });
@@ -816,39 +853,94 @@ app.get("/api/v1/themes/:id/download", async (c) => {
     return c.json({ error: "主题不存在或已下架" }, 404);
   }
 
-  const obj = await blobStorage.get(c.env, row.current_r2_key);
+  const rawRev = c.req.query("rev");
+  let targetRev = row.current_revision;
+  let targetR2Key = row.current_r2_key;
+  let targetSha256 = row.current_sha256;
+  let targetSize: number | undefined = row.current_file_size;
+  let cacheControl = "no-cache";
+
+  if (rawRev !== undefined) {
+    const trimmedRev = rawRev.trim();
+    if (!/^[1-9]\d*$/.test(trimmedRev) || !Number.isSafeInteger(Number(trimmedRev))) {
+      return c.json({ error: "无效的版本号参数 rev" }, 400);
+    }
+    const parsedRev = Number(trimmedRev);
+    cacheControl = "public, max-age=86400, immutable";
+    if (parsedRev !== row.current_revision) {
+      const revRow = await c.env.DB.prepare(
+        `SELECT r2_key, sha256, file_size FROM theme_revisions WHERE theme_id = ? AND revision = ?`
+      )
+        .bind(id, parsedRev)
+        .first<{ r2_key: string; sha256: string; file_size: number }>();
+      if (!revRow) {
+        return c.json({ error: "指定历史版本不存在" }, 404);
+      }
+      targetRev = parsedRev;
+      targetR2Key = revRow.r2_key;
+      targetSha256 = revRow.sha256;
+      targetSize = revRow.file_size;
+    }
+  }
+
+  const obj = await blobStorage.get(c.env, targetR2Key);
   if (!obj) {
     return c.json({ error: "主题包文件缺失" }, 404);
   }
 
-  // Non-blocking download count bump
-  c.executionCtx.waitUntil(
-    c.env.DB.prepare(`UPDATE themes SET downloads = downloads + 1 WHERE id = ?`).bind(id).run()
-  );
+  if (c.req.method === "GET") {
+    scheduleBackground(
+      c,
+      c.env.DB.prepare(`UPDATE themes SET downloads = downloads + 1 WHERE id = ?`).bind(id).run(),
+      "bump_theme_downloads"
+    );
+  }
 
   const safeExt = (row.file_ext ?? "").replace(/[^a-z0-9.]/gi, "") || "qtheme";
-  const safeFileName = `${row.name.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_v${row.current_revision}.${safeExt}`;
+  const safeFileName = `${row.name.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_v${targetRev}.${safeExt}`;
   const headers = new Headers();
   headers.set("Content-Type", "application/octet-stream");
+  headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(safeFileName)}`);
-  headers.set("X-Theme-SHA256", row.current_sha256);
-  headers.set("X-Theme-Revision", String(row.current_revision));
+  headers.set("X-Theme-SHA256", targetSha256);
+  headers.set("X-Theme-Revision", String(targetRev));
   headers.set("X-Theme-Kind", sanitizeResourceKind(row.kind));
-  headers.set("Cache-Control", "public, max-age=86400");
+  headers.set("Cache-Control", cacheControl);
   headers.set("Access-Control-Allow-Origin", "*");
-  if (obj.size) headers.set("Content-Length", String(obj.size));
+  const resolvedSize = obj.size ?? targetSize;
+  if (resolvedSize) headers.set("Content-Length", String(resolvedSize));
 
   return new Response(obj.body, { headers });
 });
 
-async function checkDailyUploadQuota(db: D1Database, user: UserRow): Promise<boolean> {
-  if (user.role === "admin") return true;
+async function reserveDailyUploadQuota(
+  db: D1Database,
+  user: UserRow,
+  initialThemeId: string
+): Promise<{ ok: true; reservationId: string | null } | { ok: false }> {
+  if (user.role === "admin") {
+    return { ok: true, reservationId: null };
+  }
+  const reservationId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const row = await db
-    .prepare(`SELECT COUNT(*) AS cnt FROM upload_events WHERE user_id = ? AND created_at > ?`)
-    .bind(user.id, since)
-    .first<{ cnt: number }>();
-  return (row?.cnt ?? 0) < DAILY_UPLOAD_LIMIT;
+  const res = await db
+    .prepare(
+      `INSERT INTO upload_events (id, user_id, theme_id, created_at)
+       SELECT ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM upload_events WHERE user_id = ? AND created_at > ?) < ?`
+    )
+    .bind(reservationId, user.id, initialThemeId, nowIso, user.id, since, DAILY_UPLOAD_LIMIT)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) {
+    return { ok: false };
+  }
+  return { ok: true, reservationId };
+}
+
+async function releaseDailyUploadQuota(db: D1Database, reservationId: string | null): Promise<void> {
+  if (!reservationId) return;
+  await db.prepare(`DELETE FROM upload_events WHERE id = ?`).bind(reservationId).run().catch(() => {});
 }
 
 async function uploadPreviewFiles(
@@ -884,115 +976,147 @@ app.post("/api/v1/themes", async (c) => {
   const auth = requireAuth(c.get("user"));
   if (!auth.ok) return c.json({ error: auth.message }, auth.status);
 
-  const quotaOk = await checkDailyUploadQuota(c.env.DB, auth.user);
-  if (!quotaOk) {
+  const formRes = await parseMultipartFormWithLimit(c.req.raw);
+  if (!formRes.ok) {
+    return c.json({ error: formRes.error }, formRes.status);
+  }
+  const form = formRes.form;
+
+  const quota = await reserveDailyUploadQuota(c.env.DB, auth.user, "__pending__");
+  if (!quota.ok) {
     return c.json({ error: `每个账号 24 小时内最多发布/更新 ${DAILY_UPLOAD_LIMIT} 次主题` }, 429);
   }
 
-  const form = await c.req.formData().catch(() => null);
-  if (!form) return c.json({ error: "请使用 multipart/form-data 上传主题" }, 400);
+  let committed = false;
+  try {
+    const rawPreviewEntries = form.getAll("previews");
+    if (rawPreviewEntries.length > MAX_PREVIEW_COUNT) {
+      return c.json({ error: `最多只能上传 ${MAX_PREVIEW_COUNT} 张预览图` }, 400);
+    }
 
-  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
-  const turnstileToken = String(form.get("turnstileToken") ?? "");
-  if (!(await verifyTurnstileIfConfigured(turnstileToken, remoteIp, c.env))) {
-    return c.json({ error: "人机验证未通过" }, 400);
+    const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
+    const turnstileToken = String(form.get("turnstileToken") ?? "");
+    if (!(await verifyTurnstileIfConfigured(turnstileToken, remoteIp, c.env))) {
+      return c.json({ error: "人机验证未通过" }, 400);
+    }
+
+    const kind = sanitizeResourceKind(String(form.get("kind") ?? "theme"));
+    const archiveField = form.get("archive");
+    if (!(archiveField instanceof File)) {
+      return c.json({ error: "请先选择要上传的资源文件" }, 400);
+    }
+
+    const maxArchiveBytes = kind === "theme" ? MAX_QTHEME_BYTES : MAX_RESOURCE_TEXT_BYTES;
+    if (archiveField.size > maxArchiveBytes) {
+      return c.json(
+        { error: kind === "theme" ? "主题包超过 25 MB 大小上限" : "该分类资源文件不能超过 5 MB" },
+        413
+      );
+    }
+
+    const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
+    const archiveCheck = validateResourcePayload(archiveBytes, kind, archiveField.name || "");
+    if (!archiveCheck.ok) {
+      return c.json({ error: archiveCheck.error }, 400);
+    }
+
+    const name = String(form.get("name") ?? "").trim().slice(0, 40);
+    if (name.length < 1) {
+      return c.json({ error: "请填写名称" }, 400);
+    }
+    const tagline = String(form.get("tagline") ?? "").trim().slice(0, 80);
+    const baseSkin = String(form.get("baseSkin") ?? "pureGlass").trim().slice(0, 32) || "pureGlass";
+    const accentHex = sanitizeHexColor(String(form.get("accentHex") ?? ""), "#B43E32");
+    const canvasLightHex = sanitizeHexColor(String(form.get("canvasLightHex") ?? ""), "#F7F5F0");
+    const canvasDarkHex = sanitizeHexColor(String(form.get("canvasDarkHex") ?? ""), "#141518");
+    const tags = sanitizeTags(String(form.get("tags") ?? ""));
+    const changelog = String(form.get("changelog") ?? "首次发布").trim().slice(0, 240) || "首次发布";
+    const minAppSchema = Math.max(1, Math.min(20, Number(form.get("minAppSchema") ?? 5) || 5));
+    const previewManifestObj = sanitizePreviewManifest(
+      form.get("previewManifest") !== null ? String(form.get("previewManifest")) : null
+    );
+    const previewManifestJson = previewManifestObj ? JSON.stringify(previewManifestObj) : null;
+
+    const themeId = slugifyThemeId(name);
+    const sha256 = await sha256Hex(archiveBytes);
+    const r2Key = `archives/${themeId}/r1_${sha256.slice(0, 12)}.${archiveCheck.fileExt}`;
+
+    const previewFields = rawPreviewEntries.filter((f): f is File => f instanceof File && f.size > 0);
+    const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, 1, previewFields);
+    if (!uploadedPreviews.ok) {
+      return c.json({ error: uploadedPreviews.error }, 400);
+    }
+
+    await blobStorage.put(c.env, r2Key, archiveBytes, {
+      contentType: "application/octet-stream",
+      cacheControl: "public, max-age=31536000, immutable",
+    });
+
+    const nowIso = new Date().toISOString();
+    const uploadEventStmt = quota.reservationId
+      ? c.env.DB.prepare(`UPDATE upload_events SET theme_id = ? WHERE id = ?`).bind(themeId, quota.reservationId)
+      : c.env.DB.prepare(`INSERT INTO upload_events (id, user_id, theme_id, created_at) VALUES (?, ?, ?, ?)`).bind(
+          crypto.randomUUID(),
+          auth.user.id,
+          themeId,
+          nowIso
+        );
+
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO themes (
+           id, author_id, author_name, kind, file_ext, name, tagline, base_skin,
+           accent_hex, canvas_light_hex, canvas_dark_hex, tags_json, preview_keys_json,
+           preview_manifest_json, current_revision, min_app_schema, current_r2_key,
+           current_file_size, current_sha256, latest_changelog, downloads, likes_count,
+           status, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 0, 'published', ?, ?)`
+      ).bind(
+        themeId,
+        auth.user.id,
+        auth.user.display_name,
+        kind,
+        archiveCheck.fileExt,
+        name,
+        tagline,
+        baseSkin,
+        accentHex,
+        canvasLightHex,
+        canvasDarkHex,
+        JSON.stringify(tags),
+        JSON.stringify(uploadedPreviews.keys),
+        previewManifestJson,
+        minAppSchema,
+        r2Key,
+        archiveBytes.byteLength,
+        sha256,
+        changelog,
+        nowIso,
+        nowIso
+      ),
+      c.env.DB.prepare(
+        `INSERT INTO theme_revisions (id, theme_id, revision, r2_key, file_size, sha256, changelog, created_at)
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?)`
+      ).bind(crypto.randomUUID(), themeId, r2Key, archiveBytes.byteLength, sha256, changelog, nowIso),
+      uploadEventStmt,
+    ]);
+    committed = true;
+
+    await rebuildAndPublishCatalog(c.env, c.req.url);
+
+    const inserted = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+    return c.json(
+      {
+        ok: true,
+        theme: inserted ? rowToCatalogEntry(inserted, resolvePublicBaseUrl(c.req.url, c.env)) : null,
+      },
+      201
+    );
+  } finally {
+    if (!committed) {
+      await releaseDailyUploadQuota(c.env.DB, quota.reservationId);
+    }
   }
-
-  const kind = sanitizeResourceKind(String(form.get("kind") ?? "theme"));
-  const archiveField = form.get("archive");
-  if (!(archiveField instanceof File)) {
-    return c.json({ error: "请先选择要上传的资源文件" }, 400);
-  }
-
-  const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
-  const archiveCheck = validateResourcePayload(archiveBytes, kind, archiveField.name || "");
-  if (!archiveCheck.ok) {
-    return c.json({ error: archiveCheck.error }, 400);
-  }
-
-  const name = String(form.get("name") ?? "").trim().slice(0, 40);
-  if (name.length < 1) {
-    return c.json({ error: "请填写名称" }, 400);
-  }
-  const tagline = String(form.get("tagline") ?? "").trim().slice(0, 80);
-  const baseSkin = String(form.get("baseSkin") ?? "pureGlass").trim().slice(0, 32) || "pureGlass";
-  const accentHex = sanitizeHexColor(String(form.get("accentHex") ?? ""), "#B43E32");
-  const canvasLightHex = sanitizeHexColor(String(form.get("canvasLightHex") ?? ""), "#F7F5F0");
-  const canvasDarkHex = sanitizeHexColor(String(form.get("canvasDarkHex") ?? ""), "#141518");
-  const tags = sanitizeTags(String(form.get("tags") ?? ""));
-  const changelog = String(form.get("changelog") ?? "首次发布").trim().slice(0, 240) || "首次发布";
-  const minAppSchema = Math.max(1, Math.min(20, Number(form.get("minAppSchema") ?? 5) || 5));
-  const previewManifestObj = sanitizePreviewManifest(
-    form.get("previewManifest") !== null ? String(form.get("previewManifest")) : null
-  );
-  const previewManifestJson = previewManifestObj ? JSON.stringify(previewManifestObj) : null;
-
-  const themeId = slugifyThemeId(name);
-  const sha256 = await sha256Hex(archiveBytes);
-  const r2Key = `archives/${themeId}/r1_${sha256.slice(0, 12)}.${archiveCheck.fileExt}`;
-
-  const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
-  const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, 1, previewFields);
-  if (!uploadedPreviews.ok) {
-    return c.json({ error: uploadedPreviews.error }, 400);
-  }
-
-  await blobStorage.put(c.env, r2Key, archiveBytes, {
-    contentType: "application/octet-stream",
-    cacheControl: "public, max-age=31536000, immutable",
-  });
-
-  const nowIso = new Date().toISOString();
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO themes (
-         id, author_id, author_name, kind, file_ext, name, tagline, base_skin,
-         accent_hex, canvas_light_hex, canvas_dark_hex, tags_json, preview_keys_json,
-         preview_manifest_json, current_revision, min_app_schema, current_r2_key,
-         current_file_size, current_sha256, latest_changelog, downloads, likes_count,
-         status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, 0, 'published', ?, ?)`
-    ).bind(
-      themeId,
-      auth.user.id,
-      auth.user.display_name,
-      kind,
-      archiveCheck.fileExt,
-      name,
-      tagline,
-      baseSkin,
-      accentHex,
-      canvasLightHex,
-      canvasDarkHex,
-      JSON.stringify(tags),
-      JSON.stringify(uploadedPreviews.keys),
-      previewManifestJson,
-      minAppSchema,
-      r2Key,
-      archiveBytes.byteLength,
-      sha256,
-      changelog,
-      nowIso,
-      nowIso
-    ),
-    c.env.DB.prepare(
-      `INSERT INTO theme_revisions (id, theme_id, revision, r2_key, file_size, sha256, changelog, created_at)
-       VALUES (?, ?, 1, ?, ?, ?, ?, ?)`
-    ).bind(crypto.randomUUID(), themeId, r2Key, archiveBytes.byteLength, sha256, changelog, nowIso),
-    c.env.DB.prepare(`INSERT INTO upload_events (id, user_id, theme_id, created_at) VALUES (?, ?, ?, ?)`)
-      .bind(crypto.randomUUID(), auth.user.id, themeId, nowIso),
-  ]);
-
-  await rebuildAndPublishCatalog(c.env, c.req.url);
-
-  const inserted = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
-  return c.json(
-    {
-      ok: true,
-      theme: inserted ? rowToCatalogEntry(inserted, resolvePublicBaseUrl(c.req.url, c.env)) : null,
-    },
-    201
-  );
 });
 
 app.post("/api/v1/themes/:id/revisions", async (c) => {
@@ -1009,117 +1133,166 @@ app.post("/api/v1/themes/:id/revisions", async (c) => {
     return c.json({ error: "该主题已被管理员下架，无法更新" }, 403);
   }
 
-  const quotaOk = await checkDailyUploadQuota(c.env.DB, auth.user);
-  if (!quotaOk) {
+  const formRes = await parseMultipartFormWithLimit(c.req.raw);
+  if (!formRes.ok) {
+    return c.json({ error: formRes.error }, formRes.status);
+  }
+  const form = formRes.form;
+
+  const quota = await reserveDailyUploadQuota(c.env.DB, auth.user, themeId);
+  if (!quota.ok) {
     return c.json({ error: `每个账号 24 小时内最多发布/更新 ${DAILY_UPLOAD_LIMIT} 次主题` }, 429);
   }
 
-  const form = await c.req.formData().catch(() => null);
-  if (!form) return c.json({ error: "请使用 multipart/form-data 上传新版本" }, 400);
-
-  const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
-  const turnstileToken = String(form.get("turnstileToken") ?? "");
-  if (!(await verifyTurnstileIfConfigured(turnstileToken, remoteIp, c.env))) {
-    return c.json({ error: "人机验证未通过" }, 400);
-  }
-
-  const kind = sanitizeResourceKind(existing.kind);
-  const archiveField = form.get("archive");
-  if (!(archiveField instanceof File)) {
-    return c.json({ error: "请上传新版资源文件" }, 400);
-  }
-
-  const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
-  const archiveCheck = validateResourcePayload(archiveBytes, kind, archiveField.name || "");
-  if (!archiveCheck.ok) return c.json({ error: archiveCheck.error }, 400);
-
-  const sha256 = await sha256Hex(archiveBytes);
-  const nextRevision = existing.current_revision + 1;
-  const r2Key = `archives/${themeId}/r${nextRevision}_${sha256.slice(0, 12)}.${archiveCheck.fileExt}`;
-
-  const name = String(form.get("name") ?? "").trim().slice(0, 40) || existing.name;
-  const tagline = form.get("tagline") !== null ? String(form.get("tagline")).trim().slice(0, 80) : existing.tagline;
-  const accentHex = form.get("accentHex")
-    ? sanitizeHexColor(String(form.get("accentHex")), existing.accent_hex)
-    : existing.accent_hex;
-  const canvasLightHex = form.get("canvasLightHex")
-    ? sanitizeHexColor(String(form.get("canvasLightHex")), existing.canvas_light_hex)
-    : existing.canvas_light_hex;
-  const canvasDarkHex = form.get("canvasDarkHex")
-    ? sanitizeHexColor(String(form.get("canvasDarkHex")), existing.canvas_dark_hex)
-    : existing.canvas_dark_hex;
-  const tagsJson = form.get("tags") !== null ? JSON.stringify(sanitizeTags(String(form.get("tags")))) : existing.tags_json;
-  const changelog = String(form.get("changelog") ?? "").trim().slice(0, 240) || `更新至 v${nextRevision}`;
-  const incomingManifest =
-    form.get("previewManifest") !== null ? sanitizePreviewManifest(String(form.get("previewManifest"))) : null;
-  const previewManifestJson = incomingManifest
-    ? JSON.stringify(incomingManifest)
-    : existing.preview_manifest_json ?? null;
-
-  let previewKeysJson = existing.preview_keys_json;
-  let replacedPreviewKeys: string[] = [];
-  const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
-  if (previewFields.length > 0) {
-    const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, nextRevision, previewFields);
-    if (!uploadedPreviews.ok) return c.json({ error: uploadedPreviews.error }, 400);
-    try {
-      const oldParsed = JSON.parse(existing.preview_keys_json);
-      if (Array.isArray(oldParsed)) replacedPreviewKeys = oldParsed.map(String);
-    } catch {
-      // ignore malformed json
+  let committed = false;
+  try {
+    const rawPreviewEntries = form.getAll("previews");
+    if (rawPreviewEntries.length > MAX_PREVIEW_COUNT) {
+      return c.json({ error: `最多只能上传 ${MAX_PREVIEW_COUNT} 张预览图` }, 400);
     }
-    previewKeysJson = JSON.stringify(uploadedPreviews.keys);
-  }
 
-  await blobStorage.put(c.env, r2Key, archiveBytes, {
-    contentType: "application/octet-stream",
-    cacheControl: "public, max-age=31536000, immutable",
-  });
+    const remoteIp = c.req.header("CF-Connecting-IP") ?? null;
+    const turnstileToken = String(form.get("turnstileToken") ?? "");
+    if (!(await verifyTurnstileIfConfigured(turnstileToken, remoteIp, c.env))) {
+      return c.json({ error: "人机验证未通过" }, 400);
+    }
 
-  const nowIso = new Date().toISOString();
-  await c.env.DB.batch([
-    c.env.DB.prepare(
+    const kind = sanitizeResourceKind(existing.kind);
+    const archiveField = form.get("archive");
+    if (!(archiveField instanceof File)) {
+      return c.json({ error: "请上传新版资源文件" }, 400);
+    }
+
+    const maxArchiveBytes = kind === "theme" ? MAX_QTHEME_BYTES : MAX_RESOURCE_TEXT_BYTES;
+    if (archiveField.size > maxArchiveBytes) {
+      return c.json(
+        { error: kind === "theme" ? "主题包超过 25 MB 大小上限" : "该分类资源文件不能超过 5 MB" },
+        413
+      );
+    }
+
+    const archiveBytes = new Uint8Array(await archiveField.arrayBuffer());
+    const archiveCheck = validateResourcePayload(archiveBytes, kind, archiveField.name || "");
+    if (!archiveCheck.ok) return c.json({ error: archiveCheck.error }, 400);
+
+    const sha256 = await sha256Hex(archiveBytes);
+    const nextRevision = existing.current_revision + 1;
+    const r2Key = `archives/${themeId}/r${nextRevision}_${sha256.slice(0, 12)}.${archiveCheck.fileExt}`;
+
+    const name = String(form.get("name") ?? "").trim().slice(0, 40) || existing.name;
+    const tagline = form.get("tagline") !== null ? String(form.get("tagline")).trim().slice(0, 80) : existing.tagline;
+    const accentHex = form.get("accentHex")
+      ? sanitizeHexColor(String(form.get("accentHex")), existing.accent_hex)
+      : existing.accent_hex;
+    const canvasLightHex = form.get("canvasLightHex")
+      ? sanitizeHexColor(String(form.get("canvasLightHex")), existing.canvas_light_hex)
+      : existing.canvas_light_hex;
+    const canvasDarkHex = form.get("canvasDarkHex")
+      ? sanitizeHexColor(String(form.get("canvasDarkHex")), existing.canvas_dark_hex)
+      : existing.canvas_dark_hex;
+    const tagsJson =
+      form.get("tags") !== null ? JSON.stringify(sanitizeTags(String(form.get("tags")))) : existing.tags_json;
+    const changelog = String(form.get("changelog") ?? "").trim().slice(0, 240) || `更新至 v${nextRevision}`;
+    const incomingManifest =
+      form.get("previewManifest") !== null ? sanitizePreviewManifest(String(form.get("previewManifest"))) : null;
+    const previewManifestJson = incomingManifest
+      ? JSON.stringify(incomingManifest)
+      : existing.preview_manifest_json ?? null;
+
+    let previewKeysJson = existing.preview_keys_json;
+    let replacedPreviewKeys: string[] = [];
+    let newlyUploadedPreviewKeys: string[] = [];
+    const previewFields = rawPreviewEntries.filter((f): f is File => f instanceof File && f.size > 0);
+    if (previewFields.length > 0) {
+      const uploadedPreviews = await uploadPreviewFiles(c.env, themeId, nextRevision, previewFields);
+      if (!uploadedPreviews.ok) return c.json({ error: uploadedPreviews.error }, 400);
+      newlyUploadedPreviewKeys = uploadedPreviews.keys;
+      try {
+        const oldParsed = JSON.parse(existing.preview_keys_json);
+        if (Array.isArray(oldParsed)) replacedPreviewKeys = oldParsed.map(String);
+      } catch {
+        // ignore malformed json
+      }
+      previewKeysJson = JSON.stringify(uploadedPreviews.keys);
+    }
+
+    await blobStorage.put(c.env, r2Key, archiveBytes, {
+      contentType: "application/octet-stream",
+      cacheControl: "public, max-age=31536000, immutable",
+    });
+
+    const nowIso = new Date().toISOString();
+    const updateRes = await c.env.DB.prepare(
       `UPDATE themes SET
          file_ext = ?, name = ?, tagline = ?, accent_hex = ?, canvas_light_hex = ?, canvas_dark_hex = ?,
          tags_json = ?, preview_keys_json = ?, preview_manifest_json = ?, current_revision = ?, current_r2_key = ?,
          current_file_size = ?, current_sha256 = ?, latest_changelog = ?, updated_at = ?
-       WHERE id = ?`
-    ).bind(
-      archiveCheck.fileExt,
-      name,
-      tagline,
-      accentHex,
-      canvasLightHex,
-      canvasDarkHex,
-      tagsJson,
-      previewKeysJson,
-      previewManifestJson,
-      nextRevision,
-      r2Key,
-      archiveBytes.byteLength,
-      sha256,
-      changelog,
-      nowIso,
-      themeId
-    ),
-    c.env.DB.prepare(
-      `INSERT INTO theme_revisions (id, theme_id, revision, r2_key, file_size, sha256, changelog, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(crypto.randomUUID(), themeId, nextRevision, r2Key, archiveBytes.byteLength, sha256, changelog, nowIso),
-    c.env.DB.prepare(`INSERT INTO upload_events (id, user_id, theme_id, created_at) VALUES (?, ?, ?, ?)`)
-      .bind(crypto.randomUUID(), auth.user.id, themeId, nowIso),
-  ]);
+       WHERE id = ? AND current_revision = ?`
+    )
+      .bind(
+        archiveCheck.fileExt,
+        name,
+        tagline,
+        accentHex,
+        canvasLightHex,
+        canvasDarkHex,
+        tagsJson,
+        previewKeysJson,
+        previewManifestJson,
+        nextRevision,
+        r2Key,
+        archiveBytes.byteLength,
+        sha256,
+        changelog,
+        nowIso,
+        themeId,
+        existing.current_revision
+      )
+      .run();
 
-  await rebuildAndPublishCatalog(c.env, c.req.url);
-  if (replacedPreviewKeys.length > 0) {
-    c.executionCtx.waitUntil(blobStorage.deleteMany(c.env, replacedPreviewKeys));
+    if ((updateRes.meta?.changes ?? 0) === 0) {
+      scheduleBackground(
+        c,
+        blobStorage.deleteMany(c.env, [r2Key, ...newlyUploadedPreviewKeys]),
+        "cleanup_conflicted_revision"
+      );
+      return c.json({ error: "版本并发冲突，请刷新后重试" }, 409);
+    }
+
+    const postUpdateStmts: D1PreparedStatement[] = [
+      c.env.DB.prepare(
+        `INSERT INTO theme_revisions (id, theme_id, revision, r2_key, file_size, sha256, changelog, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(crypto.randomUUID(), themeId, nextRevision, r2Key, archiveBytes.byteLength, sha256, changelog, nowIso),
+    ];
+    if (!quota.reservationId) {
+      postUpdateStmts.push(
+        c.env.DB.prepare(`INSERT INTO upload_events (id, user_id, theme_id, created_at) VALUES (?, ?, ?, ?)`).bind(
+          crypto.randomUUID(),
+          auth.user.id,
+          themeId,
+          nowIso
+        )
+      );
+    }
+    await c.env.DB.batch(postUpdateStmts);
+    committed = true;
+
+    await rebuildAndPublishCatalog(c.env, c.req.url);
+    if (replacedPreviewKeys.length > 0) {
+      scheduleBackground(c, blobStorage.deleteMany(c.env, replacedPreviewKeys), "cleanup_replaced_previews");
+    }
+
+    const updated = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
+    return c.json({
+      ok: true,
+      theme: updated ? rowToCatalogEntry(updated, resolvePublicBaseUrl(c.req.url, c.env)) : null,
+    });
+  } finally {
+    if (!committed) {
+      await releaseDailyUploadQuota(c.env.DB, quota.reservationId);
+    }
   }
-
-  const updated = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ?`).bind(themeId).first<ThemeRow>();
-  return c.json({
-    ok: true,
-    theme: updated ? rowToCatalogEntry(updated, resolvePublicBaseUrl(c.req.url, c.env)) : null,
-  });
 });
 
 app.patch("/api/v1/themes/:id", async (c) => {
@@ -1187,12 +1360,20 @@ app.post("/api/v1/themes/:id/previews", async (c) => {
     return c.json({ error: "该作品已被下架，无法修改" }, 403);
   }
 
-  const form = await c.req.formData().catch(() => null);
-  if (!form) return c.json({ error: "请使用 multipart/form-data 上传截图" }, 400);
+  const formRes = await parseMultipartFormWithLimit(c.req.raw);
+  if (!formRes.ok) {
+    return c.json({ error: formRes.error }, formRes.status);
+  }
+  const form = formRes.form;
 
-  const previewFields = form.getAll("previews").filter((f): f is File => f instanceof File && f.size > 0);
+  const rawPreviewEntries = form.getAll("previews");
+  if (rawPreviewEntries.length > MAX_PREVIEW_COUNT) {
+    return c.json({ error: `最多只能上传 ${MAX_PREVIEW_COUNT} 张预览图` }, 400);
+  }
+
+  const previewFields = rawPreviewEntries.filter((f): f is File => f instanceof File && f.size > 0);
   if (previewFields.length === 0) {
-    return c.json({ error: "请至少选择 1 张预览图（最多 3 张）" }, 400);
+    return c.json({ error: `请至少选择 1 张预览图（最多 ${MAX_PREVIEW_COUNT} 张）` }, 400);
   }
 
   const uploaded = await uploadPreviewFiles(c.env, themeId, existing.current_revision, previewFields);
@@ -1214,7 +1395,7 @@ app.post("/api/v1/themes/:id/previews", async (c) => {
     .run();
 
   if (oldKeys.length > 0) {
-    scheduleBackground(c, blobStorage.deleteMany(c.env, oldKeys));
+    scheduleBackground(c, blobStorage.deleteMany(c.env, oldKeys), "cleanup_old_previews");
   }
 
   await rebuildAndPublishCatalog(c.env, c.req.url);
@@ -1249,7 +1430,7 @@ app.delete("/api/v1/themes/:id", async (c) => {
 
   await c.env.DB.prepare(`DELETE FROM themes WHERE id = ?`).bind(themeId).run();
   if (r2Keys.length > 0) {
-    c.executionCtx.waitUntil(blobStorage.deleteMany(c.env, r2Keys));
+    scheduleBackground(c, blobStorage.deleteMany(c.env, r2Keys), "delete_theme_blobs");
   }
   await rebuildAndPublishCatalog(c.env, c.req.url);
   return c.json({ ok: true });
@@ -1349,7 +1530,7 @@ app.post("/api/v1/admin/themes/:id/takedown", async (c) => {
   }
   await c.env.DB.batch(statements);
   if (previewKeysToDelete.length > 0) {
-    c.executionCtx.waitUntil(blobStorage.deleteMany(c.env, previewKeysToDelete));
+    scheduleBackground(c, blobStorage.deleteMany(c.env, previewKeysToDelete), "takedown_delete_previews");
   }
   await rebuildAndPublishCatalog(c.env, c.req.url);
 
@@ -1372,6 +1553,12 @@ app.get("/t/:id", async (c) => {
   const appName = c.env.APP_NAME || "观页主题广场";
   const indexRes = await c.env.ASSETS.fetch(new Request(new URL("/", c.req.url)));
   const html = await indexRes.text();
+  const baseSecHeaders = {
+    "Content-Type": "text/html; charset=utf-8",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+  };
 
   const row = await c.env.DB.prepare(`SELECT * FROM themes WHERE id = ? AND status = 'published'`)
     .bind(themeId)
@@ -1380,7 +1567,7 @@ app.get("/t/:id", async (c) => {
     return new Response(html, {
       status: 200,
       headers: {
-        "Content-Type": "text/html; charset=utf-8",
+        ...baseSecHeaders,
         "Cache-Control": "public, max-age=30",
       },
     });
@@ -1410,15 +1597,15 @@ app.get("/t/:id", async (c) => {
     .filter(Boolean)
     .join("\n    ");
 
-  const withTitle = html.replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtmlAttr(titleText)}</title>`);
+  const withTitle = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtmlAttr(titleText)}</title>`);
   const injected = withTitle.includes("</head>")
-    ? withTitle.replace("</head>", `    ${ogBlock}\n  </head>`)
+    ? withTitle.replace("</head>", () => `    ${ogBlock}\n  </head>`)
     : `${withTitle}\n${ogBlock}`;
 
   return new Response(injected, {
     status: 200,
     headers: {
-      "Content-Type": "text/html; charset=utf-8",
+      ...baseSecHeaders,
       "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
     },
   });

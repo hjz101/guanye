@@ -9,12 +9,14 @@ simulator_id="$(xcrun simctl list devices available --json | python3 -c '
 import json, re, sys
 candidates = []
 for runtime, devices in json.load(sys.stdin)["devices"].items():
-    match = re.search(r"iOS-(\d+)-(\d+)", runtime)
+    match = re.search(r"iOS-(\d+)-(\d+)(?:-(\d+))?", runtime)
     if not match or int(match[1]) < 26:
         continue
+    version = (int(match[1]), int(match[2]), int(match[3] or 0))
     for device in devices:
-        if device.get("isAvailable") and device["name"].startswith("iPhone"):
-            candidates.append(((int(match[1]), int(match[2])), device["state"] == "Booted", device["name"], device["udid"]))
+        name = device.get("name", "")
+        if device.get("isAvailable") and name.startswith("iPhone"):
+            candidates.append((version, device.get("state") == "Booted", "SE" not in name, "Pro" in name, name, device["udid"]))
 if not candidates:
     sys.exit("No available iPhone simulator with iOS 26 or later. Install a runtime in Xcode Settings > Components.")
 print(max(candidates)[-1])
@@ -29,4 +31,5 @@ xcodebuild test \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -parallel-testing-enabled NO \
   -resultBundlePath "$verification_dir/Tests.xcresult" \
+  ONLY_ACTIVE_ARCH=YES \
   "$@"

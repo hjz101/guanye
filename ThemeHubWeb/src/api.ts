@@ -101,7 +101,7 @@ export interface AdminReportRow {
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: "include", ...init });
+  const res = await fetch(url, { credentials: "include", ...init } as RequestInit);
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `请求失败 (${res.status})`);

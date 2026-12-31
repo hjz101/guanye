@@ -3,3 +3,4 @@ dist/
 .wrangler/
 .dev.vars
 public/docs/theme.md
+tests/.bundle.test.mjs

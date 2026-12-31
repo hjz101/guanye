@@ -1,7 +1,14 @@
 import type { Hono } from "hono";
 import { cors } from "hono/cors";
 import { blobStorage } from "./storage";
-import { randomTokenHex, sanitizeTags, sha256Hex } from "./security";
+import {
+  MAX_CLOUD_SNAPSHOT_BYTES,
+  randomTokenHex,
+  readRequestBytesWithLimit,
+  sanitizeTags,
+  scheduleBackground,
+  sha256Hex,
+} from "./security";
 import type {
   BooklistItemEntry,
   BooklistPublicEntry,
@@ -14,7 +21,6 @@ import type {
   UserRow,
 } from "./types";
 
-const MAX_CLOUD_SNAPSHOT_BYTES = 16 * 1024 * 1024; // 16 MiB (fits both R2 and Workers KV 25 MiB limit)
 const MAX_BOOKLIST_ITEMS = 50;
 const BOOKLIST_IMPORT_TTL_MS = 10 * 60_000;
 const BOOKLIST_IMPORT_CACHE_MAX = 2000;
@@ -217,16 +223,38 @@ export function registerCloudAndBooklistRoutes(
     });
   });
 
+  function matchesIfMatchHeader(ifMatchHeader: string, currentSha256: string | null): boolean {
+    if (!currentSha256) return false;
+    const tokens = ifMatchHeader
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return false;
+    const target = currentSha256.toLowerCase();
+    for (const token of tokens) {
+      if (token === "*") return true;
+      const normalized = token
+        .replace(/^W\//i, "")
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .trim()
+        .toLowerCase();
+      if (normalized && normalized === target) return true;
+    }
+    return false;
+  }
+
   app.put("/api/v1/cloud-sync/snapshot", async (c) => {
     const auth = requireSignedIn(c.get("user"));
     if (!auth.ok) return c.json({ error: auth.message }, auth.status);
 
-    const rawBytes = new Uint8Array(await c.req.arrayBuffer());
+    const readRes = await readRequestBytesWithLimit(c.req.raw, MAX_CLOUD_SNAPSHOT_BYTES);
+    if (!readRes.ok) {
+      return c.json({ error: "云同步快照超过 16 MiB 上限，请精简本地附件或改用本地时间机器备份" }, 413);
+    }
+    const rawBytes = readRes.bytes;
     if (rawBytes.byteLength === 0) {
       return c.json({ error: "同步内容不能为空" }, 400);
-    }
-    if (rawBytes.byteLength > MAX_CLOUD_SNAPSHOT_BYTES) {
-      return c.json({ error: "云同步快照超过 16 MiB 上限，请精简本地附件或改用本地时间机器备份" }, 413);
     }
 
     const text = new TextDecoder().decode(rawBytes);
@@ -240,6 +268,17 @@ export function registerCloudAndBooklistRoutes(
       return c.json({ error: "同步数据结构无效" }, 400);
     }
 
+    const existing = await c.env.DB.prepare(`SELECT sha256, r2_key FROM cloud_sync_snapshots WHERE user_id = ?`)
+      .bind(auth.user.id)
+      .first<{ sha256: string; r2_key: string }>();
+
+    const ifMatchHeader = c.req.header("If-Match");
+    if (ifMatchHeader !== undefined) {
+      if (!existing || !matchesIfMatchHeader(ifMatchHeader, existing.sha256)) {
+        return c.json({ error: "云端快照版本冲突（If-Match 不匹配），请先拉取最新云端快照" }, 412);
+      }
+    }
+
     const summary = extractCloudSyncSummary(parsed);
     const sha256 = await sha256Hex(rawBytes);
     const deviceName = asString(
@@ -247,7 +286,7 @@ export function registerCloudAndBooklistRoutes(
       60
     );
     const schemaVersion = asInt((parsed as Record<string, unknown>).schemaVersion, 1);
-    const key = `cloud-sync/${auth.user.id}/latest.json`;
+    const key = `cloud-sync/${auth.user.id}/${sha256.slice(0, 16)}.json`;
     const nowIso = new Date().toISOString();
 
     await blobStorage.put(c.env, key, rawBytes, {
@@ -279,14 +318,22 @@ export function registerCloudAndBooklistRoutes(
       )
       .run();
 
-    return c.json({
-      ok: true,
-      updatedAt: nowIso,
-      deviceName,
-      payloadBytes: rawBytes.byteLength,
-      sha256,
-      summary,
-    });
+    if (existing?.r2_key && existing.r2_key !== key) {
+      scheduleBackground(c, blobStorage.deleteMany(c.env, [existing.r2_key]), "cleanup_old_cloud_snapshot");
+    }
+
+    return c.json(
+      {
+        ok: true,
+        updatedAt: nowIso,
+        deviceName,
+        payloadBytes: rawBytes.byteLength,
+        sha256,
+        summary,
+      },
+      200,
+      { ETag: `"${sha256}"` }
+    );
   });
 
   app.get("/api/v1/cloud-sync/snapshot", async (c) => {
@@ -523,11 +570,15 @@ export function registerCloudAndBooklistRoutes(
       liked = true;
     }
 
-    const countRow = await c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM booklist_likes WHERE booklist_id = ?`)
+    await c.env.DB.prepare(
+      `UPDATE booklists SET likes_count = (SELECT COUNT(*) FROM booklist_likes WHERE booklist_id = ?) WHERE id = ?`
+    )
+      .bind(id, id)
+      .run();
+    const updatedRow = await c.env.DB.prepare(`SELECT likes_count FROM booklists WHERE id = ?`)
       .bind(id)
-      .first<{ cnt: number }>();
-    const likesCount = Number(countRow?.cnt ?? 0);
-    await c.env.DB.prepare(`UPDATE booklists SET likes_count = ? WHERE id = ?`).bind(likesCount, id).run();
+      .first<{ likes_count?: number }>();
+    const likesCount = Number(updatedRow?.likes_count ?? 0);
 
     return c.json({ ok: true, liked, likesCount });
   });

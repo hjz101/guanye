@@ -98,15 +98,22 @@ function isZipMagic(bytes: Uint8Array): boolean {
   );
 }
 
+const MAX_THEME_ARCHIVE_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_OTHER_RESOURCE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_EXTRACTED_THEME_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
+
 /**
- * Extracts `theme.json` from a `.qtheme` ZIP archive using the browser's native
- * `DecompressionStream("deflate-raw")` API (zero third-party bundle overhead).
+ * Extracts `theme.json` from a `.qtheme` ZIP archive using the standard
+ * `DecompressionStream("deflate-raw")` API with strict bounds & 2 MB output cap.
  */
-async function extractThemeJsonFromZip(bytes: Uint8Array): Promise<string> {
+export async function extractThemeJsonFromZip(bytes: Uint8Array): Promise<string> {
+  if (bytes.byteLength < 22) {
+    throw new Error("无效的 ZIP / .qtheme 归档结构");
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const minOffset = Math.max(0, bytes.length - 65557);
+  const minOffset = Math.max(0, bytes.byteLength - 65557);
   let eocdOffset = -1;
-  for (let i = bytes.length - 22; i >= minOffset; i--) {
+  for (let i = bytes.byteLength - 22; i >= minOffset; i--) {
     if (view.getUint32(i, true) === 0x06054b50) {
       eocdOffset = i;
       break;
@@ -117,32 +124,83 @@ async function extractThemeJsonFromZip(bytes: Uint8Array): Promise<string> {
   }
 
   const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
   let offset = view.getUint32(eocdOffset + 16, true);
+  if (offset > eocdOffset || offset + cdSize > eocdOffset) {
+    throw new Error("主题包 ZIP 目录索引越界或已损坏");
+  }
   const decoder = new TextDecoder();
 
-  for (let i = 0; i < totalEntries && offset + 46 <= bytes.length; i++) {
-    if (view.getUint32(offset, true) !== 0x02014b50) break;
+  for (let i = 0; i < totalEntries; i++) {
+    if (offset + 46 > eocdOffset || view.getUint32(offset, true) !== 0x02014b50) {
+      throw new Error("主题包 ZIP 目录项已损坏");
+    }
     const method = view.getUint16(offset + 10, true);
     const compSize = view.getUint32(offset + 20, true);
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
     const localHeaderOffset = view.getUint32(offset + 42, true);
+    if (offset + 46 + nameLen + extraLen + commentLen > eocdOffset) {
+      throw new Error("主题包 ZIP 文件名越界");
+    }
     const entryName = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
     offset += 46 + nameLen + extraLen + commentLen;
 
     if (entryName === "theme.json" || entryName.toLowerCase().endsWith("/theme.json")) {
+      if (
+        localHeaderOffset < 0 ||
+        localHeaderOffset + 30 > bytes.byteLength ||
+        view.getUint32(localHeaderOffset, true) !== 0x04034b50
+      ) {
+        throw new Error("主题包 ZIP 本地数据头偏移越界或已损坏");
+      }
       const localNameLen = view.getUint16(localHeaderOffset + 26, true);
       const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
       const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      if (dataStart < 0 || compSize < 0 || dataStart + compSize > bytes.byteLength) {
+        throw new Error("主题包 ZIP 数据区间越界或已损坏");
+      }
       const slice = bytes.subarray(dataStart, dataStart + compSize);
       if (method === 0) {
+        if (compSize > MAX_EXTRACTED_THEME_JSON_BYTES) {
+          throw new Error("theme.json 解压体积超过 2 MB 安全上限");
+        }
         return decoder.decode(slice);
       }
       if (method === 8) {
         const ds = new DecompressionStream("deflate-raw");
         const stream = new Blob([new Uint8Array(slice)]).stream().pipeThrough(ds);
-        return await new Response(stream).text();
+        const reader = stream.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              total += value.byteLength;
+              if (total > MAX_EXTRACTED_THEME_JSON_BYTES) {
+                await reader.cancel().catch(() => {});
+                throw new Error("theme.json 解压体积超过 2 MB 安全上限");
+              }
+              chunks.push(value);
+            }
+          }
+        } finally {
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore
+          }
+        }
+        const merged = new Uint8Array(total);
+        let pos = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, pos);
+          pos += chunk.byteLength;
+        }
+        return decoder.decode(merged);
       }
       throw new Error(`不支持的压缩方式 (${method})`);
     }
@@ -159,32 +217,131 @@ function pickHex(candidates: unknown[], fallback: string): string {
   return fallback;
 }
 
-function parseThemeObject(parsed: Record<string, unknown>, file: File, fileExt: string): ParsedResourceMetadata {
+function isNonEmptyAssetName(v: unknown): boolean {
+  return typeof v === "string" && v.trim().length > 0;
+}
+
+function pickSurfaceToken(surfaceTokens: Record<string, unknown>, key: string, mode: "light" | "dark"): unknown {
+  const token = surfaceTokens[key];
+  if (token && typeof token === "object" && !Array.isArray(token)) {
+    return (token as Record<string, unknown>)[mode];
+  }
+  return undefined;
+}
+
+export function parseThemeObject(
+  parsed: Record<string, unknown>,
+  file: { name: string; size: number },
+  fileExt: string
+): ParsedResourceMetadata {
   const name = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : stripKnownExt(file.name);
   const tagline = typeof parsed.tagline === "string" ? parsed.tagline.trim() : "";
   const baseSkin = typeof parsed.baseSkin === "string" ? parsed.baseSkin : "pureGlass";
   const schemaVersion = typeof parsed.version === "number" ? parsed.version : 5;
-  const chrome = (parsed.chrome ?? {}) as Record<string, unknown>;
-  const readerPaper = (parsed.readerPaper ?? {}) as Record<string, unknown>;
-  const iconOverrides = (parsed.iconOverrides ?? {}) as Record<string, unknown>;
+  const chrome =
+    parsed.chrome && typeof parsed.chrome === "object" && !Array.isArray(parsed.chrome)
+      ? (parsed.chrome as Record<string, unknown>)
+      : {};
+  const surfaceTokens =
+    parsed.surfaceTokens && typeof parsed.surfaceTokens === "object" && !Array.isArray(parsed.surfaceTokens)
+      ? (parsed.surfaceTokens as Record<string, unknown>)
+      : {};
+  const readerPaper =
+    parsed.readerPaper && typeof parsed.readerPaper === "object" && !Array.isArray(parsed.readerPaper)
+      ? (parsed.readerPaper as Record<string, unknown>)
+      : {};
+  const iconOverrides =
+    parsed.iconOverrides && typeof parsed.iconOverrides === "object" && !Array.isArray(parsed.iconOverrides)
+      ? (parsed.iconOverrides as Record<string, unknown>)
+      : {};
   const iconCount = Object.keys(iconOverrides).length;
-  const assets = (parsed.assets ?? {}) as Record<string, unknown>;
-  const hasWallpaper = Boolean(
-    assets.lightHomeBackground || assets.darkHomeBackground || assets.globalBackground || assets.lightGlobalBackground
-  );
+  const assets =
+    parsed.assets && typeof parsed.assets === "object" && !Array.isArray(parsed.assets)
+      ? (parsed.assets as Record<string, unknown>)
+      : {};
 
-  const accentHex = pickHex([chrome.lightAccentHex, chrome.accentHex, chrome.darkAccentHex], "#B43E32");
-  const canvasLightHex = pickHex([chrome.lightCanvasTopHex, readerPaper.lightBackgroundHex], "#F7F5F0");
-  const canvasDarkHex = pickHex([chrome.darkCanvasTopHex, readerPaper.darkBackgroundHex], "#141518");
+  const tabOverridesRaw = chrome.tabWallpaperOverrides;
+  const hasTabOverrideWallpaper =
+    Boolean(tabOverridesRaw && typeof tabOverridesRaw === "object" && !Array.isArray(tabOverridesRaw)) &&
+    Object.values(tabOverridesRaw as Record<string, unknown>).some((ov) => {
+      if (!ov || typeof ov !== "object" || Array.isArray(ov)) return false;
+      const rec = ov as Record<string, unknown>;
+      return (
+        isNonEmptyAssetName(rec.lightImageFilename) ||
+        isNonEmptyAssetName(rec.darkImageFilename) ||
+        isNonEmptyAssetName(rec.backgroundImageFilename) ||
+        isNonEmptyAssetName(rec.imageFilename)
+      );
+    });
+
+  const hasWallpaper =
+    isNonEmptyAssetName(chrome.backgroundImageFilename) ||
+    isNonEmptyAssetName(chrome.darkBackgroundImageFilename) ||
+    isNonEmptyAssetName(chrome.landscapeBackgroundImageFilename) ||
+    isNonEmptyAssetName(chrome.darkLandscapeBackgroundImageFilename) ||
+    hasTabOverrideWallpaper ||
+    isNonEmptyAssetName(readerPaper.lightImageFilename) ||
+    isNonEmptyAssetName(readerPaper.darkImageFilename) ||
+    isNonEmptyAssetName(readerPaper.backgroundImageFilename) ||
+    isNonEmptyAssetName(readerPaper.darkBackgroundImageFilename) ||
+    isNonEmptyAssetName(assets.lightHomeBackground) ||
+    isNonEmptyAssetName(assets.darkHomeBackground) ||
+    isNonEmptyAssetName(assets.globalBackground) ||
+    isNonEmptyAssetName(assets.lightGlobalBackground);
+
+  const surfaceLightCanvas = pickSurfaceToken(surfaceTokens, "canvasTint", "light");
+  const surfaceDarkCanvas = pickSurfaceToken(surfaceTokens, "canvasTint", "dark");
+  const surfaceLightCard = pickSurfaceToken(surfaceTokens, "cardSurface", "light");
+  const surfaceDarkCard = pickSurfaceToken(surfaceTokens, "cardSurface", "dark");
+
+  const accentHex = pickHex([chrome.accentHex, chrome.lightAccentHex, chrome.darkAccentHex], "#B43E32");
+  const canvasLightHex = pickHex(
+    [
+      surfaceLightCanvas,
+      chrome.canvasTintHex,
+      chrome.lightCanvasTopHex,
+      readerPaper.lightBackgroundHex,
+      readerPaper.backgroundHex,
+    ],
+    "#F7F5F0"
+  );
+  const canvasDarkHex = pickHex(
+    [surfaceDarkCanvas, chrome.darkCanvasTintHex, chrome.darkCanvasTopHex, readerPaper.darkBackgroundHex],
+    "#141518"
+  );
   const previewManifest: PreviewManifest = {
     lightBg: canvasLightHex,
-    lightPaper: pickHex([readerPaper.lightBackgroundHex, chrome.lightCardSurfaceHex], canvasLightHex),
-    lightInk: pickHex([readerPaper.lightInkHex, chrome.lightInkPrimaryHex], "#1F1D1A"),
+    lightPaper: pickHex(
+      [
+        readerPaper.lightBackgroundHex,
+        readerPaper.backgroundHex,
+        surfaceLightCard,
+        chrome.cardSurfaceHex,
+        chrome.lightCardSurfaceHex,
+      ],
+      canvasLightHex
+    ),
+    lightInk: pickHex(
+      [
+        readerPaper.lightTextHex,
+        chrome.inkPrimaryHex,
+        readerPaper.textHex,
+        readerPaper.lightInkHex,
+        chrome.lightInkPrimaryHex,
+      ],
+      "#1F1D1A"
+    ),
     lightAccent: accentHex,
     darkBg: canvasDarkHex,
-    darkPaper: pickHex([readerPaper.darkBackgroundHex, chrome.darkCardSurfaceHex], canvasDarkHex),
-    darkInk: pickHex([readerPaper.darkInkHex, chrome.darkInkPrimaryHex], "#ECEAE4"),
-    darkAccent: pickHex([chrome.darkAccentHex, accentHex], accentHex),
+    darkPaper: pickHex(
+      [readerPaper.darkBackgroundHex, surfaceDarkCard, chrome.darkCardSurfaceHex],
+      canvasDarkHex
+    ),
+    darkInk: pickHex(
+      [readerPaper.darkTextHex, chrome.darkInkPrimaryHex, readerPaper.darkInkHex],
+      "#ECEAE4"
+    ),
+    darkAccent: pickHex([chrome.darkAccentHex, chrome.accentHex, chrome.lightAccentHex, accentHex], accentHex),
     iconCount,
     hasWallpaper,
   };
@@ -208,6 +365,16 @@ export async function parseResourceFile(file: File, kind: ResourceKind): Promise
   if (lower.endsWith(".yuejingtheme")) {
     throw new Error("暂不支持 .yuejingtheme 外站格式，请上传观页 .qtheme / 气泡 / 手帐小组件 / 书籍详情页文件");
   }
+  if (file.size < 12) {
+    throw new Error("所选文件为空或已损坏");
+  }
+  if (kind === "theme") {
+    if (file.size > MAX_THEME_ARCHIVE_BYTES) {
+      throw new Error("主题包超过 25 MB 大小上限");
+    }
+  } else if (file.size > MAX_OTHER_RESOURCE_BYTES) {
+    throw new Error("该分类资源不能超过 5 MB");
+  }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.byteLength < 12) {
@@ -215,12 +382,20 @@ export async function parseResourceFile(file: File, kind: ResourceKind): Promise
   }
 
   if (kind === "theme") {
-    if (bytes.byteLength > 25 * 1024 * 1024) {
+    if (bytes.byteLength > MAX_THEME_ARCHIVE_BYTES) {
       throw new Error("主题包超过 25 MB 大小上限");
     }
     if (isZipMagic(bytes)) {
       const raw = await extractThemeJsonFromZip(bytes);
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        throw new Error("主题包内 theme.json 格式无效");
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("主题包内 theme.json 结构无效");
+      }
       return parseThemeObject(parsed, file, "qtheme");
     }
     const text = stripMarkdownFences(new TextDecoder().decode(bytes));
@@ -245,7 +420,7 @@ export async function parseResourceFile(file: File, kind: ResourceKind): Promise
     return parseThemeObject(parsed, file, "json");
   }
 
-  if (bytes.byteLength > 5 * 1024 * 1024) {
+  if (bytes.byteLength > MAX_OTHER_RESOURCE_BYTES) {
     throw new Error("该分类资源不能超过 5 MB");
   }
   if (isZipMagic(bytes)) {
@@ -391,31 +566,6 @@ export async function parseResourceFile(file: File, kind: ResourceKind): Promise
     fileExt: "guanyedetail.json",
     summaryNote: `已解析 ${list.length} 套书籍详情页模板（${file.name} · ${formatBytes(file.size)}）`,
   };
-}
-
-export async function compressPreviewImage(file: File): Promise<File> {
-  if (!file.type.startsWith("image/")) {
-    throw new Error("请选择图片文件作为预览图");
-  }
-  const bitmap = await createImageBitmap(file);
-  try {
-    const maxDim = 1080;
-    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return file;
-    ctx.drawImage(bitmap, 0, 0, width, height);
-
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/webp", 0.84));
-    if (!blob || blob.size === 0) return file;
-    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".webp", { type: "image/webp" });
-  } finally {
-    bitmap.close();
-  }
 }
 
 export function formatBytes(bytes: number): string {

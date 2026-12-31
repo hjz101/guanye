@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isLocalDevRequest, validateResourcePayload } from "../worker/security";
+import { deflateRawSync } from "node:zlib";
+import { isLocalDevRequest, sha256Hex, timingSafeEqualStrings, validateResourcePayload } from "../worker/security";
 import { sanitizePreviewManifest } from "../worker/catalog";
 import { extractCloudSyncSummary } from "../worker/cloudAndBooklists";
+import { blobStorage } from "../worker/storage";
+import { sendSmtpEmail } from "../worker/smtp";
+import { extractThemeJsonFromZip, parseResourceFile, parseThemeObject } from "../src/qtheme";
 import { buildFullCloudNotesMarkdown } from "../src/workspaceAndBooklists";
+import { setMockSocketConnect } from "./cloudflare-sockets-stub";
 import app from "../worker/index";
 import type { Env } from "../worker/types";
 
@@ -76,8 +81,9 @@ interface OtpRec {
   ip_hash: string | null;
 }
 
-function createMockEnv(overrides: Partial<Env> = {}): { env: Env; otps: OtpRec[] } {
+function createMockEnv(overrides: Partial<Env> = {}): { env: Env; otps: OtpRec[]; kvGetTypes: Array<string | undefined> } {
   const otps: OtpRec[] = [];
+  const kvGetTypes: Array<string | undefined> = [];
   const kvStore = new Map<string, { value: ArrayBuffer; metadata?: Record<string, unknown> }>();
 
   const db = {
@@ -91,7 +97,13 @@ function createMockEnv(overrides: Partial<Env> = {}): { env: Env; otps: OtpRec[]
         async first<T = Record<string, unknown>>(): Promise<T | null> {
           if (sql.includes("FROM auth_otps WHERE email = ? AND created_at > ?")) {
             const [email, cutoff] = args as [string, string];
-            const found = otps.find((r) => r.email === email && r.created_at > cutoff);
+            const excludeRejected = sql.includes("invite_rejected");
+            const found = otps.find(
+              (r) =>
+                r.email === email &&
+                r.created_at > cutoff &&
+                (!excludeRejected || r.code_hash !== "invite_rejected")
+            );
             return (found ? { id: found.id } : null) as T | null;
           }
           if (sql.includes("COUNT(*) AS cnt FROM auth_otps WHERE ip_hash = ?")) {
@@ -120,15 +132,29 @@ function createMockEnv(overrides: Partial<Env> = {}): { env: Env; otps: OtpRec[]
         },
         async run() {
           if (sql.includes("INSERT INTO auth_otps")) {
-            const [id, email, code_hash, expires_at, created_at, ip_hash] = args as [
-              string,
-              string,
-              string,
-              string,
-              string,
-              string,
-            ];
-            otps.push({ id, email, code_hash, expires_at, attempts: 0, consumed: 0, created_at, ip_hash });
+            if (args.length === 7) {
+              const [id, email, code_hash, ip_hash, expires_at, consumed, created_at] = args as [
+                string,
+                string,
+                string,
+                string,
+                string,
+                number,
+                string,
+              ];
+              otps.push({ id, email, code_hash, expires_at, attempts: 0, consumed: Number(consumed), created_at, ip_hash });
+            } else {
+              const [id, email, code_hash, expires_at, created_at, ip_hash] = args as [
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+              ];
+              const consumed = /consumed[^)]*\)\s*VALUES\s*\([^)]*,\s*1\s*,/i.test(sql) ? 1 : 0;
+              otps.push({ id, email, code_hash, expires_at, attempts: 0, consumed, created_at, ip_hash });
+            }
             return { meta: { changes: 1 } };
           }
           if (sql.includes("UPDATE auth_otps SET consumed = 1")) {
@@ -153,12 +179,25 @@ function createMockEnv(overrides: Partial<Env> = {}): { env: Env; otps: OtpRec[]
 
   const kv = {
     async put(key: string, value: ArrayBuffer | string, opts?: { metadata?: Record<string, unknown> }) {
-      const buf = typeof value === "string" ? new TextEncoder().encode(value).buffer : value;
+      const buf: ArrayBuffer =
+        typeof value === "string" ? new Uint8Array(new TextEncoder().encode(value)).buffer : value;
       kvStore.set(key, { value: buf, metadata: opts?.metadata });
     },
-    async getWithMetadata(key: string) {
+    async getWithMetadata(key: string, type?: string) {
+      kvGetTypes.push(type);
       const item = kvStore.get(key);
-      return item ? { value: item.value, metadata: item.metadata ?? null } : { value: null, metadata: null };
+      if (!item) return { value: null, metadata: null };
+      if (type === "stream") {
+        const copy = new Uint8Array(item.value);
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(copy);
+            controller.close();
+          },
+        });
+        return { value: stream, metadata: item.metadata ?? null };
+      }
+      return { value: item.value, metadata: item.metadata ?? null };
     },
     async delete(key: string) {
       kvStore.delete(key);
@@ -175,7 +214,7 @@ function createMockEnv(overrides: Partial<Env> = {}): { env: Env; otps: OtpRec[]
     RESEND_FROM_EMAIL: "noreply@example.com",
     ...overrides,
   };
-  return { env, otps };
+  return { env, otps, kvGetTypes };
 }
 
 test("validateResourcePayload accepts valid .qtheme ZIP and rejects fake/traversal/bomb ZIPs", () => {
@@ -456,6 +495,10 @@ test("Cloud Space & Booklist Plaza enforce auth and support CRUD + likes", async
       booklistLikes.add(`${args[0]}:${args[1]}`);
     } else if (sql.includes("DELETE FROM booklist_likes")) {
       booklistLikes.delete(`${args[0]}:${args[1]}`);
+    } else if (sql.includes("UPDATE booklists SET likes_count = (SELECT COUNT(*)")) {
+      const bid = String(args[0]);
+      const row = booklists.get(String(args[1]));
+      if (row) row.likes_count = Array.from(booklistLikes).filter((k) => k.startsWith(`${bid}:`)).length;
     } else if (sql.includes("UPDATE booklists SET likes_count = ? WHERE id = ?")) {
       const row = booklists.get(String(args[1]));
       if (row) row.likes_count = Number(args[0]);
@@ -892,6 +935,8 @@ test("Concurrent booklist likes stay exact (likesCount === 1) and rapid repeat i
           likesSet.add(`${args[0]}:${args[1]}`);
         } else if (sql.includes("DELETE FROM booklist_likes")) {
           likesSet.delete(`${args[0]}:${args[1]}`);
+        } else if (sql.includes("UPDATE booklists SET likes_count = (SELECT COUNT(*)")) {
+          booklistRow.likes_count = Array.from(likesSet).filter((k) => k.startsWith(`${args[0]}:`)).length;
         } else if (sql.includes("UPDATE booklists SET likes_count = ? WHERE id = ?")) {
           booklistRow.likes_count = Number(args[0]);
         } else if (sql.includes("UPDATE booklists SET imports_count = imports_count + 1")) {
@@ -1142,7 +1187,7 @@ test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes,
   const cfg = JSON.parse(cfgText) as { inviteOnly?: boolean };
   assert.equal(cfg.inviteOnly, true);
 
-  // 2. Stranger without inviteCode -> 403 and no OTP inserted
+  // 2. Stranger without inviteCode -> 403, records consumed rate-limit row, no active OTP issued
   const noCode = await app.fetch(
     new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
       method: "POST",
@@ -1152,7 +1197,8 @@ test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes,
     env
   );
   assert.equal(noCode.status, 403);
-  assert.equal(otps.length, 0);
+  assert.equal(otps.filter((o) => o.consumed === 0).length, 0);
+  assert.equal(otps.filter((o) => o.code_hash === "invite_rejected" && o.consumed === 1).length, 1);
 
   // 3. Stranger with wrong inviteCode -> 403
   const badCode = await app.fetch(
@@ -1164,7 +1210,8 @@ test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes,
     env
   );
   assert.equal(badCode.status, 403);
-  assert.equal(otps.length, 0);
+  assert.equal(otps.filter((o) => o.consumed === 0).length, 0);
+  assert.equal(otps.filter((o) => o.code_hash === "invite_rejected" && o.consumed === 1).length, 2);
 
   // 4. Stranger with valid inviteCode -> 200
   const okFriend = await app.fetch(
@@ -1176,7 +1223,7 @@ test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes,
     env
   );
   assert.equal(okFriend.status, 200);
-  assert.equal(otps.length, 1);
+  assert.equal(otps.filter((o) => o.consumed === 0).length, 1);
 
   // 5. Admin email bypasses inviteCode requirement -> 200
   const okAdmin = await app.fetch(
@@ -1188,7 +1235,7 @@ test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes,
     env
   );
   assert.equal(okAdmin.status, 200);
-  assert.equal(otps.length, 2);
+  assert.equal(otps.filter((o) => o.consumed === 0).length, 2);
 
   // 6. Anonymous theme report is blocked (401) in invite-only mode
   const anonReport = await app.fetch(
@@ -1201,3 +1248,974 @@ test("INVITE_CODE gate blocks new strangers, allows admins & valid invite codes,
   );
   assert.equal(anonReport.status, 401);
 });
+
+test("C11: send-otp runs Turnstile and IP rate limit BEFORE user/invite lookup and throttles 5 wrong invite codes with 429", async () => {
+  const { env, otps } = createMockEnv({
+    INVITE_CODE: "SECRET-INVITE",
+    TURNSTILE_SECRET_KEY: "ts-secret",
+  });
+
+  let userLookupCount = 0;
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    if (sql.includes("SELECT id FROM users WHERE email = ?")) {
+      userLookupCount += 1;
+    }
+    return origPrepare(sql);
+  }) as typeof env.DB.prepare;
+
+  // Missing turnstileToken -> rejected with 400 BEFORE querying users table (blocks email enumeration)
+  const missingTs = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.50" },
+      body: JSON.stringify({ email: "victim@example.com" }),
+    }),
+    env
+  );
+  assert.equal(missingTs.status, 400);
+  assert.equal(userLookupCount, 0);
+
+  // Without Turnstile configured, 5 wrong invite codes return 403 and record ip_hash; 6th returns 429 BEFORE user lookup
+  const envNoTs = createMockEnv({ INVITE_CODE: "SECRET-INVITE" });
+  let noTsUserLookups = 0;
+  const origPrep2 = envNoTs.env.DB.prepare.bind(envNoTs.env.DB);
+  envNoTs.env.DB.prepare = ((sql: string) => {
+    if (sql.includes("SELECT id FROM users WHERE email = ?")) {
+      noTsUserLookups += 1;
+    }
+    return origPrep2(sql);
+  }) as typeof envNoTs.env.DB.prepare;
+
+  for (let i = 1; i <= 5; i++) {
+    const r = await app.fetch(
+      new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.51" },
+        body: JSON.stringify({ email: `probe${i}@example.com`, inviteCode: `GUESS-${i}` }),
+      }),
+      envNoTs.env
+    );
+    assert.equal(r.status, 403);
+  }
+  assert.equal(envNoTs.otps.length, 5);
+  assert.equal(noTsUserLookups, 5);
+
+  const sixthAttempt = await app.fetch(
+    new Request("http://127.0.0.1:8787/api/v1/auth/email/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.51" },
+      body: JSON.stringify({ email: "probe6@example.com", inviteCode: "GUESS-6" }),
+    }),
+    envNoTs.env
+  );
+  assert.equal(sixthAttempt.status, 429);
+  // 6th attempt was blocked by IP rate-limit BEFORE querying users table
+  assert.equal(noTsUserLookups, 5);
+  assert.equal(otps.length, 0);
+});
+
+test("C12: streaming byte limits abort chunked uploads early with 413, cap previews at 4, and check archiveField.size", async () => {
+  const { env } = createMockEnv();
+  const authedAdmin = {
+    id: "u_admin",
+    email: "admin@example.com",
+    github_id: null,
+    display_name: "Admin",
+    avatar_url: null,
+    role: "admin",
+    is_banned: 0,
+    created_at: "2026-12-25T00:00:00Z",
+  };
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    if (sql.includes("FROM sessions s")) {
+      return { bind: () => ({ first: async () => authedAdmin }) };
+    }
+    if (sql.includes("FROM themes WHERE id = ?")) {
+      return {
+        bind: () => ({
+          first: async () => ({
+            id: "demo-theme",
+            author_id: "u_admin",
+            author_name: "Admin",
+            kind: "theme",
+            file_ext: "qtheme",
+            name: "Demo",
+            tagline: "",
+            base_skin: "pureGlass",
+            accent_hex: "#B43E32",
+            canvas_light_hex: "#F7F5F0",
+            canvas_dark_hex: "#141518",
+            tags_json: "[]",
+            preview_keys_json: "[]",
+            current_revision: 1,
+            min_app_schema: 5,
+            current_r2_key: "archives/demo/r1.qtheme",
+            current_file_size: 100,
+            current_sha256: "abc",
+            latest_changelog: "init",
+            downloads: 0,
+            likes_count: 0,
+            status: "published",
+            takedown_reason: null,
+            created_at: "2026-12-25T00:00:00Z",
+            updated_at: "2026-12-25T00:00:00Z",
+          }),
+        }),
+      };
+    }
+    return origPrepare(sql);
+  }) as unknown as typeof env.DB.prepare;
+
+  // 1. Chunked 20 MiB stream (without Content-Length) to PUT /api/v1/cloud-sync/snapshot aborts early with 413
+  let cloudChunksPulled = 0;
+  const oneMiB = new Uint8Array(1024 * 1024).fill(0x61);
+  const cloudStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      cloudChunksPulled += 1;
+      if (cloudChunksPulled > 20) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(oneMiB);
+    },
+  });
+  const cloudReq = new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", {
+    method: "PUT",
+    headers: { Cookie: "guanye_hub_session=ok", "Content-Type": "application/json" },
+    body: cloudStream,
+    // @ts-expect-error Node undici requires duplex: "half" for stream bodies
+    duplex: "half",
+  });
+  const cloudRes = await app.fetch(cloudReq, env);
+  assert.equal(cloudRes.status, 413);
+  assert.ok(cloudChunksPulled <= 18, `Expected early stream abort (<=18 chunks), got ${cloudChunksPulled}`);
+
+  // 2. Chunked 40 MiB stream (without Content-Length) to POST /api/v1/themes aborts early with 413
+  let multipartChunksPulled = 0;
+  const multipartStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      multipartChunksPulled += 1;
+      if (multipartChunksPulled > 40) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(oneMiB);
+    },
+  });
+  const mpReq = new Request("https://themes.huaiju.xyz/api/v1/themes", {
+    method: "POST",
+    headers: {
+      Cookie: "guanye_hub_session=ok",
+      "Content-Type": "multipart/form-data; boundary=----GuanyeBoundary",
+    },
+    body: multipartStream,
+    // @ts-expect-error Node undici requires duplex: "half" for stream bodies
+    duplex: "half",
+  });
+  const mpRes = await app.fetch(mpReq, env);
+  assert.equal(mpRes.status, 413);
+  assert.ok(multipartChunksPulled <= 37, `Expected early multipart abort (<=37 chunks), got ${multipartChunksPulled}`);
+
+  // 3. Reject > 4 previews with 400
+  const validZip = buildStoredZip([{ name: "theme.json", content: '{"name":"Demo","chrome":{}}' }]);
+  const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3, 4]);
+  const formTooManyPreviews = new FormData();
+  formTooManyPreviews.append("name", "Demo");
+  formTooManyPreviews.append("archive", new File([validZip], "demo.qtheme"));
+  for (let i = 0; i < 5; i++) {
+    formTooManyPreviews.append("previews", new File([pngHeader], `p${i}.png`, { type: "image/png" }));
+  }
+  const tooManyRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok" },
+      body: formTooManyPreviews,
+    }),
+    env
+  );
+  assert.equal(tooManyRes.status, 400);
+
+  // Also reject > 4 previews on POST /api/v1/themes/:id/previews
+  const previewsOnlyForm = new FormData();
+  for (let i = 0; i < 5; i++) {
+    previewsOnlyForm.append("previews", new File([pngHeader], `p${i}.png`, { type: "image/png" }));
+  }
+  const previewsOnlyRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/demo-theme/previews", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok" },
+      body: previewsOnlyForm,
+    }),
+    env
+  );
+  assert.equal(previewsOnlyRes.status, 400);
+
+  // 4. Oversized bubble (> 5 MiB MAX_RESOURCE_TEXT_BYTES) rejected via archiveField.size check
+  const bigBubble = new Uint8Array(5 * 1024 * 1024 + 128).fill(0x20);
+  const bigBubbleForm = new FormData();
+  bigBubbleForm.append("kind", "bubble");
+  bigBubbleForm.append("name", "TooBigBubble");
+  bigBubbleForm.append("archive", new File([bigBubble], "huge.css"));
+  const bigBubbleRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok" },
+      body: bigBubbleForm,
+    }),
+    env
+  );
+  assert.equal(bigBubbleRes.status, 413);
+});
+
+test("C13 & I13: download rev routing/caching/HEAD, optimistic revision 409, cloud-sync If-Match 412 + versioned cleanup, KV stream, and atomic likes/quota", async () => {
+  const { env, kvGetTypes } = createMockEnv();
+  const deletedBlobs: string[] = [];
+  const kvRef = env.STORAGE_KV!;
+  const origKvDelete = kvRef.delete.bind(kvRef);
+  kvRef.delete = (async (k: string) => {
+    deletedBlobs.push(k);
+    return origKvDelete(k);
+  }) as KVNamespace["delete"];
+
+  await blobStorage.put(env, "archives/t1/r1.qtheme", new TextEncoder().encode("REV1_DATA"), {
+    contentType: "application/octet-stream",
+  });
+  await blobStorage.put(env, "archives/t1/r2.qtheme", new TextEncoder().encode("REV2_DATA"), {
+    contentType: "application/octet-stream",
+  });
+
+  // Verify KV get() uses "stream"
+  const kvObj = await blobStorage.get(env, "archives/t1/r1.qtheme");
+  assert.ok(kvObj);
+  assert.ok(kvGetTypes.includes("stream"), `Expected KV getWithMetadata(..., "stream"), got ${JSON.stringify(kvGetTypes)}`);
+
+  let downloads = 10;
+  let simulateRevisionRaceConflict = false;
+  const themeRow: Record<string, unknown> = {
+    id: "t1",
+    author_id: "u_user",
+    author_name: "Author",
+    kind: "theme",
+    file_ext: "qtheme",
+    name: "SongInk",
+    tagline: "",
+    base_skin: "pureGlass",
+    accent_hex: "#B43E32",
+    canvas_light_hex: "#F7F5F0",
+    canvas_dark_hex: "#141518",
+    tags_json: "[]",
+    preview_keys_json: "[]",
+    current_revision: 2,
+    min_app_schema: 5,
+    current_r2_key: "archives/t1/r2.qtheme",
+    current_file_size: 9,
+    current_sha256: "sha256_rev2",
+    latest_changelog: "v2",
+    downloads: 10,
+    likes_count: 0,
+    status: "published",
+    takedown_reason: null,
+    created_at: "2026-12-25T00:00:00Z",
+    updated_at: "2026-12-25T00:00:00Z",
+  };
+  const authedUser = {
+    id: "u_user",
+    email: "author@example.com",
+    github_id: null,
+    display_name: "Author",
+    avatar_url: null,
+    role: "user",
+    is_banned: 0,
+    created_at: "2026-12-25T00:00:00Z",
+  };
+  const cloudRows = new Map<string, Record<string, unknown>>();
+  const themeLikes = new Set<string>();
+  const uploadEvents: Array<{ id: string; user_id: string; theme_id: string; created_at: string }> = [];
+  const executedSqls: string[] = [];
+
+  env.DB.prepare = ((sql: string) => {
+    executedSqls.push(sql);
+    let args: unknown[] = [];
+    const stmt = {
+      __sql: sql,
+      __args: () => args,
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        if (sql.includes("FROM sessions s")) return authedUser;
+        if (sql.includes("FROM themes WHERE id = ?")) return args[0] === "t1" ? { ...themeRow, downloads } : null;
+        if (sql.includes("FROM theme_revisions WHERE theme_id = ? AND revision = ?")) {
+          if (args[0] === "t1" && Number(args[1]) === 1) {
+            return { r2_key: "archives/t1/r1.qtheme", sha256: "sha256_rev1", file_size: 9 };
+          }
+          return null;
+        }
+        if (sql.includes("FROM cloud_sync_snapshots WHERE user_id = ?")) {
+          return cloudRows.get(String(args[0])) ?? null;
+        }
+        if (sql.includes("SELECT 1 AS ok FROM theme_likes")) {
+          return themeLikes.has(`${args[0]}:${args[1]}`) ? { ok: 1 } : null;
+        }
+        return null;
+      },
+      async all() {
+        if (sql.includes("FROM themes WHERE status = 'published'")) {
+          return { results: [themeRow] };
+        }
+        return { results: [] };
+      },
+      async run() {
+        if (sql.includes("UPDATE themes SET downloads = downloads + 1")) {
+          downloads += 1;
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO upload_events") && sql.includes("WHERE (SELECT COUNT(*)")) {
+          const [id, uid, tid, createdAt, countUid, since, limit] = args as [
+            string,
+            string,
+            string,
+            string,
+            string,
+            string,
+            number,
+          ];
+          const current = uploadEvents.filter((e) => e.user_id === countUid && e.created_at > since).length;
+          if (current >= Number(limit)) {
+            return { meta: { changes: 0 } };
+          }
+          uploadEvents.push({ id, user_id: uid, theme_id: tid, created_at: createdAt });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("DELETE FROM upload_events WHERE id = ?")) {
+          const idx = uploadEvents.findIndex((e) => e.id === String(args[0]));
+          if (idx >= 0) uploadEvents.splice(idx, 1);
+          return { meta: { changes: idx >= 0 ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE upload_events SET theme_id = ? WHERE id = ?")) {
+          const ev = uploadEvents.find((e) => e.id === String(args[1]));
+          if (ev) ev.theme_id = String(args[0]);
+          return { meta: { changes: ev ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE themes SET") && sql.includes("current_revision = ?")) {
+          if (simulateRevisionRaceConflict) {
+            return { meta: { changes: 0 } };
+          }
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT OR IGNORE INTO theme_likes")) {
+          themeLikes.add(`${args[0]}:${args[1]}`);
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE themes SET likes_count = (SELECT COUNT(*) FROM theme_likes")) {
+          themeRow.likes_count = Array.from(themeLikes).filter((k) => k.startsWith(`${args[0]}:`)).length;
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO cloud_sync_snapshots")) {
+          cloudRows.set(String(args[0]), {
+            user_id: args[0],
+            r2_key: args[1],
+            device_name: args[2],
+            schema_version: args[3],
+            payload_bytes: args[4],
+            sha256: args[5],
+            summary_json: args[6],
+            updated_at: args[7],
+          });
+          return { meta: { changes: 1 } };
+        }
+        return { meta: { changes: 1 } };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof env.DB.prepare;
+
+  // 1. Download without rev -> current_r2_key + Cache-Control: no-cache + nosniff + downloads++
+  const dlLatest = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/themes/t1/download"), env);
+  assert.equal(dlLatest.status, 200);
+  assert.equal(await dlLatest.text(), "REV2_DATA");
+  assert.equal(dlLatest.headers.get("Cache-Control"), "no-cache");
+  assert.equal(dlLatest.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(dlLatest.headers.get("X-Theme-Revision"), "2");
+  assert.equal(downloads, 11);
+
+  // 2. Download historical ?rev=1 -> r1 blob + immutable cache + _v1 filename
+  const dlRev1 = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/themes/t1/download?rev=1"), env);
+  assert.equal(dlRev1.status, 200);
+  assert.equal(await dlRev1.text(), "REV1_DATA");
+  assert.equal(dlRev1.headers.get("Cache-Control"), "public, max-age=86400, immutable");
+  assert.equal(dlRev1.headers.get("X-Theme-SHA256"), "sha256_rev1");
+  assert.equal(dlRev1.headers.get("X-Theme-Revision"), "1");
+  assert.match(dlRev1.headers.get("Content-Disposition") ?? "", /_v1\.qtheme/);
+  assert.equal(downloads, 12);
+
+  // 3. Invalid rev -> 400; missing rev -> 404; HEAD does NOT bump downloads
+  const dlBadRev = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/themes/t1/download?rev=abc"), env);
+  assert.equal(dlBadRev.status, 400);
+  const dlMissingRev = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/themes/t1/download?rev=99"), env);
+  assert.equal(dlMissingRev.status, 404);
+
+  const headRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/t1/download?rev=2", { method: "HEAD" }),
+    env
+  );
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get("Cache-Control"), "public, max-age=86400, immutable");
+  assert.equal(downloads, 12);
+
+  // 4. Optimistic concurrency on POST /api/v1/themes/:id/revisions -> 409 and cleans up uploaded r2Key
+  simulateRevisionRaceConflict = true;
+  const revZip = buildStoredZip([{ name: "theme.json", content: '{"name":"Race","chrome":{}}' }]);
+  const revForm = new FormData();
+  revForm.append("archive", new File([revZip], "race.qtheme"));
+  const conflictRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/t1/revisions", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok" },
+      body: revForm,
+    }),
+    env
+  );
+  assert.equal(conflictRes.status, 409);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(deletedBlobs.some((k) => k.startsWith("archives/t1/r3_")), "Expected orphaned r3 archive blob to be deleted");
+  // Quota reservation must be released when 409 conflict aborts the revision upload
+  assert.equal(uploadEvents.length, 0);
+
+  // 5. Cloud-sync If-Match 412, versioned key, and previous r2_key cleanup
+  const snap1 = JSON.stringify({ schemaVersion: 2, books: [{ title: "Book1" }] });
+  const snap1Sha = await sha256Hex(new TextEncoder().encode(snap1));
+  const ifMatchEmpty = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", {
+      method: "PUT",
+      headers: { Cookie: "guanye_hub_session=ok", "If-Match": "*" },
+      body: snap1,
+    }),
+    env
+  );
+  assert.equal(ifMatchEmpty.status, 412);
+
+  const put1 = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", {
+      method: "PUT",
+      headers: { Cookie: "guanye_hub_session=ok" },
+      body: snap1,
+    }),
+    env
+  );
+  assert.equal(put1.status, 200);
+  const expectedKey1 = `cloud-sync/u_user/${snap1Sha.slice(0, 16)}.json`;
+  assert.equal(cloudRows.get("u_user")?.r2_key, expectedKey1);
+
+  const snap2 = JSON.stringify({ schemaVersion: 2, books: [{ title: "Book1" }, { title: "Book2" }] });
+  const badIfMatch = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", {
+      method: "PUT",
+      headers: { Cookie: "guanye_hub_session=ok", "If-Match": '"wrong_sha"' },
+      body: snap2,
+    }),
+    env
+  );
+  assert.equal(badIfMatch.status, 412);
+
+  const goodIfMatch = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/cloud-sync/snapshot", {
+      method: "PUT",
+      headers: { Cookie: "guanye_hub_session=ok", "If-Match": `W/"${snap1Sha}"` },
+      body: snap2,
+    }),
+    env
+  );
+  assert.equal(goodIfMatch.status, 200);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(deletedBlobs.includes(expectedKey1), "Expected previous cloud-sync versioned blob to be deleted");
+
+  // 6. Atomic likes single-statement SQL & atomic daily upload quota reservation/rollback
+  const likeThemeRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes/t1/like", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok" },
+    }),
+    env
+  );
+  assert.equal(likeThemeRes.status, 200);
+  assert.ok(
+    executedSqls.some((s) => s.includes("UPDATE themes SET likes_count = (SELECT COUNT(*) FROM theme_likes")),
+    "Expected single-statement atomic theme likes_count UPDATE"
+  );
+
+  // Invalid theme upload (missing name) must NOT burn quota
+  const badThemeForm = new FormData();
+  badThemeForm.append("name", "");
+  badThemeForm.append("archive", new File([revZip], "noname.qtheme"));
+  const badUploadRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/themes", {
+      method: "POST",
+      headers: { Cookie: "guanye_hub_session=ok" },
+      body: badThemeForm,
+    }),
+    env
+  );
+  assert.equal(badUploadRes.status, 400);
+  assert.equal(uploadEvents.length, 0);
+
+  // 7 concurrent valid uploads -> exactly 5 succeed (201) and 2 get 429
+  const validUploads = await Promise.all(
+    Array.from({ length: 7 }, (_, idx) => {
+      const f = new FormData();
+      f.append("name", `ConcurrentTheme${idx}`);
+      f.append("archive", new File([revZip], `c${idx}.qtheme`));
+      return app.fetch(
+        new Request("https://themes.huaiju.xyz/api/v1/themes", {
+          method: "POST",
+          headers: { Cookie: "guanye_hub_session=ok" },
+          body: f,
+        }),
+        env
+      );
+    })
+  );
+  const statuses = validUploads.map((r) => r.status).sort();
+  assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429, 429]);
+});
+
+test("C14, I14, I15: SVG entity/SMIL sanitizer, /t/:id $ replacement & headers, SMTP timeout/caps, CSRF Sec-Fetch-Site, onError 500, and GitHub verified email", async () => {
+  // 1. C14 SVG sanitizer catches XML-prefixed SVG in .styles, entity-encoded javascript:, SMIL, feImage, data:image/svg+xml
+  const evilPayloads: Array<[string, string]> = [
+    ["evil.styles", '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'],
+    ["smil.svg", '<svg xmlns="http://www.w3.org/2000/svg"><set attributeName="onmouseover" to="alert(1)"/></svg>'],
+    ["anim.svg", '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" values="javascript:alert(1)"/></svg>'],
+    ["entity.svg", '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;&#x61;&#x76;&#x61;&#x73;&#x63;&#x72;&#x69;&#x70;&#x74;&colon;alert(1)">x</a></svg>'],
+    ["slash_on.svg", '<svg/onload=alert(1) xmlns="http://www.w3.org/2000/svg"></svg>'],
+    ["feimage.svg", '<svg xmlns="http://www.w3.org/2000/svg"><filter><feImage href="https://evil.example/x.svg"/></filter></svg>'],
+    ["datasvg.svg", '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;base64,PHN2Zz4="/></svg>'],
+    ["vb.svg", '<svg xmlns="http://www.w3.org/2000/svg"><a href="vbscript:msgbox(1)">x</a></svg>'],
+  ];
+  for (const [fname, markup] of evilPayloads) {
+    const res = validateResourcePayload(new TextEncoder().encode(markup), "bubble", fname);
+    assert.equal(res.ok, false, `Expected unsafe SVG payload ${fname} to be rejected`);
+  }
+
+  // 2. I14: GET /t/:id preserves literal $`, $&, $$ without duplicating <head> markup and sets security headers
+  const { env } = createMockEnv();
+  env.ASSETS = {
+    fetch: async () =>
+      new Response("<!doctype html><html><head><meta charset='utf-8'><title>Hub</title></head><body>OK</body></html>", {
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+  } as unknown as Fetcher;
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    if (sql.includes("FROM themes WHERE id = ? AND status = 'published'")) {
+      return {
+        bind: () => ({
+          first: async () => ({
+            id: "dollar-theme",
+            author_id: "u1",
+            author_name: "Author",
+            kind: "theme",
+            file_ext: "qtheme",
+            name: "Price $` $& $$",
+            tagline: "Tag $` $& $$",
+            base_skin: "pureGlass",
+            accent_hex: "#B43E32",
+            canvas_light_hex: "#F7F5F0",
+            canvas_dark_hex: "#141518",
+            tags_json: "[]",
+            preview_keys_json: "[]",
+            current_revision: 1,
+            min_app_schema: 5,
+            current_r2_key: "archives/dollar/r1.qtheme",
+            current_file_size: 100,
+            current_sha256: "abc",
+            latest_changelog: "v1",
+            downloads: 0,
+            likes_count: 0,
+            status: "published",
+            takedown_reason: null,
+            created_at: "2026-12-25T00:00:00Z",
+            updated_at: "2026-12-25T00:00:00Z",
+          }),
+        }),
+      };
+    }
+    return origPrepare(sql);
+  }) as unknown as typeof env.DB.prepare;
+
+  const shareRes = await app.fetch(new Request("https://themes.huaiju.xyz/t/dollar-theme"), env);
+  assert.equal(shareRes.status, 200);
+  assert.equal(shareRes.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(shareRes.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(shareRes.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+  const shareHtml = await shareRes.text();
+  assert.ok(shareHtml.includes("<title>Price $` $&amp; $$ (v1) · 观页主题广场</title>"));
+  assert.equal((shareHtml.match(/<!doctype html>/gi) ?? []).length, 1);
+
+  // 3. I14: SMTP socket timeout & 64-line / 32-KB response caps
+  let hungSocketClosed = false;
+  setMockSocketConnect(() => ({
+    readable: new ReadableStream<Uint8Array>({
+      start() {
+        // intentionally never emits greeting -> simulates hung SMTP server
+      },
+    }),
+    writable: new WritableStream<Uint8Array>(),
+    async close() {
+      hungSocketClosed = true;
+    },
+  }));
+  try {
+    const raceOutcome = await Promise.race([
+      sendSmtpEmail({
+        host: "smtp.example.com",
+        port: 465,
+        user: "bot@example.com",
+        pass: "secret",
+        fromName: "Guanye",
+        to: "u@example.com",
+        subject: "OTP",
+        html: "<p>123456</p>",
+        timeoutMs: 40,
+      }).then(
+        () => "resolved",
+        () => "rejected"
+      ),
+      new Promise<string>((resolve) => setTimeout(() => resolve("watchdog_hung"), 250)),
+    ]);
+    assert.equal(raceOutcome, "rejected", "Expected sendSmtpEmail to reject on socket hang timeout");
+    assert.equal(hungSocketClosed, true);
+
+    // >64 lines multiline SMTP response is rejected
+    setMockSocketConnect(() => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          const lines = Array.from({ length: 70 }, (_, i) => `220-line ${i}\r\n`).join("") + "220 final\r\n";
+          controller.enqueue(new TextEncoder().encode(lines));
+          controller.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>(),
+      async close() {},
+    }));
+    await assert.rejects(() =>
+      sendSmtpEmail({
+        host: "smtp.example.com",
+        port: 465,
+        user: "bot@example.com",
+        pass: "secret",
+        fromName: "Guanye",
+        to: "u@example.com",
+        subject: "OTP",
+        html: "<p>123456</p>",
+      })
+    );
+    // >32 KB single-line SMTP response is rejected
+    setMockSocketConnect(() => ({
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("220 " + "A".repeat(33 * 1024) + "\r\n"));
+          controller.close();
+        },
+      }),
+      writable: new WritableStream<Uint8Array>(),
+      async close() {},
+    }));
+    await assert.rejects(() =>
+      sendSmtpEmail({
+        host: "smtp.example.com",
+        port: 465,
+        user: "bot@example.com",
+        pass: "secret",
+        fromName: "Guanye",
+        to: "u@example.com",
+        subject: "OTP",
+        html: "<p>123456</p>",
+      })
+    );
+  } finally {
+    setMockSocketConnect(null);
+  }
+
+  // 4. I15: timingSafeEqualStrings + CSRF Sec-Fetch-Site: cross-site rejected even without Origin; malformed PUBLIC_BASE_URL guarded
+  assert.equal(await timingSafeEqualStrings("GUANYE-2026", "GUANYE-2026"), true);
+  assert.equal(await timingSafeEqualStrings("GUANYE-2026", "GUANYE-2027"), false);
+  assert.equal(await timingSafeEqualStrings("short", "a-much-longer-secret-token"), false);
+
+  const secFetchRes = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/auth/logout", {
+      method: "POST",
+      headers: { "Sec-Fetch-Site": "cross-site" },
+    }),
+    env
+  );
+  assert.equal(secFetchRes.status, 403);
+
+  const badBaseEnv = createMockEnv({ PUBLIC_BASE_URL: ":::not_a_valid_url:::" });
+  const sameOriginLogout = await app.fetch(
+    new Request("https://themes.huaiju.xyz/api/v1/auth/logout", {
+      method: "POST",
+      headers: { Origin: "https://themes.huaiju.xyz", "Sec-Fetch-Site": "same-origin" },
+    }),
+    badBaseEnv.env
+  );
+  assert.equal(sameOriginLogout.status, 200);
+
+  // 5. I15: app.onError returns structured 500 JSON
+  const errEnv = createMockEnv();
+  errEnv.env.DB.prepare = (() => {
+    throw new Error("D1 simulated crash");
+  }) as unknown as typeof errEnv.env.DB.prepare;
+  const errRes = await app.fetch(new Request("https://themes.huaiju.xyz/api/v1/themes"), errEnv.env);
+  assert.equal(errRes.status, 500);
+  const errBody = (await errRes.json()) as { error?: string };
+  assert.ok(typeof errBody.error === "string" && errBody.error.length > 0);
+
+  // 6. I15: GitHub OAuth callback ignores unverified profile.email and promotes existing admin user
+  const ghEnv = createMockEnv({
+    GITHUB_CLIENT_ID: "gh_cid",
+    GITHUB_CLIENT_SECRET: "gh_sec",
+    ADMIN_EMAILS: "verified-admin@example.com,spoofed-admin@example.com",
+  });
+  const ghUsers: Array<Record<string, unknown>> = [
+    {
+      id: "existing_u1",
+      email: "verified-admin@example.com",
+      github_id: null,
+      display_name: "Owner",
+      avatar_url: null,
+      role: "user",
+      is_banned: 0,
+      created_at: "2026-12-25T00:00:00Z",
+    },
+  ];
+  ghEnv.env.DB.prepare = ((sql: string) => {
+    let args: unknown[] = [];
+    const stmt = {
+      bind(...values: unknown[]) {
+        args = values;
+        return stmt;
+      },
+      async first() {
+        if (sql.includes("FROM users WHERE github_id = ?")) {
+          return ghUsers.find((u) => u.github_id === String(args[0])) ?? null;
+        }
+        if (sql.includes("FROM users WHERE email = ?")) {
+          return ghUsers.find((u) => u.email === String(args[0])) ?? null;
+        }
+        if (sql.includes("FROM users WHERE id = ?")) {
+          return ghUsers.find((u) => u.id === String(args[0])) ?? null;
+        }
+        return null;
+      },
+      async run() {
+        if (sql.includes("UPDATE users SET github_id = ?")) {
+          const u = ghUsers.find((x) => x.id === String(args[2]));
+          if (u) u.github_id = String(args[0]);
+        } else if (sql.includes("UPDATE users SET role = 'admin' WHERE id = ?")) {
+          const u = ghUsers.find((x) => x.id === String(args[0]));
+          if (u) u.role = "admin";
+        } else if (sql.includes("INSERT INTO users")) {
+          ghUsers.push({
+            id: args[0],
+            email: args[1],
+            github_id: args[2],
+            display_name: args[3],
+            avatar_url: args[4],
+            role: args[5],
+            is_banned: 0,
+            created_at: args[6],
+          });
+        }
+        return { meta: { changes: 1 } };
+      },
+      async all() {
+        return { results: [] };
+      },
+    };
+    return stmt;
+  }) as unknown as typeof ghEnv.env.DB.prepare;
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = String(input);
+    if (u.includes("github.com/login/oauth/access_token")) {
+      return new Response(JSON.stringify({ access_token: "gho_test" }), { status: 200 });
+    }
+    if (u === "https://api.github.com/user") {
+      // Attacker sets unverified public profile.email to spoofed-admin@example.com
+      return new Response(
+        JSON.stringify({ id: 9999, login: "ownergh", name: "Owner", email: "spoofed-admin@example.com" }),
+        { status: 200 }
+      );
+    }
+    if (u === "https://api.github.com/user/emails") {
+      return new Response(
+        JSON.stringify([
+          { email: "spoofed-admin@example.com", primary: false, verified: false },
+          { email: "verified-admin@example.com", primary: true, verified: true },
+        ]),
+        { status: 200 }
+      );
+    }
+    return new Response("not mocked", { status: 500 });
+  }) as typeof fetch;
+
+  try {
+    const cbRes = await app.fetch(
+      new Request("https://themes.huaiju.xyz/api/v1/auth/github/callback?code=ok_code&state=state1234", {
+        headers: { Cookie: "guanye_gh_state=state1234" },
+      }),
+      ghEnv.env
+    );
+    assert.equal(cbRes.status, 302);
+    assert.equal(ghUsers.length, 1);
+    assert.equal(ghUsers[0]?.github_id, "9999");
+    assert.equal(ghUsers[0]?.role, "admin", "Expected existing user matching ADMIN_EMAILS via verified email to be promoted");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+function buildDeflateZip(name: string, uncompressed: Uint8Array, opts?: { corruptLocalOffset?: number; corruptCompSize?: number }): Uint8Array {
+  const enc = new TextEncoder();
+  const nameBytes = enc.encode(name);
+  const compressed = new Uint8Array(deflateRawSync(uncompressed));
+
+  const local = new Uint8Array(30 + nameBytes.byteLength + compressed.byteLength);
+  const lv = new DataView(local.buffer);
+  lv.setUint32(0, 0x04034b50, true);
+  lv.setUint16(4, 20, true);
+  lv.setUint16(8, 8, true); // method 8 = deflate
+  lv.setUint32(18, compressed.byteLength, true);
+  lv.setUint32(22, uncompressed.byteLength, true);
+  lv.setUint16(26, nameBytes.byteLength, true);
+  local.set(nameBytes, 30);
+  local.set(compressed, 30 + nameBytes.byteLength);
+
+  const cd = new Uint8Array(46 + nameBytes.byteLength);
+  const cv = new DataView(cd.buffer);
+  cv.setUint32(0, 0x02014b50, true);
+  cv.setUint16(4, 20, true);
+  cv.setUint16(6, 20, true);
+  cv.setUint16(10, 8, true);
+  cv.setUint32(20, opts?.corruptCompSize ?? compressed.byteLength, true);
+  cv.setUint32(24, uncompressed.byteLength, true);
+  cv.setUint16(28, nameBytes.byteLength, true);
+  cv.setUint32(42, opts?.corruptLocalOffset ?? 0, true);
+  cd.set(nameBytes, 46);
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, 1, true);
+  ev.setUint16(10, 1, true);
+  ev.setUint32(12, cd.byteLength, true);
+  ev.setUint32(16, local.byteLength, true);
+
+  const out = new Uint8Array(local.byteLength + cd.byteLength + eocd.byteLength);
+  out.set(local, 0);
+  out.set(cd, local.byteLength);
+  out.set(eocd, local.byteLength + cd.byteLength);
+  return out;
+}
+
+test("I12: src/qtheme.ts checks file.size before arrayBuffer(), enforces ZIP/deflate bounds, and parses Schema v5 tokens", async () => {
+  // 1. file.size check BEFORE file.arrayBuffer()
+  const fakeOversizedFile = {
+    name: "giant.qtheme",
+    size: 26 * 1024 * 1024,
+    async arrayBuffer(): Promise<ArrayBuffer> {
+      throw new Error("ARRAY_BUFFER_CALLED_BEFORE_SIZE_CHECK");
+    },
+  } as unknown as File;
+  await assert.rejects(
+    () => parseResourceFile(fakeOversizedFile, "theme"),
+    (err: Error) => !err.message.includes("ARRAY_BUFFER_CALLED_BEFORE_SIZE_CHECK") && err.message.includes("25 MB")
+  );
+
+  // 2. Malformed localHeaderOffset & deflate bomb > 2 MB
+  const corruptOffsetZip = buildDeflateZip("theme.json", new TextEncoder().encode('{"name":"Bad"}'), {
+    corruptLocalOffset: 999_999,
+  });
+  await assert.rejects(() => parseResourceFile(new File([corruptOffsetZip], "corrupt.qtheme"), "theme"));
+
+  const hugeThemeJson = new Uint8Array(2 * 1024 * 1024 + 4096).fill(0x20);
+  const deflateBombZip = buildDeflateZip("theme.json", hugeThemeJson);
+  await assert.rejects(
+    () => parseResourceFile(new File([deflateBombZip], "bomb.qtheme"), "theme"),
+    /2 MB|上限|损坏/
+  );
+
+  // 3. Schema v5 theme.json fields + surfaceTokens + tabWallpaperOverrides
+  const v5Manifest = {
+    version: 5,
+    name: "寒梅映雪",
+    tagline: "宣纸红梅 · Schema v5",
+    baseSkin: "pureGlass",
+    chrome: {
+      accentHex: "#C0392B",
+      darkAccentHex: "#E74C3C",
+      canvasTintHex: "#FAF6EE",
+      darkCanvasTintHex: "#121417",
+      cardSurfaceHex: "#FFFFFF",
+      darkCardSurfaceHex: "#1C1F24",
+      inkPrimaryHex: "#221E1A",
+      darkInkPrimaryHex: "#F1EFEA",
+      tabWallpaperOverrides: {
+        bookshelf: { lightImageFilename: "shelf_bg.webp" },
+      },
+    },
+    surfaceTokens: {
+      canvasTint: { light: "#FDF9F0", dark: "#101216" },
+    },
+    readerPaper: {
+      lightBackgroundHex: "#F5EFE2",
+      darkBackgroundHex: "#181A1F",
+      lightTextHex: "#2B2620",
+      darkTextHex: "#E6E2D8",
+    },
+  };
+  const v5Zip = buildDeflateZip("theme.json", new TextEncoder().encode(JSON.stringify(v5Manifest)));
+  const parsed = await parseResourceFile(new File([v5Zip], "hanmei.qtheme"), "theme");
+  assert.equal(parsed.name, "寒梅映雪");
+  assert.equal(parsed.accentHex, "#C0392B");
+  assert.equal(parsed.canvasLightHex, "#FDF9F0");
+  assert.equal(parsed.canvasDarkHex, "#101216");
+  assert.equal(parsed.previewManifest?.lightPaper, "#F5EFE2");
+  assert.equal(parsed.previewManifest?.darkPaper, "#181A1F");
+  assert.equal(parsed.previewManifest?.lightInk, "#2B2620");
+  assert.equal(parsed.previewManifest?.darkInk, "#E6E2D8");
+  assert.equal(parsed.previewManifest?.darkAccent, "#E74C3C");
+  assert.equal(parsed.previewManifest?.hasWallpaper, true);
+
+  const corruptCompSizeZip = buildDeflateZip("theme.json", new TextEncoder().encode('{"name":"Bad"}'), {
+    corruptCompSize: 999_999,
+  });
+  await assert.rejects(() => extractThemeJsonFromZip(corruptCompSizeZip));
+
+  const directObj = parseThemeObject(
+    {
+      name: "宣纸墨韵",
+      chrome: {
+        canvasTintHex: "#F8F4EC",
+        darkCanvasTintHex: "#15171C",
+        inkPrimaryHex: "#201C18",
+        darkInkPrimaryHex: "#EFECE6",
+      },
+      readerPaper: {
+        lightImageFilename: "xuan_paper.webp",
+      },
+    },
+    { name: "xuan.qtheme", size: 4096 },
+    "qtheme"
+  );
+  assert.equal(directObj.canvasLightHex, "#F8F4EC");
+  assert.equal(directObj.canvasDarkHex, "#15171C");
+  assert.equal(directObj.previewManifest?.lightInk, "#201C18");
+  assert.equal(directObj.previewManifest?.darkInk, "#EFECE6");
+  assert.equal(directObj.previewManifest?.hasWallpaper, true);
+});
+

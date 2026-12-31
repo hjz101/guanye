@@ -13,7 +13,7 @@ import {
   type ThemeItem,
   type ThemeRevisionItem,
 } from "./api";
-import { RESOURCE_KINDS, compressPreviewImage, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
+import { RESOURCE_KINDS, formatBytes, parseResourceFile, resourceKindInfo } from "./qtheme";
 import { AI_DOCS, extractFirstPromptBlock, getAiDoc, renderMarkdown } from "./docs";
 import {
   buildCloudNotesMarkdown,
@@ -21,6 +21,31 @@ import {
   renderBooklistPlaza,
   renderCloudWorkspace,
 } from "./workspaceAndBooklists";
+
+async function compressPreviewImage(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("请选择图片文件作为预览图");
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const maxDim = 1080;
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/webp", 0.84));
+    if (!blob || blob.size === 0) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".webp", { type: "image/webp" });
+  } finally {
+    bitmap.close();
+  }
+}
 
 interface TurnstileApi {
   render: (

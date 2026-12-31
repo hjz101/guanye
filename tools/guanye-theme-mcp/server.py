@@ -79,6 +79,8 @@ def validate_theme_pack(pack: Dict[str, Any]) -> Dict[str, Any]:
         ("chrome.darkCanvasTintHex", chrome.get("darkCanvasTintHex")),
         ("chrome.darkCardSurfaceHex", chrome.get("darkCardSurfaceHex")),
         ("chrome.darkInkPrimaryHex", chrome.get("darkInkPrimaryHex")),
+        ("readerPaper.lightBackgroundHex", paper.get("lightBackgroundHex")),
+        ("readerPaper.lightTextHex", paper.get("lightTextHex")),
         ("readerPaper.backgroundHex", paper.get("backgroundHex")),
         ("readerPaper.textHex", paper.get("textHex")),
         ("readerPaper.darkBackgroundHex", paper.get("darkBackgroundHex")),
@@ -99,11 +101,14 @@ def validate_theme_pack(pack: Dict[str, Any]) -> Dict[str, Any]:
                     f"Low contrast {label}: {ratio}:1 (< {min_ratio}:1) between {fg_raw} and {bg_raw}"
                 )
 
+    light_paper_text = paper.get("lightTextHex") or paper.get("textHex")
+    light_paper_bg = paper.get("lightBackgroundHex") or paper.get("backgroundHex")
+
     check_pair("light.ink_on_canvas", chrome.get("inkPrimaryHex"), chrome.get("canvasTintHex"), 4.5)
     check_pair("light.ink_on_card", chrome.get("inkPrimaryHex"), chrome.get("cardSurfaceHex"), 4.5)
     check_pair("dark.ink_on_canvas", chrome.get("darkInkPrimaryHex"), chrome.get("darkCanvasTintHex"), 4.5)
     check_pair("dark.ink_on_card", chrome.get("darkInkPrimaryHex"), chrome.get("darkCardSurfaceHex"), 4.5)
-    check_pair("reader.light_text", paper.get("textHex"), paper.get("backgroundHex"), 4.5)
+    check_pair("reader.light_text", light_paper_text, light_paper_bg, 4.5)
     check_pair("reader.dark_text", paper.get("darkTextHex"), paper.get("darkBackgroundHex"), 4.5)
     check_pair("light.accent_on_card", chrome.get("accentHex"), chrome.get("cardSurfaceHex"), 3.0)
     check_pair("dark.accent_on_card", chrome.get("darkAccentHex"), chrome.get("darkCardSurfaceHex"), 3.0)
@@ -117,16 +122,32 @@ def validate_theme_pack(pack: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+validate_theme_dict = validate_theme_pack
+
+
 # MARK: - HTTP Client to iOS App LAN Bridge
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            fp.close()
+        except Exception:
+            pass
+        raise ValueError(f"Refusing to follow HTTP {code} redirect from LAN bridge")
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
 def require_connection() -> Tuple[str, str]:
-    url = STATE["url"].strip().rstrip("/")
+    raw_url = STATE["url"].strip()
     token = STATE["token"].strip()
-    if not url or not token:
+    if not raw_url or not token:
         raise ValueError(
             "Not connected to Guanye iOS app. Ask the user to enable '主题工坊 -> AI 实时主题联调' "
             "and call guanye_connect(url, token) first."
         )
+    url = validate_lan_bridge_url(raw_url)
     return url, token
 
 
@@ -138,8 +159,10 @@ def bridge_request(
     url_override: Optional[str] = None,
     token_override: Optional[str] = None,
 ) -> Any:
-    if url_override and token_override:
-        base_url = url_override.strip().rstrip("/")
+    if url_override is not None or token_override is not None:
+        if not url_override or not token_override or not token_override.strip():
+            raise ValueError("Both bridge URL and pairing token are required")
+        base_url = validate_lan_bridge_url(url_override)
         token = token_override.strip()
     else:
         base_url, token = require_connection()
@@ -153,7 +176,7 @@ def bridge_request(
 
     req = urllib.request.Request(full_url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=20) as resp:
             body = resp.read()
             if raw_bytes:
                 return body
@@ -311,11 +334,12 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "guanye_save_theme",
-        "description": "Finalize and persist the current live-edited theme on the connected Guanye iOS app with its final name and author.",
+        "description": "Finalize and persist the current live-edited theme on the connected Guanye iOS app with its final name, tagline, and author.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "Final theme name"},
+                "tagline": {"type": "string", "description": "Optional theme subtitle / tagline"},
                 "author": {"type": "string", "description": "Optional author name"},
             },
         },
@@ -328,6 +352,7 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "output_path": {"type": "string", "description": "Absolute .qtheme destination path on Mac"},
                 "name": {"type": "string", "description": "Optional final theme name before export"},
+                "tagline": {"type": "string", "description": "Optional theme subtitle / tagline"},
                 "author": {"type": "string", "description": "Optional author name"},
             },
             "required": ["output_path"],
@@ -336,25 +361,62 @@ TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+_CLOUD_METADATA_IPV4 = ipaddress.IPv4Address("169.254.169.254")
+
+
 def validate_lan_bridge_url(raw_url: str) -> str:
-    url = raw_url.strip().rstrip("/")
-    if not url.startswith(("http://", "https://")):
-        url = "http://" + url
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    s = raw_url.strip()
+    if not s or any(ch.isspace() or ord(ch) < 0x20 for ch in s):
         raise ValueError(f"Invalid bridge URL: {raw_url!r}")
+    if "://" in s:
+        if not s.lower().startswith(("http://", "https://")):
+            raise ValueError(f"Invalid bridge URL scheme in {raw_url!r}")
+        url = s
+    elif s.startswith("//"):
+        raise ValueError(f"Invalid bridge URL: {raw_url!r}")
+    else:
+        url = "http://" + s
+
+    parsed = urllib.parse.urlparse(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Invalid bridge URL: {raw_url!r}")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(f"Bridge URL must not include userinfo credentials: {raw_url!r}")
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        raise ValueError(f"Bridge URL must not include path, query, or fragment: {raw_url!r}")
+
+    port = parsed.port
+    if port is not None and (port <= 0 or port > 65535):
+        raise ValueError(f"Invalid port in bridge URL: {raw_url!r}")
+
     host = parsed.hostname.lower()
-    if host == "localhost" or host.endswith(".local"):
-        return url
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local:
-            return url
-    except ValueError:
-        pass
-    raise ValueError(
-        f"Refusing to connect to non-LAN host {host!r}. Only private/loopback/mDNS (.local) addresses are allowed."
-    )
+    allowed_lan = False
+    if host == "localhost" or (host.endswith(".local") and len(host) > len(".local")):
+        allowed_lan = True
+    else:
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            mapped_v4 = getattr(ip, "ipv4_mapped", None)
+            if ip == _CLOUD_METADATA_IPV4 or mapped_v4 == _CLOUD_METADATA_IPV4:
+                raise ValueError("Refusing to connect to cloud metadata endpoint 169.254.169.254")
+            if ip.is_unspecified or ip.is_multicast:
+                raise ValueError(f"Refusing to connect to non-unicast IP {host!r}")
+            if ip.is_private or ip.is_loopback or ip.is_link_local:
+                allowed_lan = True
+                host = str(ip)
+
+    if not allowed_lan:
+        raise ValueError(
+            f"Refusing to connect to non-LAN host {host!r}. Only private/loopback/mDNS (.local) addresses are allowed."
+        )
+
+    fmt_host = f"[{host}]" if ":" in host else host
+    host_port = f"{fmt_host}:{port}" if port is not None else fmt_host
+    return f"{scheme}://{host_port}"
 
 
 def has_valid_image_magic(raw: bytes) -> bool:
@@ -433,6 +495,8 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         payload = {}
         if args.get("name"):
             payload["name"] = str(args["name"])
+        if args.get("tagline"):
+            payload["tagline"] = str(args["tagline"])
         if args.get("author"):
             payload["author"] = str(args["author"])
         return bridge_request("POST", "/api/theme/save", payload=payload)
@@ -441,12 +505,18 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         out_path = os.path.expanduser(str(args.get("output_path", "")).strip())
         if not out_path:
             raise ValueError("output_path is required")
+        if os.path.islink(out_path):
+            raise ValueError(f"Refusing to write to symlink output_path: {out_path}")
         if not out_path.endswith(".qtheme"):
             out_path += ".qtheme"
-        if args.get("name") or args.get("author"):
+        if os.path.islink(out_path):
+            raise ValueError(f"Refusing to write to symlink output_path: {out_path}")
+        if args.get("name") or args.get("tagline") or args.get("author"):
             save_payload = {}
             if args.get("name"):
                 save_payload["name"] = str(args["name"])
+            if args.get("tagline"):
+                save_payload["tagline"] = str(args["tagline"])
             if args.get("author"):
                 save_payload["author"] = str(args["author"])
             bridge_request("POST", "/api/theme/save", payload=save_payload)
@@ -463,6 +533,8 @@ def handle_tool_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             except Exception as e:
                 raise RuntimeError(f"Failed to export referenced theme asset {fname!r}: {e}") from e
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        if os.path.islink(out_path):
+            raise ValueError(f"Refusing to write to symlink output_path: {out_path}")
         with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("theme.json", json.dumps(pack, ensure_ascii=False, indent=2).encode("utf-8"))
             for fname, raw in fetched_assets:

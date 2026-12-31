@@ -7,11 +7,135 @@ export const MAX_THEME_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_RESOURCE_TEXT_BYTES = 5 * 1024 * 1024; // 5 MB for bubble / widget / bookDetail
 export const MAX_PREVIEW_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_PREVIEW_COUNT = 4;
+export const MAX_CLOUD_SNAPSHOT_BYTES = 16 * 1024 * 1024; // 16 MiB
+export const MAX_MULTIPART_BODY_BYTES = 35 * 1024 * 1024; // 35 MiB
 export const DAILY_UPLOAD_LIMIT = 5;
 export const OTP_IP_WINDOW_MS = 10 * 60 * 1000;
 export const OTP_IP_MAX_REQUESTS = 5;
 export const SESSION_COOKIE_NAME = "guanye_hub_session";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+export function scheduleBackground(
+  c: { executionCtx?: { waitUntil(promise: Promise<unknown>): void } },
+  promise: Promise<unknown>,
+  task = "background_task"
+): void {
+  const guarded = promise.catch((err) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(JSON.stringify({ event: "background_error", task, message }));
+  });
+  try {
+    c.executionCtx?.waitUntil(guarded);
+  } catch {
+    void guarded;
+  }
+}
+
+export async function readRequestBytesWithLimit(
+  req: Request,
+  maxBytes: number
+): Promise<{ ok: true; bytes: Uint8Array<ArrayBuffer> } | { ok: false; status: 413 }> {
+  const cl = req.headers.get("Content-Length");
+  if (cl !== null) {
+    const declared = Number(cl);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await req.body?.cancel().catch(() => {});
+      return { ok: false, status: 413 };
+    }
+  }
+  if (!req.body) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, status: 413 };
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes: out };
+}
+
+export async function parseMultipartFormWithLimit(
+  req: Request,
+  maxBytes = MAX_MULTIPART_BODY_BYTES
+): Promise<{ ok: true; form: FormData } | { ok: false; status: 400 | 413; error: string }> {
+  const cl = req.headers.get("Content-Length");
+  if (cl !== null) {
+    const declared = Number(cl);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await req.body?.cancel().catch(() => {});
+      return { ok: false, status: 413, error: "上传请求体积超过上限" };
+    }
+  }
+  const contentType = req.headers.get("Content-Type") ?? "";
+  if (!req.body || !contentType.toLowerCase().includes("multipart/form-data")) {
+    return { ok: false, status: 400, error: "请使用 multipart/form-data 上传" };
+  }
+  let total = 0;
+  let exceeded = false;
+  const reader = req.body.getReader();
+  const limitedStream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      if (value && value.byteLength > 0) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          exceeded = true;
+          await reader.cancel().catch(() => {});
+          controller.error(new Error("PAYLOAD_TOO_LARGE"));
+          return;
+        }
+        controller.enqueue(value);
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+
+  try {
+    const form = await new Response(limitedStream, { headers: req.headers }).formData();
+    return { ok: true, form };
+  } catch {
+    if (exceeded) {
+      return { ok: false, status: 413, error: "上传请求体积超过上限" };
+    }
+    return { ok: false, status: 400, error: "请使用有效的 multipart/form-data 上传" };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+}
 
 export function isLocalDevRequest(requestUrl: string): boolean {
   try {
@@ -48,7 +172,7 @@ export function randomSixDigitOtp(): string {
 export async function sha256Hex(input: ArrayBuffer | Uint8Array | string): Promise<string> {
   const bytes: Uint8Array<ArrayBuffer> =
     typeof input === "string"
-      ? new TextEncoder().encode(input)
+      ? new Uint8Array(new TextEncoder().encode(input))
       : input instanceof Uint8Array
         ? new Uint8Array(input)
         : new Uint8Array(input);
@@ -65,6 +189,27 @@ export function constantTimeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+export async function timingSafeEqualStrings(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const subtleWithTse = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (left: ArrayBufferView | ArrayBuffer, right: ArrayBufferView | ArrayBuffer) => boolean;
+  };
+  if (typeof subtleWithTse.timingSafeEqual === "function") {
+    return subtleWithTse.timingSafeEqual(digestA, digestB);
+  }
+  const viewA = new Uint8Array(digestA);
+  const viewB = new Uint8Array(digestB);
+  let diff = viewA.byteLength ^ viewB.byteLength;
+  for (let i = 0; i < 32; i++) {
+    diff |= (viewA[i] ?? 0) ^ (viewB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 export function isInviteOnlyEnabled(env: Env): boolean {
   return Boolean(env.INVITE_CODE?.trim());
 }
@@ -74,11 +219,7 @@ export async function verifyInviteCode(candidate: string | null | undefined, env
   if (!configured) return true;
   const provided = (candidate ?? "").trim();
   if (!provided) return false;
-  const [expectedHash, providedHash] = await Promise.all([
-    sha256Hex(`invite:${configured}`),
-    sha256Hex(`invite:${provided}`),
-  ]);
-  return constantTimeEqualHex(expectedHash, providedHash);
+  return timingSafeEqualStrings(`invite:${configured}`, `invite:${provided}`);
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -96,7 +237,7 @@ function isLikelyUtf8Text(bytes: Uint8Array): string | null {
     if (bytes[i] === 0x00) return null;
   }
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   } catch {
     return null;
   }
@@ -139,7 +280,7 @@ function validateQthemeZipStructure(bytes: Uint8Array): { ok: true } | { ok: fal
     return { ok: false, error: "主题包目录索引越界或已损坏" };
   }
 
-  const decoder = new TextDecoder("utf-8", { fatal: false });
+  const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
   let offset = cdOffset;
   let totalUncompressed = 0;
   let foundThemeJson = false;
@@ -188,13 +329,60 @@ function validateQthemeZipStructure(bytes: Uint8Array): { ok: true } | { ok: fal
   return { ok: true };
 }
 
-function hasUnsafeSvgMarkup(svg: string): boolean {
+const NAMED_ENTITY_MAP: Record<string, string> = {
+  colon: ":",
+  tab: "\t",
+  newline: "\n",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+  nbsp: " ",
+  sol: "/",
+  lpar: "(",
+  rpar: ")",
+  semi: ";",
+  equals: "=",
+};
+
+function decodeEntitiesForSvgCheck(raw: string): string {
+  let out = raw;
+  for (let pass = 0; pass < 2; pass++) {
+    out = out
+      .replace(/&#x([0-9a-fA-F]{1,6});?/g, (_, hex: string) => {
+        const cp = Number.parseInt(hex, 16);
+        if (cp === 0) return "";
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&#0*([0-9]{1,7});?/g, (_, dec: string) => {
+        const cp = Number.parseInt(dec, 10);
+        if (cp === 0) return "";
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&([a-zA-Z]+);/g, (full, name: string) => NAMED_ENTITY_MAP[name.toLowerCase()] ?? full);
+  }
+  return out;
+}
+
+function matchesUnsafeSvgPatterns(candidate: string): boolean {
+  const collapsed = candidate.replace(/[\x00-\x20]+/g, "");
   return (
-    /<script[\s>]/i.test(svg) ||
-    /<foreignobject[\s>]/i.test(svg) ||
-    /\son[a-z]+\s*=/i.test(svg) ||
-    /javascript\s*:/i.test(svg)
+    /<(?:script|foreignobject|iframe|object|embed|set|animate|animatemotion|animatetransform|feimage)\b/i.test(
+      candidate
+    ) ||
+    /(?:[\s/"']|^)on[a-z]+\s*=/i.test(candidate) ||
+    /(?:javascript|vbscript)\s*:/i.test(candidate) ||
+    /(?:javascript|vbscript):/i.test(collapsed) ||
+    /data\s*:\s*(?:text\/html|image\/svg\+xml)/i.test(candidate) ||
+    /data:(?:text\/html|image\/svg\+xml)/i.test(collapsed)
   );
+}
+
+function hasUnsafeSvgMarkup(svg: string): boolean {
+  if (matchesUnsafeSvgPatterns(svg)) return true;
+  const decoded = decodeEntitiesForSvgCheck(svg);
+  return matchesUnsafeSvgPatterns(decoded);
 }
 
 /** Verify uploaded bytes match the declared Guanye resource category. */
@@ -246,14 +434,16 @@ export function validateResourcePayload(
   const cleaned = stripMarkdownFences(rawText);
 
   if (kind === "bubble") {
-    if (lowerName.endsWith(".svg") || /^<svg[\s>]/i.test(cleaned)) {
-      if (!/<svg[\s>]/i.test(cleaned)) {
+    if (lowerName.endsWith(".svg") || /<svg[\s>/]/i.test(cleaned)) {
+      if (!/<svg[\s>/]/i.test(cleaned)) {
         return { ok: false, error: "SVG 气泡文件缺少 <svg> 根节点" };
       }
       if (hasUnsafeSvgMarkup(cleaned)) {
         return { ok: false, error: "SVG 气泡文件包含不安全脚本或事件属性，已拒绝上传" };
       }
-      return { ok: true, fileExt: "svg" };
+      if (lowerName.endsWith(".svg") || (!cleaned.startsWith("{") && !cleaned.startsWith("["))) {
+        return { ok: true, fileExt: "svg" };
+      }
     }
     if (cleaned.startsWith("{") || cleaned.startsWith("[")) {
       try {

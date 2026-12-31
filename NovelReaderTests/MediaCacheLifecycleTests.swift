@@ -479,15 +479,17 @@ private final class MediaWorkGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<Void, Never>?
     func wait() async {
         await withCheckedContinuation { continuation in
-            lock.withLock { self.continuation = continuation }
+            lock.lock()
+            self.continuation = continuation
+            lock.unlock()
             started.fulfill()
         }
     }
     func release() {
-        let continuation = lock.withLock {
-            defer { self.continuation = nil }
-            return self.continuation
-        }
+        lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
         continuation?.resume()
     }
 }

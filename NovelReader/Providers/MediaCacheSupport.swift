@@ -17,14 +17,18 @@ final class MediaFlightToken: @unchecked Sendable {
     private let lock = NSLock()
     private var valid = true
 
-    func invalidate() { lock.withLock { valid = false } }
+    func invalidate() {
+        lock.lock()
+        valid = false
+        lock.unlock()
+    }
     func check() throws { try commit {} }
 
     func commit<T>(_ body: () throws -> T) throws -> T {
-        try lock.withLock {
-            guard valid, !Task.isCancelled else { throw CancellationError() }
-            return try body()
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard valid, !Task.isCancelled else { throw CancellationError() }
+        return try body()
     }
 }
 
@@ -34,25 +38,34 @@ private final class MediaWaiter<Value: Sendable>: @unchecked Sendable {
     private var continuation: CheckedContinuation<Value, Error>?
     private var result: Result<Value, Error>?
 
-    var isFinished: Bool { lock.withLock { result != nil } }
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return result != nil
+    }
 
     func install(_ continuation: CheckedContinuation<Value, Error>) {
-        let result = lock.withLock { () -> Result<Value, Error>? in
-            if let result { return result }
+        lock.lock()
+        if let existing = result {
+            lock.unlock()
+            continuation.resume(with: existing)
+        } else {
             self.continuation = continuation
-            return nil as Result<Value, Error>?
+            lock.unlock()
         }
-        if let result { continuation.resume(with: result) }
     }
 
     func finish(_ result: Result<Value, Error>) {
-        let continuation = lock.withLock {
-            guard self.result == nil else { return nil as CheckedContinuation<Value, Error>? }
-            self.result = result
-            defer { self.continuation = nil }
-            return self.continuation
+        lock.lock()
+        guard self.result == nil else {
+            lock.unlock()
+            return
         }
-        continuation?.resume(with: result)
+        self.result = result
+        let pending = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        pending?.resume(with: result)
     }
 }
 
@@ -75,26 +88,7 @@ final class SharedMediaFlights<Value: Sendable>: @unchecked Sendable {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 waiter.install(continuation)
-                lock.withLock {
-                    guard !waiter.isFinished else { return }
-                    if let flight = flights[key] {
-                        flight.waiters[waiterID] = waiter
-                        return
-                    }
-                    let flight = Flight()
-                    flight.waiters[waiterID] = waiter
-                    flights[key] = flight
-                    // Detached deliberately: disk I/O and image preparation must not inherit MainActor.
-                    flight.task = Task.detached(priority: .utility) { [self] in
-                        let result: Result<Value, Error>
-                        do {
-                            let value = try await operation(flight.token)
-                            try flight.token.check()
-                            result = .success(value)
-                        } catch { result = .failure(error) }
-                        finish(key: key, id: flight.id, result: result)
-                    }
-                }
+                self.register(waiter: waiter, waiterID: waiterID, key: key, operation: operation)
             }
         } onCancel: {
             waiter.finish(.failure(CancellationError()))
@@ -104,36 +98,67 @@ final class SharedMediaFlights<Value: Sendable>: @unchecked Sendable {
         return value
     }
 
-    private func finish(key: String, id: UUID, result: Result<Value, Error>) {
-        let waiters = lock.withLock {
-            guard let flight = flights[key], flight.id == id else { return [MediaWaiter<Value>]() }
-            flights.removeValue(forKey: key)
-            return Array(flight.waiters.values)
+    private func register(
+        waiter: MediaWaiter<Value>,
+        waiterID: UUID,
+        key: String,
+        operation: @escaping @Sendable (MediaFlightToken) async throws -> Value
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !waiter.isFinished else { return }
+        if let flight = flights[key] {
+            flight.waiters[waiterID] = waiter
+            return
         }
+        let flight = Flight()
+        flight.waiters[waiterID] = waiter
+        flights[key] = flight
+        // Detached deliberately: disk I/O and image preparation must not inherit MainActor.
+        flight.task = Task.detached(priority: .utility) { [self] in
+            let result: Result<Value, Error>
+            do {
+                let value = try await operation(flight.token)
+                try flight.token.check()
+                result = .success(value)
+            } catch { result = .failure(error) }
+            finish(key: key, id: flight.id, result: result)
+        }
+    }
+
+    private func finish(key: String, id: UUID, result: Result<Value, Error>) {
+        lock.lock()
+        let waiters: [MediaWaiter<Value>]
+        if let flight = flights[key], flight.id == id {
+            flights.removeValue(forKey: key)
+            waiters = Array(flight.waiters.values)
+        } else {
+            waiters = []
+        }
+        lock.unlock()
         for waiter in waiters { waiter.finish(result) }
     }
 
     private func cancel(key: String, waiterID: UUID) {
-        lock.withLock {
-            guard let flight = flights[key] else { return }
-            flight.waiters.removeValue(forKey: waiterID)
-            if flight.waiters.isEmpty {
-                flights.removeValue(forKey: key)
-                flight.token.invalidate()
-                flight.task?.cancel()
-            }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let flight = flights[key] else { return }
+        flight.waiters.removeValue(forKey: waiterID)
+        if flight.waiters.isEmpty {
+            flights.removeValue(forKey: key)
+            flight.token.invalidate()
+            flight.task?.cancel()
         }
     }
 
     /// Admission and cleanup share one critical section, so clear cannot erase a new flight's write.
     func clear(where matches: (String) -> Bool = { _ in true }, cleanup: () -> Void) {
-        let removed = lock.withLock {
-            let keys = flights.keys.filter(matches)
-            let removed = keys.compactMap { flights.removeValue(forKey: $0) }
-            for flight in removed { flight.token.invalidate(); flight.task?.cancel() }
-            cleanup()
-            return removed
-        }
+        lock.lock()
+        let keys = flights.keys.filter(matches)
+        let removed = keys.compactMap { flights.removeValue(forKey: $0) }
+        for flight in removed { flight.token.invalidate(); flight.task?.cancel() }
+        cleanup()
+        lock.unlock()
         for flight in removed {
             for waiter in flight.waiters.values { waiter.finish(.failure(CancellationError())) }
         }

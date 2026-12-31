@@ -166,29 +166,28 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
     }
 
     private static func detectBOMLessZeroRatioUTF16Encoding(in data: Data) -> String.Encoding? {
-        guard data.count >= 4, data.count % 2 == 0 else { return nil }
-        let sampleBytes = min(data.count, 4096) & ~1
+        let totalCount = data.count
+        guard totalCount >= 4, totalCount % 2 == 0 else { return nil }
+        let sampleBytes = min(totalCount, 4096) & ~1
         let pairs = sampleBytes / 2
         guard pairs >= 2 else { return nil }
 
-        return data.withUnsafeBytes { rawBuf -> String.Encoding? in
-            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            var evenZeros = 0
-            var oddZeros = 0
-            for i in 0..<pairs {
-                if ptr[2 * i] == 0 { evenZeros += 1 }
-                if ptr[2 * i + 1] == 0 { oddZeros += 1 }
-            }
-            let evenRatio = Double(evenZeros) / Double(pairs)
-            let oddRatio = Double(oddZeros) / Double(pairs)
-            if oddRatio >= 0.25 && evenRatio <= 0.02 {
-                return .utf16LittleEndian
-            }
-            if evenRatio >= 0.25 && oddRatio <= 0.02 {
-                return .utf16BigEndian
-            }
-            return nil
+        let bytes = Array(data.prefix(sampleBytes))
+        var evenZeros = 0
+        var oddZeros = 0
+        for i in 0..<pairs {
+            if bytes[2 * i] == 0 { evenZeros += 1 }
+            if bytes[2 * i + 1] == 0 { oddZeros += 1 }
         }
+        let evenRatio = Double(evenZeros) / Double(pairs)
+        let oddRatio = Double(oddZeros) / Double(pairs)
+        if oddRatio >= 0.25 && evenRatio <= 0.02 {
+            return .utf16LittleEndian
+        }
+        if evenRatio >= 0.25 && oddRatio <= 0.02 {
+            return .utf16BigEndian
+        }
+        return nil
     }
 
     private static func isLikelyBMPProseUnit(_ u: UInt16) -> Bool {
@@ -205,94 +204,112 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         return false
     }
 
-    private static func detectBOMLessCJKUTF16Encoding(in data: Data) -> String.Encoding? {
-        guard data.count >= 4, data.count % 2 == 0 else { return nil }
-        let sampleBytes = min(data.count, 4096) & ~1
-        let units = sampleBytes / 2
-        guard units >= 2 else { return nil }
-
-        return data.withUnsafeBytes { rawBuf -> String.Encoding? in
-            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            var hasC0Byte = false
-            for idx in 0..<sampleBytes {
-                let b = ptr[idx]
-                if b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D {
-                    hasC0Byte = true
-                    break
-                }
-            }
-
-            func score(littleEndian: Bool) -> (ratio: Double, invalid: Int, hasUTF16Signal: Bool) {
-                var valid = 0
-                var invalid = 0
-                var checked = 0
-                var asciiPairCJK = 0
-                var i = 0
-                while i < units {
-                    let b0 = ptr[2 * i]
-                    let b1 = ptr[2 * i + 1]
-                    let u: UInt16 = littleEndian
-                        ? (UInt16(b0) | (UInt16(b1) << 8))
-                        : ((UInt16(b0) << 8) | UInt16(b1))
-                    if (0xD800...0xDBFF).contains(u) {
-                        if i + 1 < units {
-                            let c0 = ptr[2 * (i + 1)]
-                            let c1 = ptr[2 * (i + 1) + 1]
-                            let u2: UInt16 = littleEndian
-                                ? (UInt16(c0) | (UInt16(c1) << 8))
-                                : ((UInt16(c0) << 8) | UInt16(c1))
-                            if (0xDC00...0xDFFF).contains(u2) {
-                                valid += 2
-                                checked += 2
-                                i += 2
-                                continue
-                            } else {
-                                invalid += 1
-                                checked += 1
-                                i += 1
-                                continue
-                            }
-                        } else {
-                            if sampleBytes == data.count {
-                                invalid += 1
-                                checked += 1
-                            }
-                            break
-                        }
-                    }
-                    if (0xDC00...0xDFFF).contains(u)
-                        || (u < 0x0020 && u != 0x0009 && u != 0x000A && u != 0x000D)
-                        || (0x007F...0x009F).contains(u)
-                        || u >= 0xFFFE {
+    private static func scoreBOMLessCJKUTF16(
+        bytes: [UInt8],
+        units: Int,
+        isCompleteData: Bool,
+        hasC0Byte: Bool,
+        littleEndian: Bool
+    ) -> (ratio: Double, invalid: Int, hasUTF16Signal: Bool) {
+        var valid = 0
+        var invalid = 0
+        var checked = 0
+        var asciiPairCJK = 0
+        var i = 0
+        while i < units {
+            let b0 = bytes[2 * i]
+            let b1 = bytes[2 * i + 1]
+            let u: UInt16 = littleEndian
+                ? (UInt16(b0) | (UInt16(b1) << 8))
+                : ((UInt16(b0) << 8) | UInt16(b1))
+            if (0xD800...0xDBFF).contains(u) {
+                if i + 1 < units {
+                    let c0 = bytes[2 * (i + 1)]
+                    let c1 = bytes[2 * (i + 1) + 1]
+                    let u2: UInt16 = littleEndian
+                        ? (UInt16(c0) | (UInt16(c1) << 8))
+                        : ((UInt16(c0) << 8) | UInt16(c1))
+                    if (0xDC00...0xDFFF).contains(u2) {
+                        valid += 2
+                        checked += 2
+                        i += 2
+                        continue
+                    } else {
                         invalid += 1
                         checked += 1
                         i += 1
                         continue
                     }
-                    checked += 1
-                    if isLikelyBMPProseUnit(u) {
-                        valid += 1
-                        if (0x3000...0x9FFF).contains(u) && b0 < 0x80 && b1 < 0x80 {
-                            asciiPairCJK += 1
-                        }
+                } else {
+                    if isCompleteData {
+                        invalid += 1
+                        checked += 1
                     }
-                    i += 1
+                    break
                 }
-                let ratio = checked > 0 ? Double(valid) / Double(checked) : 0.0
-                let signal = hasC0Byte || (checked >= 2 && asciiPairCJK * 4 >= checked)
-                return (ratio, invalid, signal)
             }
-
-            let le = score(littleEndian: true)
-            let be = score(littleEndian: false)
-            if le.invalid == 0 && le.hasUTF16Signal && le.ratio >= 0.85 && le.ratio > be.ratio + 0.20 {
-                return .utf16LittleEndian
+            if (0xDC00...0xDFFF).contains(u)
+                || (u < 0x0020 && u != 0x0009 && u != 0x000A && u != 0x000D)
+                || (0x007F...0x009F).contains(u)
+                || u >= 0xFFFE {
+                invalid += 1
+                checked += 1
+                i += 1
+                continue
             }
-            if be.invalid == 0 && be.hasUTF16Signal && be.ratio >= 0.85 && be.ratio > le.ratio + 0.20 {
-                return .utf16BigEndian
+            checked += 1
+            if isLikelyBMPProseUnit(u) {
+                valid += 1
+                if (0x3000...0x9FFF).contains(u) && b0 < 0x80 && b1 < 0x80 {
+                    asciiPairCJK += 1
+                }
             }
-            return nil
+            i += 1
         }
+        let ratio = checked > 0 ? Double(valid) / Double(checked) : 0.0
+        let signal = hasC0Byte || (checked >= 2 && asciiPairCJK * 4 >= checked)
+        return (ratio, invalid, signal)
+    }
+
+    private static func detectBOMLessCJKUTF16Encoding(in data: Data) -> String.Encoding? {
+        let totalCount = data.count
+        guard totalCount >= 4, totalCount % 2 == 0 else { return nil }
+        let sampleBytes = min(totalCount, 4096) & ~1
+        let units = sampleBytes / 2
+        guard units >= 2 else { return nil }
+
+        let bytes = Array(data.prefix(sampleBytes))
+        let isCompleteData = (sampleBytes == totalCount)
+        var hasC0Byte = false
+        for idx in 0..<sampleBytes {
+            let b = bytes[idx]
+            if b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D {
+                hasC0Byte = true
+                break
+            }
+        }
+
+        let le = scoreBOMLessCJKUTF16(
+            bytes: bytes,
+            units: units,
+            isCompleteData: isCompleteData,
+            hasC0Byte: hasC0Byte,
+            littleEndian: true
+        )
+        let be = scoreBOMLessCJKUTF16(
+            bytes: bytes,
+            units: units,
+            isCompleteData: isCompleteData,
+            hasC0Byte: hasC0Byte,
+            littleEndian: false
+        )
+        if le.invalid == 0 && le.hasUTF16Signal && le.ratio >= 0.85 && le.ratio > be.ratio + 0.20 {
+            return .utf16LittleEndian
+        }
+        if be.invalid == 0 && be.hasUTF16Signal && be.ratio >= 0.85 && be.ratio > le.ratio + 0.20 {
+            return .utf16BigEndian
+        }
+        return nil
     }
 
     // MARK: - Import & Chapter Splitting

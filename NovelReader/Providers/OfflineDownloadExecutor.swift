@@ -190,6 +190,7 @@ final class OfflineDownloadExecutor {
             guard !images.isEmpty else { throw BookProviderError.parseError("漫画章节没有图片") }
             let totalImages = images.count
             let taskID = task.id
+            let sourceBaseURL = source.bookSourceUrl
             let maxPageConcurrency = 4
             var nextIndex = 0
             var completedImages = 0
@@ -200,7 +201,7 @@ final class OfflineDownloadExecutor {
                     nextIndex += 1
                     group.addTask {
                         try await validate()
-                        _ = try await MangaImageCache.shared.fetchImage(image, sourceURL: source.bookSourceUrl, beforeCommit: validate)
+                        _ = try await MangaImageCache.shared.fetchImage(image, sourceURL: sourceBaseURL, beforeCommit: validate)
                     }
                 }
                 for _ in 0..<min(maxPageConcurrency, totalImages) {

@@ -256,18 +256,25 @@ struct WorldbuildingCodexSheet: View {
             .sheet(isPresented: $showAddSheet) {
                 NavigationStack {
                     Form {
-                        Picker("分类", selection: $newCategory) {
-                            ForEach(WorldbuildingCategory.allCases) { cat in
-                                Text(cat.displayName(for: activeGenre)).tag(cat)
+                        Section {
+                            Picker("分类", selection: $newCategory) {
+                                ForEach(WorldbuildingCategory.allCases) { cat in
+                                    Text(cat.displayName(for: activeGenre)).tag(cat)
+                                }
                             }
+                            TextField(activeGenre == .historical ? "词条名称（如：御营司 / 密札批答制）" : "词条名称（如：金丹期 / 青云宗）", text: $newName)
+                            if newCategory == .realm {
+                                Stepper(activeGenre == .historical ? "品阶排序：第 \(newTierRank) 阶" : "战力阶梯：第 \(newTierRank) 阶", value: $newTierRank, in: 1...30)
+                            }
+                            TextField("设定说明", text: $newSummary, axis: .vertical)
+                                .lineLimit(3...6)
                         }
-                        TextField(activeGenre == .historical ? "词条名称（如：御营司 / 密札批答制）" : "词条名称（如：金丹期 / 青云宗）", text: $newName)
-                        if newCategory == .realm {
-                            Stepper(activeGenre == .historical ? "品阶排序：第 \(newTierRank) 阶" : "战力阶梯：第 \(newTierRank) 阶", value: $newTierRank, in: 1...30)
-                        }
-                        TextField("设定说明", text: $newSummary, axis: .vertical)
-                            .lineLimit(3...6)
+                        .listRowBackground(palette.cardSurface)
                     }
+                    .scrollContentBackground(.hidden)
+                    .groupedStudyCanvas(palette)
+                    .foregroundStyle(palette.inkPrimary)
+                    .tint(palette.accent)
                     .navigationTitle("新增设定词条")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

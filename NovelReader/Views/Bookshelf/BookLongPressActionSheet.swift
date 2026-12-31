@@ -252,11 +252,7 @@ struct BookLongPressActionSheet: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private var bookSubtitleText: String {
@@ -271,10 +267,11 @@ struct BookLongPressActionSheet: View {
     }
 
     private func feedbackBanner(_ message: String, isError: Bool) -> some View {
-        HStack(spacing: 7) {
+        let statusTint = isError ? palette.destructiveInk : palette.accent
+        return HStack(spacing: 7) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isError ? Color.orange : palette.accent)
+                .foregroundStyle(statusTint)
             Text(message)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.inkPrimary)
@@ -283,10 +280,10 @@ struct BookLongPressActionSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .studyCard(palette, cornerRadius: 13, showOrnament: false)
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder((isError ? Color.orange : palette.accent).opacity(0.35), lineWidth: 0.8)
+                .strokeBorder(statusTint.opacity(0.35), lineWidth: 0.8)
         )
     }
 
@@ -319,11 +316,7 @@ struct BookLongPressActionSheet: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 4)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .studyCard(palette, cornerRadius: 16, showOrnament: false)
     }
 
     private func statusSegmentButton(title: String, icon: String, status: BookReadingStatus) -> some View {
@@ -364,7 +357,7 @@ struct BookLongPressActionSheet: View {
 
             Spacer()
 
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 ForEach(1...5, id: \.self) { star in
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
@@ -375,7 +368,8 @@ struct BookLongPressActionSheet: View {
                         Image(systemName: star <= currentRating ? "star.fill" : "star")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(star <= currentRating ? palette.accent : palette.inkMuted)
-                            .frame(width: 34, height: 34)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -389,16 +383,14 @@ struct BookLongPressActionSheet: View {
                 }
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(palette.inkMuted)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .padding(.vertical, 4)
+        .studyCard(palette, cornerRadius: 15, showOrnament: false)
     }
 
     // MARK: - 3. 2-Row Colorful Circular Icon Grid
@@ -421,7 +413,7 @@ struct BookLongPressActionSheet: View {
             id: "pin",
             title: book.isPinned ? "取消置顶" : "置顶",
             systemImage: book.isPinned ? "pin.slash.fill" : "pin.fill",
-            tint: .orange,
+            tint: book.isPinned ? palette.accent : palette.inkPrimary,
             isBusy: false,
             isHighlighted: book.isPinned,
             isDestructive: false
@@ -436,7 +428,7 @@ struct BookLongPressActionSheet: View {
             id: "group",
             title: "分组",
             systemImage: "folder.fill",
-            tint: .blue,
+            tint: !book.shelfGroup.isEmpty ? palette.accent : palette.inkPrimary,
             isBusy: false,
             isHighlighted: !book.shelfGroup.isEmpty,
             isDestructive: false
@@ -450,7 +442,7 @@ struct BookLongPressActionSheet: View {
                 id: "sourceSwitch",
                 title: "换源",
                 systemImage: "arrow.triangle.2.circlepath",
-                tint: .purple,
+                tint: palette.accent,
                 isBusy: false,
                 isHighlighted: false,
                 isDestructive: false
@@ -462,7 +454,7 @@ struct BookLongPressActionSheet: View {
                 id: "tocRepair",
                 title: "修复目录",
                 systemImage: "wrench.and.screwdriver.fill",
-                tint: .purple,
+                tint: palette.accent,
                 isBusy: false,
                 isHighlighted: false,
                 isDestructive: false
@@ -475,7 +467,7 @@ struct BookLongPressActionSheet: View {
             id: "cover",
             title: "换封面",
             systemImage: "photo.on.rectangle.angled",
-            tint: .indigo,
+            tint: palette.inkSecondary,
             isBusy: false,
             isHighlighted: false,
             isDestructive: false
@@ -484,13 +476,14 @@ struct BookLongPressActionSheet: View {
         })
 
         if isNovel {
+            let themeSelected = themeManager.boundThemePackID(for: book.id) != nil || showThemePicker
             items.append(QuickOrbItem(
                 id: "theme",
                 title: "专属主题",
                 systemImage: "paintpalette.fill",
-                tint: .pink,
+                tint: themeSelected ? palette.accent : palette.inkSecondary,
                 isBusy: false,
-                isHighlighted: themeManager.boundThemePackID(for: book.id) != nil || showThemePicker,
+                isHighlighted: themeSelected,
                 isDestructive: false
             ) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
@@ -504,7 +497,7 @@ struct BookLongPressActionSheet: View {
                 id: "refreshTOC",
                 title: isRefreshingTOC ? "刷新中" : "刷新目录",
                 systemImage: "arrow.clockwise",
-                tint: .green,
+                tint: palette.accent,
                 isBusy: isRefreshingTOC,
                 isHighlighted: false,
                 isDestructive: false
@@ -516,7 +509,7 @@ struct BookLongPressActionSheet: View {
                 id: "toggleUpdate",
                 title: book.autoUpdateDisabled ? "开启更新" : "关闭更新",
                 systemImage: book.autoUpdateDisabled ? "bell.fill" : "bell.slash.fill",
-                tint: .orange,
+                tint: book.autoUpdateDisabled ? palette.accent : palette.inkSecondary,
                 isBusy: false,
                 isHighlighted: book.autoUpdateDisabled,
                 isDestructive: false
@@ -533,7 +526,7 @@ struct BookLongPressActionSheet: View {
                 id: "card",
                 title: "纪念卡",
                 systemImage: "bookmark.circle.fill",
-                tint: .mint,
+                tint: palette.inkSecondary,
                 isBusy: false,
                 isHighlighted: false,
                 isDestructive: false
@@ -545,7 +538,7 @@ struct BookLongPressActionSheet: View {
                 id: "export",
                 title: "导出书籍",
                 systemImage: "square.and.arrow.up",
-                tint: .teal,
+                tint: showExportOptions ? palette.accent : palette.inkSecondary,
                 isBusy: false,
                 isHighlighted: showExportOptions,
                 isDestructive: false
@@ -560,7 +553,7 @@ struct BookLongPressActionSheet: View {
             id: "delete",
             title: "移出书架",
             systemImage: "trash.fill",
-            tint: .red,
+            tint: palette.destructiveInk,
             isBusy: false,
             isHighlighted: false,
             isDestructive: true
@@ -584,7 +577,7 @@ struct BookLongPressActionSheet: View {
                     VStack(spacing: 6) {
                         ZStack {
                             Circle()
-                                .fill(item.tint.opacity(isDark ? (item.isHighlighted ? 0.30 : 0.20) : (item.isHighlighted ? 0.22 : 0.12)))
+                                .fill(item.tint.opacity(isDark ? (item.isHighlighted ? 0.28 : 0.16) : (item.isHighlighted ? 0.20 : 0.10)))
                                 .frame(width: 44, height: 44)
                             if item.isHighlighted {
                                 Circle()
@@ -603,7 +596,7 @@ struct BookLongPressActionSheet: View {
                         }
                         Text(item.title)
                             .font(.system(size: 11, weight: item.isHighlighted ? .semibold : .medium))
-                            .foregroundStyle(item.isDestructive ? Color.red : palette.inkPrimary)
+                            .foregroundStyle(item.isDestructive ? palette.destructiveInk : palette.inkPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
@@ -616,11 +609,7 @@ struct BookLongPressActionSheet: View {
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 8)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .studyCard(palette, cornerRadius: 18, showOrnament: false)
     }
 
     private var inlineThemeBindingStrip: some View {
@@ -646,11 +635,7 @@ struct BookLongPressActionSheet: View {
             }
         }
         .padding(12)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .studyCard(palette, cornerRadius: 15, showOrnament: false)
     }
 
     private func themeOptionPill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -664,6 +649,8 @@ struct BookLongPressActionSheet: View {
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
                 .background(selected ? palette.accent : palette.cardElevated, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -694,11 +681,7 @@ struct BookLongPressActionSheet: View {
             .buttonStyle(.plain)
         }
         .padding(10)
-        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-        )
+        .studyCard(palette, cornerRadius: 15, showOrnament: false)
     }
 
     // MARK: - 4. Secondary List Rows (缓存 / 恢复书封 / 看听接力 / 藏书暗格)
@@ -714,7 +697,7 @@ struct BookLongPressActionSheet: View {
                         HStack(spacing: 10) {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.system(size: 18))
-                                .foregroundStyle(Color.blue)
+                                .foregroundStyle(palette.accent)
                             Text("缓存")
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(palette.inkPrimary)
@@ -752,17 +735,13 @@ struct BookLongPressActionSheet: View {
                         .padding(.vertical, 10)
                     }
                 }
-                .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-                )
+                .studyCard(palette, cornerRadius: 15, showOrnament: false)
             }
 
             if book.coverLocalPath != nil {
                 secondaryActionRow(
                     icon: "arrow.uturn.backward.circle.fill",
-                    iconColor: .orange,
+                    iconColor: palette.inkSecondary,
                     title: "恢复默认精装书封",
                     trailing: nil
                 ) {
@@ -787,7 +766,7 @@ struct BookLongPressActionSheet: View {
 
                 secondaryActionRow(
                     icon: "arrow.triangle.2.circlepath.circle.fill",
-                    iconColor: .blue,
+                    iconColor: palette.accent,
                     title: CrossMediaLinkStore.shared.link(for: book.id) != nil ? "管理看听接力绑定" : "绑定看听无缝接力",
                     trailing: CrossMediaLinkStore.shared.link(for: book.id) != nil ? "已绑定" : "未绑定"
                 ) {
@@ -797,7 +776,7 @@ struct BookLongPressActionSheet: View {
 
             secondaryActionRow(
                 icon: "lock.shield.fill",
-                iconColor: .purple,
+                iconColor: palette.inkSecondary,
                 title: "移入藏书暗格（私密隐藏）",
                 trailing: nil
             ) {
@@ -834,11 +813,11 @@ struct BookLongPressActionSheet: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(destructive ? Color.red : (accent ? palette.primaryButtonFg : palette.inkPrimary))
+            .foregroundStyle(destructive ? palette.destructiveInk : (accent ? palette.primaryButtonFg : palette.inkPrimary))
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(
                 destructive
-                    ? Color.red.opacity(isDark ? 0.20 : 0.10)
+                    ? palette.destructiveInk.opacity(isDark ? 0.20 : 0.10)
                     : (accent ? palette.accent : palette.cardElevated),
                 in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
@@ -877,11 +856,7 @@ struct BookLongPressActionSheet: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
-            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .strokeBorder(palette.cardBorder, lineWidth: palette.cardBorderWidth)
-            )
+            .studyCard(palette, cornerRadius: 15, showOrnament: false)
         }
         .buttonStyle(.plain)
     }

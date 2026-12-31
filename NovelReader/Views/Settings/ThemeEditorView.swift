@@ -177,35 +177,38 @@ struct ThemeEditorView: View {
     }
 
     var body: some View {
-        themeEditorCanvasStage
-        .onChange(of: isCodeEditorFocused) { _, focused in
-            if focused && !isDeckExpanded {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    isDeckExpanded = true
+        // iOS 1 MB stack guard: separates editor canvas + photo observers from outer sheet/fullScreenCover modifiers.
+        AnyView(
+            AnyView(themeEditorCanvasStage)
+                .onChange(of: isCodeEditorFocused) { _, focused in
+                    if focused && !isDeckExpanded {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            isDeckExpanded = true
+                        }
+                    }
                 }
-            }
-        }
-        .onChange(of: globalPhotoItem) { _, item in
-            importPhoto(item, target: .global)
-        }
-        .onChange(of: globalDarkPhotoItem) { _, item in
-            importPhoto(item, target: .globalDark)
-        }
-        .onChange(of: readerPhotoItem) { _, item in
-            importPhoto(item, target: .readerLight)
-        }
-        .onChange(of: readerDarkPhotoItem) { _, item in
-            importPhoto(item, target: .readerDark)
-        }
-        .onChange(of: settingsCardPhotoItem) { _, item in
-            importPhoto(item, target: .settingsCard)
-        }
-        .onChange(of: defaultCoverLightPhotoItem) { _, item in
-            importDefaultCoverPhoto(item, isDark: false)
-        }
-        .onChange(of: defaultCoverDarkPhotoItem) { _, item in
-            importDefaultCoverPhoto(item, isDark: true)
-        }
+                .onChange(of: globalPhotoItem) { _, item in
+                    importPhoto(item, target: .global)
+                }
+                .onChange(of: globalDarkPhotoItem) { _, item in
+                    importPhoto(item, target: .globalDark)
+                }
+                .onChange(of: readerPhotoItem) { _, item in
+                    importPhoto(item, target: .readerLight)
+                }
+                .onChange(of: readerDarkPhotoItem) { _, item in
+                    importPhoto(item, target: .readerDark)
+                }
+                .onChange(of: settingsCardPhotoItem) { _, item in
+                    importPhoto(item, target: .settingsCard)
+                }
+                .onChange(of: defaultCoverLightPhotoItem) { _, item in
+                    importDefaultCoverPhoto(item, isDark: false)
+                }
+                .onChange(of: defaultCoverDarkPhotoItem) { _, item in
+                    importDefaultCoverPhoto(item, isDark: true)
+                }
+        )
         .fullScreenCover(isPresented: $showFullscreenPreview) {
             ThemeFullscreenReaderPreview(
                 pack: session.draft,

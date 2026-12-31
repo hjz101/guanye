@@ -74,7 +74,7 @@ struct SettingsView: View {
     }
 
     private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: "settings")
     }
 
     private var activePack: ThemePack {

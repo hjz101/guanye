@@ -91,6 +91,91 @@ struct PDFReaderView: View {
     }
 
     var body: some View {
+        // iOS 1 MB stack guard: separates PDF stage from outer lifecycle, notification, and sheet modifiers.
+        AnyView(pdfCanvasStage)
+            .task {
+                isPDFVisible = true
+                syncPDFIdleTimer()
+                if !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
+                    pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+                }
+                await load()
+            }
+        .onChange(of: settings.keepScreenAwake) { _, _ in syncPDFIdleTimer() }
+        .onChange(of: appPrivacyLocked) { _, locked in
+            syncPDFIdleTimer()
+            if locked {
+                pdfReadRecorder.suspend(at: .now)
+            } else if isPDFVisible && !ttsPlayer.isPrivacyLocked {
+                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
+        }
+        .onChange(of: pageIndex) { _, _ in
+            if !selectedPDFText.isEmpty {
+                selectedPDFText = ""
+            }
+            if isPDFVisible && !appPrivacyLocked {
+                persistProgressTask?.cancel()
+                persistProgressTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    guard !Task.isCancelled else { return }
+                    persistProgress()
+                }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                persistProgressTask?.cancel()
+                pdfReadRecorder.suspend(at: .now)
+                persistProgress()
+            } else if isPDFVisible && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
+                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+            }
+        }
+        .onDisappear {
+            persistProgressTask?.cancel()
+            pdfToastTask?.cancel()
+            isPDFVisible = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            for interval in pdfReadRecorder.finish(at: .now, minimumSeconds: 5) {
+                modelContext.insert(ReadingSession(
+                    bookID: interval.bookID, bookTitle: interval.bookTitle,
+                    dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
+                    startedAt: interval.startedAt, activityKind: .reading
+                ))
+            }
+            persistProgress()
+            searchController?.cancel()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged)) { notification in
+            guard let sender = notification.object as? PDFView, sender === hostedPDFView else { return }
+            let raw = (sender.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw != selectedPDFText {
+                selectedPDFText = raw
+            }
+        }
+        .sheet(isPresented: $showTOC) { tocSheet }
+        .sheet(isPresented: $showSearch, onDismiss: { searchController?.cancel() }) { searchSheet }
+        .sheet(isPresented: $showAICompanion) {
+            AIReadingCompanionSheet(
+                book: book,
+                currentChapterIndex: pageIndex,
+                currentChapterTitle: "第 \(pageIndex + 1) 页",
+                currentChapterText: document?.page(at: pageIndex)?.string ?? "",
+                initialQuery: aiInitialQuery,
+                onJumpToChapter: { target in
+                    pageIndex = min(max(0, target), max(0, pageCount - 1))
+                }
+            )
+        }
+        .alert("书签未能保存", isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
+            Button("好", role: .cancel) { bookmarkError = nil }
+        } message: {
+            Text(bookmarkError ?? "")
+        }
+    }
+
+    private var pdfCanvasStage: some View {
         ZStack {
             palette.canvasTop.ignoresSafeArea()
 
@@ -231,86 +316,6 @@ struct PDFReaderView: View {
         .eyeCareDisplay(eyeCare, surface: .reader)
         .statusBarHidden(settings.hideStatusBarWhileReading && !showHUD)
         .preferredColorScheme(settings.effectiveIsDark ? .dark : .light)
-        .task {
-            isPDFVisible = true
-            syncPDFIdleTimer()
-            if !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
-                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
-            }
-            await load()
-        }
-        .onChange(of: settings.keepScreenAwake) { _, _ in syncPDFIdleTimer() }
-        .onChange(of: appPrivacyLocked) { _, locked in
-            syncPDFIdleTimer()
-            if locked {
-                pdfReadRecorder.suspend(at: .now)
-            } else if isPDFVisible && !ttsPlayer.isPrivacyLocked {
-                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
-            }
-        }
-        .onChange(of: pageIndex) { _, _ in
-            if !selectedPDFText.isEmpty {
-                selectedPDFText = ""
-            }
-            if isPDFVisible && !appPrivacyLocked {
-                persistProgressTask?.cancel()
-                persistProgressTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(800))
-                    guard !Task.isCancelled else { return }
-                    persistProgress()
-                }
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
-                persistProgressTask?.cancel()
-                pdfReadRecorder.suspend(at: .now)
-                persistProgress()
-            } else if isPDFVisible && !appPrivacyLocked && !ttsPlayer.isPrivacyLocked {
-                pdfReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
-            }
-        }
-        .onDisappear {
-            persistProgressTask?.cancel()
-            pdfToastTask?.cancel()
-            isPDFVisible = false
-            UIApplication.shared.isIdleTimerDisabled = false
-            for interval in pdfReadRecorder.finish(at: .now, minimumSeconds: 5) {
-                modelContext.insert(ReadingSession(
-                    bookID: interval.bookID, bookTitle: interval.bookTitle,
-                    dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
-                    startedAt: interval.startedAt, activityKind: .reading
-                ))
-            }
-            persistProgress()
-            searchController?.cancel()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged)) { notification in
-            guard let sender = notification.object as? PDFView, sender === hostedPDFView else { return }
-            let raw = (sender.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if raw != selectedPDFText {
-                selectedPDFText = raw
-            }
-        }
-        .sheet(isPresented: $showTOC) { tocSheet }
-        .sheet(isPresented: $showSearch, onDismiss: { searchController?.cancel() }) { searchSheet }
-        .sheet(isPresented: $showAICompanion) {
-            AIReadingCompanionSheet(
-                book: book,
-                currentChapterIndex: pageIndex,
-                currentChapterTitle: "第 \(pageIndex + 1) 页",
-                currentChapterText: document?.page(at: pageIndex)?.string ?? "",
-                initialQuery: aiInitialQuery,
-                onJumpToChapter: { target in
-                    pageIndex = min(max(0, target), max(0, pageCount - 1))
-                }
-            )
-        }
-        .alert("书签未能保存", isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
-            Button("好", role: .cancel) { bookmarkError = nil }
-        } message: {
-            Text(bookmarkError ?? "")
-        }
     }
 
     private var hud: some View {

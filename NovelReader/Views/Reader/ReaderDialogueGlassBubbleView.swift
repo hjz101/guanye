@@ -12,6 +12,8 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
     let accentColor: Color?
     let isDark: Bool
     let compact: Bool
+    let inkColor: Color?
+    let paperColor: Color?
     @ViewBuilder let content: () -> Content
 
     init(
@@ -22,6 +24,8 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
         accentColor: Color? = nil,
         isDark: Bool,
         compact: Bool = false,
+        inkColor: Color? = nil,
+        paperColor: Color? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.style = style
@@ -31,7 +35,21 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
         self.accentColor = accentColor
         self.isDark = isDark
         self.compact = compact
+        self.inkColor = inkColor
+        self.paperColor = paperColor
         self.content = content
+    }
+
+    private var fallbackPalette: AppSkinPalette {
+        AppSkinPalette.palette(for: .pureGlass, colorScheme: isDark ? .dark : .light)
+    }
+
+    private var resolvedInk: Color {
+        inkColor ?? fallbackPalette.inkPrimary
+    }
+
+    private var resolvedPaper: Color {
+        paperColor ?? fallbackPalette.cardSurface
     }
 
     private var primaryTint: Color {
@@ -41,30 +59,22 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
         if let accentColor {
             return accentColor
         }
-        return isDark
-            ? Color(red: 0.84, green: 0.48, blue: 0.30)
-            : Color(red: 0.66, green: 0.29, blue: 0.12)
+        return fallbackPalette.accent
     }
 
     private var wechatRightTint: Color {
         if let tintHex, let ui = UIColor(hexString: tintHex) {
             return Color(uiColor: ui)
         }
-        return isDark
-            ? Color(red: 0.19, green: 0.82, blue: 0.35)
-            : Color(red: 0.32, green: 0.84, blue: 0.38)
+        return accentColor ?? fallbackPalette.accent
     }
 
     private var secondarySpeakerColor: Color {
-        isDark
-            ? Color(red: 0.44, green: 0.66, blue: 0.78)
-            : Color(red: 0.28, green: 0.48, blue: 0.58)
+        resolvedInk.opacity(isDark ? 0.72 : 0.68)
     }
 
     private var vermilionSealColor: Color {
-        isDark
-            ? Color(red: 0.84, green: 0.33, blue: 0.25)
-            : Color(red: 0.72, green: 0.22, blue: 0.16)
+        primaryTint
     }
 
     private var bubbleShape: UnevenRoundedRectangle {
@@ -104,7 +114,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
         }
     }
 
-    // MARK: - 00. 微信液态气泡 (WeChat Liquid Glass)
+    // MARK: - 00. 微信液态气泡 (Low-Noise Paper/Ink Translucent Bubble)
 
     private var wechatLiquidGlassView: some View {
         let padH: CGFloat = compact ? 10 : 14
@@ -121,58 +131,23 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
                 .padding(.horizontal, padH)
                 .padding(.vertical, padV)
                 .background {
-                    ZStack {
+                    if side == .right {
                         bubbleShape
-                            .fill(.ultraThinMaterial)
-
-                        if side == .right {
-                            bubbleShape
-                                .fill(rightTintColor.opacity(isDark ? 0.30 : 0.36))
-                        } else {
-                            bubbleShape
-                                .fill(
-                                    isDark
-                                        ? Color.white.opacity(0.08)
-                                        : Color.white.opacity(0.62)
-                                )
-                        }
-
+                            .fill(rightTintColor.opacity(isDark ? 0.20 : 0.13))
+                    } else {
                         bubbleShape
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(isDark ? (side == .right ? 0.18 : 0.14) : (side == .right ? 0.46 : 0.58)),
-                                        (side == .right ? rightTintColor.opacity(isDark ? 0.06 : 0.04) : Color.white.opacity(isDark ? 0.02 : 0.10)),
-                                        Color.clear
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
+                            .fill(resolvedInk.opacity(isDark ? 0.08 : 0.045))
                     }
                 }
                 .overlay {
                     bubbleShape
                         .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(isDark ? 0.34 : 0.86),
-                                    side == .right
-                                        ? rightTintColor.opacity(isDark ? 0.48 : 0.44)
-                                        : Color.primary.opacity(isDark ? 0.16 : 0.10)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
+                            side == .right
+                                ? rightTintColor.opacity(isDark ? 0.38 : 0.28)
+                                : resolvedInk.opacity(isDark ? 0.18 : 0.12),
+                            lineWidth: 0.85
                         )
                 }
-                .shadow(
-                    color: (side == .right ? rightTintColor : Color.black).opacity(isDark ? 0.22 : 0.10),
-                    radius: compact ? 5 : 9,
-                    x: 0,
-                    y: compact ? 2 : 3
-                )
 
             if side == .left {
                 Spacer(minLength: sideGap)
@@ -205,7 +180,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
         .padding(.vertical, compact ? 1 : 2)
     }
 
-    // MARK: - 03. 轻小说台词框 (Light Novel Glass Dialogue Box)
+    // MARK: - 03. 轻小说台词框 (Light Novel Dialogue Box)
 
     private var lightNovelBoxView: some View {
         let pillLabel = speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,60 +195,33 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
                 .padding(.top, hasSpeaker ? (compact ? 14 : 17) : (compact ? 8 : 11))
                 .padding(.bottom, compact ? 8 : 11)
                 .background {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(
-                                isDark
-                                    ? tint.opacity(0.11)
-                                    : Color.white.opacity(0.56)
-                            )
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(isDark ? 0.14 : 0.52),
-                                        tint.opacity(isDark ? 0.04 : 0.03),
-                                        Color.clear
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    }
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(resolvedInk.opacity(isDark ? 0.05 : 0.03))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(tint.opacity(isDark ? 0.09 : 0.05))
+                        )
                 }
                 .overlay {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(isDark ? 0.28 : 0.85),
-                                    tint.opacity(isDark ? 0.36 : 0.28)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
-                        )
+                        .strokeBorder(tint.opacity(isDark ? 0.32 : 0.24), lineWidth: 0.85)
                 }
-                .shadow(color: Color.black.opacity(isDark ? 0.20 : 0.06), radius: compact ? 4 : 8, y: 2)
                 .padding(.top, hasSpeaker ? (compact ? 6 : 8) : 0)
 
             if let pillLabel, !pillLabel.isEmpty {
                 Text(pillLabel)
                     .font(.system(size: compact ? 9.5 : 11, weight: .semibold))
-                    .foregroundStyle(isDark ? Color.white.opacity(0.94) : tint)
+                    .foregroundStyle(isDark ? resolvedInk.opacity(0.94) : tint)
                     .padding(.horizontal, compact ? 7 : 9)
                     .padding(.vertical, compact ? 2 : 3)
                     .background {
                         Capsule()
-                            .fill(.ultraThinMaterial)
-                            .overlay(Capsule().fill(tint.opacity(isDark ? 0.34 : 0.14)))
+                            .fill(resolvedPaper)
+                            .overlay(Capsule().fill(tint.opacity(isDark ? 0.26 : 0.13)))
                     }
                     .overlay(
                         Capsule()
-                            .strokeBorder(tint.opacity(isDark ? 0.48 : 0.34), lineWidth: 0.75)
+                            .strokeBorder(tint.opacity(isDark ? 0.44 : 0.32), lineWidth: 0.75)
                     )
                     .padding(.leading, compact ? 10 : 14)
             }
@@ -320,7 +268,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
 
     private var magazineInterviewView: some View {
         let indentGap: CGFloat = compact ? 14 : 26
-        let strokeColor = (side == .right ? primaryTint : Color.primary).opacity(isDark ? 0.30 : 0.20)
+        let strokeColor = (side == .right ? primaryTint : resolvedInk).opacity(isDark ? 0.28 : 0.18)
         let radius: CGFloat = compact ? 11 : 14
 
         return HStack(spacing: 0) {
@@ -343,7 +291,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(isDark ? Color.white.opacity(0.03) : Color.white.opacity(0.32))
+                    .fill(resolvedInk.opacity(isDark ? 0.045 : 0.028))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -360,7 +308,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
     // MARK: - 05. 电影字幕风 (Cinema Subtitle Glow)
 
     private var cinemaSubtitleView: some View {
-        let glowColor = primaryTint.opacity(isDark ? 0.18 : 0.11)
+        let glowColor = primaryTint.opacity(isDark ? 0.15 : 0.09)
         return VStack(spacing: compact ? 3 : 5) {
             content()
                 .multilineTextAlignment(.center)
@@ -401,7 +349,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
                     .fill(vermilionSealColor.opacity(isDark ? 0.88 : 0.86))
                 Text("言")
                     .font(.system(size: compact ? 7.5 : 9, weight: .bold, design: .serif))
-                    .foregroundStyle(Color(red: 0.99, green: 0.96, blue: 0.91))
+                    .foregroundStyle(fallbackPalette.primaryButtonFg)
             }
             .frame(width: sealSize, height: sealSize)
             .padding(.top, compact ? 2 : 3.5)
@@ -413,11 +361,7 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
         .padding(.vertical, compact ? 5 : 7)
         .background(
             RoundedRectangle(cornerRadius: compact ? 6 : 8, style: .continuous)
-                .fill(
-                    isDark
-                        ? Color(red: 0.42, green: 0.33, blue: 0.22).opacity(0.14)
-                        : Color(red: 0.92, green: 0.86, blue: 0.74).opacity(0.28)
-                )
+                .fill(primaryTint.opacity(isDark ? 0.08 : 0.05))
         )
         .padding(.vertical, compact ? 1 : 2)
     }
@@ -426,8 +370,8 @@ struct ReaderDialogueGlassBubbleView<Content: View>: View {
 
     private var mangaWireframeView: some View {
         let sideGap: CGFloat = compact ? 20 : 38
-        let strokeColor = isDark ? Color.white.opacity(0.46) : Color.primary.opacity(0.56)
-        let fillColor = isDark ? Color(white: 0.14, opacity: 0.76) : Color.white.opacity(0.84)
+        let strokeColor = resolvedInk.opacity(isDark ? 0.44 : 0.50)
+        let fillColor = resolvedPaper.opacity(isDark ? 0.82 : 0.90)
         let shape = MangaBubbleShape(side: side, cornerRadius: compact ? 11 : 14, tailSize: compact ? 5 : 7)
 
         return HStack(spacing: 0) {

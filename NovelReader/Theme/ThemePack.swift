@@ -322,7 +322,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             var ovCopy = ov
             ovCopy.lightImageFilename = mapField(ov.lightImageFilename, .tabWallpaperLight(tabKey: tabKey))
             ovCopy.darkImageFilename = mapField(ov.darkImageFilename, .tabWallpaperDark(tabKey: tabKey))
-            if ovCopy.hasAnyImage {
+            if ovCopy.hasAnyImage || ovCopy.blur != nil || ovCopy.overlayOpacity != nil {
                 remappedTabs[tabKey] = ovCopy
             }
         }

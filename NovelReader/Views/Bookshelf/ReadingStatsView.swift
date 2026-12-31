@@ -50,7 +50,7 @@ struct ReadingStatsView: View {
     private let goals = ReadingGoalStore.shared
 
     private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: isRootTab ? "journal" : nil)
     }
 
     private enum BoardRow: Identifiable {

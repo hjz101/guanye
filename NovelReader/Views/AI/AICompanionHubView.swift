@@ -40,7 +40,7 @@ struct AICompanionHubView: View {
     }
 
     private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: "aiCompanion")
     }
 
     private var privateBookTitles: Set<String> {
@@ -349,14 +349,14 @@ struct AICompanionHubView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Button {
                     showKnowledgeBrain = true
                 } label: {
                     ThemeSlotIconView(slot: .companionKnowledgeBrain, size: 15, weight: .semibold, customImageSize: 21)
                         .foregroundStyle(palette.accent)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("全库 AI 知识大脑与语义检索")
@@ -366,8 +366,8 @@ struct AICompanionHubView: View {
                 } label: {
                     ThemeSlotIconView(slot: .companionAddBook, size: 16, weight: .semibold, customImageSize: 21)
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("为书架书籍新建 AI 档案")
@@ -376,8 +376,8 @@ struct AICompanionHubView: View {
                     showMascotPicker = true
                 } label: {
                     AIMascotAvatarView(size: 26)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("伴读卡通形象与人物画风设置")
@@ -388,14 +388,13 @@ struct AICompanionHubView: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("AI 伴读模型与用量设置")
             }
             .padding(.horizontal, 4)
-            .padding(.vertical, 3)
             .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         }
         .padding(.top, 4)

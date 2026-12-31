@@ -28,6 +28,8 @@ struct ThemeHubAuthSheet: View {
                         }
                         LabeledContent("角色", value: user.role == "admin" ? "管理员" : "创作者")
                     }
+                    .listRowBackground(palette.cardSurface)
+
                     Section {
                         Button("退出登录", role: .destructive) {
                             Task {
@@ -35,7 +37,9 @@ struct ThemeHubAuthSheet: View {
                                 dismiss()
                             }
                         }
+                        .foregroundStyle(palette.destructiveInk)
                     }
+                    .listRowBackground(palette.cardSurface)
                 } else {
                     Section("邮箱验证码登录 / 注册") {
                         TextField("name@example.com", text: $email)
@@ -56,6 +60,7 @@ struct ThemeHubAuthSheet: View {
                             TextField("创作者昵称（首次注册生效，可选）", text: $displayName)
                         }
                     }
+                    .listRowBackground(palette.cardSurface)
 
                     if let hint {
                         Section {
@@ -63,6 +68,7 @@ struct ThemeHubAuthSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(palette.accent)
                         }
+                        .listRowBackground(palette.cardSurface)
                     }
 
                     Section {
@@ -96,8 +102,13 @@ struct ThemeHubAuthSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(palette.cardSurface)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .groupedStudyCanvas(palette)
+            .foregroundStyle(palette.inkPrimary)
+            .tint(palette.accent)
             .navigationTitle("广场创作者账号")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -186,12 +197,14 @@ struct ThemeHubPublishSheet: View {
                             .foregroundStyle(palette.inkSecondary)
                         Button("立即登录 / 注册") { showAuthSheet = true }
                     }
+                    .listRowBackground(palette.cardSurface)
                 } else if customPacks.isEmpty {
                     Section {
                         Text("你还没有自定义本地主题。先在「主题工坊」复制或新建一套主题后再来投稿。")
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
                     }
+                    .listRowBackground(palette.cardSurface)
                 } else {
                     Section("选择要发布的本地主题") {
                         Picker("本地主题", selection: $selectedPackID) {
@@ -212,6 +225,7 @@ struct ThemeHubPublishSheet: View {
                                 .foregroundStyle(palette.inkSecondary)
                         }
                     }
+                    .listRowBackground(palette.cardSurface)
 
                     Section("上架信息") {
                         TextField("标签（逗号分隔，最多 6 个）", text: $tagsText)
@@ -251,10 +265,12 @@ struct ThemeHubPublishSheet: View {
                                                 } label: {
                                                     Image(systemName: "xmark.circle.fill")
                                                         .font(.caption)
-                                                        .foregroundStyle(.white, .black.opacity(0.65))
+                                                        .foregroundStyle(palette.primaryButtonFg, palette.inkPrimary.opacity(0.72))
+                                                        .frame(minWidth: 44, minHeight: 44, alignment: .topTrailing)
+                                                        .padding(4)
+                                                        .contentShape(Rectangle())
                                                 }
                                                 .buttonStyle(.plain)
-                                                .padding(4)
                                             }
                                         }
                                     }
@@ -263,13 +279,15 @@ struct ThemeHubPublishSheet: View {
                             }
                         }
                     }
+                    .listRowBackground(palette.cardSurface)
 
                     if let errorMessage {
                         Section {
                             Text(errorMessage)
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(palette.destructiveInk)
                         }
+                        .listRowBackground(palette.cardSurface)
                     }
 
                     Section {
@@ -284,8 +302,13 @@ struct ThemeHubPublishSheet: View {
                         }
                         .disabled(isUploading || selectedPack == nil)
                     }
+                    .listRowBackground(palette.cardSurface)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .groupedStudyCanvas(palette)
+            .foregroundStyle(palette.inkPrimary)
+            .tint(palette.accent)
             .navigationTitle("发布到主题广场")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -545,25 +568,29 @@ struct ThemeHubLivePreviewCard: View {
         UIColor(hexString: hex).map(Color.init(uiColor:)) ?? fallback
     }
 
+    private var fallbackPreviewPalette: AppSkinPalette {
+        AppSkinPalette.palette(for: .pureGlass, colorScheme: previewDark ? .dark : .light)
+    }
+
     private var bgColor: Color {
         let hex = previewDark
             ? (item.previewManifest?.darkBg ?? item.canvasDarkHex ?? "#141518")
             : (item.previewManifest?.lightBg ?? item.canvasLightHex ?? "#F7F5F0")
-        return Self.resolvedColor(hex, fallback: previewDark ? Color(white: 0.10) : Color(white: 0.96))
+        return Self.resolvedColor(hex, fallback: fallbackPreviewPalette.canvasTop)
     }
 
     private var paperColor: Color {
         let hex = previewDark
             ? (item.previewManifest?.darkPaper ?? item.previewManifest?.darkBg ?? item.canvasDarkHex ?? "#1C1D21")
             : (item.previewManifest?.lightPaper ?? item.previewManifest?.lightBg ?? item.canvasLightHex ?? "#FDFBF7")
-        return Self.resolvedColor(hex, fallback: bgColor)
+        return Self.resolvedColor(hex, fallback: fallbackPreviewPalette.cardSurface)
     }
 
     private var inkColor: Color {
         let hex = previewDark
             ? (item.previewManifest?.darkInk ?? "#ECE7DF")
             : (item.previewManifest?.lightInk ?? "#241E18")
-        return Self.resolvedColor(hex, fallback: previewDark ? .white : .black)
+        return Self.resolvedColor(hex, fallback: fallbackPreviewPalette.inkPrimary)
     }
 
     private var accentColor: Color {

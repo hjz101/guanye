@@ -79,7 +79,8 @@ enum ExternalThemeImportAdapter {
     static func importRedArchive(
         from fileURL: URL,
         assetStore: ThemeAssetStore = .shared,
-        launchStore: LaunchAnimationStore? = nil
+        launchStore: LaunchAnimationStore? = nil,
+        activateLaunchStoreImmediately: Bool = true
     ) throws -> ThemeArchiveImportResult {
         let didAccess = fileURL.startAccessingSecurityScopedResource()
         defer { if didAccess { fileURL.stopAccessingSecurityScopedResource() } }
@@ -254,17 +255,26 @@ enum ExternalThemeImportAdapter {
 
         // Optional splash image -> LaunchAnimationStore
         var importedSplashName: String?
+        var newlyImportedSplashID: String?
         if let launchStore,
            let splashId = redTheme.light.customSplashId,
            let splashDir = resolveAssetSubdir(root: rootDir, extractDir: extractDir, category: "custom_splash", id: splashId),
            let splashImgURL = firstImageFile(in: splashDir, inside: extractDir),
            let item = try? launchStore.importFile(from: splashImgURL) {
             launchStore.bindAnimation(item.id, forThemePackID: pack.id)
-            launchStore.isEnabled = true
+            if activateLaunchStoreImmediately {
+                launchStore.isEnabled = true
+            }
             importedSplashName = item.name
+            newlyImportedSplashID = item.id
         }
 
-        return ThemeArchiveImportResult(pack: pack, importedSplashName: importedSplashName)
+        return ThemeArchiveImportResult(
+            pack: pack,
+            importedSplashName: importedSplashName,
+            newlyImportedSplashID: newlyImportedSplashID,
+            hasBoundSplash: newlyImportedSplashID != nil
+        )
     }
 
     // MARK: - Leaflow (.qitheme / .qipreset) Import
@@ -368,7 +378,8 @@ enum ExternalThemeImportAdapter {
         assetStore: ThemeAssetStore = .shared,
         launchStore: LaunchAnimationStore? = nil,
         fontDirectory: URL? = nil,
-        fontDefaults: UserDefaults = .standard
+        fontDefaults: UserDefaults = .standard,
+        activateLaunchStoreImmediately: Bool = true
     ) throws -> ThemeArchiveImportResult {
         let manifestURL = rootDir.appendingPathComponent("manifest.json")
         let manifestData = try Data(contentsOf: manifestURL)
@@ -491,13 +502,21 @@ enum ExternalThemeImportAdapter {
         // Optional bundled fonts
         var importedFontNames: [String] = []
         var importedFonts: [ImportedFont] = []
+        var newlyImportedFonts: [ImportedFont] = []
         if let fontFiles = leaflow.fontFiles {
             for rel in fontFiles.prefix(4) {
                 let url = rootDir.appendingPathComponent(rel)
                 if isSafeFile(url, inside: extractDir),
-                   let imported = try? CustomFontManager.importFont(from: url, directory: fontDirectory, defaults: fontDefaults) {
-                    importedFontNames.append(imported.displayName)
-                    importedFonts.append(imported)
+                   let outcome = try? CustomFontManager.importFontIfNew(
+                       from: url,
+                       directory: fontDirectory,
+                       defaults: fontDefaults
+                   ) {
+                    importedFontNames.append(outcome.font.displayName)
+                    importedFonts.append(outcome.font)
+                    if outcome.isNewlyImported {
+                        newlyImportedFonts.append(outcome.font)
+                    }
                 }
             }
         }
@@ -516,13 +535,17 @@ enum ExternalThemeImportAdapter {
 
         // Optional splash image -> LaunchAnimationStore
         var importedSplashName: String?
+        var newlyImportedSplashID: String?
         if let launchStore, let firstSplash = leaflow.splashImageFiles?.first {
             let splashURL = rootDir.appendingPathComponent(firstSplash)
             if isSafeFile(splashURL, inside: extractDir),
                let item = try? launchStore.importFile(from: splashURL) {
                 launchStore.bindAnimation(item.id, forThemePackID: pack.id)
-                launchStore.isEnabled = true
+                if activateLaunchStoreImmediately {
+                    launchStore.isEnabled = true
+                }
                 importedSplashName = item.name
+                newlyImportedSplashID = item.id
             }
         }
 
@@ -530,7 +553,10 @@ enum ExternalThemeImportAdapter {
             pack: pack,
             importedSplashName: importedSplashName,
             importedFontNames: importedFontNames,
-            importedFonts: importedFonts
+            importedFonts: importedFonts,
+            newlyImportedSplashID: newlyImportedSplashID,
+            newlyImportedFonts: newlyImportedFonts,
+            hasBoundSplash: newlyImportedSplashID != nil
         )
     }
 

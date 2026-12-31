@@ -291,8 +291,12 @@ struct MainTabView: View {
         var id: String { source.bookSourceUrl }
     }
 
+    private var activePaletteTabKey: String {
+        ((selectedTab == .search) ? lastPrimaryTab : selectedTab).rawValue
+    }
+
     private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: activePaletteTabKey)
     }
 
     private var privacyLocked: Bool {
@@ -795,8 +799,9 @@ struct MainTabView: View {
 
             ZStack {
                 Group {
-                    if palette.hasCustomWallpaper {
+                    if palette.hasCustomCanvasBackdrop {
                         StudyCanvasBackgroundView(palette: palette)
+                            .environment(\.dockOwnerTab, activeDockTab)
                     } else {
                         palette.canvasTop
                     }
@@ -880,12 +885,13 @@ struct MainTabView: View {
                             activeDockTab: primaryTabs.contains(activeDockTab) ? activeDockTab : .bookshelf,
                             selectedTab: tabSelectionBinding,
                             palette: palette,
+                            containerWidth: windowWidth,
                             onSelectSearch: {
                                 selectTab(.search)
                                 searchFocusToken = UUID()
                             }
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, (windowWidth > 0 && windowWidth < 360) ? 8 : 16)
                         .padding(.top, navStyle == .topCapsule ? 6 : 0)
                         .padding(.bottom, navStyle == .bottomCapsule ? 8 : 0)
                         .transition(.move(edge: navStyle == .topCapsule ? .top : .bottom).combined(with: .opacity))
@@ -1249,6 +1255,7 @@ private struct FloatingMorphTabDock: View {
     let activeDockTab: MainTabView.RootTab
     @Binding var selectedTab: MainTabView.RootTab
     let palette: AppSkinPalette
+    var containerWidth: CGFloat = 390
     let onSelectSearch: () -> Void
     @Namespace private var dockNamespace
     @State private var bounceCountByTab: [MainTabView.RootTab: Int] = [:]
@@ -1263,14 +1270,25 @@ private struct FloatingMorphTabDock: View {
         let displayedTabs = collapsed ? [activeDockTab] : primaryTabs
         let isFivePlusOne = primaryTabs.count >= 5
         let isFourPlusOne = primaryTabs.count >= 4
-        let itemWidth: CGFloat = isFivePlusOne ? 52 : (isFourPlusOne ? 60 : 70)
-        let iconSize: CGFloat = isFivePlusOne ? 19 : (isFourPlusOne ? 20 : 21)
-        let customIconSize: CGFloat = isFivePlusOne ? 25 : (isFourPlusOne ? 27 : 28)
-        let labelFontSize: CGFloat = isFivePlusOne ? 9.5 : (isFourPlusOne ? 10 : 10.5)
-        let searchOrbSize: CGFloat = isFivePlusOne ? 52 : 56
+        let effectiveWidth = containerWidth > 0 ? containerWidth : 390
+        let isCompactViewport = effectiveWidth < 360
+        let outerHorizontalPadding: CGFloat = isCompactViewport ? 16 : 32
+        let dockSpacing: CGFloat = isCompactViewport ? 6 : (isFivePlusOne ? 8 : 10)
+        let capsulePadH: CGFloat = isCompactViewport ? 3 : 4
+        let searchOrbSize: CGFloat = isCompactViewport ? 44 : (isFivePlusOne ? 52 : 56)
+        let defaultItemWidth: CGFloat = isFivePlusOne ? 52 : (isFourPlusOne ? 60 : 70)
+        let maxFitItemWidth = floor(
+            (effectiveWidth - outerHorizontalPadding - dockSpacing - searchOrbSize - capsulePadH * 2)
+                / CGFloat(max(1, primaryTabs.count))
+        )
+        let itemWidth: CGFloat = min(defaultItemWidth, max(44, maxFitItemWidth))
+        let dockHeight: CGFloat = isCompactViewport ? 46 : 50
+        let iconSize: CGFloat = isCompactViewport ? 18 : (isFivePlusOne ? 19 : (isFourPlusOne ? 20 : 21))
+        let customIconSize: CGFloat = isCompactViewport ? 23 : (isFivePlusOne ? 25 : (isFourPlusOne ? 27 : 28))
+        let labelFontSize: CGFloat = isCompactViewport ? 9 : (isFivePlusOne ? 9.5 : (isFourPlusOne ? 10 : 10.5))
 
-        GlassEffectContainer(spacing: isFivePlusOne ? 8 : 10) {
-            HStack(spacing: isFivePlusOne ? 8 : 10) {
+        GlassEffectContainer(spacing: dockSpacing) {
+            HStack(spacing: dockSpacing) {
                 HStack(spacing: 0) {
                     ForEach(displayedTabs) { tab in
                         let isSelected = (selectedTab == tab)
@@ -1299,7 +1317,7 @@ private struct FloatingMorphTabDock: View {
                                             .lineLimit(1)
                                     }
                                     .padding(.horizontal, 16)
-                                    .frame(height: 50)
+                                    .frame(minHeight: dockHeight)
                                 } else {
                                     VStack(spacing: 2) {
                                         DockBounceIcon(
@@ -1310,12 +1328,13 @@ private struct FloatingMorphTabDock: View {
                                             isSelected: isSelected,
                                             bounceTrigger: bounceCountByTab[tab] ?? 0
                                         )
-                                        .frame(height: 25)
+                                        .frame(height: isCompactViewport ? 22 : 25)
                                         Text(tab.title)
                                             .font(.system(size: labelFontSize, weight: isSelected ? .semibold : .medium))
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
                                     }
-                                    .frame(width: itemWidth, height: 50)
+                                    .frame(width: itemWidth, height: dockHeight)
                                     .background {
                                         if isSelected {
                                             Capsule()
@@ -1331,11 +1350,12 @@ private struct FloatingMorphTabDock: View {
                         .buttonStyle(.plain)
                         .ipadHoverHighlight()
                         .accessibilityLabel(collapsed ? "展开底部导航栏，当前\(tab.title)" : tab.title)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
                 .animation(.spring(response: 0.22, dampingFraction: 0.88), value: selectedTab)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 4)
+                .padding(.horizontal, capsulePadH)
+                .padding(.vertical, isCompactViewport ? 3 : 4)
                 .liquidGlassSurface(palette, in: Capsule(), interactive: true)
 
                 if collapsed {
@@ -1353,9 +1373,9 @@ private struct FloatingMorphTabDock: View {
                 } label: {
                     DockBounceIcon(
                         slot: .tabSearch,
-                        size: isFivePlusOne ? 20 : 22,
+                        size: isCompactViewport ? 18.5 : (isFivePlusOne ? 20 : 22),
                         weight: .semibold,
-                        customImageSize: isFivePlusOne ? 27 : 30,
+                        customImageSize: isCompactViewport ? 24 : (isFivePlusOne ? 27 : 30),
                         isSelected: selectedTab == .search,
                         bounceTrigger: bounceCountByTab[.search] ?? 0
                     )
@@ -1374,6 +1394,7 @@ private struct FloatingMorphTabDock: View {
                 .ipadHoverHighlight()
                 .liquidGlassSurface(palette, in: Circle(), interactive: true)
                 .accessibilityLabel("搜索")
+                .accessibilityAddTraits(selectedTab == .search ? .isSelected : [])
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
@@ -1535,6 +1556,7 @@ private struct IPadLeftNavigationSidebar: View {
                     .buttonStyle(.plain)
                     .ipadHoverHighlight()
                     .accessibilityLabel(tab.title)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedTab)
@@ -1566,6 +1588,7 @@ private struct IPadLeftNavigationSidebar: View {
             .liquidGlassSurface(palette, in: Circle(), interactive: true)
             .animation(AppMotion.snappy, value: selectedTab == .search)
             .accessibilityLabel("搜索")
+            .accessibilityAddTraits(selectedTab == .search ? .isSelected : [])
 
             Spacer()
         }

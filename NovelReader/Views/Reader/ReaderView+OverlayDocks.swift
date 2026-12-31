@@ -451,8 +451,11 @@ extension ReaderView {
                             .foregroundStyle(palette.inkMuted)
                             .frame(width: 26, height: 26)
                             .background(palette.cardElevated, in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("关闭选词菜单")
                 }
 
                 Divider().opacity(0.32)
@@ -643,6 +646,8 @@ private struct ReaderParagraphActionDockView: View {
                             .foregroundStyle(palette.inkMuted)
                             .frame(width: 30, height: 30)
                             .background(palette.cardElevated, in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("关闭段落工具栏")
@@ -657,7 +662,7 @@ private struct ReaderParagraphActionDockView: View {
                 )
 
                 // 2. Highlight swatches + Quote Card capsule strip
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     Text("划线")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(palette.inkMuted)
@@ -684,14 +689,14 @@ private struct ReaderParagraphActionDockView: View {
                                 .overlay(
                                     Circle().strokeBorder(palette.cardBorder, lineWidth: isActive ? 1.5 : 0.6)
                                 )
-                                .frame(width: 38, height: 38)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(ink.displayName)划线")
                     }
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
 
                     Button(action: onQuoteCard) {
                         Label("金句卡", systemImage: "rectangle.portrait.on.rectangle.portrait")
@@ -700,11 +705,13 @@ private struct ReaderParagraphActionDockView: View {
                             .padding(.horizontal, 11)
                             .frame(minHeight: 34)
                             .background(palette.accent.opacity(0.12), in: Capsule())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 2)
                 .background(palette.cardElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 // 3. Clean 2×4 circular orb grid (matches BookLongPressActionSheet visual language)
@@ -780,7 +787,7 @@ private struct ReaderParagraphActionDockView: View {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.inkPrimary)
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(palette.cardElevated.opacity(0.85), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -1357,6 +1364,8 @@ private struct ReaderHUDChapterSliderView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(palette.accent.opacity(0.12), in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("取消护眼专注倒计时")

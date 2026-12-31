@@ -13,6 +13,11 @@ enum ThemePackagePipeline {
         let importedFonts: [ImportedFont]
         let sourceLabel: String
         let newlyAddedAssets: Set<String>
+        let newlyImportedSplashID: String?
+        let newlyImportedLoaderID: String?
+        let newlyImportedAmbientID: String?
+        let newlyImportedFonts: [ImportedFont]
+        let hasBoundSplash: Bool
 
         init(
             pack: ThemePack,
@@ -20,7 +25,12 @@ enum ThemePackagePipeline {
             importedFontNames: [String] = [],
             importedFonts: [ImportedFont] = [],
             sourceLabel: String,
-            newlyAddedAssets: Set<String> = []
+            newlyAddedAssets: Set<String> = [],
+            newlyImportedSplashID: String? = nil,
+            newlyImportedLoaderID: String? = nil,
+            newlyImportedAmbientID: String? = nil,
+            newlyImportedFonts: [ImportedFont] = [],
+            hasBoundSplash: Bool = false
         ) {
             self.id = pack.id
             self.pack = pack
@@ -29,6 +39,11 @@ enum ThemePackagePipeline {
             self.importedFonts = importedFonts
             self.sourceLabel = sourceLabel
             self.newlyAddedAssets = newlyAddedAssets
+            self.newlyImportedSplashID = newlyImportedSplashID
+            self.newlyImportedLoaderID = newlyImportedLoaderID
+            self.newlyImportedAmbientID = newlyImportedAmbientID
+            self.newlyImportedFonts = newlyImportedFonts
+            self.hasBoundSplash = hasBoundSplash
         }
     }
 
@@ -196,20 +211,28 @@ enum ThemePackagePipeline {
         return StagedThemeImport(pack: stagedPack, sourceLabel: "JSON 文件")
     }
 
-    /// Unpacks a `.qtheme` archive for live preview, tracking newly added assets for rollback on cancel.
+    /// Unpacks a `.qtheme` archive for live preview, tracking newly added assets & attachments for rollback on cancel.
     @MainActor
     static func stageArchiveBundle(
         from fileURL: URL,
         assetStore: ThemeAssetStore,
-        existingReferencedAssets: Set<String>
+        existingReferencedAssets: Set<String>,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        ambientStore: AmbientSoundStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
     ) throws -> StagedThemeImport {
         let result = try ThemeArchiveService.importArchiveBundle(
             from: fileURL,
             assetStore: assetStore,
-            launchStore: LaunchAnimationStore.shared,
-            loadingStore: LoadingAnimationStore.shared,
-            ambientStore: AmbientSoundStore.shared,
-            widgetStore: JournalWidgetStore.shared
+            launchStore: launchStore ?? LaunchAnimationStore.shared,
+            loadingStore: loadingStore ?? LoadingAnimationStore.shared,
+            ambientStore: ambientStore ?? AmbientSoundStore.shared,
+            widgetStore: JournalWidgetStore.shared,
+            fontDirectory: fontDirectory,
+            fontDefaults: fontDefaults,
+            activateLaunchStoreImmediately: false
         )
         let newlyAdded = result.pack.referencedAssetFilenames.subtracting(existingReferencedAssets)
         return StagedThemeImport(
@@ -218,7 +241,12 @@ enum ThemePackagePipeline {
             importedFontNames: result.importedFontNames,
             importedFonts: result.importedFonts,
             sourceLabel: ".qtheme 主题包",
-            newlyAddedAssets: newlyAdded
+            newlyAddedAssets: newlyAdded,
+            newlyImportedSplashID: result.newlyImportedSplashID,
+            newlyImportedLoaderID: result.newlyImportedLoaderID,
+            newlyImportedAmbientID: result.newlyImportedAmbientID,
+            newlyImportedFonts: result.newlyImportedFonts,
+            hasBoundSplash: result.hasBoundSplash
         )
     }
 

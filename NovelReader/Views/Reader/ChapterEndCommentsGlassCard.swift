@@ -4,6 +4,8 @@ import UIKit
 /// Customizable native iOS 27 Liquid Glass chapter-end "本章说" card that previews top hot comments inline
 /// and expands into `ChapterCommentsSheet` on tap. Shared by Vertical Scroll reader and Theme Editor live previews.
 struct ChapterEndCommentsGlassCard: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     let config: ChapterCommentBarThemeConfig
     let totalCount: Int
     let previews: [ChapterHotCommentPreview]
@@ -37,9 +39,12 @@ struct ChapterEndCommentsGlassCard: View {
         if let hex = config.borderColorHex, let ui = UIColor(hexString: hex) {
             return Color(uiColor: ui)
         }
+        if reduceTransparency {
+            return palette.cardBorder
+        }
         switch config.style {
         case .liquidGlass:
-            return isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.82)
+            return palette.cardBorder
         case .frostedCard, .paperCard:
             return resolvedInk.opacity(isDark ? 0.16 : 0.12)
         case .minimalBanner:
@@ -170,7 +175,7 @@ struct ChapterEndCommentsGlassCard: View {
             }
             .clipShape(shape)
             .shadow(
-                color: config.style == .minimalBanner ? .clear : Color.black.opacity(isDark ? 0.24 : 0.07),
+                color: (config.style == .minimalBanner || reduceTransparency) ? .clear : palette.shelfShadow,
                 radius: 10,
                 y: 4
             )
@@ -215,27 +220,33 @@ struct ChapterEndCommentsGlassCard: View {
                     tintOverride: resolvedCustomFill?.opacity(opacity * 0.45)
                 )
                 .overlay {
-                    if let custom = resolvedCustomFill {
-                        shape.fill(custom.opacity(opacity * 0.35))
-                    } else {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    (isDark ? Color.white.opacity(0.06 + 0.24 * opacity) : Color.white.opacity(0.45 * opacity)),
-                                    resolvedAccent.opacity(isDark ? 0.05 * opacity : 0.025 * opacity)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
+                    if !reduceTransparency {
+                        if let custom = resolvedCustomFill {
+                            shape.fill(custom.opacity(opacity * 0.35))
+                        } else {
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        palette.cardElevated.opacity(isDark ? (0.08 + 0.18 * opacity) : (0.35 * opacity)),
+                                        resolvedAccent.opacity(isDark ? 0.05 * opacity : 0.025 * opacity)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
                             )
-                        )
+                        }
                     }
                 }
         case .frostedCard:
-            shape
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    shape.fill((resolvedCustomFill ?? (isDark ? Color.black : Color.white)).opacity(opacity * 0.35))
-                }
+            if reduceTransparency {
+                shape.fill(resolvedCustomFill ?? palette.cardSurface)
+            } else {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        shape.fill((resolvedCustomFill ?? palette.cardSurface).opacity(opacity * 0.38))
+                    }
+            }
         case .paperCard:
             shape.fill(resolvedCustomFill?.opacity(opacity) ?? resolvedInk.opacity(isDark ? 0.09 * opacity : 0.055 * opacity))
         case .minimalBanner:

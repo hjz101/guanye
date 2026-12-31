@@ -230,6 +230,7 @@ struct ThemeBlurredBackdropView: View {
 /// custom dual-mode background wallpapers (with per-Tab overrides) with blur & adaptive contrast scrim.
 struct StudyCanvasBackgroundView: View {
     let palette: AppSkinPalette
+    var baseCanvasColor: Color? = nil
     @Environment(\.dockOwnerTab) private var ownerTab
     @Environment(\.colorScheme) private var colorScheme
     @State private var isLandscapeViewport = false
@@ -264,7 +265,7 @@ struct StudyCanvasBackgroundView: View {
     var body: some View {
         let backdrop = resolvedBackdrop(isLandscape: isLandscapeViewport)
         ZStack {
-            palette.canvasTop
+            baseCanvasColor ?? palette.canvasTop
 
             if backdrop.glowIntensity > 0.01 {
                 RadialGradient(
@@ -294,6 +295,262 @@ struct StudyCanvasBackgroundView: View {
         } action: { isLandscape in
             if isLandscapeViewport != isLandscape {
                 isLandscapeViewport = isLandscape
+            }
+        }
+    }
+}
+
+private struct StudyCardModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dockOwnerTab) private var ownerTab
+    @Environment(\.colorScheme) private var colorScheme
+    let palette: AppSkinPalette
+    let cornerRadius: CGFloat?
+    let elevated: Bool
+    let showOrnament: Bool
+
+    private var effectiveHasWallpaper: Bool {
+        if palette.hasCustomWallpaper { return true }
+        guard let tabKey = ownerTab?.rawValue else { return false }
+        let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
+        return chrome.tabWallpaperOverrides[tabKey]?.resolvedImageFilename(isDark: palette.isDarkAppearance) != nil
+    }
+
+    func body(content: Content) -> some View {
+        let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
+        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
+        let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
+        let hasWallpaper = effectiveHasWallpaper
+
+        let hasOrnament = showOrnament && (compiled.ornamentCSSBlock != nil || compiled.decorationSVG != nil)
+        let contentWithOrnament = content.background {
+            if hasOrnament {
+                ThemedCardOrnamentHostView(compiled: compiled, palette: palette, cornerRadius: radius)
+                    .allowsHitTesting(false)
+            }
+        }
+
+        if reduceTransparency {
+            let strokeColor = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderColor : palette.cardBorder
+            let strokeWidth = max(compiled.resolvedBorderWidth, max(0.5, palette.cardBorderWidth))
+            contentWithOrnament
+                .background {
+                    shape.fill(surfaceBase)
+                }
+                .overlay {
+                    shape.strokeBorder(strokeColor, lineWidth: strokeWidth)
+                        .allowsHitTesting(false)
+                }
+        } else {
+            Group {
+                if hasWallpaper && palette.glassMaterialStyle != .solid {
+                    let clampedOpacity = min(max(compiled.effectiveOpacity, 0.0), 1.0)
+                    // In `.clear` mode below 45%, skip Apple's `.glassEffect(.clear)` blur/refraction
+                    // pass completely so sliding down to 0% produces a truly crystal-clear, unblurred card.
+                    let useCrystalClearNoBlur = (palette.glassMaterialStyle == .clear && clampedOpacity < 0.45)
+
+                    if useCrystalClearNoBlur {
+                        let crystalBackingAlpha: Double = clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
+                        contentWithOrnament.background {
+                            ZStack {
+                                if crystalBackingAlpha > 0.004 {
+                                    shape.fill(surfaceBase.opacity(crystalBackingAlpha))
+                                }
+                                if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                                    CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                        .clipShape(shape)
+                                        .allowsHitTesting(false)
+                                } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                                    ThemeAssetThumbnailView(
+                                        filename: bgName,
+                                        assetStore: ThemeAssetStore.shared,
+                                        maxPixelSize: 540,
+                                        contentMode: .fill,
+                                        placeholderColor: .clear
+                                    )
+                                    .opacity(compiled.backgroundImageOpacity)
+                                    .clipShape(shape)
+                                    .allowsHitTesting(false)
+                                }
+                            }
+                        }
+                    } else {
+                        let normalizedOpacity = min(max((clampedOpacity - 0.45) / 0.55, 0.0), 1.0)
+                        let glassBackingAlpha: Double = {
+                            switch palette.glassMaterialStyle {
+                            case .clear: return normalizedOpacity * 0.56
+                            case .regular: return clampedOpacity * 0.72
+                            case .frosted: return 0.08 + clampedOpacity * 0.76
+                            case .solid: return clampedOpacity
+                            }
+                        }()
+                        let glassTintOverride: Color? = {
+                            if let custom = compiled.customTintColor {
+                                return custom.opacity(min(max(clampedOpacity * 0.55, 0.08), 0.60))
+                            }
+                            if palette.glassMaterialStyle == .frosted {
+                                return surfaceBase.opacity(glassBackingAlpha)
+                            }
+                            return nil
+                        }()
+                        contentWithOrnament
+                            .background {
+                                ZStack {
+                                    if palette.glassMaterialStyle != .frosted && glassBackingAlpha > 0.005 {
+                                        shape.fill(surfaceBase.opacity(glassBackingAlpha))
+                                    }
+                                    if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                                        CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                            .clipShape(shape)
+                                            .allowsHitTesting(false)
+                                    } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                                        ThemeAssetThumbnailView(
+                                            filename: bgName,
+                                            assetStore: ThemeAssetStore.shared,
+                                            maxPixelSize: 540,
+                                            contentMode: .fill,
+                                            placeholderColor: .clear
+                                        )
+                                        .opacity(compiled.backgroundImageOpacity)
+                                        .clipShape(shape)
+                                        .allowsHitTesting(false)
+                                    }
+                                }
+                            }
+                            .liquidGlassSurface(
+                                palette,
+                                in: shape,
+                                interactive: false,
+                                tintOverride: glassTintOverride
+                            )
+                    }
+                } else {
+                    contentWithOrnament.background {
+                        ZStack {
+                            shape.fill(surfaceBase.opacity(compiled.effectiveOpacity))
+                            if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
+                                CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
+                                    .clipShape(shape)
+                                    .allowsHitTesting(false)
+                            } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
+                                ThemeAssetThumbnailView(
+                                    filename: bgName,
+                                    assetStore: ThemeAssetStore.shared,
+                                    maxPixelSize: 540,
+                                    contentMode: .fill,
+                                    placeholderColor: .clear
+                                )
+                                .opacity(compiled.backgroundImageOpacity)
+                                .clipShape(shape)
+                                .allowsHitTesting(false)
+                            }
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if palette.specularHighlightEnabled && hasWallpaper && palette.glassMaterialStyle != .solid {
+                    let topAlpha = palette.isDarkAppearance
+                        ? palette.specularRimIntensity * 0.72
+                        : min(palette.specularRimIntensity * 1.45, 0.60)
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(topAlpha),
+                                Color.white.opacity(topAlpha * 0.15),
+                                .clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                if compiled.resolvedBorderWidth > 0 && (compiled.hasVisualCustomization || !(hasWallpaper && palette.glassMaterialStyle != .solid)) {
+                    shape.strokeBorder(compiled.resolvedBorderColor, lineWidth: compiled.resolvedBorderWidth)
+                }
+            }
+        }
+    }
+}
+
+private struct LightweightStudySurfaceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dockOwnerTab) private var ownerTab
+    @Environment(\.colorScheme) private var colorScheme
+    let palette: AppSkinPalette
+    let cornerRadius: CGFloat?
+    let elevated: Bool
+
+    private var effectiveHasWallpaper: Bool {
+        if palette.hasCustomWallpaper { return true }
+        guard let tabKey = ownerTab?.rawValue else { return false }
+        let chrome = ThemeManager.shared.effectivePack(for: colorScheme).chrome
+        return chrome.tabWallpaperOverrides[tabKey]?.resolvedImageFilename(isDark: palette.isDarkAppearance) != nil
+    }
+
+    func body(content: Content) -> some View {
+        let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
+        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
+        let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
+
+        if reduceTransparency {
+            let strokeColor = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderColor : palette.cardBorder
+            let strokeWidth = max(compiled.resolvedBorderWidth, max(0.5, palette.cardBorderWidth))
+            content.background {
+                ZStack {
+                    shape.fill(surfaceBase)
+                    shape.strokeBorder(strokeColor, lineWidth: strokeWidth)
+                }
+                .allowsHitTesting(false)
+            }
+        } else {
+            let clampedOpacity = min(max(compiled.effectiveOpacity, 0.0), 1.0)
+            let isWallpaperGlass = effectiveHasWallpaper && palette.glassMaterialStyle != .solid
+            let fillAlpha: Double = {
+                guard isWallpaperGlass else { return clampedOpacity }
+                if palette.glassMaterialStyle == .clear && clampedOpacity < 0.45 {
+                    return clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
+                }
+                return min(max(clampedOpacity * 0.88, 0.18), 0.94)
+            }()
+            let borderColor: Color = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderColor : palette.cardBorder
+            let borderWidth: CGFloat = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderWidth : (isWallpaperGlass ? max(palette.cardBorderWidth, 0.5) : 0)
+
+            content.background {
+                ZStack {
+                    if fillAlpha > 0.004 {
+                        shape.fill(surfaceBase.opacity(fillAlpha))
+                    }
+                    if palette.specularHighlightEnabled && isWallpaperGlass {
+                        let topAlpha = palette.isDarkAppearance
+                            ? palette.specularRimIntensity * 0.72
+                            : min(palette.specularRimIntensity * 1.45, 0.60)
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(topAlpha),
+                                    Color.white.opacity(topAlpha * 0.15),
+                                    .clear
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                    }
+                    if borderWidth > 0 {
+                        shape.strokeBorder(borderColor, lineWidth: borderWidth)
+                    }
+                }
+                .allowsHitTesting(false)
             }
         }
     }
@@ -350,158 +607,18 @@ extension View {
     /// Unified iOS 27 card surface: clean borderless grouped fill on solid canvas, or authentic
     /// native `.glassEffect` Liquid Glass surface whenever a custom wallpaper is active,
     /// plus optional `SettingsCardThemeConfig` tint, image, CSS, and SVG ornament overrides.
-    @ViewBuilder
     func studyCard(
         _ palette: AppSkinPalette,
         cornerRadius: CGFloat? = nil,
         elevated: Bool = false,
         showOrnament: Bool = true
     ) -> some View {
-        let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
-        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
-        let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-
-        let hasOrnament = showOrnament && (compiled.ornamentCSSBlock != nil || compiled.decorationSVG != nil)
-        let contentWithOrnament = self.background {
-            if hasOrnament {
-                ThemedCardOrnamentHostView(compiled: compiled, palette: palette, cornerRadius: radius)
-                    .allowsHitTesting(false)
-            }
-        }
-
-        Group {
-            if palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
-                let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
-                let clampedOpacity = min(max(compiled.effectiveOpacity, 0.0), 1.0)
-                // In `.clear` mode below 45%, skip Apple's `.glassEffect(.clear)` blur/refraction
-                // pass completely so sliding down to 0% produces a truly crystal-clear, unblurred card.
-                let useCrystalClearNoBlur = (palette.glassMaterialStyle == .clear && clampedOpacity < 0.45)
-
-                if useCrystalClearNoBlur {
-                    let crystalBackingAlpha: Double = clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
-                    contentWithOrnament.background {
-                        ZStack {
-                            if crystalBackingAlpha > 0.004 {
-                                shape.fill(surfaceBase.opacity(crystalBackingAlpha))
-                            }
-                            if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
-                                CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
-                                    .clipShape(shape)
-                                    .allowsHitTesting(false)
-                            } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
-                                ThemeAssetThumbnailView(
-                                    filename: bgName,
-                                    assetStore: ThemeAssetStore.shared,
-                                    maxPixelSize: 540,
-                                    contentMode: .fill,
-                                    placeholderColor: .clear
-                                )
-                                .opacity(compiled.backgroundImageOpacity)
-                                .clipShape(shape)
-                                .allowsHitTesting(false)
-                            }
-                        }
-                    }
-                } else {
-                    let normalizedOpacity = min(max((clampedOpacity - 0.45) / 0.55, 0.0), 1.0)
-                    let glassBackingAlpha: Double = {
-                        switch palette.glassMaterialStyle {
-                        case .clear: return normalizedOpacity * 0.56
-                        case .regular: return clampedOpacity * 0.72
-                        case .frosted: return 0.08 + clampedOpacity * 0.76
-                        case .solid: return clampedOpacity
-                        }
-                    }()
-                    let glassTintOverride: Color? = {
-                        if let custom = compiled.customTintColor {
-                            return custom.opacity(min(max(clampedOpacity * 0.55, 0.08), 0.60))
-                        }
-                        if palette.glassMaterialStyle == .frosted {
-                            return surfaceBase.opacity(glassBackingAlpha)
-                        }
-                        return nil
-                    }()
-                    contentWithOrnament
-                        .background {
-                            ZStack {
-                                if palette.glassMaterialStyle != .frosted && glassBackingAlpha > 0.005 {
-                                    shape.fill(surfaceBase.opacity(glassBackingAlpha))
-                                }
-                                if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
-                                    CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
-                                        .clipShape(shape)
-                                        .allowsHitTesting(false)
-                                } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
-                                    ThemeAssetThumbnailView(
-                                        filename: bgName,
-                                        assetStore: ThemeAssetStore.shared,
-                                        maxPixelSize: 540,
-                                        contentMode: .fill,
-                                        placeholderColor: .clear
-                                    )
-                                    .opacity(compiled.backgroundImageOpacity)
-                                    .clipShape(shape)
-                                    .allowsHitTesting(false)
-                                }
-                            }
-                        }
-                        .liquidGlassSurface(
-                            palette,
-                            in: shape,
-                            interactive: false,
-                            tintOverride: glassTintOverride
-                        )
-                }
-            } else {
-                contentWithOrnament.background {
-                    ZStack {
-                        shape.fill((compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)).opacity(compiled.effectiveOpacity))
-                        if let ns = compiled.nineSlice, ns.isEnabled, ns.hasAnyImage {
-                            CardNineSliceBackgroundView(config: ns, isDark: palette.isDarkAppearance)
-                                .clipShape(shape)
-                                .allowsHitTesting(false)
-                        } else if let bgName = compiled.backgroundImageFilename, !bgName.isEmpty {
-                            ThemeAssetThumbnailView(
-                                filename: bgName,
-                                assetStore: ThemeAssetStore.shared,
-                                maxPixelSize: 540,
-                                contentMode: .fill,
-                                placeholderColor: .clear
-                            )
-                            .opacity(compiled.backgroundImageOpacity)
-                            .clipShape(shape)
-                            .allowsHitTesting(false)
-                        }
-                    }
-                }
-            }
-        }
-        .overlay {
-            if palette.specularHighlightEnabled && palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid {
-                let topAlpha = palette.isDarkAppearance
-                    ? palette.specularRimIntensity * 0.72
-                    : min(palette.specularRimIntensity * 1.45, 0.60)
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(topAlpha),
-                            Color.white.opacity(topAlpha * 0.15),
-                            .clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
-                .allowsHitTesting(false)
-            }
-        }
-        .overlay {
-            if compiled.resolvedBorderWidth > 0 && (compiled.hasVisualCustomization || !(palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid)) {
-                shape.strokeBorder(compiled.resolvedBorderColor, lineWidth: compiled.resolvedBorderWidth)
-            }
-        }
+        modifier(StudyCardModifier(
+            palette: palette,
+            cornerRadius: cornerRadius,
+            elevated: elevated,
+            showOrnament: showOrnament
+        ))
     }
 
     /// Lightweight non-glass card surface for tall/dynamically growing `LazyVStack` / `LazyVGrid`
@@ -513,51 +630,11 @@ extension View {
         cornerRadius: CGFloat? = nil,
         elevated: Bool = false
     ) -> some View {
-        let baseRadius = cornerRadius.map { palette.scaledCornerRadius(base: $0) } ?? palette.cardCornerRadius
-        let compiled = palette.compiledCardStyle ?? CompiledCardSurfaceStyle.compile(for: palette)
-        let radius = compiled.cssBorderRadius.map { palette.scaledCornerRadius(base: $0) } ?? baseRadius
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let surfaceBase = compiled.customTintColor ?? (elevated ? palette.cardElevated : palette.cardSurface)
-        let clampedOpacity = min(max(compiled.effectiveOpacity, 0.0), 1.0)
-        let isWallpaperGlass = palette.hasCustomWallpaper && palette.glassMaterialStyle != .solid
-        let fillAlpha: Double = {
-            guard isWallpaperGlass else { return clampedOpacity }
-            if palette.glassMaterialStyle == .clear && clampedOpacity < 0.45 {
-                return clampedOpacity <= 0.06 ? 0.0 : (clampedOpacity - 0.06) * 0.50
-            }
-            return min(max(clampedOpacity * 0.88, 0.18), 0.94)
-        }()
-        let borderColor: Color = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderColor : palette.cardBorder
-        let borderWidth: CGFloat = compiled.resolvedBorderWidth > 0 ? compiled.resolvedBorderWidth : (isWallpaperGlass ? max(palette.cardBorderWidth, 0.5) : 0)
-
-        return self.background {
-            ZStack {
-                if fillAlpha > 0.004 {
-                    shape.fill(surfaceBase.opacity(fillAlpha))
-                }
-                if palette.specularHighlightEnabled && isWallpaperGlass {
-                    let topAlpha = palette.isDarkAppearance
-                        ? palette.specularRimIntensity * 0.72
-                        : min(palette.specularRimIntensity * 1.45, 0.60)
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(topAlpha),
-                                Color.white.opacity(topAlpha * 0.15),
-                                .clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-                }
-                if borderWidth > 0 {
-                    shape.strokeBorder(borderColor, lineWidth: borderWidth)
-                }
-            }
-            .allowsHitTesting(false)
-        }
+        modifier(LightweightStudySurfaceModifier(
+            palette: palette,
+            cornerRadius: cornerRadius,
+            elevated: elevated
+        ))
     }
 }
 

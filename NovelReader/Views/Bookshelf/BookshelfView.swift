@@ -84,7 +84,7 @@ struct BookshelfView: View {
     }
 
     var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: "bookshelf")
     }
 
     struct ShelfDerivedSnapshot {
@@ -442,10 +442,14 @@ struct BookshelfView: View {
                             Image(systemName: "xmark")
                                 .font(.caption2)
                                 .foregroundStyle(palette.inkMuted)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭更新提示")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 4)
                     .groupedStudyCard(palette, cornerRadius: 14)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }

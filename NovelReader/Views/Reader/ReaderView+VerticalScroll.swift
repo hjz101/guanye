@@ -463,7 +463,9 @@ extension ReaderView {
                             speaker: speaker,
                             tintHex: cfg.dialogueColorHex,
                             accentColor: palette.accent,
-                            isDark: settings.effectiveIsDark
+                            isDark: settings.effectiveIsDark,
+                            inkColor: settings.effectiveTextColor,
+                            paperColor: settings.effectiveBackgroundColor
                         ) {
                             styledVerticalParagraphText(
                                 paragraph: paragraph,
@@ -504,7 +506,9 @@ extension ReaderView {
                                         speaker: speaker,
                                         tintHex: cfg.dialogueColorHex,
                                         accentColor: palette.accent,
-                                        isDark: settings.effectiveIsDark
+                                        isDark: settings.effectiveIsDark,
+                                        inkColor: settings.effectiveTextColor,
+                                        paperColor: settings.effectiveBackgroundColor
                                     ) {
                                         segText
                                     }
@@ -559,7 +563,11 @@ extension ReaderView {
                     }
                 case .thoughtBubble:
                     HStack(alignment: .bottom, spacing: 6) {
-                        ReaderThoughtGlassBubbleView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                        ReaderThoughtGlassBubbleView(
+                            isDark: settings.effectiveIsDark,
+                            accent: palette.accent,
+                            inkColor: settings.effectiveTextColor
+                        ) {
                             styledVerticalParagraphText(
                                 paragraph: paragraph,
                                 segment: segment,
@@ -581,7 +589,11 @@ extension ReaderView {
                     }
                 case .systemHUDCard:
                     HStack(alignment: .bottom, spacing: 6) {
-                        ReaderSystemHUDGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                        ReaderSystemHUDGlassCardView(
+                            isDark: settings.effectiveIsDark,
+                            accent: palette.accent,
+                            inkColor: settings.effectiveTextColor
+                        ) {
                             styledVerticalParagraphText(
                                 paragraph: paragraph,
                                 segment: segment,
@@ -603,7 +615,11 @@ extension ReaderView {
                     }
                 case .letterCard:
                     HStack(alignment: .bottom, spacing: 6) {
-                        ReaderLetterGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                        ReaderLetterGlassCardView(
+                            isDark: settings.effectiveIsDark,
+                            accent: palette.accent,
+                            inkColor: settings.effectiveTextColor
+                        ) {
                             styledVerticalParagraphText(
                                 paragraph: paragraph,
                                 segment: segment,
@@ -624,7 +640,11 @@ extension ReaderView {
                         }
                     }
                 case .poetryCard:
-                    ReaderPoetryGlassCardView(isDark: settings.effectiveIsDark, accent: palette.accent) {
+                    ReaderPoetryGlassCardView(
+                        isDark: settings.effectiveIsDark,
+                        accent: palette.accent,
+                        inkColor: settings.effectiveTextColor
+                    ) {
                         styledVerticalParagraphText(
                             paragraph: paragraph,
                             segment: segment,

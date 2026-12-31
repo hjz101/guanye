@@ -84,6 +84,7 @@ struct MangaReaderView: View {
     @State private var guidedPanelIndex: Int = 0
     @State private var isDetectingGuidedPanels = false
     @State private var guidedLoadTask: Task<Void, Never>? = nil
+    @State private var guidedLoadToken = UUID()
     @State private var motionDrama = MangaMotionDramaEngine()
     @State private var excerptCaptureImage: UIImage? = nil
     @State private var excerptCapturePanels: [CGRect] = []
@@ -142,6 +143,143 @@ struct MangaReaderView: View {
     }
 
     var body: some View {
+        // iOS 1 MB stack guard: separates reader ZStack from outer modal/lifecycle modifiers.
+        AnyView(mangaCanvasStage)
+            .sheet(isPresented: $showTOC) {
+                ReaderTOCView(
+                    chapters: chapters,
+                    currentChapterIndex: currentChapterIndex,
+                    cachedIndicesOverride: cachedTOCIndices,
+                    isAudioBook: false
+                ) { idx in
+                    showTOC = false
+                    Task { await jumpToChapter(idx) }
+                }
+                .onAppear { refreshCachedTOCIndices() }
+            }
+            .sheet(isPresented: $showSourceSwitch) {
+                SourceSwitchSheet(book: book, currentChapterTitle: currentChapterTitle) {
+                    Task { await reloadAfterSourceSwitch() }
+                }
+            }
+            .sheet(isPresented: $showOfflineCache) {
+                MangaOfflineCacheSheet(book: book, currentPosition: currentChapterIndex,
+                                       currentImages: loadedSections.first(where: { $0.chapterIndex == currentChapterIndex })?.images ?? [])
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: Binding(
+                get: { excerptCaptureImage != nil },
+                set: { if !$0 { excerptCaptureImage = nil } }
+            )) {
+                if let img = excerptCaptureImage {
+                    MangaPanelExcerptSheet(
+                        pageImage: img,
+                        detectedPanels: excerptCapturePanels,
+                        book: book,
+                        chapterIndex: currentChapterIndex,
+                        chapterTitle: currentChapterTitle,
+                        pageIndex: visiblePageIndex,
+                        palette: palette,
+                        onSaved: { showMangaToast($0) }
+                    )
+                }
+            }
+            .task {
+                guard !Task.isCancelled else { return }
+                isVisible = true
+                syncMangaIdleTimer()
+                syncMangaVolumeMonitor()
+                guard !isPrivacyLocked else { privacyRequiresReload = true; return }
+                mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+                syncMangaPreviewAutoAdd()
+                await bootstrap()
+            }
+            .onChange(of: isPrivacyLocked, initial: true) { _, locked in
+                syncMangaIdleTimer()
+                syncMangaVolumeMonitor()
+                if locked {
+                    stopAutoScroll()
+                    mangaReadRecorder.suspend(at: .now)
+                    previewAutoAdd.pause()
+                    pauseForPrivacyLock()
+                } else if isVisible {
+                    mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
+                    syncMangaPreviewAutoAdd()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    stopAutoScroll()
+                    volumeMonitor.stop()
+                    flushPendingProgressSave()
+                } else {
+                    syncMangaVolumeMonitor()
+                }
+                syncMangaPreviewAutoAdd()
+            }
+            .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
+                stopAutoScroll()
+                previewAutoAdd.pause()
+                pauseForPrivacyLock()
+            }
+            .onDisappear {
+                isVisible = false
+                stopAutoScroll()
+                motionDrama.stop()
+                volumeMonitor.stop()
+                brightnessHideTask?.cancel()
+                toastTask?.cancel()
+                UIApplication.shared.isIdleTimerDisabled = false
+                previewAutoAdd.pause()
+                flushPendingProgressSave()
+                for interval in mangaReadRecorder.finish(at: .now, minimumSeconds: 5) {
+                    modelContext.insert(ReadingSession(
+                        bookID: interval.bookID, bookTitle: interval.bookTitle,
+                        dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
+                        startedAt: interval.startedAt, activityKind: .reading
+                    ))
+                }
+                try? modelContext.save()
+                _ = loads.begin()
+                loadingNextChapterIndex = nil
+                resources.clear()
+                prefetchTask?.cancel()
+                prefetchTask = nil
+                pagePrefetchTask?.cancel()
+                pagePrefetchTask = nil
+                guidedLoadTask?.cancel()
+                guidedLoadTask = nil
+                guidedImage = nil
+                cachedTOCTask?.cancel()
+                cachedTOCTask = nil
+            }
+            .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
+                Button("加入书架") {
+                    previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                    BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
+                    closeMangaReader()
+                }
+                Button("不加入", role: .destructive) {
+                    previewAutoAdd.stop(clearAccumulatedFor: book.id)
+                    progressSaveTask?.cancel()
+                    progressSaveTask = nil
+                    pendingProgressSave = nil
+                    BookshelfPreviewCoordinator.discardPreviewBook(
+                        book,
+                        in: modelContext,
+                        ttsPlayer: ttsPlayer,
+                        themeManager: themeManager
+                    )
+                    dismiss()
+                }
+                Button("继续看漫", role: .cancel) {}
+            } message: {
+                Text("是否将《\(book.title)》加入书架，保留当前阅读进度？")
+            }
+    }
+
+    private var mangaCanvasStage: some View {
         ZStack {
             palette.canvasBottom.ignoresSafeArea()
                 .onWindowSceneChange { activeWindowScene = $0 }
@@ -407,138 +545,6 @@ struct MangaReaderView: View {
         .onChange(of: isAutoScrolling) { _, _ in syncMangaIdleTimer() }
         .onChange(of: settings.volumeKeyPagingEnabled) { _, _ in syncMangaVolumeMonitor() }
         .onChange(of: ttsPlayer.isActive) { _, _ in syncMangaVolumeMonitor() }
-        .sheet(isPresented: $showTOC) {
-            ReaderTOCView(
-                chapters: chapters,
-                currentChapterIndex: currentChapterIndex,
-                cachedIndicesOverride: cachedTOCIndices,
-                isAudioBook: false
-            ) { idx in
-                showTOC = false
-                Task { await jumpToChapter(idx) }
-            }
-            .onAppear { refreshCachedTOCIndices() }
-        }
-        .sheet(isPresented: $showSourceSwitch) {
-            SourceSwitchSheet(book: book, currentChapterTitle: currentChapterTitle) {
-                Task { await reloadAfterSourceSwitch() }
-            }
-        }
-        .sheet(isPresented: $showOfflineCache) {
-            MangaOfflineCacheSheet(book: book, currentPosition: currentChapterIndex,
-                                   currentImages: loadedSections.first(where: { $0.chapterIndex == currentChapterIndex })?.images ?? [])
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: Binding(
-            get: { excerptCaptureImage != nil },
-            set: { if !$0 { excerptCaptureImage = nil } }
-        )) {
-            if let img = excerptCaptureImage {
-                MangaPanelExcerptSheet(
-                    pageImage: img,
-                    detectedPanels: excerptCapturePanels,
-                    book: book,
-                    chapterIndex: currentChapterIndex,
-                    chapterTitle: currentChapterTitle,
-                    pageIndex: visiblePageIndex,
-                    palette: palette,
-                    onSaved: { showMangaToast($0) }
-                )
-            }
-        }
-        .task {
-            guard !Task.isCancelled else { return }
-            isVisible = true
-            syncMangaIdleTimer()
-            syncMangaVolumeMonitor()
-            guard !isPrivacyLocked else { privacyRequiresReload = true; return }
-            mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
-            syncMangaPreviewAutoAdd()
-            await bootstrap()
-        }
-        .onChange(of: isPrivacyLocked, initial: true) { _, locked in
-            syncMangaIdleTimer()
-            syncMangaVolumeMonitor()
-            if locked {
-                stopAutoScroll()
-                mangaReadRecorder.suspend(at: .now)
-                previewAutoAdd.pause()
-                pauseForPrivacyLock()
-            } else if isVisible {
-                mangaReadRecorder.begin(bookID: book.id, bookTitle: book.title, at: .now)
-                syncMangaPreviewAutoAdd()
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
-                stopAutoScroll()
-                volumeMonitor.stop()
-                flushPendingProgressSave()
-            } else {
-                syncMangaVolumeMonitor()
-            }
-            syncMangaPreviewAutoAdd()
-        }
-        .onChange(of: ttsPlayer.privacyGeneration) { _, _ in
-            stopAutoScroll()
-            previewAutoAdd.pause()
-            pauseForPrivacyLock()
-        }
-        .onDisappear {
-            isVisible = false
-            stopAutoScroll()
-            motionDrama.stop()
-            volumeMonitor.stop()
-            brightnessHideTask?.cancel()
-            toastTask?.cancel()
-            UIApplication.shared.isIdleTimerDisabled = false
-            previewAutoAdd.pause()
-            flushPendingProgressSave()
-            for interval in mangaReadRecorder.finish(at: .now, minimumSeconds: 5) {
-                modelContext.insert(ReadingSession(
-                    bookID: interval.bookID, bookTitle: interval.bookTitle,
-                    dayKey: interval.dayKey, durationSeconds: interval.durationSeconds,
-                    startedAt: interval.startedAt, activityKind: .reading
-                ))
-            }
-            try? modelContext.save()
-            _ = loads.begin()
-            loadingNextChapterIndex = nil
-            resources.clear()
-            prefetchTask?.cancel()
-            prefetchTask = nil
-            pagePrefetchTask?.cancel()
-            pagePrefetchTask = nil
-            guidedLoadTask?.cancel()
-            guidedLoadTask = nil
-            guidedImage = nil
-            cachedTOCTask?.cancel()
-            cachedTOCTask = nil
-        }
-        .alert("是否加入书架？", isPresented: $showPreviewShelfPrompt) {
-            Button("加入书架") {
-                previewAutoAdd.stop(clearAccumulatedFor: book.id)
-                BookshelfPreviewCoordinator.promoteToBookshelf(book, in: modelContext)
-                closeMangaReader()
-            }
-            Button("不加入", role: .destructive) {
-                previewAutoAdd.stop(clearAccumulatedFor: book.id)
-                progressSaveTask?.cancel()
-                progressSaveTask = nil
-                pendingProgressSave = nil
-                BookshelfPreviewCoordinator.discardPreviewBook(
-                    book,
-                    in: modelContext,
-                    ttsPlayer: ttsPlayer,
-                    themeManager: themeManager
-                )
-                dismiss()
-            }
-            Button("继续看漫", role: .cancel) {}
-        } message: {
-            Text("是否将《\(book.title)》加入书架，保留当前阅读进度？")
-        }
     }
 
     private func syncMangaPreviewAutoAdd() {
@@ -737,7 +743,10 @@ struct MangaReaderView: View {
     }
 
     private var topHUD: some View {
-        HStack(spacing: 12) {
+        let ocrOn = MangaBubbleTranslatorStore.shared.isOverlayEnabled
+        let hasActiveSecondaryMode = ocrOn || isGuidedViewEnabled || motionDrama.isActive
+
+        return HStack(spacing: 6) {
             Button {
                 if !book.isInBookshelf {
                     showPreviewShelfPrompt = true
@@ -752,6 +761,7 @@ struct MangaReaderView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("返回")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title)
@@ -763,98 +773,8 @@ struct MangaReaderView: View {
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(1)
             }
-
-            Spacer()
-
-            if book.sourceType == .legadoManga {
-                Button {
-                    showSourceSwitch = true
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(isPrivacyLocked)
-                .accessibilityLabel("切换漫画书源")
-            }
-
-            Button {
-                let translator = MangaBubbleTranslatorStore.shared
-                withAnimation(AppMotion.snappy) {
-                    translator.isOverlayEnabled.toggle()
-                }
-                showMangaToast(translator.isOverlayEnabled ? "已开启生肉气泡翻译（点击译文可对比原文）" : "已关闭生肉气泡翻译")
-            } label: {
-                let ocrOn = MangaBubbleTranslatorStore.shared.isOverlayEnabled
-                Image(systemName: ocrOn ? "text.bubble.fill" : "text.bubble")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(ocrOn ? palette.accent : palette.inkPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(ocrOn ? palette.accent.opacity(0.14) : Color.clear, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(MangaBubbleTranslatorStore.shared.isOverlayEnabled ? "关闭生肉翻译" : "开启生肉翻译")
-
-            Button {
-                withAnimation(AppMotion.snappy) {
-                    isGuidedViewEnabled.toggle()
-                }
-                if isGuidedViewEnabled {
-                    loadGuidedPanelsForCurrentPage()
-                    showMangaToast("已开启智能分镜阅读（点左右边缘切换分镜）")
-                } else {
-                    motionDrama.stop()
-                    guidedLoadTask?.cancel()
-                    showMangaToast("已退出智能分镜阅读")
-                }
-            } label: {
-                Image(systemName: isGuidedViewEnabled ? "rectangle.split.2x2.fill" : "rectangle.split.2x2")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isGuidedViewEnabled ? palette.accent : palette.inkPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(isGuidedViewEnabled ? palette.accent.opacity(0.14) : Color.clear, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isGuidedViewEnabled ? "关闭智能分镜" : "开启智能分镜")
-
-            Button {
-                toggleMotionDramaMode()
-            } label: {
-                Image(systemName: motionDrama.isActive ? "waveform.circle.fill" : "waveform.circle")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(motionDrama.isActive ? palette.accent : palette.inkPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(motionDrama.isActive ? palette.accent.opacity(0.14) : Color.clear, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(motionDrama.isActive ? "退出有声漫剧模式" : "开启有声漫剧配音模式")
-
-            Button {
-                captureCurrentPageForExcerpt()
-            } label: {
-                Image(systemName: "scissors")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("截取名场面分镜入书房")
-
-            Button {
-                showOfflineCache = true
-            } label: {
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .disabled(isPrivacyLocked)
-            .accessibilityLabel("离线缓存")
-            .accessibilityIdentifier("manga-offline-cache")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
 
             if zoomScale > 1.05 {
                 Button {
@@ -866,16 +786,103 @@ struct MangaReaderView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(palette.accent.opacity(0.12), in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("重置缩放")
             }
 
             if visibleChapterTotalPages > 0 {
                 Text("\(min(visiblePageIndex + 1, visibleChapterTotalPages))/\(visibleChapterTotalPages)")
                     .font(.system(.caption2, design: .monospaced).weight(.medium))
                     .foregroundStyle(palette.inkSecondary)
-                    .padding(.trailing, 4)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+
+            Button {
+                showOfflineCache = true
+            } label: {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isPrivacyLocked)
+            .accessibilityLabel("离线缓存")
+            .accessibilityIdentifier("manga-offline-cache")
+
+            Menu {
+                if book.sourceType == .legadoManga {
+                    Button {
+                        showSourceSwitch = true
+                    } label: {
+                        Label("切换漫画书源", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(isPrivacyLocked)
+
+                    Divider()
+                }
+
+                Button {
+                    let translator = MangaBubbleTranslatorStore.shared
+                    withAnimation(AppMotion.snappy) {
+                        translator.isOverlayEnabled.toggle()
+                    }
+                    showMangaToast(translator.isOverlayEnabled ? "已开启生肉气泡翻译（点击译文可对比原文）" : "已关闭生肉气泡翻译")
+                } label: {
+                    Label(
+                        ocrOn ? "关闭生肉气泡翻译" : "生肉气泡翻译",
+                        systemImage: ocrOn ? "checkmark.circle.fill" : "text.bubble"
+                    )
+                }
+
+                Button {
+                    withAnimation(AppMotion.snappy) {
+                        isGuidedViewEnabled.toggle()
+                    }
+                    if isGuidedViewEnabled {
+                        loadGuidedPanelsForCurrentPage()
+                        showMangaToast("已开启智能分镜阅读（点左右边缘切换分镜）")
+                    } else {
+                        motionDrama.stop()
+                        guidedLoadTask?.cancel()
+                        showMangaToast("已退出智能分镜阅读")
+                    }
+                } label: {
+                    Label(
+                        isGuidedViewEnabled ? "退出智能分镜阅读" : "智能分镜阅读",
+                        systemImage: isGuidedViewEnabled ? "checkmark.circle.fill" : "rectangle.split.2x2"
+                    )
+                }
+
+                Button {
+                    toggleMotionDramaMode()
+                } label: {
+                    Label(
+                        motionDrama.isActive ? "退出有声漫剧配音" : "有声漫剧配音",
+                        systemImage: motionDrama.isActive ? "checkmark.circle.fill" : "waveform.circle"
+                    )
+                }
+
+                Divider()
+
+                Button {
+                    captureCurrentPageForExcerpt()
+                } label: {
+                    Label("截取名场面分镜入书房", systemImage: "scissors")
+                }
+            } label: {
+                Image(systemName: hasActiveSecondaryMode ? "ellipsis.circle.fill" : "ellipsis.circle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(hasActiveSecondaryMode ? palette.accent : palette.inkPrimary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("更多漫画功能")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -1235,16 +1242,18 @@ struct MangaReaderView: View {
                 } else if !showHUD && !guidedPanels.isEmpty {
                     VStack {
                         Spacer()
-                        HStack(spacing: 12) {
+                        HStack(spacing: 8) {
                             Button {
                                 stepGuidedPanel(by: -1)
                             } label: {
                                 Image(systemName: "chevron.left")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(palette.inkPrimary)
-                                    .frame(width: 36, height: 36)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("上一格分镜")
 
                             Text("分镜 \(guidedPanelIndex + 1)/\(guidedPanels.count) · 第\(visiblePageIndex + 1)页")
                                 .font(.caption2.monospacedDigit().weight(.semibold))
@@ -1256,11 +1265,13 @@ struct MangaReaderView: View {
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(palette.accent)
-                                    .frame(width: 36, height: 36)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("下一格分镜")
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 6)
                         .liquidGlassSurface(palette, in: Capsule())
                         .padding(.bottom, 20)
                     }
@@ -1338,10 +1349,13 @@ struct MangaReaderView: View {
 
     private func loadGuidedPanelsForCurrentPage() {
         guidedLoadTask?.cancel()
+        let token = UUID()
+        guidedLoadToken = token
         guard let section = loadedSections.first(where: { $0.chapterIndex == currentChapterIndex }) ?? loadedSections.first,
               !section.images.isEmpty else {
             guidedImage = nil
             guidedPanels = []
+            isDetectingGuidedPanels = false
             return
         }
         let clampedPage = min(max(0, visiblePageIndex), section.images.count - 1)
@@ -1349,12 +1363,18 @@ struct MangaReaderView: View {
         let isRTL = (settings.mangaReadingMode == .rightToLeft)
         isDetectingGuidedPanels = true
         guidedLoadTask = Task {
-            defer { isDetectingGuidedPanels = false }
-            guard let img = try? await MangaImageCache.shared.fetchImage(item), !Task.isCancelled else { return }
+            defer {
+                if guidedLoadToken == token {
+                    isDetectingGuidedPanels = false
+                }
+            }
+            guard let img = try? await MangaImageCache.shared.fetchImage(item),
+                  !Task.isCancelled,
+                  guidedLoadToken == token else { return }
             let panels = await Task.detached(priority: .userInitiated) {
                 MangaGuidedViewDetector.detectPanels(in: img, rightToLeft: isRTL)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, guidedLoadToken == token else { return }
             guidedImage = img
             guidedPanels = panels
             guidedPanelIndex = 0

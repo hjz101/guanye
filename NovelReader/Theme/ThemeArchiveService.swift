@@ -43,6 +43,11 @@ struct ThemeArchiveImportResult: Sendable {
     var importedWidgetNames: [String] = []
     var importedFontNames: [String] = []
     var importedFonts: [ImportedFont] = []
+    var newlyImportedSplashID: String? = nil
+    var newlyImportedLoaderID: String? = nil
+    var newlyImportedAmbientID: String? = nil
+    var newlyImportedFonts: [ImportedFont] = []
+    var hasBoundSplash: Bool = false
 
     var extrasSummaryText: String? {
         var parts: [String] = []
@@ -267,13 +272,15 @@ enum ThemeArchiveService {
         ambientStore: AmbientSoundStore? = nil,
         widgetStore: JournalWidgetStore? = nil,
         fontDirectory: URL? = nil,
-        fontDefaults: UserDefaults = .standard
+        fontDefaults: UserDefaults = .standard,
+        activateLaunchStoreImmediately: Bool = true
     ) throws -> ThemeArchiveImportResult {
         if ExternalThemeImportAdapter.isRedThemeFile(fileURL) {
             return try ExternalThemeImportAdapter.importRedArchive(
                 from: fileURL,
                 assetStore: assetStore,
-                launchStore: launchStore
+                launchStore: launchStore,
+                activateLaunchStoreImmediately: activateLaunchStoreImmediately
             )
         }
         let extracted = try extractThemePack(from: fileURL, assetStore: assetStore, keepExtractedDirectory: true)
@@ -289,7 +296,8 @@ enum ThemeArchiveService {
                 assetStore: assetStore,
                 launchStore: launchStore,
                 fontDirectory: fontDirectory,
-                fontDefaults: fontDefaults
+                fontDefaults: fontDefaults,
+                activateLaunchStoreImmediately: activateLaunchStoreImmediately
             )
         }
 
@@ -300,6 +308,11 @@ enum ThemeArchiveService {
         let importedWidgetNames: [String] = []
         var importedFontNames: [String] = []
         var importedFonts: [ImportedFont] = []
+        var newlyImportedSplashID: String?
+        var newlyImportedLoaderID: String?
+        var newlyImportedAmbientID: String?
+        var newlyImportedFonts: [ImportedFont] = []
+        var hasBoundSplash = false
 
         guard let bundleRoot = extracted.bundleRoot, let extractDir = extracted.extractDir else {
             return ThemeArchiveImportResult(pack: pack)
@@ -325,11 +338,18 @@ enum ThemeArchiveService {
                fileSize > maxSingleFontBytes {
                 continue
             }
-            if let imported = try? CustomFontManager.importFont(from: fontURL, directory: fontDirectory, defaults: fontDefaults) {
-                importedFontNames.append(imported.displayName)
-                importedFonts.append(imported)
+            if let outcome = try? CustomFontManager.importFontIfNew(
+                from: fontURL,
+                directory: fontDirectory,
+                defaults: fontDefaults
+            ) {
+                importedFontNames.append(outcome.font.displayName)
+                importedFonts.append(outcome.font)
+                if outcome.isNewlyImported {
+                    newlyImportedFonts.append(outcome.font)
+                }
                 if firstImportedFontPSName == nil {
-                    firstImportedFontPSName = imported.postScriptName
+                    firstImportedFontPSName = outcome.font.postScriptName
                 }
             }
         }
@@ -359,13 +379,18 @@ enum ThemeArchiveService {
                 }
                 if let item {
                     launchStore.bindAnimation(item.id, forThemePackID: pack.id)
-                    launchStore.isEnabled = true
+                    if activateLaunchStoreImmediately {
+                        launchStore.isEnabled = true
+                    }
                     importedSplashName = item.name
+                    newlyImportedSplashID = item.id
+                    hasBoundSplash = true
                 }
             } else if let builtInSplashID = bundleMeta?.builtInSplashID,
                       let builtIn = launchStore.item(forID: builtInSplashID) {
                 launchStore.bindAnimation(builtIn.id, forThemePackID: pack.id)
                 importedSplashName = builtIn.name
+                hasBoundSplash = true
             }
         }
 
@@ -389,6 +414,7 @@ enum ThemeArchiveService {
                 if let item {
                     loadingStore.bindAnimation(item.id, forThemePackID: pack.id)
                     importedLoaderName = item.name
+                    newlyImportedLoaderID = item.id
                 }
             } else if let builtInLoaderID = bundleMeta?.builtInLoaderID,
                       let builtIn = loadingStore.item(forID: builtInLoaderID) {
@@ -409,6 +435,7 @@ enum ThemeArchiveService {
                let imported = try? ambientStore.importAudio(from: ambientFile) {
                 ambientStore.bindSound(imported.id, forThemePackID: pack.id)
                 importedAmbientName = imported.name
+                newlyImportedAmbientID = imported.id
             } else if let builtInAmbientID = bundleMeta?.builtInAmbientID,
                       let builtIn = ambientStore.item(forID: builtInAmbientID) {
                 ambientStore.bindSound(builtIn.id, forThemePackID: pack.id)
@@ -427,7 +454,12 @@ enum ThemeArchiveService {
             importedAmbientName: importedAmbientName,
             importedWidgetNames: importedWidgetNames,
             importedFontNames: importedFontNames,
-            importedFonts: importedFonts
+            importedFonts: importedFonts,
+            newlyImportedSplashID: newlyImportedSplashID,
+            newlyImportedLoaderID: newlyImportedLoaderID,
+            newlyImportedAmbientID: newlyImportedAmbientID,
+            newlyImportedFonts: newlyImportedFonts,
+            hasBoundSplash: hasBoundSplash
         )
     }
 

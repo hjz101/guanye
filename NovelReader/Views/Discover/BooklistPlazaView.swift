@@ -368,6 +368,7 @@ private struct PublishBooklistSheet: View {
                     TextField("一句话导语（可选）", text: $tagline)
                     TextField("标签（逗号分隔，最多 6 个）", text: $tagsText)
                 }
+                .listRowBackground(palette.cardSurface)
 
                 Section("从书架勾选推荐书籍（自动带上星级与短评）") {
                     if shelfBooks.isEmpty {
@@ -405,6 +406,7 @@ private struct PublishBooklistSheet: View {
                         }
                     }
                 }
+                .listRowBackground(palette.cardSurface)
 
                 if let error {
                     Section {
@@ -412,8 +414,13 @@ private struct PublishBooklistSheet: View {
                             .font(.caption)
                             .foregroundStyle(palette.accent)
                     }
+                    .listRowBackground(palette.cardSurface)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .groupedStudyCanvas(palette)
+            .foregroundStyle(palette.inkPrimary)
+            .tint(palette.accent)
             .navigationTitle("发布私人书单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

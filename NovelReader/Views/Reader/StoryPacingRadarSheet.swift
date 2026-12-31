@@ -327,12 +327,20 @@ struct StoryPacingRadarSheet: View {
             .sheet(isPresented: $showAddMilestone) {
                 NavigationStack {
                     Form {
-                        Text("关联章节：第 \(currentChapterIndex + 1) 章 · \(currentChapterTitle)")
-                            .font(.caption)
-                        TextField("事件标题（如：主角突破金丹 / 真相揭晓）", text: $milestoneTitle)
-                        TextField("补充备注（可选）", text: $milestoneNote, axis: .vertical)
-                            .lineLimit(2...5)
+                        Section {
+                            Text("关联章节：第 \(currentChapterIndex + 1) 章 · \(currentChapterTitle)")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                            TextField("事件标题（如：主角突破金丹 / 真相揭晓）", text: $milestoneTitle)
+                            TextField("补充备注（可选）", text: $milestoneNote, axis: .vertical)
+                                .lineLimit(2...5)
+                        }
+                        .listRowBackground(palette.cardSurface)
                     }
+                    .scrollContentBackground(.hidden)
+                    .groupedStudyCanvas(palette)
+                    .foregroundStyle(palette.inkPrimary)
+                    .tint(palette.accent)
                     .navigationTitle("新增时间轴节点")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

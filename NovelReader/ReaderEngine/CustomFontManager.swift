@@ -141,6 +141,30 @@ enum CustomFontManager {
         return imported
     }
 
+    /// Imports a font only if no font with the same PostScript name is already installed,
+    /// returning `(font, isNewlyImported)` so staged `.qtheme` previews never overwrite or delete pre-installed user fonts.
+    static func importFontIfNew(
+        from sourceURL: URL,
+        directory: URL? = nil,
+        defaults: UserDefaults = .standard
+    ) throws -> (font: ImportedFont, isNewlyImported: Bool) {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let targetDir = directory ?? fontsDirectory
+        if let descriptors = CTFontManagerCreateFontDescriptorsFromURL(sourceURL as CFURL) as? [CTFontDescriptor],
+           let first = descriptors.first {
+            let psName = (CTFontDescriptorCopyAttribute(first, kCTFontNameAttribute) as? String)
+                ?? sourceURL.deletingPathExtension().lastPathComponent
+            if let existing = listImportedFonts(defaults: defaults, directory: targetDir)
+                .first(where: { $0.postScriptName == psName }) {
+                return (existing, false)
+            }
+        }
+        let imported = try importFont(from: sourceURL, directory: directory, defaults: defaults)
+        return (imported, true)
+    }
+
     static func deleteFont(
         _ font: ImportedFont,
         directory: URL? = nil,

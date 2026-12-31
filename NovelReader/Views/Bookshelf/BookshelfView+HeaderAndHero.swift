@@ -232,6 +232,8 @@ extension BookshelfView {
                         interactive: true,
                         tintOverride: (selectedGroup != "全部" || selectedMediaFilter != nil) ? palette.accent.opacity(0.12) : nil
                     )
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -239,14 +241,14 @@ extension BookshelfView {
             Spacer(minLength: 8)
 
             // Unified Native Liquid Glass Action Capsule
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 NavigationLink {
                     ReadingStatsView()
                 } label: {
                     ThemeSlotIconView(slot: .bookshelfStats, size: 15, weight: .medium)
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("阅读手账")
 
@@ -264,8 +266,8 @@ extension BookshelfView {
                 } label: {
                     ThemeSlotIconView(slot: .bookshelfImport, size: 16, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(isProcessingImport)
                 .accessibilityLabel("导入书籍或收录网页")
@@ -459,13 +461,12 @@ extension BookshelfView {
                 } label: {
                     ThemeSlotIconView(slot: .bookshelfMore, size: 15, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("更多书架操作")
             }
             .padding(.horizontal, 4)
-            .padding(.vertical, 3)
             .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         }
     }
@@ -482,11 +483,16 @@ extension BookshelfView {
                 Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(palette.inkMuted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索词")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.leading, 14)
+        .padding(.trailing, searchText.isEmpty ? 14 : 4)
+        .frame(minHeight: 44)
         .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 

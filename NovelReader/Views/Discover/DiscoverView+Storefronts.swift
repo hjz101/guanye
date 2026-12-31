@@ -9,11 +9,10 @@ extension DiscoverView {
         filters: [LegadoExploreKind],
         modeButtons: [LegadoExploreKind] = []
     ) -> some View {
-        let primaryModeFilter = filters.first { f in
-            (f.title.contains("模式") || f.options.contains(where: { $0.contains("听书") || $0.contains("小说") }))
-                && f.options.count >= 2 && f.options.count <= 6
-        }
-        let secondaryFilters = filters.filter { $0.id != primaryModeFilter?.id }
+        let isAggregated = (selection == .allAggregated)
+        let primaryModeFilter = Self.primaryMediaModeSelectFilter(in: filters)
+        let secondaryFilters = isAggregated ? [] : filters.filter { $0.id != primaryModeFilter?.id }
+        let showSourceLoginShortcut = !isAggregated && source.hasLoginConfig
 
         return VStack(alignment: .leading, spacing: 10) {
             // Row 1A: Direct 1-tap mode switcher from `select` filter (e.g. 小说 / 听书 / 短剧 / 漫画)
@@ -21,7 +20,7 @@ extension DiscoverView {
                 HStack(spacing: 6) {
                     ForEach(modeFilter.options, id: \.self) { option in
                         let isSelected: Bool = {
-                            if selection == .allAggregated, let activeMode = aggregatedMediaMode {
+                            if isAggregated, let activeMode = aggregatedMediaMode {
                                 return AggregatedMediaMode.match(label: option) == activeMode
                             }
                             return modeFilter.selectedValue == option
@@ -49,13 +48,14 @@ extension DiscoverView {
                                     .minimumScaleFactor(0.85)
                             }
                             .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7.5)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                             .padding(.horizontal, 4)
                             .background(
                                 isSelected ? palette.accent : palette.cardElevated,
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                             )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -69,7 +69,7 @@ extension DiscoverView {
                             .replacingOccurrences(of: "✓", with: "")
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         let isSelected: Bool = {
-                            if selection == .allAggregated, let activeMode = aggregatedMediaMode {
+                            if isAggregated, let activeMode = aggregatedMediaMode {
                                 return AggregatedMediaMode.match(label: cleanLabel) == activeMode
                             }
                             return btn.title.contains("✅") || btn.title.contains("✓")
@@ -91,21 +91,22 @@ extension DiscoverView {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                                 .foregroundStyle(isSelected ? palette.primaryButtonFg : palette.inkPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7.5)
+                                .frame(maxWidth: .infinity, minHeight: 36)
                                 .padding(.horizontal, 4)
                                 .background(
                                     isSelected ? palette.accent : palette.cardElevated,
                                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
 
-            // Row 2: Compact horizontal Menus for Server (线路), Platform (平台), Channel (频道), etc. + Login shortcut
-            if !secondaryFilters.isEmpty || source.hasLoginConfig || isApplyingFilter {
+            // Row 2: Single-source only — compact horizontal Menus for Server (线路), Platform (平台), Channel (频道), etc. + Login shortcut
+            if !secondaryFilters.isEmpty || showSourceLoginShortcut || isApplyingFilter {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if isApplyingFilter {
@@ -162,10 +163,12 @@ extension DiscoverView {
                                 .padding(.vertical, 6.5)
                                 .background(palette.cardElevated, in: Capsule())
                                 .overlay(Capsule().strokeBorder(palette.cardBorder, lineWidth: 0.6))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                         }
 
-                        if source.hasLoginConfig {
+                        if showSourceLoginShortcut {
                             NavigationLink {
                                 BookSourceLoginView(source: source)
                             } label: {
@@ -179,6 +182,8 @@ extension DiscoverView {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6.5)
                                 .background(palette.accent.opacity(0.11), in: Capsule())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -193,7 +198,8 @@ extension DiscoverView {
                     .lineLimit(2)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .studyCard(palette, cornerRadius: 16)
     }
 

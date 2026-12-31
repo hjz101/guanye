@@ -225,13 +225,19 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
                     guard self.isAuthorized(parsed) else {
                         self.failedAuthAttempts += 1
                         let lockedOut = self.failedAuthAttempts >= self.maxFailedAuthAttempts
+                        if lockedOut {
+                            self.listener?.stateUpdateHandler = nil
+                            self.listener?.newConnectionHandler = nil
+                            self.listener?.cancel()
+                            self.listener = nil
+                        }
+                        let callback = lockedOut ? self.onLockout : nil
                         self.send(
                             Response.error(lockedOut ? "错误次数过多，联调服务已自动关闭" : "配对码无效或缺失", status: "401 Unauthorized"),
                             on: state
-                        )
-                        if lockedOut {
-                            let callback = self.onLockout
-                            self.stopOnQueue()
+                        ) { [weak self] in
+                            guard lockedOut, let strongSelf = self else { return }
+                            strongSelf.stopOnQueue()
                             callback?()
                         }
                         return
@@ -292,15 +298,21 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
         }
     }
 
-    private func send(_ response: Response, on state: ConnectionState) {
+    private func send(_ response: Response, on state: ConnectionState, completion: (@Sendable () -> Void)? = nil) {
         state.handled = true
         let head = "HTTP/1.1 \(response.statusLine)\r\nContent-Type: \(response.contentType)\r\nContent-Length: \(response.body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         var payload = Data(head.utf8)
         payload.append(response.body)
         let connection = state.connection
         connection.send(content: payload, completion: .contentProcessed { [weak self] _ in
-            guard let strongSelf = self else { return }
-            strongSelf.queue.async { strongSelf.finish(connection) }
+            guard let strongSelf = self else {
+                completion?()
+                return
+            }
+            strongSelf.queue.async {
+                strongSelf.finish(connection)
+                completion?()
+            }
         })
     }
 
@@ -347,6 +359,61 @@ final class ThemeLiveBridgeServer: @unchecked Sendable {
 
 // MARK: - App-Wide Live Bridge Coordinator
 
+private enum LiveBridgeAssetUploadSlot: Sendable {
+    case chromeLight
+    case chromeDark
+    case chromeLandscapeLight
+    case chromeLandscapeDark
+    case readerLight
+    case readerDark
+    case settingsCardBg
+    case themeBadge
+    case icon(String)
+
+    var isIcon: Bool {
+        if case .icon = self { return true }
+        return false
+    }
+
+    static func parse(_ rawSlot: String) -> Result<LiveBridgeAssetUploadSlot, String> {
+        switch rawSlot {
+        case "chrome_bg", "global_light":
+            return .success(.chromeLight)
+        case "chrome_dark_bg", "global_dark":
+            return .success(.chromeDark)
+        case "chrome_landscape_bg", "global_landscape_light":
+            return .success(.chromeLandscapeLight)
+        case "chrome_dark_landscape_bg", "global_landscape_dark":
+            return .success(.chromeLandscapeDark)
+        case "reader_bg", "reader_light":
+            return .success(.readerLight)
+        case "reader_dark_bg", "reader_dark":
+            return .success(.readerDark)
+        case "settings_card_bg", "theme_tile_cover":
+            return .success(.settingsCardBg)
+        case "theme_badge":
+            return .success(.themeBadge)
+        default:
+            if rawSlot.hasPrefix("icon:") {
+                let iconKey = String(rawSlot.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !iconKey.isEmpty else { return .failure("图标槽位名称为空") }
+                return .success(.icon(iconKey))
+            }
+            return .failure("不支持的素材槽位：\(rawSlot)")
+        }
+    }
+}
+
+private struct LiveBridgePreparedAssetUpload: Sendable {
+    let rawSlot: String
+    let parsedSlot: LiveBridgeAssetUploadSlot
+    let savedName: String
+}
+
+private struct LiveBridgeAssetUploadError: Error, Sendable {
+    let response: ThemeLiveBridgeServer.Response
+}
+
 /// Holds the active LAN theme bridge session so users can leave `ThemeLiveBridgeView` and browse
 /// Bookshelf / Book Detail / Reader while watching AI live patches update in real time.
 @Observable
@@ -369,8 +436,23 @@ final class ThemeLiveBridgeCoordinator {
         stop()
         lastError = nil
         boundThemeManager = themeManager
+        let assetStore = themeManager.assetStore
         let srv = ThemeLiveBridgeServer { [weak self] request in
-            await MainActor.run {
+            if request.method == "POST" && request.path == "/api/theme/asset" {
+                let prepared = await Task.detached(priority: .userInitiated) {
+                    Self.prepareUploadedAsset(body: request.body, assetStore: assetStore)
+                }.value
+                return await MainActor.run {
+                    guard let self else {
+                        if case .success(let info) = prepared {
+                            assetStore.deleteImage(named: info.savedName)
+                        }
+                        return ThemeLiveBridgeServer.Response.error("服务已关闭", status: "503 Service Unavailable")
+                    }
+                    return self.commitPreparedAssetUpload(prepared, themeManager: self.boundThemeManager ?? .shared)
+                }
+            }
+            return await MainActor.run {
                 guard let self else {
                     return ThemeLiveBridgeServer.Response.error("服务已关闭", status: "503 Service Unavailable")
                 }
@@ -424,6 +506,17 @@ final class ThemeLiveBridgeCoordinator {
 
     // MARK: - HTTP Request Dispatcher (Also Directly Testable)
 
+    func handleAsync(_ request: ThemeLiveBridgeServer.Request, themeManager: ThemeManager) async -> ThemeLiveBridgeServer.Response {
+        if request.method == "POST" && request.path == "/api/theme/asset" {
+            let store = themeManager.assetStore
+            let prepared = await Task.detached(priority: .userInitiated) {
+                Self.prepareUploadedAsset(body: request.body, assetStore: store)
+            }.value
+            return commitPreparedAssetUpload(prepared, themeManager: themeManager)
+        }
+        return handle(request, themeManager: themeManager)
+    }
+
     func handle(_ request: ThemeLiveBridgeServer.Request, themeManager: ThemeManager) -> ThemeLiveBridgeServer.Response {
         switch (request.method, request.path) {
         case ("GET", "/api/ping"):
@@ -467,12 +560,13 @@ final class ThemeLiveBridgeCoordinator {
             return handleApply(body: request.body, themeManager: themeManager)
 
         case ("POST", "/api/theme/asset"):
-            return handleUploadAsset(body: request.body, themeManager: themeManager)
+            let prepared = Self.prepareUploadedAsset(body: request.body, assetStore: themeManager.assetStore)
+            return commitPreparedAssetUpload(prepared, themeManager: themeManager)
 
         case ("POST", "/api/theme/appearance"):
             return handleAppearance(body: request.body, themeManager: themeManager)
 
-        case ("POST", "/api/theme/save"):
+        case ("POST", "/api/theme/save"), ("POST", "/api/theme/export"):
             return handleSave(body: request.body, themeManager: themeManager)
 
         default:
@@ -545,71 +639,91 @@ final class ThemeLiveBridgeCoordinator {
         }
     }
 
-    private func handleUploadAsset(body: Data, themeManager: ThemeManager) -> ThemeLiveBridgeServer.Response {
+    /// Decodes Base64 and validates/downsamples uploaded images off the main thread (`saveIconImage` for `icon:*`, `saveImage` for wallpapers/covers).
+    nonisolated private static func prepareUploadedAsset(
+        body: Data,
+        assetStore: ThemeAssetStore
+    ) -> Result<LiveBridgePreparedAssetUpload, LiveBridgeAssetUploadError> {
         guard let payload = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let slot = (payload["slot"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !slot.isEmpty,
               let b64 = payload["dataBase64"] as? String,
               let rawData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
               !rawData.isEmpty else {
-            return .error("缺少有效 slot 或 dataBase64 图片数据")
+            return .failure(LiveBridgeAssetUploadError(response: .error("缺少有效 slot 或 dataBase64 图片数据")))
         }
         guard rawData.count <= 12 * 1024 * 1024 else {
-            return .error("单张素材不能超过 12MB", status: "413 Payload Too Large")
+            return .failure(LiveBridgeAssetUploadError(response: .error("单张素材不能超过 12MB", status: "413 Payload Too Large")))
         }
-        guard UIImage(data: rawData) != nil else {
-            return .error("无法解码为有效图片（仅支持 PNG/JPG/WebP）")
+        let parsedSlot: LiveBridgeAssetUploadSlot
+        switch LiveBridgeAssetUploadSlot.parse(slot) {
+        case .success(let resolved):
+            parsedSlot = resolved
+        case .failure(let message):
+            return .failure(LiveBridgeAssetUploadError(response: .error(message)))
         }
-        let ext: String = {
-            if let name = payload["filename"] as? String {
-                let candidate = URL(fileURLWithPath: name).pathExtension.lowercased()
-                if ["png", "jpg", "jpeg", "webp"].contains(candidate) { return candidate }
-            }
-            return rawData.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "png" : "jpg"
-        }()
-
         do {
-            var editable = try ensureEditablePack(in: themeManager)
-            let savedName = try themeManager.assetStore.saveRawAssetData(rawData, preferredExtension: ext)
-            switch slot {
-            case "chrome_bg", "global_light":
-                editable.chrome.backgroundImageFilename = savedName
-            case "chrome_dark_bg", "global_dark":
-                editable.chrome.darkBackgroundImageFilename = savedName
-            case "reader_bg", "reader_light":
-                editable.readerPaper.backgroundImageFilename = savedName
-            case "reader_dark_bg", "reader_dark":
-                editable.readerPaper.darkBackgroundImageFilename = savedName
-            case "settings_card_bg", "theme_tile_cover":
-                editable.chrome.settingsCard.backgroundImageFilename = savedName
-            default:
-                if slot.hasPrefix("icon:") {
-                    let iconKey = String(slot.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !iconKey.isEmpty else { return .error("图标槽位名称为空") }
-                    var override = editable.iconOverrides[iconKey] ?? ThemeIconOverride()
-                    override.imageFilename = savedName
-                    editable.iconOverrides[iconKey] = override
-                } else {
-                    return .error("不支持的素材槽位：\(slot)")
-                }
-            }
-
-            guard themeManager.updatePack(editable, pruneOrphans: false) else {
-                return .error("绑定素材失败", status: "500 Internal Server Error")
-            }
-            themeManager.selectPack(editable.id)
-            themeManager.prewarmActiveWallpapers()
-            themeManager.bumpAssetLibraryRevision()
-            appendEvent(action: "上传素材", detail: "\(slot) → \(savedName)", isError: false)
-            return .json([
-                "ok": true,
-                "slot": slot,
-                "filename": savedName,
-                "packID": editable.id
-            ])
+            let savedName = parsedSlot.isIcon
+                ? try assetStore.saveIconImage(from: rawData)
+                : try assetStore.saveImage(from: rawData)
+            return .success(LiveBridgePreparedAssetUpload(rawSlot: slot, parsedSlot: parsedSlot, savedName: savedName))
         } catch {
-            appendEvent(action: "素材上传失败", detail: error.localizedDescription, isError: true)
-            return .error("素材保存失败：\(error.localizedDescription)")
+            return .failure(LiveBridgeAssetUploadError(response: .error("无法解码为有效图片（仅支持 PNG/JPG/WebP）")))
+        }
+    }
+
+    private func commitPreparedAssetUpload(
+        _ prepared: Result<LiveBridgePreparedAssetUpload, LiveBridgeAssetUploadError>,
+        themeManager: ThemeManager
+    ) -> ThemeLiveBridgeServer.Response {
+        switch prepared {
+        case .failure(let err):
+            return err.response
+        case .success(let info):
+            do {
+                var editable = try ensureEditablePack(in: themeManager)
+                switch info.parsedSlot {
+                case .chromeLight:
+                    editable.chrome.backgroundImageFilename = info.savedName
+                case .chromeDark:
+                    editable.chrome.darkBackgroundImageFilename = info.savedName
+                case .chromeLandscapeLight:
+                    editable.chrome.landscapeBackgroundImageFilename = info.savedName
+                case .chromeLandscapeDark:
+                    editable.chrome.darkLandscapeBackgroundImageFilename = info.savedName
+                case .readerLight:
+                    editable.readerPaper.backgroundImageFilename = info.savedName
+                case .readerDark:
+                    editable.readerPaper.darkBackgroundImageFilename = info.savedName
+                case .settingsCardBg:
+                    editable.chrome.settingsCard.backgroundImageFilename = info.savedName
+                case .themeBadge:
+                    editable.chrome.themeBadgeImageFilename = info.savedName
+                case .icon(let iconKey):
+                    var override = editable.iconOverrides[iconKey] ?? ThemeIconOverride()
+                    override.imageFilename = info.savedName
+                    editable.iconOverrides[iconKey] = override
+                }
+
+                guard themeManager.updatePack(editable, pruneOrphans: false) else {
+                    themeManager.assetStore.deleteImage(named: info.savedName)
+                    return .error("绑定素材失败", status: "500 Internal Server Error")
+                }
+                themeManager.selectPack(editable.id)
+                themeManager.prewarmActiveWallpapers()
+                themeManager.bumpAssetLibraryRevision()
+                appendEvent(action: "上传素材", detail: "\(info.rawSlot) → \(info.savedName)", isError: false)
+                return .json([
+                    "ok": true,
+                    "slot": info.rawSlot,
+                    "filename": info.savedName,
+                    "packID": editable.id
+                ])
+            } catch {
+                themeManager.assetStore.deleteImage(named: info.savedName)
+                appendEvent(action: "素材上传失败", detail: error.localizedDescription, isError: true)
+                return .error("素材保存失败：\(error.localizedDescription)")
+            }
         }
     }
 
@@ -637,9 +751,19 @@ final class ThemeLiveBridgeCoordinator {
             if let name = (payload["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
                 editable.name = name
             }
-            if let tagline = ((payload["tagline"] as? String) ?? (payload["author"] as? String))?
-                .trimmingCharacters(in: .whitespacesAndNewlines), !tagline.isEmpty {
+            if let tagline = (payload["tagline"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !tagline.isEmpty {
                 editable.tagline = tagline
+            } else if editable.tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let author = (payload["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !author.isEmpty {
+                editable.tagline = author
+            }
+            if let author = (payload["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !author.isEmpty,
+               var remote = editable.remoteSource {
+                remote.author = author
+                editable.remoteSource = remote
             }
             guard themeManager.updatePack(editable, pruneOrphans: true) else {
                 return .error("保存主题失败", status: "500 Internal Server Error")
@@ -647,7 +771,7 @@ final class ThemeLiveBridgeCoordinator {
             themeManager.flushPendingPackPersistence()
             themeManager.selectPack(editable.id)
             appendEvent(action: "保存主题", detail: "「\(editable.name)」已定稿", isError: false)
-            return .json(["ok": true, "packID": editable.id, "packName": editable.name])
+            return .json(["ok": true, "packID": editable.id, "packName": editable.name, "tagline": editable.tagline])
         } catch {
             appendEvent(action: "保存失败", detail: error.localizedDescription, isError: true)
             return .error("保存失败：\(error.localizedDescription)")

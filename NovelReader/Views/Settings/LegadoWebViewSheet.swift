@@ -7,6 +7,8 @@ import WebKit
 /// Synchronizes cookies bidirectionally with `LegadoRuntimeStore` so authenticated sessions & verifications carry over.
 struct LegadoWebViewSheet: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
     let request: LegadoBrowserRequest
     let onFinish: (LegadoBrowserResult) -> Void
 
@@ -19,6 +21,10 @@ struct LegadoWebViewSheet: View {
     @State private var isImportingBookSource = false
     @State private var importResultTitle: String?
     @State private var importResultMessage: String?
+
+    private var palette: AppSkinPalette {
+        (themeManager ?? .shared).resolvedPalette(colorScheme: colorScheme)
+    }
 
     private var isInteractiveHTMLModal: Bool {
         !(request.htmlContent?.isEmpty ?? true)
@@ -71,18 +77,21 @@ struct LegadoWebViewSheet: View {
                 if isLoading || isImportingBookSource {
                     ProgressView()
                         .progressViewStyle(.linear)
+                        .tint(palette.accent)
                 }
             }
             .overlay {
                 if isImportingBookSource {
                     VStack(spacing: 10) {
                         ProgressView()
+                            .tint(palette.accent)
                         Text("正在下载并更新书源...")
                             .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.inkPrimary)
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .liquidGlassSurface(palette, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .alert(

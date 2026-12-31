@@ -9,7 +9,7 @@ struct TasteProfileToolbarButton: View {
     @State private var showSheet = false
 
     private var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: "discover")
     }
 
     private var hasActiveFilter: Bool {
@@ -35,8 +35,8 @@ struct TasteProfileToolbarButton: View {
             .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(hasActiveFilter ? palette.accent : palette.inkPrimary)
             .padding(.horizontal, 8)
-            .frame(minWidth: 44, minHeight: 38)
-            .contentShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("口味画像与雷区屏蔽")

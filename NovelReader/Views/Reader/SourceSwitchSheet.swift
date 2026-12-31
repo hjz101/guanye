@@ -221,8 +221,8 @@ struct SourceSwitchSheet: View {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(palette.inkPrimary)
-                            .frame(width: 30, height: 30)
-                            .contentShape(Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .disabled(isSearching)
                     .accessibilityLabel("重新测速换源")

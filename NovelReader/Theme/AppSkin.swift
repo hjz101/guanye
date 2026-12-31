@@ -139,6 +139,7 @@ struct AppSkinPalette {
     var listDensity: ThemeListDensity = .standard
     var isDarkAppearance: Bool = false
     var skinKind: AppSkinKind = .pureGlass
+    var hasExtraCanvasBackdrop: Bool = false
     var compiledCardStyle: CompiledCardSurfaceStyle? = nil
 
     /// Card config and specular tokens live behind the pointer-sized `compiledCardStyle`
@@ -173,6 +174,12 @@ struct AppSkinPalette {
 
     var hasCustomWallpaper: Bool {
         resolvedBackgroundImageFilename != nil
+    }
+
+    /// True when the active theme configures any custom canvas backdrop layer:
+    /// portrait wallpaper, landscape wallpaper, per-tab wallpaper override, or top ambient glow.
+    var hasCustomCanvasBackdrop: Bool {
+        hasCustomWallpaper || hasExtraCanvasBackdrop
     }
 
     var groupedCanvas: Color {
@@ -260,7 +267,7 @@ struct AppSkinPalette {
         )
     }
 
-    static func palette(for pack: ThemePack, colorScheme: ColorScheme) -> AppSkinPalette {
+    static func palette(for pack: ThemePack, colorScheme: ColorScheme, tabKey: String? = nil) -> AppSkinPalette {
         let base = palette(for: pack.baseSkin, colorScheme: colorScheme)
         let isDark = (colorScheme == .dark)
 
@@ -360,7 +367,13 @@ struct AppSkinPalette {
             return pack.chrome.inkPrimaryHex.flatMap { UIColor(hexString: $0) }
         }()
 
-        let hasWallpaper = pack.chrome.resolvedBackgroundImageFilename(isDark: isDark) != nil
+        let resolvedTabBg = pack.chrome.resolvedBackgroundImage(forTabKey: tabKey, isDark: isDark)
+        let hasWallpaper = resolvedTabBg.filename != nil
+        let hasLandscapeImage = (pack.chrome.landscapeBackgroundImageFilename?.isEmpty == false)
+            || (pack.chrome.darkLandscapeBackgroundImageFilename?.isEmpty == false)
+        let hasAnyTabImage = pack.chrome.tabWallpaperOverrides.values.contains(where: \.hasAnyImage)
+        let hasExtraBackdrop = hasLandscapeImage || pack.chrome.canvasGlowIntensity > 0.01 || hasAnyTabImage
+
         let resolvedInkPrimary: Color = resolvedCustomInkUI.map { Color(uiColor: $0) } ?? base.inkPrimary
         let resolvedInkSecondary: Color = {
             if let customInk = resolvedCustomInkUI {
@@ -391,6 +404,8 @@ struct AppSkinPalette {
             specularHighlightEnabled: surfaceTokens.specularHighlightEnabled,
             specularRimIntensity: surfaceTokens.specularRimIntensity
         )
+        let lightBgFilename = (tabKey != nil && !isDark) ? resolvedTabBg.filename : pack.chrome.backgroundImageFilename
+        let darkBgFilename = (tabKey != nil && isDark) ? resolvedTabBg.filename : pack.chrome.darkBackgroundImageFilename
         return AppSkinPalette(
             canvasTop: resolvedCanvasTop ?? base.canvasTop,
             canvasBottom: resolvedCanvasBottom ?? base.canvasBottom,
@@ -409,10 +424,10 @@ struct AppSkinPalette {
             shelfShadow: base.shelfShadow,
             cardCornerRadius: CGFloat(min(max(pack.chrome.cardCornerRadius, 8), 30)),
             cardOpacity: finalCardOpacity,
-            backgroundImageFilename: pack.chrome.backgroundImageFilename,
-            darkBackgroundImageFilename: pack.chrome.darkBackgroundImageFilename,
-            backgroundBlur: CGFloat(min(max(pack.chrome.backgroundBlur, 0), 32)),
-            backgroundOverlayOpacity: min(max(pack.chrome.backgroundOverlayOpacity, 0.0), 0.95),
+            backgroundImageFilename: lightBgFilename,
+            darkBackgroundImageFilename: darkBgFilename,
+            backgroundBlur: CGFloat(min(max(resolvedTabBg.blur, 0), 32)),
+            backgroundOverlayOpacity: min(max(resolvedTabBg.overlayOpacity, 0.0), 0.95),
             glassMaterialStyle: pack.chrome.glassStyle,
             glassTintColor: resolvedGlassTintUI.map { Color(uiColor: $0) },
             glassTintOpacity: min(max(pack.chrome.glassTintOpacity, 0.0), 0.45),
@@ -420,6 +435,7 @@ struct AppSkinPalette {
             listDensity: pack.chrome.listDensity,
             isDarkAppearance: isDark,
             skinKind: pack.baseSkin,
+            hasExtraCanvasBackdrop: hasExtraBackdrop,
             compiledCardStyle: compiledCard
         )
     }

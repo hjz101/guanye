@@ -202,8 +202,9 @@ struct VideoPlayerView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppSkinPalette.media.ink)
                             .padding(.horizontal, 16)
-                            .frame(minWidth: 44, minHeight: 40)
+                            .frame(minWidth: 44, minHeight: 44)
                             .background(AppSkinPalette.media.ink.opacity(0.16), in: Capsule())
+                            .contentShape(Capsule())
                             .buttonStyle(.plain)
                         }
 

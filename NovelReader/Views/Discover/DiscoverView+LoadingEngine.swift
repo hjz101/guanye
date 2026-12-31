@@ -436,13 +436,22 @@ extension DiscoverView {
 
     func openFocusedCategory(_ kind: LegadoExploreKind, from source: LegadoBookSource) {
         focusedLoadTask?.cancel()
-        focusedLoadGeneration = UUID()
+        let nextGen = UUID()
+        focusedLoadGeneration = nextGen
         focusedKind = kind
         focusedPage = 1
         focusedHasMore = true
         focusedError = nil
+        isLoadingFocused = true
         focusedLoadTask = Task {
-            await loadFocusedBooks(kind: kind, source: source, page: 1, append: false, forceRefresh: false)
+            await loadFocusedBooks(
+                kind: kind,
+                source: source,
+                page: 1,
+                append: false,
+                forceRefresh: false,
+                focusedGeneration: nextGen
+            )
         }
     }
 
@@ -450,8 +459,19 @@ extension DiscoverView {
         guard !isLoadingFocused, focusedHasMore else { return }
         let nextPage = focusedPage + 1
         focusedLoadTask?.cancel()
+        let nextGen = UUID()
+        focusedLoadGeneration = nextGen
+        isLoadingFocused = true
+        focusedError = nil
         focusedLoadTask = Task {
-            await loadFocusedBooks(kind: kind, source: source, page: nextPage, append: true, forceRefresh: true)
+            await loadFocusedBooks(
+                kind: kind,
+                source: source,
+                page: nextPage,
+                append: true,
+                forceRefresh: true,
+                focusedGeneration: nextGen
+            )
         }
     }
 
@@ -460,13 +480,14 @@ extension DiscoverView {
         source: LegadoBookSource,
         page: Int,
         append: Bool,
-        forceRefresh: Bool
+        forceRefresh: Bool,
+        focusedGeneration: UUID? = nil
     ) async {
         let cache = DiscoverExploreCache.shared
         let key = cache.cacheKey(sourceURL: source.bookSourceUrl, kindID: kind.id)
         let generation = loadGeneration
-        let focusedGen = append ? focusedLoadGeneration : UUID()
-        if !append { focusedLoadGeneration = focusedGen }
+        let focusedGen = focusedGeneration ?? (append ? focusedLoadGeneration : UUID())
+        focusedLoadGeneration = focusedGen
 
         if !append && !forceRefresh,
            cache.isFreshBooks(forKey: key, interval: settings.discoverRefreshInterval),

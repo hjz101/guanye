@@ -112,7 +112,7 @@ struct DiscoverView: View {
     @State private var hasHydratedExploreSources = false
 
     var palette: AppSkinPalette {
-        themeManager.resolvedPalette(colorScheme: colorScheme)
+        themeManager.resolvedPalette(colorScheme: colorScheme, forTabKey: "discover")
     }
 
     var exploreSources: [LegadoBookSource] {
@@ -159,6 +159,13 @@ struct DiscoverView: View {
         return exploreSources.first(where: { $0.bookSourceUrl == url })
     }
 
+    nonisolated static func primaryMediaModeSelectFilter(in filters: [LegadoExploreKind]) -> LegadoExploreKind? {
+        filters.first { f in
+            (f.title.contains("模式") || f.options.contains(where: { $0.contains("听书") || $0.contains("小说") }))
+                && f.options.count >= 2 && f.options.count <= 6
+        }
+    }
+
     /// Primary source providing quick select filters or mode-switch buttons (`模式`、`线路`、`频道`、`平台` etc.).
     private var activeFilterContext: (source: LegadoBookSource, filters: [LegadoExploreKind], modeButtons: [LegadoExploreKind])? {
         func extract(from kinds: [LegadoExploreKind]) -> ([LegadoExploreKind], [LegadoExploreKind]) {
@@ -173,7 +180,7 @@ struct DiscoverView: View {
         if selection == .allAggregated {
             for src in exploreSources {
                 let (selects, modeButtons) = extract(from: exploreCache.kindsBySource[src.bookSourceUrl] ?? [])
-                if !selects.isEmpty || !modeButtons.isEmpty {
+                if Self.primaryMediaModeSelectFilter(in: selects) != nil || !modeButtons.isEmpty {
                     return (src, selects, modeButtons)
                 }
             }
@@ -227,6 +234,7 @@ struct DiscoverView: View {
                 activeReloadTask = nil
                 focusedLoadTask?.cancel()
                 focusedLoadTask = nil
+                isLoadingFocused = false
                 cancelAllLazySingleStoreShelfLoads()
                 isApplyingFilter = false
             }
@@ -397,7 +405,14 @@ struct DiscoverView: View {
                         .foregroundStyle(selection == .allAggregated ? palette.inkSecondary : palette.accent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(palette.cardElevated, in: Capsule())
+                        .liquidGlassSurface(
+                            palette,
+                            in: Capsule(),
+                            interactive: true,
+                            tintOverride: selection == .allAggregated ? nil : palette.accent.opacity(0.12)
+                        )
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -405,7 +420,7 @@ struct DiscoverView: View {
 
             Spacer(minLength: 6)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 if selection == .allAggregated && exploreSources.count > 1 {
                     Button {
                         showSourceOrderSheet = true
@@ -419,8 +434,8 @@ struct DiscoverView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(!settings.discoverSourceOrder.isEmpty ? palette.accent : palette.inkPrimary)
                         .padding(.horizontal, 8)
-                        .frame(minWidth: 44, minHeight: 38)
-                        .contentShape(Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("聚合书源排序")
@@ -439,8 +454,8 @@ struct DiscoverView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(focusedKind != nil ? palette.accent : palette.inkPrimary)
                         .padding(.horizontal, 8)
-                        .frame(height: 38)
-                        .contentShape(Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -450,8 +465,8 @@ struct DiscoverView: View {
                 } label: {
                     ThemeSlotIconView(slot: .discoverBooklistPlaza, size: 14, weight: .semibold, customImageSize: 20)
                         .foregroundStyle(palette.accent)
-                        .frame(width: 40, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("书荒广场：社区书单与短评")
@@ -463,8 +478,8 @@ struct DiscoverView: View {
                 } label: {
                     ThemeSlotIconView(slot: .discoverManage, size: 15, weight: .semibold)
                         .foregroundStyle(palette.inkPrimary)
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("管理书源")
@@ -472,7 +487,6 @@ struct DiscoverView: View {
             .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(1)
             .padding(.horizontal, 4)
-            .padding(.vertical, 3)
             .liquidGlassSurface(palette, in: Capsule(), interactive: true)
         }
         .padding(.horizontal, 18)

@@ -983,14 +983,26 @@ final class ThemeManager {
         try ThemePackagePipeline.stagePackJSON(data)
     }
 
-    func stageImportArchiveBundle(from fileURL: URL) throws -> StagedThemeImport {
+    func stageImportArchiveBundle(
+        from fileURL: URL,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        ambientStore: AmbientSoundStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
+    ) throws -> StagedThemeImport {
         guard repository.canSafelyPruneOrValidate else {
             throw persistenceFailure
         }
         return try ThemePackagePipeline.stageArchiveBundle(
             from: fileURL,
             assetStore: assetStore,
-            existingReferencedAssets: allReferencedAssetFilenames
+            existingReferencedAssets: allReferencedAssetFilenames,
+            launchStore: launchStore,
+            loadingStore: loadingStore,
+            ambientStore: ambientStore,
+            fontDirectory: fontDirectory,
+            fontDefaults: fontDefaults
         )
     }
 
@@ -998,7 +1010,12 @@ final class ThemeManager {
     func commitStagedImport(
         _ staged: StagedThemeImport,
         customName: String? = nil,
-        activateGlobal: Bool = true
+        activateGlobal: Bool = true,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        ambientStore: AmbientSoundStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
     ) throws -> ThemePack {
         var pack = staged.pack
         if let customName {
@@ -1006,19 +1023,58 @@ final class ThemeManager {
             if !trimmed.isEmpty { pack.name = trimmed }
         }
         guard persistCustomPacks([pack] + customPacks) else {
-            discardStagedImport(staged)
+            discardStagedImport(
+                staged,
+                launchStore: launchStore,
+                loadingStore: loadingStore,
+                ambientStore: ambientStore,
+                fontDirectory: fontDirectory,
+                fontDefaults: fontDefaults
+            )
             throw persistenceFailure
+        }
+        let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
+        if staged.hasBoundSplash || staged.newlyImportedSplashID != nil || resolvedLaunch.boundAnimationID(forThemePackID: pack.id) != nil {
+            resolvedLaunch.isEnabled = true
         }
         if activateGlobal { activePackID = pack.id }
         return pack
     }
 
-    func discardStagedImport(_ staged: StagedThemeImport) {
+    func discardStagedImport(
+        _ staged: StagedThemeImport,
+        launchStore: LaunchAnimationStore? = nil,
+        loadingStore: LoadingAnimationStore? = nil,
+        ambientStore: AmbientSoundStore? = nil,
+        fontDirectory: URL? = nil,
+        fontDefaults: UserDefaults = .standard
+    ) {
+        let resolvedLaunch = launchStore ?? LaunchAnimationStore.shared
+        let resolvedLoading = loadingStore ?? LoadingAnimationStore.shared
+        let resolvedAmbient = ambientStore ?? AmbientSoundStore.shared
+
         let protected = allReferencedAssetFilenames
         for filename in staged.newlyAddedAssets where !protected.contains(filename) {
             assetStore.deleteImage(named: filename)
         }
-        ThemeAttachmentRegistry.unbindAll(forThemePackID: staged.pack.id)
+        ThemeAttachmentRegistry.unbindAll(
+            forThemePackID: staged.pack.id,
+            providers: [resolvedLaunch, resolvedLoading, resolvedAmbient]
+        )
+        if let splashID = staged.newlyImportedSplashID {
+            resolvedLaunch.deleteCustomItem(id: splashID)
+        }
+        if let loaderID = staged.newlyImportedLoaderID {
+            resolvedLoading.deleteCustomItem(id: loaderID)
+        }
+        if let ambientID = staged.newlyImportedAmbientID,
+           let ambientItem = resolvedAmbient.customItems.first(where: { $0.id == ambientID }) {
+            resolvedAmbient.deleteCustomSound(ambientItem)
+        }
+        let referencedFontPSNames = Set(allPacks.compactMap { $0.typographyPreset?.customFontPostScriptName })
+        for font in staged.newlyImportedFonts where !referencedFontPSNames.contains(font.postScriptName) {
+            CustomFontManager.deleteFont(font, directory: fontDirectory, defaults: fontDefaults)
+        }
     }
 
     func buildExportBundle(
@@ -1085,10 +1141,16 @@ final class ThemeManager {
         return snapshot
     }
 
-    func resolvedPalette(colorScheme: ColorScheme) -> AppSkinPalette {
+    func resolvedPalette(colorScheme: ColorScheme, forTabKey tabKey: String? = nil) -> AppSkinPalette {
         let route = cachedGlobalRoute(for: colorScheme)
         ThemeDisplayFontBridge.set(route.pack.chrome.titleFontStyle)
-        return route.snapshot.appearance(for: colorScheme).palette
+        let basePalette = route.snapshot.appearance(for: colorScheme).palette
+        guard let tabKey,
+              let tabOverride = route.pack.chrome.tabWallpaperOverrides[tabKey],
+              (tabOverride.hasAnyImage || tabOverride.blur != nil || tabOverride.overlayOpacity != nil) else {
+            return basePalette
+        }
+        return AppSkinPalette.palette(for: route.pack, colorScheme: colorScheme, tabKey: tabKey)
     }
 
     func resolvedReaderPalette(colorScheme: ColorScheme) -> AppSkinPalette {

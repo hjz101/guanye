@@ -11,6 +11,7 @@ struct ThemePageBackgroundView: View {
         case global = "global"
         case bookshelf = "bookshelf"
         case discover = "discover"
+        case aiCompanion = "aiCompanion"
         case journal = "journal"
         case settings = "settings"
 
@@ -20,6 +21,7 @@ struct ThemePageBackgroundView: View {
             case .global: return "全局"
             case .bookshelf: return "书架"
             case .discover: return "发现"
+            case .aiCompanion: return "伴读"
             case .journal: return "手账"
             case .settings: return "设置"
             }
@@ -198,7 +200,7 @@ struct ThemePageBackgroundView: View {
                     Label(lightLabel, systemImage: "sun.max")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
 
@@ -206,7 +208,7 @@ struct ThemePageBackgroundView: View {
                     Label(darkLabel, systemImage: "moon")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(inkPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
             }
@@ -220,7 +222,7 @@ struct ThemePageBackgroundView: View {
                         Label(landLightLabel, systemImage: "ipad.landscape")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(inkPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
 
@@ -228,7 +230,7 @@ struct ThemePageBackgroundView: View {
                         Label(landDarkLabel, systemImage: "ipad.landscape.badge.moon")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(inkPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background(cardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                 }
@@ -252,6 +254,8 @@ struct ThemePageBackgroundView: View {
                 }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.destructiveInk)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .buttonStyle(.plain)
             }
         }

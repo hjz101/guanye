@@ -47,7 +47,7 @@ struct SceneAutomationSettingsView: View {
                         sceneConfigCard(
                             title: "日间场景配置",
                             icon: "sun.max.fill",
-                            tint: Color.orange,
+                            tint: palette.accent,
                             startHour: $store.dayStartHour,
                             themePackID: $store.dayThemePackID,
                             readerTheme: $store.dayReaderTheme,
@@ -59,7 +59,7 @@ struct SceneAutomationSettingsView: View {
                         sceneConfigCard(
                             title: "夜间场景配置",
                             icon: "moon.stars.fill",
-                            tint: Color.indigo,
+                            tint: palette.inkSecondary,
                             startHour: $store.nightStartHour,
                             themePackID: $store.nightThemePackID,
                             readerTheme: $store.nightReaderTheme,
@@ -248,8 +248,8 @@ struct SceneAutomationSettingsView: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    Color.indigo.opacity(palette.isDarkAppearance ? 0.55 : 0.30),
-                                    Color.indigo.opacity(palette.isDarkAppearance ? 0.38 : 0.20)
+                                    palette.inkMuted.opacity(palette.isDarkAppearance ? 0.36 : 0.22),
+                                    palette.inkMuted.opacity(palette.isDarkAppearance ? 0.24 : 0.14)
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
@@ -262,7 +262,7 @@ struct SceneAutomationSettingsView: View {
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [Color.orange.opacity(0.85), palette.accent],
+                                    colors: [palette.accent.opacity(0.76), palette.accent],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
@@ -276,7 +276,7 @@ struct SceneAutomationSettingsView: View {
                             .frame(width: max(8, width * (1.0 - dayFrac)), height: 14)
                             .offset(x: width * dayFrac)
                         Capsule()
-                            .fill(Color.orange.opacity(0.85))
+                            .fill(palette.accent.opacity(0.76))
                             .frame(width: max(8, width * nightFrac), height: 14)
                     }
 
@@ -301,10 +301,10 @@ struct SceneAutomationSettingsView: View {
                 Text("00:00")
                 Spacer()
                 Label(String(format: "日间 %02d:00", dayStart), systemImage: "sun.max.fill")
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(palette.accent)
                 Spacer()
                 Label(String(format: "夜间 %02d:00", nightStart), systemImage: "moon.stars.fill")
-                    .foregroundStyle(Color.indigo)
+                    .foregroundStyle(palette.inkSecondary)
                 Spacer()
                 Text("24:00")
             }
@@ -333,8 +333,7 @@ struct SceneAutomationSettingsView: View {
                             .font(.subheadline.weight(selected ? .semibold : .medium))
                     }
                     .foregroundStyle(selected ? palette.primaryButtonFg : palette.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background {
                         if selected {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)

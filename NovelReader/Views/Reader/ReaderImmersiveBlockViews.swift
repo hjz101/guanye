@@ -2,12 +2,17 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-// MARK: - 1. Inner Monologue / Telepathy Frosted Thought Bubble
+// MARK: - 1. Inner Monologue / Telepathy Low-Noise Thought Bubble
 
 struct ReaderThoughtGlassBubbleView<Content: View>: View {
     let isDark: Bool
     let accent: Color
+    var inkColor: Color? = nil
     @ViewBuilder let content: () -> Content
+
+    private var resolvedInk: Color {
+        inkColor ?? AppSkinPalette.palette(for: .pureGlass, colorScheme: isDark ? .dark : .light).inkPrimary
+    }
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -20,44 +25,26 @@ struct ReaderThoughtGlassBubbleView<Content: View>: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(
-                        isDark
-                            ? Color.white.opacity(0.055)
-                            : Color.white.opacity(0.54)
-                    )
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? 0.12 : 0.42),
-                                accent.opacity(isDark ? 0.04 : 0.025),
-                                Color.clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                }
+                shape.fill(resolvedInk.opacity(isDark ? 0.065 : 0.04))
             }
             .overlay {
                 shape.stroke(
                     isDark
-                        ? Color.white.opacity(0.24)
+                        ? resolvedInk.opacity(0.24)
                         : accent.opacity(0.28),
                     style: StrokeStyle(lineWidth: 0.9, dash: [4.5, 3.5])
                 )
             }
-            .shadow(color: Color.black.opacity(isDark ? 0.16 : 0.05), radius: 6, y: 2)
             .padding(.vertical, 2)
     }
 }
 
-// MARK: - 2A. System Prompt / HUD Status Liquid Glass Card
+// MARK: - 2A. System Prompt / HUD Status Card
 
 struct ReaderSystemHUDGlassCardView<Content: View>: View {
     let isDark: Bool
     let accent: Color
+    var inkColor: Color? = nil
     @ViewBuilder let content: () -> Content
 
     private var shape: RoundedRectangle {
@@ -73,21 +60,7 @@ struct ReaderSystemHUDGlassCardView<Content: View>: View {
                 .padding(.vertical, 10)
         }
         .background {
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(accent.opacity(isDark ? 0.16 : 0.09))
-                shape.fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.14 : 0.46),
-                            accent.opacity(isDark ? 0.06 : 0.03),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            }
+            shape.fill(accent.opacity(isDark ? 0.12 : 0.07))
         }
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -103,38 +76,26 @@ struct ReaderSystemHUDGlassCardView<Content: View>: View {
                 .padding(.leading, 5)
         }
         .overlay {
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(isDark ? 0.30 : 0.78),
-                        accent.opacity(isDark ? 0.42 : 0.32)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.85
-            )
+            shape.strokeBorder(accent.opacity(isDark ? 0.34 : 0.24), lineWidth: 0.85)
         }
-        .shadow(color: accent.opacity(isDark ? 0.18 : 0.08), radius: 8, y: 3)
         .padding(.vertical, 2)
     }
 }
 
-// MARK: - 2B. Letter / Edict / Notice Stationery Glass Card
+// MARK: - 2B. Letter / Edict / Notice Stationery Card
 
 struct ReaderLetterGlassCardView<Content: View>: View {
     let isDark: Bool
     let accent: Color
+    var inkColor: Color? = nil
     @ViewBuilder let content: () -> Content
+
+    private var resolvedInk: Color {
+        inkColor ?? AppSkinPalette.palette(for: .pureGlass, colorScheme: isDark ? .dark : .light).inkPrimary
+    }
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 11, style: .continuous)
-    }
-
-    private var parchmentTint: Color {
-        isDark
-            ? Color(red: 0.56, green: 0.44, blue: 0.28).opacity(0.16)
-            : Color(red: 0.88, green: 0.79, blue: 0.62).opacity(0.24)
     }
 
     var body: some View {
@@ -144,37 +105,19 @@ struct ReaderLetterGlassCardView<Content: View>: View {
             .padding(.trailing, 13)
             .padding(.vertical, 10)
             .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(parchmentTint)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? 0.09 : 0.38),
-                                Color.clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                }
+                shape.fill(resolvedInk.opacity(isDark ? 0.045 : 0.028))
+                    .overlay(shape.fill(accent.opacity(isDark ? 0.065 : 0.04)))
             }
             .overlay(alignment: .leading) {
                 Rectangle()
-                    .fill(accent.opacity(isDark ? 0.62 : 0.48))
+                    .fill(accent.opacity(isDark ? 0.58 : 0.46))
                     .frame(width: 2.2)
                     .padding(.vertical, 9)
                     .padding(.leading, 6)
             }
             .overlay {
-                shape.strokeBorder(
-                    isDark
-                        ? Color(red: 0.82, green: 0.72, blue: 0.55).opacity(0.22)
-                        : Color(red: 0.62, green: 0.48, blue: 0.30).opacity(0.24),
-                    lineWidth: 0.8
-                )
+                shape.strokeBorder(resolvedInk.opacity(isDark ? 0.18 : 0.14), lineWidth: 0.8)
             }
-            .shadow(color: Color.black.opacity(isDark ? 0.18 : 0.05), radius: 6, y: 2)
             .padding(.vertical, 2)
     }
 }
@@ -184,7 +127,12 @@ struct ReaderLetterGlassCardView<Content: View>: View {
 struct ReaderPoetryGlassCardView<Content: View>: View {
     let isDark: Bool
     let accent: Color
+    var inkColor: Color? = nil
     @ViewBuilder let content: () -> Content
+
+    private var resolvedInk: Color {
+        inkColor ?? AppSkinPalette.palette(for: .pureGlass, colorScheme: isDark ? .dark : .light).inkPrimary
+    }
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -201,19 +149,12 @@ struct ReaderPoetryGlassCardView<Content: View>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
         .background {
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(
-                    isDark
-                        ? Color.white.opacity(0.045)
-                        : Color.white.opacity(0.46)
-                )
-            }
+            shape.fill(resolvedInk.opacity(isDark ? 0.05 : 0.03))
         }
         .overlay {
             shape.strokeBorder(
                 isDark
-                    ? Color.white.opacity(0.16)
+                    ? resolvedInk.opacity(0.16)
                     : accent.opacity(0.20),
                 lineWidth: 0.75
             )
@@ -250,15 +191,12 @@ struct ReaderSceneTransitionPillView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
                 .background {
-                    ZStack {
-                        Capsule().fill(.ultraThinMaterial)
-                        Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.62))
-                    }
+                    Capsule().fill(inkColor.opacity(isDark ? 0.08 : 0.045))
                 }
                 .overlay {
                     Capsule()
                         .strokeBorder(
-                            isDark ? Color.white.opacity(0.20) : accent.opacity(0.24),
+                            isDark ? inkColor.opacity(0.20) : accent.opacity(0.24),
                             lineWidth: 0.75
                         )
                 }
@@ -291,7 +229,6 @@ struct ReaderHotParagraphGlowBarModifier: ViewModifier {
     func body(content: Content) -> some View {
         if intensity > 0.01 {
             let clamped = min(max(intensity, 0.2), 1.0)
-            let warmGold = Color(red: 0.98, green: 0.62, blue: 0.20)
             content
                 .padding(.leading, 9)
                 .overlay(alignment: .leading) {
@@ -299,20 +236,14 @@ struct ReaderHotParagraphGlowBarModifier: ViewModifier {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    warmGold.opacity(0.45 + 0.50 * clamped),
-                                    accent.opacity(0.40 + 0.48 * clamped)
+                                    accent.opacity(0.50 + 0.45 * clamped),
+                                    accent.opacity(0.32 + 0.40 * clamped)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
                         .frame(width: 2.8)
-                        .shadow(
-                            color: warmGold.opacity(isDark ? 0.55 * clamped : 0.32 * clamped),
-                            radius: 4 + 4 * clamped,
-                            x: 0,
-                            y: 0
-                        )
                         .padding(.vertical, 2)
                 }
         } else {
@@ -403,6 +334,8 @@ struct ReaderCharacterQuickLookupCard: View {
                             .foregroundStyle(palette.inkMuted)
                             .frame(width: 28, height: 28)
                             .background(palette.cardElevated, in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -426,6 +359,8 @@ struct ReaderCharacterQuickLookupCard: View {
                                             isSelected ? palette.accent : palette.cardElevated,
                                             in: Capsule()
                                         )
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -521,10 +456,10 @@ struct ReaderCharacterQuickLookupCard: View {
                             HStack(alignment: .top, spacing: 6) {
                                 Text(clue.status.displayName)
                                     .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(clue.status == .resolved ? .green : palette.accent)
+                                    .foregroundStyle(clue.status == .resolved ? palette.inkSecondary : palette.accent)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background((clue.status == .resolved ? Color.green : palette.accent).opacity(0.12), in: Capsule())
+                                    .background((clue.status == .resolved ? palette.inkSecondary : palette.accent).opacity(0.12), in: Capsule())
                                 Text("第\(clue.chapterIndex + 1)章 · \(clue.note.isEmpty ? clue.excerpt : clue.note)")
                                     .font(.caption2)
                                     .foregroundStyle(palette.inkSecondary)
@@ -542,8 +477,7 @@ struct ReaderCharacterQuickLookupCard: View {
                         Label("人物图谱", systemImage: "point.3.connected.trianglepath.dotted")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.primaryButtonFg)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background(palette.accent, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -567,7 +501,7 @@ struct ReaderCharacterQuickLookupCard: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(isActiveNameHighlighted ? palette.inkMuted : palette.accent)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
+                                .frame(minHeight: 44)
                                 .background(palette.accent.opacity(0.12), in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -579,7 +513,7 @@ struct ReaderCharacterQuickLookupCard: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.accent)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
+                                .frame(minHeight: 44)
                                 .background(palette.accent.opacity(0.12), in: Capsule())
                         }
                         .buttonStyle(.plain)

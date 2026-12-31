@@ -59,7 +59,7 @@ final class ThemeLiveBridgeTests: XCTestCase {
         XCTAssertEqual(manager.activePack.chrome.accentHex, "#9B3A2F")
         XCTAssertEqual(manager.activePack.chrome.darkAccentHex, "#D97A6B")
 
-        // 3. Upload valid 1x1 PNG asset -> binds to chrome_bg and serves back via GET /api/theme/asset
+        // 3. Upload valid PNG asset to chrome_bg -> downsamples/saves as .jpg and serves back via GET /api/theme/asset
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4))
         let pngData = renderer.pngData { ctx in
             UIColor.systemTeal.setFill()
@@ -82,6 +82,7 @@ final class ThemeLiveBridgeTests: XCTestCase {
         XCTAssertEqual(uploadResp.statusLine, "200 OK")
         let uploadJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: uploadResp.body) as? [String: Any])
         let savedName = try XCTUnwrap(uploadJSON["filename"] as? String)
+        XCTAssertTrue(savedName.hasSuffix(".jpg"))
         XCTAssertEqual(manager.activePack.chrome.backgroundImageFilename, savedName)
 
         let fetchAssetResp = coordinator.handle(
@@ -89,7 +90,27 @@ final class ThemeLiveBridgeTests: XCTestCase {
             themeManager: manager
         )
         XCTAssertEqual(fetchAssetResp.statusLine, "200 OK")
-        XCTAssertEqual(fetchAssetResp.body, pngData)
+        XCTAssertEqual(fetchAssetResp.contentType, "image/jpeg")
+        XCTAssertNotNil(UIImage(data: fetchAssetResp.body))
+
+        // 3B. Icon slot upload preserves PNG transparency via saveIconImage
+        let iconResp = coordinator.handle(
+            ThemeLiveBridgeServer.Request(
+                method: "POST",
+                path: "/api/theme/asset",
+                queryItems: [:],
+                body: try JSONSerialization.data(withJSONObject: [
+                    "slot": "icon:tab.bookshelf",
+                    "dataBase64": pngData.base64EncodedString()
+                ])
+            ),
+            themeManager: manager
+        )
+        XCTAssertEqual(iconResp.statusLine, "200 OK")
+        let iconJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: iconResp.body) as? [String: Any])
+        let savedIconName = try XCTUnwrap(iconJSON["filename"] as? String)
+        XCTAssertTrue(savedIconName.hasSuffix(".png"))
+        XCTAssertEqual(manager.activePack.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue]?.imageFilename, savedIconName)
 
         // 4. Reject invalid image payload
         let badAssetResp = coordinator.handle(
@@ -103,7 +124,7 @@ final class ThemeLiveBridgeTests: XCTestCase {
         )
         XCTAssertEqual(badAssetResp.statusLine, "400 Bad Request")
 
-        // 5. Appearance switch + Save
+        // 5. Appearance switch + Save (verifying author does NOT clobber an existing non-empty tagline)
         let darkResp = coordinator.handle(
             ThemeLiveBridgeServer.Request(
                 method: "POST",
@@ -128,5 +149,49 @@ final class ThemeLiveBridgeTests: XCTestCase {
         XCTAssertEqual(saveResp.statusLine, "200 OK")
         XCTAssertEqual(manager.activePack.name, "霜降松烟 · 定稿")
         XCTAssertEqual(manager.activePack.tagline, "AI 主题工坊出品")
+
+        let exportWithAuthorOnlyResp = coordinator.handle(
+            ThemeLiveBridgeServer.Request(
+                method: "POST",
+                path: "/api/theme/save",
+                queryItems: [:],
+                body: try JSONSerialization.data(withJSONObject: ["author": "观页设计师"])
+            ),
+            themeManager: manager
+        )
+        XCTAssertEqual(exportWithAuthorOnlyResp.statusLine, "200 OK")
+        XCTAssertEqual(
+            manager.activePack.tagline,
+            "AI 主题工坊出品",
+            "Passing author without tagline must not overwrite an existing non-empty tagline"
+        )
+    }
+
+    func testHandleAsyncOffMainAssetUpload() async throws {
+        let (manager, dir, suite) = try makeIsolatedThemeManager()
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+        let pngData = renderer.pngData { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }
+        let resp = await ThemeLiveBridgeCoordinator.shared.handleAsync(
+            ThemeLiveBridgeServer.Request(
+                method: "POST",
+                path: "/api/theme/asset",
+                queryItems: [:],
+                body: try JSONSerialization.data(withJSONObject: [
+                    "slot": "chrome_landscape_bg",
+                    "dataBase64": pngData.base64EncodedString()
+                ])
+            ),
+            themeManager: manager
+        )
+        XCTAssertEqual(resp.statusLine, "200 OK")
+        XCTAssertNotNil(manager.activePack.chrome.landscapeBackgroundImageFilename)
     }
 }

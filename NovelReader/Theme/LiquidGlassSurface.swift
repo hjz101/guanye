@@ -77,8 +77,9 @@ struct LiquidGlassIconOrb<Label: View>: View {
         Button(action: action) {
             label()
                 .frame(width: size, height: size)
-                .contentShape(Circle())
                 .liquidGlassSurface(palette, in: Circle(), interactive: true, tintOverride: tint)
+                .frame(minWidth: max(44, size), minHeight: max(44, size))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -134,11 +135,14 @@ extension View {
         ))
     }
 
-    /// Clean grouped page canvas (`#F2F2F7` light / `#000000` dark, or custom wallpaper).
+    /// Clean grouped page canvas (`#F2F2F7` light / `#000000` dark, or custom wallpaper / ambient glow).
     @ViewBuilder
     func groupedStudyCanvas(_ palette: AppSkinPalette) -> some View {
-        if palette.hasCustomWallpaper {
-            self.studyCanvas(palette)
+        if palette.hasCustomCanvasBackdrop {
+            self.background(
+                StudyCanvasBackgroundView(palette: palette, baseCanvasColor: palette.groupedCanvas)
+                    .ignoresSafeArea()
+            )
         } else {
             self.background(palette.groupedCanvas.ignoresSafeArea())
         }

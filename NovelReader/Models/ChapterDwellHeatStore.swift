@@ -71,7 +71,7 @@ enum ChapterDwellHeatEngine {
     }
 }
 
-/// Side-table persistence store (`Documents/Stats/chapter_dwell.json`) for real reading dwell heatmaps.
+/// Side-table persistence store (`Application Support/Stats/chapter_dwell.json`) for real reading dwell heatmaps.
 @Observable
 @MainActor
 final class ChapterDwellHeatStore {
@@ -83,19 +83,82 @@ final class ChapterDwellHeatStore {
     /// `bookID.uuidString -> [chapterIndex: ChapterDwellRecord]`
     private(set) var recordsByBook: [String: [Int: ChapterDwellRecord]] = [:]
 
-    init(storageURL: URL? = nil) {
+    init(storageURL: URL? = nil, legacyStorageURL: URL? = nil) {
+        let fm = FileManager.default
         if let storageURL {
             self.storageURL = storageURL
             self.persistAsynchronously = false
+            if let legacyStorageURL {
+                Self.migrateLegacyFileIfNeeded(from: legacyStorageURL, to: storageURL, fileManager: fm)
+            }
         } else {
-            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-            self.storageURL = docs
+            let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fm.temporaryDirectory
+            let targetURL = appSupport
                 .appendingPathComponent("Stats", isDirectory: true)
                 .appendingPathComponent("chapter_dwell.json")
+            self.storageURL = targetURL
             self.persistAsynchronously = true
+            if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let legacyURL = legacyStorageURL ?? docs
+                    .appendingPathComponent("Stats", isDirectory: true)
+                    .appendingPathComponent("chapter_dwell.json")
+                Self.migrateLegacyFileIfNeeded(from: legacyURL, to: targetURL, fileManager: fm)
+            }
         }
         loadFromDisk()
+    }
+
+    private static func migrateLegacyFileIfNeeded(
+        from legacyURL: URL,
+        to targetURL: URL,
+        fileManager fm: FileManager
+    ) {
+        guard fm.fileExists(atPath: legacyURL.path),
+              legacyURL.standardizedFileURL.path != targetURL.standardizedFileURL.path else {
+            return
+        }
+        try? fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var migrated = false
+        if !fm.fileExists(atPath: targetURL.path) {
+            if (try? fm.moveItem(at: legacyURL, to: targetURL)) != nil {
+                migrated = true
+            } else if (try? fm.copyItem(at: legacyURL, to: targetURL)) != nil {
+                try? fm.removeItem(at: legacyURL)
+                migrated = true
+            }
+        } else if let legacyData = try? Data(contentsOf: legacyURL),
+                  let legacyDecoded = try? JSONDecoder().decode([String: [Int: ChapterDwellRecord]].self, from: legacyData) {
+            var merged = (try? Data(contentsOf: targetURL))
+                .flatMap { try? JSONDecoder().decode([String: [Int: ChapterDwellRecord]].self, from: $0) } ?? [:]
+            for (bookKey, chapters) in legacyDecoded {
+                var bookMap = merged[bookKey] ?? [:]
+                for (chIdx, rec) in chapters {
+                    if let cur = bookMap[chIdx] {
+                        bookMap[chIdx] = ChapterDwellRecord(
+                            seconds: max(cur.seconds, rec.seconds),
+                            highlightCount: max(cur.highlightCount, rec.highlightCount),
+                            visitCount: max(cur.visitCount, rec.visitCount),
+                            lastUpdatedAt: max(cur.lastUpdatedAt, rec.lastUpdatedAt)
+                        )
+                    } else {
+                        bookMap[chIdx] = rec
+                    }
+                }
+                merged[bookKey] = bookMap
+            }
+            if let encoded = try? JSONEncoder().encode(merged),
+               (try? encoded.write(to: targetURL, options: .atomic)) != nil {
+                try? fm.removeItem(at: legacyURL)
+                migrated = true
+            }
+        }
+        if migrated {
+            let legacyParent = legacyURL.deletingLastPathComponent()
+            if let remaining = try? fm.contentsOfDirectory(atPath: legacyParent.path), remaining.isEmpty {
+                try? fm.removeItem(at: legacyParent)
+            }
+        }
     }
 
     func recordDwell(
@@ -142,12 +205,19 @@ final class ChapterDwellHeatStore {
         (try? JSONEncoder().encode(recordsByBook)) ?? Data("{}".utf8)
     }
 
-    func restoreFromBackupData(_ data: Data) {
+    func restoreFromBackupData(_ data: Data, bookIDMapping: [UUID: UUID] = [:]) {
         guard let decoded = try? JSONDecoder().decode([String: [Int: ChapterDwellRecord]].self, from: data) else {
             return
         }
-        for (bookKey, chapters) in decoded {
-            var existing = recordsByBook[bookKey] ?? [:]
+        for bookKey in decoded.keys.sorted() {
+            guard let chapters = decoded[bookKey] else { continue }
+            let targetKey: String
+            if let oldBookID = UUID(uuidString: bookKey) {
+                targetKey = (bookIDMapping[oldBookID] ?? oldBookID).uuidString
+            } else {
+                targetKey = bookKey
+            }
+            var existing = recordsByBook[targetKey] ?? [:]
             for (chIdx, rec) in chapters {
                 if let cur = existing[chIdx] {
                     existing[chIdx] = ChapterDwellRecord(
@@ -160,7 +230,7 @@ final class ChapterDwellHeatStore {
                     existing[chIdx] = rec
                 }
             }
-            recordsByBook[bookKey] = existing
+            recordsByBook[targetKey] = existing
         }
         saveToDisk()
     }

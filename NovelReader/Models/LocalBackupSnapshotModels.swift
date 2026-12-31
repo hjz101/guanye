@@ -209,28 +209,76 @@ enum LocalBackupCrypto {
     /// 8-byte magic header distinguishing AES-GCM encrypted `.guanyebackup` files from plain ZIPs.
     static let magicHeader = Data("GYBKENC1".utf8)
     private static let saltLength = 16
+    private static let nonceLength = 12
+    private static let tagLength = 16
 
     static func isEncryptedEnvelope(_ data: Data) -> Bool {
         data.count > magicHeader.count + saltLength && data.prefix(magicHeader.count) == magicHeader
     }
 
     static func encrypt(_ plaintext: Data, password: String) throws -> Data {
-        var saltBytes = [UInt8](repeating: 0, count: saltLength)
-        for i in 0..<saltLength {
-            saltBytes[i] = UInt8.random(in: 0...255)
+        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LocalBackupError.passwordRequired
         }
-        let salt = Data(saltBytes)
-        let key = deriveKey(password: password, salt: salt)
+        let salt = makeRandomSalt()
+        let key = deriveKey(password: trimmed, salt: salt)
         let sealed = try AES.GCM.seal(plaintext, using: key)
-        guard let combined = sealed.combined else {
+        let nonceData = Data(sealed.nonce)
+        guard nonceData.count == nonceLength, sealed.tag.count == tagLength else {
             throw LocalBackupError.encryptionFailed
         }
         var output = Data()
-        output.reserveCapacity(magicHeader.count + salt.count + combined.count)
+        output.reserveCapacity(magicHeader.count + salt.count + nonceData.count + sealed.ciphertext.count + sealed.tag.count)
         output.append(magicHeader)
         output.append(salt)
-        output.append(combined)
+        output.append(nonceData)
+        output.append(sealed.ciphertext)
+        output.append(sealed.tag)
         return output
+    }
+
+    /// Memory-maps `sourceURL` and writes `GYBKENC1` (`magicHeader + 16-byte salt + 12-byte nonce + ciphertext + 16-byte tag`)
+    /// sequentially via `FileHandle` without allocating `sealed.combined` or a duplicate concatenated archive buffer.
+    @discardableResult
+    static func encryptFile(at sourceURL: URL, to destinationURL: URL, password: String) throws -> Int64 {
+        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LocalBackupError.passwordRequired
+        }
+        let plaintext = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
+        let salt = makeRandomSalt()
+        let key = deriveKey(password: trimmed, salt: salt)
+        let sealed = try AES.GCM.seal(plaintext, using: key)
+        let nonceData = Data(sealed.nonce)
+        guard nonceData.count == nonceLength, sealed.tag.count == tagLength else {
+            throw LocalBackupError.encryptionFailed
+        }
+
+        let fm = FileManager.default
+        let parentDir = destinationURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let tempOutURL = parentDir.appendingPathComponent(".gybkenc_\(UUID().uuidString).tmp")
+        defer { try? fm.removeItem(at: tempOutURL) }
+
+        guard fm.createFile(atPath: tempOutURL.path, contents: nil) else {
+            throw LocalBackupError.encryptionFailed
+        }
+        do {
+            let handle = try FileHandle(forWritingTo: tempOutURL)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: magicHeader)
+            try handle.write(contentsOf: salt)
+            try handle.write(contentsOf: nonceData)
+            try handle.write(contentsOf: sealed.ciphertext)
+            try handle.write(contentsOf: sealed.tag)
+            try handle.close()
+        }
+        if fm.fileExists(atPath: destinationURL.path) {
+            try fm.removeItem(at: destinationURL)
+        }
+        try fm.moveItem(at: tempOutURL, to: destinationURL)
+        return Int64(magicHeader.count + salt.count + nonceData.count + sealed.ciphertext.count + sealed.tag.count)
     }
 
     static func decrypt(_ envelope: Data, password: String) throws -> Data {
@@ -241,17 +289,46 @@ enum LocalBackupCrypto {
         guard !trimmed.isEmpty else {
             throw LocalBackupError.passwordRequired
         }
-        let saltStart = magicHeader.count
+        let minimumEnvelopeBytes = magicHeader.count + saltLength + nonceLength + tagLength
+        guard envelope.count >= minimumEnvelopeBytes else {
+            throw LocalBackupError.wrongPasswordOrCorrupted
+        }
+        let base = envelope.startIndex
+        let saltStart = base + magicHeader.count
         let saltEnd = saltStart + saltLength
-        let salt = envelope[saltStart..<saltEnd]
-        let combined = envelope[saltEnd...]
-        let key = deriveKey(password: trimmed, salt: Data(salt))
+        let nonceEnd = saltEnd + nonceLength
+        let tagStart = envelope.endIndex - tagLength
+
+        let saltSlice = envelope[saltStart..<saltEnd]
+        let nonceSlice = envelope[saltEnd..<nonceEnd]
+        let ciphertextSlice = envelope[nonceEnd..<tagStart]
+        let tagSlice = envelope[tagStart..<envelope.endIndex]
+
+        let key = deriveKey(password: trimmed, salt: Data(saltSlice))
         do {
-            let box = try AES.GCM.SealedBox(combined: combined)
+            let box = try AES.GCM.SealedBox(
+                nonce: try AES.GCM.Nonce(data: nonceSlice),
+                ciphertext: ciphertextSlice,
+                tag: tagSlice
+            )
             return try AES.GCM.open(box, using: key)
         } catch {
             throw LocalBackupError.wrongPasswordOrCorrupted
         }
+    }
+
+    static func decryptFile(at sourceURL: URL, to destinationURL: URL, password: String) throws {
+        let mapped = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
+        let plaintext = try decrypt(mapped, password: password)
+        try plaintext.write(to: destinationURL, options: .atomic)
+    }
+
+    private static func makeRandomSalt() -> Data {
+        var saltBytes = [UInt8](repeating: 0, count: saltLength)
+        for i in 0..<saltLength {
+            saltBytes[i] = UInt8.random(in: 0...255)
+        }
+        return Data(saltBytes)
     }
 
     private static func deriveKey(password: String, salt: Data) -> SymmetricKey {

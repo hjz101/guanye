@@ -341,6 +341,14 @@ extension WebDAVSyncService {
         return restoredIDs
     }
 
+    static var localBookArchiveSafetyLimits: LocalArchiveSafety.Limits {
+        let singleBookCap = UInt64(Self.maxSingleLocalBookBytes)
+        return LocalArchiveSafety.Limits(
+            maxFileBytes: singleBookCap,
+            maxTotalBytes: singleBookCap * 2
+        )
+    }
+
     private func downloadAndExtractLocalBookArchive(remoteURL: URL, bookID: UUID) async -> Bool {
         var req = authorizedRequest(url: remoteURL, method: "GET")
         req.timeoutInterval = 120
@@ -352,15 +360,16 @@ extension WebDAVSyncService {
             }
             try Task.checkCancellation()
             let destDir = try LocalFileStorage.bookDirectory(for: bookID)
+            let limits = Self.localBookArchiveSafetyLimits
             try await Task.detached(priority: .utility) {
                 let archive = try Archive(url: tempFileURL, accessMode: .read)
-                try LocalArchiveSafety.preflight(archive, destination: destDir)
+                try LocalArchiveSafety.preflight(archive, destination: destDir, limits: limits)
                 // Clean any partial empty directory before extracting verified entries.
                 let fm = FileManager.default
                 if let existing = try? fm.contentsOfDirectory(at: destDir, includingPropertiesForKeys: nil) {
                     for url in existing { try? fm.removeItem(at: url) }
                 }
-                try LocalArchiveSafety.extract(archive, to: destDir)
+                try LocalArchiveSafety.extract(archive, to: destDir, limits: limits)
             }.value
             return true
         } catch {

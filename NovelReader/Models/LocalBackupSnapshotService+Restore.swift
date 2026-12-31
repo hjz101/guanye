@@ -524,10 +524,8 @@ extension LocalBackupSnapshotService {
         let head = Self.readHeaderBytes(from: backupURL, maxCount: LocalBackupCrypto.magicHeader.count + 20)
         let archiveSourceURL: URL
         if LocalBackupCrypto.isEncryptedEnvelope(head) {
-            let rawData = try Data(contentsOf: backupURL)
-            let zipData = try LocalBackupCrypto.decrypt(rawData, password: password ?? "")
             let tempZip = tempDir.appendingPathComponent("payload.zip")
-            try zipData.write(to: tempZip, options: .atomic)
+            try LocalBackupCrypto.decryptFile(at: backupURL, to: tempZip, password: password ?? "")
             archiveSourceURL = tempZip
         } else {
             archiveSourceURL = backupURL
@@ -552,6 +550,9 @@ extension LocalBackupSnapshotService {
         guard let manifestData = try? Data(contentsOf: manifestURL),
               let manifest = try? decoder.decode(BackupSnapshotManifest.self, from: manifestData) else {
             throw LocalBackupError.invalidArchive("缺少或损坏的 manifest.json")
+        }
+        guard (1...BackupSnapshotManifest.currentSchemaVersion).contains(manifest.schemaVersion) else {
+            throw LocalBackupError.invalidArchive("不支持备份版本 v\(manifest.schemaVersion)，请更新应用后再恢复")
         }
 
         // Enforce converse manifest integrity so an empty `sha256Checksums` cannot bypass payload verification

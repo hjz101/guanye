@@ -119,15 +119,37 @@ struct WebDAVSyncService: Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func remoteFileMatchesKnownVersion(at url: URL, expectedVersion: WebDAVRemoteVersion?) async -> Bool {
+    private enum RemoteBackupHeadState: Sendable {
+        case missing
+        case exists(version: WebDAVRemoteVersion?)
+        case methodNotAllowed
+        case unreachableOrError
+    }
+
+    private func probeRemoteBackupHead(at url: URL) async -> RemoteBackupHeadState {
         var req = authorizedRequest(url: url, method: "HEAD")
         req.timeoutInterval = 12
         guard let (_, resp) = try? await session.data(for: req, delegate: SameOriginAuthRedirectDelegate()),
-              let http = resp as? HTTPURLResponse,
-              (200...299).contains(http.statusCode) else {
+              let http = resp as? HTTPURLResponse else {
+            return .unreachableOrError
+        }
+        if http.statusCode == 404 {
+            return .missing
+        }
+        if (200...299).contains(http.statusCode) {
+            return .exists(version: WebDAVRemoteVersion.from(http))
+        }
+        if http.statusCode == 405 {
+            return .methodNotAllowed
+        }
+        return .unreachableOrError
+    }
+
+    private func remoteHeadMatchesKnownVersion(_ head: RemoteBackupHeadState, expectedVersion: WebDAVRemoteVersion?) -> Bool {
+        guard case .exists(let actual) = head else {
             return false
         }
-        if let expectedVersion, let actual = WebDAVRemoteVersion.from(http) {
+        if let expectedVersion, let actual {
             return actual == expectedVersion
         }
         return expectedVersion != nil
@@ -144,6 +166,7 @@ struct WebDAVSyncService: Sendable {
         forceOverwrite: Bool = false,
         incremental: Bool = true,
         forceReuploadAllFiles: Bool = false,
+        isSilentAutoSync: Bool = false,
         onProgress: (@MainActor @Sendable (String) -> Void)? = nil,
         onDetailedProgress: (@MainActor @Sendable (WebDAVSyncProgress) -> Void)? = nil
     ) async throws -> NovelReaderBackupPayload {
@@ -178,41 +201,106 @@ struct WebDAVSyncService: Sendable {
                 scope: scope
             )
 
+            let fileURL = try backupFileURL()
+            let scopeKey = versionScope(for: fileURL)
+            let lastHash = incremental ? await versionStore.snapshotHash(for: scopeKey) : nil
+            let lastVersion = await versionStore.version(for: scopeKey)
+            var cachedHeadProbe: RemoteBackupHeadState? = nil
+
+            // Fast path for silent background auto-sync with narrowed scope: if local scoped payload already matches
+            // `lastHash` and remote exists (even with a newer ETag from another device), skip immediately without
+            // downloading remote JSON or overwriting another device's newer cloud backup.
+            var fastSkippedSilentSync = false
+            var remoteKnownMissing = false
+            if !scope.isFullSnapshot, isSilentAutoSync, incremental, let lastHash {
+                let initialPayload = payload
+                let initialHash = await Task.detached(priority: .userInitiated) {
+                    Self.normalizedPayloadHash(initialPayload)
+                }.value
+                if initialHash == lastHash {
+                    let head = await probeRemoteBackupHead(at: fileURL)
+                    cachedHeadProbe = head
+                    switch head {
+                    case .missing:
+                        remoteKnownMissing = true
+                    case .exists, .methodNotAllowed, .unreachableOrError:
+                        fastSkippedSilentSync = true
+                    }
+                }
+            }
+
+            var fetchedExistingRemote: (payload: NovelReaderBackupPayload, version: WebDAVRemoteVersion?)? = nil
+            var didFetchExistingRemote = false
+            var didArchiveExistingRemote = false
+
             // When uploading a narrowed backup scope, preserve unchecked categories from the existing remote
             // snapshot in memory (never mutating local SwiftData).
-            if !scope.isFullSnapshot {
+            if !scope.isFullSnapshot && !fastSkippedSilentSync && !remoteKnownMissing {
                 if !forceOverwrite {
                     emit(WebDAVSyncProgress(
                         phase: .snapshotting,
                         currentItem: "保留云端未勾选分类并归档旧版快照…",
                         overallFraction: 0.12
                     ))
+                    didFetchExistingRemote = true
                     if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
-                        let archived = await writeRotatingHistorySnapshot(existingRemote)
+                        fetchedExistingRemote = existingRemote
+                        let archived = await writeRotatingHistorySnapshot(existingRemote.payload)
                         if !archived {
                             throw BookProviderError.networkError("覆盖前保存云端旧版快照失败，已中止本次局部备份以防丢失未勾选数据")
                         }
-                        payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
+                        didArchiveExistingRemote = true
+                        payload = payload.preservingUnselectedCategories(from: existingRemote.payload, scope: scope)
                     }
-                } else if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
-                    payload = payload.preservingUnselectedCategories(from: existingRemote, scope: scope)
+                } else {
+                    didFetchExistingRemote = true
+                    if let existingRemote = try await fetchExistingRemoteSnapshotIfPresent() {
+                        fetchedExistingRemote = existingRemote
+                        payload = payload.preservingUnselectedCategories(from: existingRemote.payload, scope: scope)
+                    }
                 }
             }
 
             let snapshotEndFraction: Double = (effectiveSyncThemeAssets || effectiveSyncLocalBooks) ? 0.30 : 0.96
             var completedStages: [String] = []
             let initialCompletedStages = completedStages
-            let fileURL = try backupFileURL()
-            let scopeKey = versionScope(for: fileURL)
             let payloadForHash = payload
-            let contentHash = await Task.detached(priority: .userInitiated) {
-                Self.normalizedPayloadHash(payloadForHash)
-            }.value
-            let lastHash = incremental ? await versionStore.snapshotHash(for: scopeKey) : nil
-            let lastVersion = incremental ? await versionStore.version(for: scopeKey) : nil
+            let contentHash: String?
+            if fastSkippedSilentSync {
+                contentHash = lastHash
+            } else {
+                contentHash = await Task.detached(priority: .userInitiated) {
+                    Self.normalizedPayloadHash(payloadForHash)
+                }.value
+            }
+
             let shouldSkipUnchangedSnapshot: Bool
-            if incremental, let contentHash, lastHash == contentHash {
-                shouldSkipUnchangedSnapshot = await remoteFileMatchesKnownVersion(at: fileURL, expectedVersion: lastVersion)
+            if fastSkippedSilentSync {
+                shouldSkipUnchangedSnapshot = true
+            } else if incremental, let contentHash, lastHash == contentHash {
+                let head: RemoteBackupHeadState
+                if let cachedHeadProbe {
+                    head = cachedHeadProbe
+                } else {
+                    let probed = await probeRemoteBackupHead(at: fileURL)
+                    cachedHeadProbe = probed
+                    head = probed
+                }
+                if isSilentAutoSync {
+                    switch head {
+                    case .missing:
+                        shouldSkipUnchangedSnapshot = false
+                    case .exists, .unreachableOrError:
+                        shouldSkipUnchangedSnapshot = true
+                    case .methodNotAllowed:
+                        shouldSkipUnchangedSnapshot = didFetchExistingRemote ? (fetchedExistingRemote != nil) : true
+                    }
+                } else {
+                    shouldSkipUnchangedSnapshot = remoteHeadMatchesKnownVersion(
+                        head,
+                        expectedVersion: incremental ? lastVersion : nil
+                    )
+                }
             } else {
                 shouldSkipUnchangedSnapshot = false
             }
@@ -226,6 +314,42 @@ struct WebDAVSyncService: Sendable {
                 ))
                 completedStages.append("数据快照（无变更 · 增量跳过）")
             } else {
+                if forceOverwrite && !didArchiveExistingRemote && !remoteKnownMissing {
+                    if didFetchExistingRemote {
+                        if let existingRemote = fetchedExistingRemote {
+                            let remoteDiffersFromBase = (lastVersion == nil || existingRemote.version == nil || existingRemote.version != lastVersion)
+                            if remoteDiffersFromBase {
+                                await writeRotatingHistorySnapshot(existingRemote.payload)
+                            }
+                        }
+                    } else {
+                        let head: RemoteBackupHeadState
+                        if let cachedHeadProbe {
+                            head = cachedHeadProbe
+                        } else {
+                            let probed = await probeRemoteBackupHead(at: fileURL)
+                            cachedHeadProbe = probed
+                            head = probed
+                        }
+                        let shouldArchiveRemote: Bool
+                        switch head {
+                        case .missing, .unreachableOrError:
+                            shouldArchiveRemote = false
+                        case .exists(let remoteVersion):
+                            shouldArchiveRemote = (lastVersion == nil || remoteVersion == nil || remoteVersion != lastVersion)
+                        case .methodNotAllowed:
+                            shouldArchiveRemote = true
+                        }
+                        if shouldArchiveRemote,
+                           let existingRemote = try? await fetchExistingRemoteSnapshotIfPresent() {
+                            let remoteDiffersFromBase = (lastVersion == nil || existingRemote.version == nil || existingRemote.version != lastVersion)
+                            if remoteDiffersFromBase {
+                                await writeRotatingHistorySnapshot(existingRemote.payload)
+                            }
+                        }
+                    }
+                }
+
                 try await uploadBackup(
                     payload,
                     forceOverwrite: forceOverwrite,
@@ -370,7 +494,8 @@ struct WebDAVSyncService: Sendable {
         guard let backupURL = try? backupFileURL() else { return false }
         let dirURL = backupURL.deletingLastPathComponent()
         let slotKey = "webdav.historySlot"
-        let slot = UserDefaults.standard.integer(forKey: slotKey) % 5
+        let rawSlot = UserDefaults.standard.integer(forKey: slotKey)
+        let slot = ((rawSlot % 5) + 5) % 5
         let historyURL = dirURL.appendingPathComponent("history-\(slot).json")
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -387,7 +512,7 @@ struct WebDAVSyncService: Sendable {
     }
 
     /// Reads the existing remote snapshot when present; returns `nil` on HTTP 404 and throws on transport/auth/parse errors.
-    private func fetchExistingRemoteSnapshotIfPresent() async throws -> NovelReaderBackupPayload? {
+    private func fetchExistingRemoteSnapshotIfPresent() async throws -> (payload: NovelReaderBackupPayload, version: WebDAVRemoteVersion?)? {
         let fileURL = try backupFileURL()
         let req = authorizedRequest(url: fileURL, method: "GET")
         let (data, response) = try await session.data(for: req, delegate: SameOriginAuthRedirectDelegate())
@@ -404,7 +529,7 @@ struct WebDAVSyncService: Sendable {
         decoder.dateDecodingStrategy = .iso8601
         let payload = try decoder.decode(NovelReaderBackupPayload.self, from: data)
         try payload.validateVersion()
-        return payload
+        return (payload, WebDAVRemoteVersion.from(http))
     }
 
     func uploadBackup(

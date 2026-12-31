@@ -328,4 +328,130 @@ struct BackgroundBackupCoordinatorTests {
         #expect(server.putCount(matching: "\(localBookA.id.uuidString).zip") == 2)
         #expect(server.putCount(matching: "\(localBookB.id.uuidString).zip") == 1)
     }
+
+    @Test("静默自动同步在本地无变更时跳过云端更新版本，变更覆盖异版云端前归档旧快照至 history-0..4.json，且本地书恢复上限对齐 120 MiB")
+    @MainActor
+    func silentAutoSyncProtectsNewerRemoteAndArchivesPriorRemoteBeforeOverwrite() async throws {
+        let suite = "test.silent.webdav.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let store = WebDAVVersionStore(suiteName: suite)
+        let server = IncrementalDAVMemoryServer()
+        let folder = "silent-folder"
+        let service = server.makeService(folder: folder, store: store)
+
+        let schema = Schema([
+            Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self,
+            ReplaceRule.self, LocalReaderNote.self, ReadingSession.self, PendingTXTRecovery.self
+        ])
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        let ctx = ModelContext(container)
+
+        let bookID = UUID()
+        let localBook = Book(
+            id: bookID,
+            title: "剑来",
+            author: "烽火戏诸侯",
+            sourceType: .customAPI,
+            sourceIdentifier: "src",
+            bookURL: "https://book.test/jianlai",
+            currentChapterIndex: 3,
+            currentCharOffset: 100,
+            totalChapters: 50
+        )
+        ctx.insert(localBook)
+        try ctx.save()
+
+        let silentScope = WebDAVBackupScope.all.forSilentAutoSync
+
+        // 1. Initial silent sync uploads chapter 3
+        _ = try await service.uploadCurrentSnapshot(
+            from: ctx,
+            scope: silentScope,
+            syncThemeAssets: false,
+            syncLocalBooks: false,
+            forceOverwrite: true,
+            incremental: true,
+            isSilentAutoSync: true
+        )
+        #expect(server.putCount(matching: WebDAVSyncService.backupFileName) == 1)
+
+        // 2. Another device uploads newer progress (chapter 18) with a newer ETag
+        let deviceBPayload = NovelReaderBackupPayload(
+            schemaVersion: NovelReaderBackupPayload.currentSchemaVersion,
+            exportedAt: .now,
+            books: [
+                BookBackupDTO(
+                    id: bookID,
+                    title: "剑来",
+                    author: "烽火戏诸侯",
+                    intro: "",
+                    sourceTypeRaw: BookSourceType.customAPI.rawValue,
+                    sourceIdentifier: "src",
+                    bookURL: "https://book.test/jianlai",
+                    tocURL: "",
+                    coverRemoteURL: nil,
+                    currentChapterIndex: 18,
+                    currentCharOffset: 520,
+                    totalChapters: 50,
+                    isPinned: false,
+                    shelfGroup: "",
+                    lastReadAt: .now,
+                    bookmarks: []
+                )
+            ],
+            bookSources: [],
+            replaceRules: []
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        server.seedFile(
+            path: "/dav/\(folder)/\(WebDAVSyncService.backupFileName)",
+            data: try encoder.encode(deviceBPayload),
+            etag: "\"device-b-v2\""
+        )
+
+        // 3. Unchanged local device enters background: HEAD returns 200 with newer ETag -> must skip and preserve chapter 18!
+        _ = try await service.uploadCurrentSnapshot(
+            from: ctx,
+            scope: silentScope,
+            syncThemeAssets: false,
+            syncLocalBooks: false,
+            forceOverwrite: true,
+            incremental: true,
+            isSilentAutoSync: true
+        )
+        #expect(server.putCount(matching: WebDAVSyncService.backupFileName) == 1)
+        let preservedRemote = try await service.downloadBackup()
+        #expect(preservedRemote.books.first?.currentChapterIndex == 18)
+
+        // 4. Local device advances to chapter 25 and syncs: archives prior remote (chapter 18) into history-0..4.json before overwriting!
+        let rawSlot = UserDefaults.standard.integer(forKey: "webdav.historySlot")
+        let expectedSlot = ((rawSlot % 5) + 5) % 5
+        localBook.currentChapterIndex = 25
+        try ctx.save()
+
+        _ = try await service.uploadCurrentSnapshot(
+            from: ctx,
+            scope: silentScope,
+            syncThemeAssets: false,
+            syncLocalBooks: false,
+            forceOverwrite: true,
+            incremental: true,
+            isSilentAutoSync: true
+        )
+        #expect(server.putCount(matching: WebDAVSyncService.backupFileName) == 2)
+        let overwrittenRemote = try await service.downloadBackup()
+        #expect(overwrittenRemote.books.first?.currentChapterIndex == 25)
+
+        let historyData = try #require(server.storedData(matching: "/history-\(expectedSlot).json"))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let archivedSnapshot = try decoder.decode(NovelReaderBackupPayload.self, from: historyData)
+        #expect(archivedSnapshot.books.first?.currentChapterIndex == 18)
+
+        // 5. Local book archive restore limits allow 64-120 MiB single files and 240 MiB total
+        let limits = WebDAVSyncService.localBookArchiveSafetyLimits
+        #expect(limits.maxFileBytes == UInt64(WebDAVSyncService.maxSingleLocalBookBytes))
+        #expect(limits.maxTotalBytes == UInt64(WebDAVSyncService.maxSingleLocalBookBytes) * 2)
+    }
 }

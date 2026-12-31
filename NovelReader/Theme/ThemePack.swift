@@ -149,6 +149,13 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         )
     }
 
+    enum IconVariant: String, Codable, Hashable, Sendable {
+        case normal
+        case selected
+        case dark
+        case darkSelected
+    }
+
     /// Typed slot identifier for every image asset field stored inside a `ThemePack`.
     enum AssetSlot: Hashable, Sendable {
         case globalLightWallpaper
@@ -165,7 +172,7 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         case defaultCoverDark(index: Int)
         case readerLightWallpaper
         case readerDarkWallpaper
-        case icon(slotKey: String)
+        case icon(slotKey: String, variant: IconVariant)
 
         var isIcon: Bool {
             if case .icon = self { return true }
@@ -203,8 +210,14 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
             case .defaultCoverDark(let index): return "默认深色封面 #\(index + 1)"
             case .readerLightWallpaper: return "阅读日间壁纸"
             case .readerDarkWallpaper: return "阅读夜间壁纸"
-            case .icon(let slotKey):
-                return ThemeIconSlot(rawValue: slotKey)?.displayName ?? slotKey
+            case .icon(let slotKey, let variant):
+                let base = ThemeIconSlot(rawValue: slotKey)?.displayName ?? slotKey
+                switch variant {
+                case .normal: return base
+                case .selected: return "\(base)（选中）"
+                case .dark: return "\(base)（深色）"
+                case .darkSelected: return "\(base)（深色选中）"
+                }
             }
         }
     }
@@ -265,8 +278,17 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         }
         for slotKey in iconOverrides.keys.sorted() {
             if let ov = iconOverrides[slotKey] {
-                for img in ov.allImageFilenames {
-                    refs.append(AssetReference(slot: .icon(slotKey: slotKey), filename: img))
+                if let img = ov.imageFilename, !img.isEmpty {
+                    refs.append(AssetReference(slot: .icon(slotKey: slotKey, variant: .normal), filename: img))
+                }
+                if let img = ov.selectedImageFilename, !img.isEmpty {
+                    refs.append(AssetReference(slot: .icon(slotKey: slotKey, variant: .selected), filename: img))
+                }
+                if let img = ov.darkImageFilename, !img.isEmpty {
+                    refs.append(AssetReference(slot: .icon(slotKey: slotKey, variant: .dark), filename: img))
+                }
+                if let img = ov.darkSelectedImageFilename, !img.isEmpty {
+                    refs.append(AssetReference(slot: .icon(slotKey: slotKey, variant: .darkSelected), filename: img))
                 }
             }
         }
@@ -324,11 +346,10 @@ struct ThemePack: Identifiable, Codable, Hashable, Sendable {
         var remappedIcons: [String: ThemeIconOverride] = [:]
         for (slotKey, ov) in iconOverrides {
             var ovCopy = ov
-            let slot = AssetSlot.icon(slotKey: slotKey)
-            ovCopy.imageFilename = mapField(ov.imageFilename, slot)
-            ovCopy.selectedImageFilename = mapField(ov.selectedImageFilename, slot)
-            ovCopy.darkImageFilename = mapField(ov.darkImageFilename, slot)
-            ovCopy.darkSelectedImageFilename = mapField(ov.darkSelectedImageFilename, slot)
+            ovCopy.imageFilename = mapField(ov.imageFilename, .icon(slotKey: slotKey, variant: .normal))
+            ovCopy.selectedImageFilename = mapField(ov.selectedImageFilename, .icon(slotKey: slotKey, variant: .selected))
+            ovCopy.darkImageFilename = mapField(ov.darkImageFilename, .icon(slotKey: slotKey, variant: .dark))
+            ovCopy.darkSelectedImageFilename = mapField(ov.darkSelectedImageFilename, .icon(slotKey: slotKey, variant: .darkSelected))
             if !pruneEmptyIconOverrides || ovCopy.hasAnyImage || (ovCopy.symbolName?.isEmpty == false) {
                 remappedIcons[slotKey] = ovCopy
             }

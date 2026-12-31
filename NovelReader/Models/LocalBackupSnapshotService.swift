@@ -492,9 +492,7 @@ final class LocalBackupSnapshotService {
         let finalURL = dir.appendingPathComponent(finalFileName)
 
         if !inputs.trimmedPassword.isEmpty {
-            let rawZipData = try Data(contentsOf: tempZipURL)
-            let outputData = try LocalBackupCrypto.encrypt(rawZipData, password: inputs.trimmedPassword)
-            try outputData.write(to: finalURL, options: .atomic)
+            try LocalBackupCrypto.encryptFile(at: tempZipURL, to: finalURL, password: inputs.trimmedPassword)
         } else {
             if fileManager.fileExists(atPath: finalURL.path) {
                 try fileManager.removeItem(at: finalURL)
@@ -933,10 +931,7 @@ final class LocalBackupSnapshotService {
 
         let finalByteCount: Int64
         if !inputs.trimmedPassword.isEmpty {
-            let rawZipData = try Data(contentsOf: tempZipURL)
-            let outputData = try LocalBackupCrypto.encrypt(rawZipData, password: inputs.trimmedPassword)
-            try outputData.write(to: finalURL, options: .atomic)
-            finalByteCount = Int64(outputData.count)
+            finalByteCount = try LocalBackupCrypto.encryptFile(at: tempZipURL, to: finalURL, password: inputs.trimmedPassword)
         } else {
             if fm.fileExists(atPath: finalURL.path) {
                 try fm.removeItem(at: finalURL)

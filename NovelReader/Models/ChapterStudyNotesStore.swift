@@ -8,7 +8,7 @@ struct ChapterStudyNoteRecord: Codable, Equatable, Sendable {
     var updatedAt: Date
 }
 
-/// Side-table Markdown study notes store persisted per book at `Documents/StudyNotes/<bookID>.json`.
+/// Side-table Markdown study notes store persisted per book at `Application Support/StudyNotes/<bookID>.json`.
 @Observable
 @MainActor
 final class ChapterStudyNotesStore {
@@ -18,13 +18,81 @@ final class ChapterStudyNotesStore {
     private let baseDirectory: URL
     private var cache: [UUID: [Int: ChapterStudyNoteRecord]] = [:]
 
-    init(baseDirectory: URL? = nil) {
+    init(baseDirectory: URL? = nil, legacyDirectory: URL? = nil) {
+        let fm = FileManager.default
         if let baseDirectory {
             self.baseDirectory = baseDirectory
+            if let legacyDirectory {
+                Self.migrateLegacyDirectoryIfNeeded(from: legacyDirectory, to: baseDirectory, fileManager: fm)
+            }
         } else {
-            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-            self.baseDirectory = docs.appendingPathComponent("StudyNotes", isDirectory: true)
+            let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fm.temporaryDirectory
+            let targetDir = appSupport.appendingPathComponent("StudyNotes", isDirectory: true)
+            self.baseDirectory = targetDir
+            if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let legacyDir = legacyDirectory ?? docs.appendingPathComponent("StudyNotes", isDirectory: true)
+                Self.migrateLegacyDirectoryIfNeeded(from: legacyDir, to: targetDir, fileManager: fm)
+            }
+        }
+    }
+
+    private static func migrateLegacyDirectoryIfNeeded(
+        from legacyDir: URL,
+        to targetDir: URL,
+        fileManager fm: FileManager
+    ) {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: legacyDir.path, isDirectory: &isDir), isDir.boolValue,
+              legacyDir.standardizedFileURL.path != targetDir.standardizedFileURL.path else {
+            return
+        }
+        if !fm.fileExists(atPath: targetDir.path) {
+            try? fm.createDirectory(at: targetDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? fm.moveItem(at: legacyDir, to: targetDir)) != nil {
+                return
+            }
+        }
+        try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+        guard let entries = try? fm.contentsOfDirectory(at: legacyDir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        var allMigrated = true
+        for legacyFile in entries {
+            let destFile = targetDir.appendingPathComponent(legacyFile.lastPathComponent)
+            if !fm.fileExists(atPath: destFile.path) {
+                if (try? fm.moveItem(at: legacyFile, to: destFile)) == nil {
+                    if (try? fm.copyItem(at: legacyFile, to: destFile)) != nil {
+                        try? fm.removeItem(at: legacyFile)
+                    } else {
+                        allMigrated = false
+                    }
+                }
+            } else if legacyFile.pathExtension.lowercased() == "json",
+                      let legacyData = try? Data(contentsOf: legacyFile),
+                      let legacyRecords = try? JSONDecoder().decode([ChapterStudyNoteRecord].self, from: legacyData) {
+                let currentRecords = (try? Data(contentsOf: destFile))
+                    .flatMap { try? JSONDecoder().decode([ChapterStudyNoteRecord].self, from: $0) } ?? []
+                var merged = Dictionary(uniqueKeysWithValues: currentRecords.map { ($0.chapterIndex, $0) })
+                for rec in legacyRecords {
+                    if let cur = merged[rec.chapterIndex], cur.updatedAt >= rec.updatedAt {
+                        continue
+                    }
+                    merged[rec.chapterIndex] = rec
+                }
+                let sorted = merged.values.sorted { $0.chapterIndex < $1.chapterIndex }
+                if let encoded = try? JSONEncoder().encode(sorted),
+                   (try? encoded.write(to: destFile, options: .atomic)) != nil {
+                    try? fm.removeItem(at: legacyFile)
+                } else {
+                    allMigrated = false
+                }
+            } else {
+                try? fm.removeItem(at: legacyFile)
+            }
+        }
+        if allMigrated {
+            try? fm.removeItem(at: legacyDir)
         }
     }
 
@@ -122,21 +190,23 @@ final class ChapterStudyNotesStore {
         return (try? JSONEncoder().encode(bundle)) ?? Data("{}".utf8)
     }
 
-    func restoreFromBackupBundleData(_ data: Data) {
+    func restoreFromBackupBundleData(_ data: Data, bookIDMapping: [UUID: UUID] = [:]) {
         guard let bundle = try? JSONDecoder().decode([String: [ChapterStudyNoteRecord]].self, from: data) else {
             return
         }
-        for (bookKey, records) in bundle {
-            guard let bookID = UUID(uuidString: bookKey) else { continue }
-            var map = loadBookNotesIfNeeded(bookID)
+        for bookKey in bundle.keys.sorted() {
+            guard let oldBookID = UUID(uuidString: bookKey),
+                  let records = bundle[bookKey] else { continue }
+            let targetBookID = bookIDMapping[oldBookID] ?? oldBookID
+            var map = loadBookNotesIfNeeded(targetBookID)
             for rec in records where !rec.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if let existing = map[rec.chapterIndex], existing.updatedAt > rec.updatedAt {
                     continue
                 }
                 map[rec.chapterIndex] = rec
             }
-            cache[bookID] = map
-            persist(map, for: bookID)
+            cache[targetBookID] = map
+            persist(map, for: targetBookID)
         }
     }
 

@@ -48,4 +48,48 @@ struct ChapterDwellHeatStoreTests {
         #expect(loaded[5]?.highlightCount == 2)
         #expect(loaded[8]?.seconds == 300)
     }
+
+    @Test("恢复时支持 bookIDMapping 重映射，并自动将旧版 Documents/Stats/chapter_dwell.json 迁移至新目录")
+    @MainActor
+    func remapsBookIDOnRestoreAndMigratesLegacyDocumentsFile() throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory
+            .appendingPathComponent("DwellMigrationTests-\(UUID().uuidString)", isDirectory: true)
+        let legacyURL = rootDir
+            .appendingPathComponent("Documents/Stats", isDirectory: true)
+            .appendingPathComponent("chapter_dwell.json")
+        let targetURL = rootDir
+            .appendingPathComponent("ApplicationSupport/Stats", isDirectory: true)
+            .appendingPathComponent("chapter_dwell.json")
+        defer { try? fm.removeItem(at: rootDir) }
+
+        // 1. Seed legacy Documents/Stats/chapter_dwell.json and verify automatic migration + cleanup
+        let migratedBookID = UUID()
+        let legacyWriter = ChapterDwellHeatStore(storageURL: legacyURL)
+        legacyWriter.recordDwell(bookID: migratedBookID, chapterIndex: 3, elapsedSeconds: 420, highlightCount: 4)
+        #expect(fm.fileExists(atPath: legacyURL.path))
+
+        let migratedStore = ChapterDwellHeatStore(storageURL: targetURL, legacyStorageURL: legacyURL)
+        #expect(migratedStore.records(for: migratedBookID)[3]?.seconds == 420)
+        #expect(migratedStore.records(for: migratedBookID)[3]?.highlightCount == 4)
+        #expect(!fm.fileExists(atPath: legacyURL.path))
+        #expect(fm.fileExists(atPath: targetURL.path))
+
+        // 2. Export under oldBookID and restore into newBookID via bookIDMapping
+        let oldBookID = UUID()
+        let newBookID = UUID()
+        let srcURL = rootDir.appendingPathComponent("src_dwell.json")
+        let srcStore = ChapterDwellHeatStore(storageURL: srcURL)
+        srcStore.recordDwell(bookID: oldBookID, chapterIndex: 2, elapsedSeconds: 600, highlightCount: 5)
+        let backupData = srcStore.exportJSONData()
+
+        migratedStore.recordDwell(bookID: newBookID, chapterIndex: 2, elapsedSeconds: 180, highlightCount: 1)
+        migratedStore.recordDwell(bookID: newBookID, chapterIndex: 7, elapsedSeconds: 240, highlightCount: 2)
+        migratedStore.restoreFromBackupData(backupData, bookIDMapping: [oldBookID: newBookID])
+
+        #expect(migratedStore.records(for: newBookID)[2]?.seconds == 600)
+        #expect(migratedStore.records(for: newBookID)[2]?.highlightCount == 5)
+        #expect(migratedStore.records(for: newBookID)[7]?.seconds == 240)
+        #expect(migratedStore.records(for: oldBookID).isEmpty)
+    }
 }

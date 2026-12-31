@@ -330,4 +330,88 @@ struct LocalBackupAndReviewMetaTests {
         #expect(!service.hasAuthorizedFolder)
         #expect(service.authorizedFolderDisplayName.isEmpty)
     }
+
+    @Test("拒绝未知高版本 manifest.schemaVersion == 999，且 LocalBackupCrypto.encryptFile 与 decrypt 字节级完全互通")
+    @MainActor
+    func rejectsUnsupportedManifestSchemaVersionAndStreamsFileEncryption() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory
+            .appendingPathComponent("GuanyeSchemaAndCryptoTest_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // 1. Build a syntactically valid archive with manifest.schemaVersion == 999
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let booksData = try encoder.encode(BackupBooksProgressPayload(books: [], bookmarks: [], reviewMeta: [:]))
+        let futureManifest = BackupSnapshotManifest(
+            schemaVersion: 999,
+            deviceName: "FuturePhone",
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+            label: "future_v999",
+            isEncrypted: false,
+            moduleCounts: ["books": 0],
+            sha256Checksums: [
+                "books_progress.json": LocalBackupCrypto.sha256Hex(of: booksData)
+            ]
+        )
+        let manifestData = try encoder.encode(futureManifest)
+        let futureArchiveURL = tempDir.appendingPathComponent("future_999.guanyebackup")
+        let archive = try Archive(url: futureArchiveURL, accessMode: .create)
+        for (path, payload) in [("manifest.json", manifestData), ("books_progress.json", booksData)] {
+            try archive.addEntry(
+                with: path,
+                type: .file,
+                uncompressedSize: Int64(payload.count),
+                compressionMethod: .deflate
+            ) { position, size in
+                let start = Int(position)
+                return payload.subdata(in: start..<min(start + size, payload.count))
+            }
+        }
+
+        let service = LocalBackupSnapshotService()
+        #expect(throws: LocalBackupError.self) {
+            _ = try service.previewRestore(from: futureArchiveURL)
+        }
+
+        let container = try ModelContainer(
+            for: Book.self, Chapter.self, Bookmark.self, ReplaceRule.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        #expect(throws: LocalBackupError.self) {
+            _ = try service.restoreSnapshot(
+                from: futureArchiveURL,
+                modelContext: container.mainContext,
+                settings: ReaderSettingsStore(),
+                themeManager: ThemeManager.shared,
+                backupsDirectory: tempDir,
+                createSafetyPoint: false
+            )
+        }
+
+        // 2. Verify LocalBackupCrypto.encryptFile streams GYBKENC1 envelope and round-trips with LocalBackupCrypto.decrypt & decryptFile
+        let plainBytes = Data((0..<65_537).map { UInt8($0 & 0xFF) })
+        let plainURL = tempDir.appendingPathComponent("raw_payload.zip")
+        let encURL = tempDir.appendingPathComponent("encrypted.guanyebackup")
+        let decURL = tempDir.appendingPathComponent("decrypted.zip")
+        try plainBytes.write(to: plainURL)
+
+        let writtenBytes = try LocalBackupCrypto.encryptFile(at: plainURL, to: encURL, password: "stream-roundtrip-pass")
+        let envelopeOnDisk = try Data(contentsOf: encURL, options: [.mappedIfSafe])
+        #expect(writtenBytes == Int64(envelopeOnDisk.count))
+        #expect(LocalBackupCrypto.isEncryptedEnvelope(envelopeOnDisk))
+        // 8-byte magic + 16-byte salt + 12-byte nonce + ciphertext + 16-byte tag
+        #expect(envelopeOnDisk.count == plainBytes.count + 52)
+
+        let decryptedFromMemory = try LocalBackupCrypto.decrypt(envelopeOnDisk, password: "stream-roundtrip-pass")
+        #expect(decryptedFromMemory == plainBytes)
+
+        try LocalBackupCrypto.decryptFile(at: encURL, to: decURL, password: "stream-roundtrip-pass")
+        #expect((try Data(contentsOf: decURL)) == plainBytes)
+
+        // Also verify in-memory LocalBackupCrypto.encrypt output decrypts identically via slice-based decrypt
+        let inMemoryEnvelope = try LocalBackupCrypto.encrypt(plainBytes, password: "stream-roundtrip-pass")
+        #expect(try LocalBackupCrypto.decrypt(inMemoryEnvelope, password: "stream-roundtrip-pass") == plainBytes)
+    }
 }

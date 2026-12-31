@@ -434,10 +434,10 @@ enum ExtendedUserBackupCoordinator {
             worldbuilding.mergeFromBackup(remapped)
         }
         if scope.notesAndStudy, let notesData = ext.chapterStudyNotesData {
-            studyNotes.restoreFromBackupBundleData(notesData)
+            studyNotes.restoreFromBackupBundleData(notesData, bookIDMapping: bookIDMapping)
         }
         if scope.notesAndStudy, let dwellData = ext.chapterDwellHeatData {
-            dwellHeat.restoreFromBackupData(dwellData)
+            dwellHeat.restoreFromBackupData(dwellData, bookIDMapping: bookIDMapping)
         }
         if scope.notesAndStudy, let incomingReviews = ext.bookReviewMeta, !incomingReviews.isEmpty {
             var merged = reviewMeta.entries

@@ -182,5 +182,28 @@ final class ThemeFusionPhase2Tests: XCTestCase {
         XCTAssertEqual(mappedOv?.selectedImageFilename, "m_selected.png")
         XCTAssertEqual(mappedOv?.darkImageFilename, "m_dark.png")
         XCTAssertEqual(mappedOv?.darkSelectedImageFilename, "m_dark_selected.png")
+
+        // Slot-keyed dictionary lookup (as used in WebDAV theme restore fallback) must keep all 4 variants distinct
+        let existingBySlot = Dictionary(
+            uniqueKeysWithValues: pack.assetReferences.map { ($0.slot, $0.filename) }
+        )
+        XCTAssertEqual(existingBySlot.count, 4)
+
+        var incomingMissingFiles = ThemePack(id: pack.id, name: "云端恢复测试")
+        incomingMissingFiles.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue] = ThemeIconOverride(
+            imageFilename: "missing_normal.png",
+            selectedImageFilename: "missing_selected.png",
+            darkImageFilename: "missing_dark.png",
+            darkSelectedImageFilename: "missing_dark_selected.png",
+            useOriginalColors: true
+        )
+        let fallbackPack = incomingMissingFiles.remappingAssetFilenames(pruneEmptyIconOverrides: true) { _, slot in
+            existingBySlot[slot]
+        }
+        let fallbackOv = fallbackPack.iconOverrides[ThemeIconSlot.tabBookshelf.rawValue]
+        XCTAssertEqual(fallbackOv?.imageFilename, "normal.png")
+        XCTAssertEqual(fallbackOv?.selectedImageFilename, "selected.png")
+        XCTAssertEqual(fallbackOv?.darkImageFilename, "dark.png")
+        XCTAssertEqual(fallbackOv?.darkSelectedImageFilename, "dark_selected.png")
     }
 }

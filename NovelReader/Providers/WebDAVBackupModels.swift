@@ -264,7 +264,8 @@ final class WebDAVAutoSyncCoordinator {
                     syncThemeAssets: false,
                     syncLocalBooks: false,
                     forceOverwrite: true,
-                    incremental: true
+                    incremental: true,
+                    isSilentAutoSync: true
                 )
                 store.lastBackupDate = .now
                 store.lastAutoSyncStatus = "自动增量备份成功（\(trigger)）"

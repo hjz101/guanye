@@ -350,7 +350,13 @@ struct ReaderCharacterQuickLookupCard: View {
             .compactMap { $0 }
             .joined(separator: " ")
         guard !query.isEmpty else { return [] }
-        return Array(codexStore.matchingEntries(in: query, bookID: bookID).prefix(2))
+        return Array(
+            codexStore.matchingEntries(
+                in: query,
+                bookID: bookID,
+                throughChapterIndex: currentChapterIndex
+            ).prefix(2)
+        )
     }
 
     private var relatedClues: [ForeshadowingClue] {

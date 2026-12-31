@@ -119,6 +119,7 @@ enum PlotMindMapBuilder {
             }
 
         let loreNodes: [PlotMindMapLeafNode] = worldbuilding
+            .filter { ($0.firstSeenChapterIndex ?? 0) <= safeCeiling }
             .prefix(12)
             .map { lore in
                 PlotMindMapLeafNode(
@@ -126,7 +127,7 @@ enum PlotMindMapBuilder {
                     title: lore.name,
                     subtitle: lore.summary,
                     detail: "分类：\(lore.category.displayName)\n\n\(lore.summary)",
-                    chapterIndex: nil,
+                    chapterIndex: lore.firstSeenChapterIndex,
                     badge: lore.category.displayName,
                     characterID: nil
                 )

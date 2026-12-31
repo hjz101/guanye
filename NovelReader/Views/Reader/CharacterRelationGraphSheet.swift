@@ -42,6 +42,7 @@ struct CharacterRelationGraphSheet: View {
 
     let book: Book
     let currentChapterIndex: Int
+    var currentChapterVisibleText: String? = nil
     var onJumpToChapter: ((Int, Int) -> Void)? = nil
 
     @State private var entries: [BookCharacterEntry] = []
@@ -161,7 +162,8 @@ struct CharacterRelationGraphSheet: View {
                     book: book,
                     entityName: target.name,
                     aliases: target.aliasList,
-                    currentChapterIndex: currentChapterIndex
+                    currentChapterIndex: currentChapterIndex,
+                    currentChapterVisibleText: currentChapterVisibleText
                 ) { chIdx, offset in
                     dismiss()
                     onJumpToChapter?(chIdx, offset)

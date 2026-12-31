@@ -191,6 +191,7 @@ struct AICompanionLocalLookupResult: Equatable, Sendable {
 
         let matchedLore = worldbuilding
             .filter { entry in
+                guard (entry.firstSeenChapterIndex ?? 0) <= maxChapterIndex else { return false }
                 let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard name.count >= 2 else { return false }
                 return trimmed.contains(name) || (trimmed.count >= 2 && name.contains(trimmed))

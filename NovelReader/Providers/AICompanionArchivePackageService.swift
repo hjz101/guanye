@@ -102,7 +102,7 @@ enum AICompanionArchivePackageService {
         }
 
         let clues = clueStore.clues(for: bookID).filter { $0.chapterIndex <= throughChapterIndex }
-        let codex = codexStore.entries(for: bookID)
+        let codex = codexStore.entries(for: bookID, throughChapterIndex: max(0, throughChapterIndex))
         let digests = memoryStore.digests(for: bookID, throughChapterIndex: max(0, throughChapterIndex))
 
         guard !charDTOs.isEmpty || !clues.isEmpty || !codex.isEmpty || !digests.isEmpty else {
@@ -259,6 +259,7 @@ enum AICompanionArchivePackageService {
                 name: e.name,
                 summary: e.summary,
                 tierRank: e.tierRank,
+                firstSeenChapterIndex: e.firstSeenChapterIndex,
                 createdAt: e.createdAt
             )
         }

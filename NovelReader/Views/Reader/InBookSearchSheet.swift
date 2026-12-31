@@ -1,9 +1,11 @@
+import SwiftData
 import SwiftUI
 
 /// Searches all local or cached chapters of the active book and jumps directly to the matching sentence offset.
 struct InBookSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.modelContext) private var modelContext
     @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
 
@@ -197,6 +199,14 @@ struct InBookSearchSheet: View {
         defer { isSearching = false }
 
         let scriptMode = settings.chineseScriptMode(for: book.id)
+        let bookTitle = book.title
+        let activeRules: [ReplaceRuleSnapshot] = {
+            guard settings.replaceRulesEnabled(for: book.id) else { return [] }
+            let desc = FetchDescriptor<ReplaceRule>(predicate: #Predicate { $0.isEnabled })
+            return ((try? modelContext.fetch(desc)) ?? []).map(\.snapshot)
+        }()
+        let smartFormatConfig = WebNovelSmartFormatStore.currentSnapshot()
+        let postPipeline = !activeRules.isEmpty || smartFormatConfig.isEnabled
         let descriptor = BookDescriptor(book: book)
         let chapterPayload: [(position: Int, meta: ChapterMeta, cached: String?)] = chapters.enumerated().map { position, ch in
             (
@@ -228,7 +238,18 @@ struct InBookSearchSheet: View {
                         continue
                     }
                     if !text.isEmpty {
-                        inputs.append(.init(index: entry.position, title: entry.meta.title, content: scriptMode.convert(text)))
+                        let stripped = TextPaginator.stripDuplicateLeadingTitle(
+                            chapterTitle: entry.meta.title,
+                            content: text
+                        )
+                        let replaced = activeRules.isEmpty
+                            ? stripped
+                            : ReplaceRuleEngine.apply(rules: activeRules, to: stripped, bookTitle: bookTitle)
+                        let formatted = WebNovelSmartFormatter.applyIfEnabled(to: replaced, config: smartFormatConfig)
+                        let displayContent = scriptMode.convert(formatted)
+                        if !displayContent.isEmpty {
+                            inputs.append(.init(index: entry.position, title: scriptMode.convert(entry.meta.title), content: displayContent))
+                        }
                     }
                 }
                 let convertedNeedle = scriptMode.convert(needle)
@@ -253,7 +274,8 @@ struct InBookSearchSheet: View {
                         localHitRange: hitRange,
                         needle: convertedNeedle,
                         snippet: hit.snippet,
-                        relevanceScore: hit.score
+                        relevanceScore: hit.score,
+                        isPostPipeline: postPipeline
                     )
                 }
             }
@@ -274,9 +296,15 @@ struct InBookSearchSheet: View {
                 }
 
                 results.append(contentsOf: ChapterBodyText.searchMatches(
-                    chapterIndex: entry.position, chapterTitle: entry.meta.title,
-                    content: text, needle: needle, scriptMode: scriptMode,
-                    limit: min(4, 120 - results.count)
+                    chapterIndex: entry.position,
+                    chapterTitle: entry.meta.title,
+                    content: text,
+                    needle: needle,
+                    scriptMode: scriptMode,
+                    limit: min(4, 120 - results.count),
+                    rules: activeRules,
+                    bookTitle: bookTitle,
+                    smartFormatConfig: smartFormatConfig
                 ))
             }
             return results

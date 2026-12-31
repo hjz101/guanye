@@ -22,7 +22,7 @@ extension ReaderView {
             .opacity(bubbleAlpha)
         let scrollAnchor = vm.scrollAnchor
         let streamChapters = vm.verticalStreamChapters
-        let headChapterIndex = vm.verticalHeadSegment?.chapterIndex ?? vm.currentChapterIndex
+        let headChapterIndex = vm.fullAttributedTextChapterIndex ?? vm.verticalHeadSegment?.chapterIndex ?? vm.currentChapterIndex
         let paperBg = settings.effectiveBackgroundColor
 
         @ViewBuilder
@@ -534,33 +534,28 @@ extension ReaderView {
                     }
                     .onScrollVisibilityChange(threshold: 1) { visible in
                         guard visible, !vm.isPrivacyLocked else { return }
-                        if segment.chapterIndex != vm.currentChapterIndex {
-                            vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                        }
-                        if segment.chapterIndex == vm.currentChapterIndex, vm.renderToken == renderToken {
-                            vm.markAIParagraphVisible(idx, text: para)
+                        let expectedToken = vm.verticalStreamChapters.first(where: { $0.chapterIndex == segment.chapterIndex })?.renderToken
+                        if expectedToken == renderToken {
+                            vm.markAIParagraphVisible(idx, text: para, chapterIndex: segment.chapterIndex)
                         }
                     }
                     .onScrollVisibilityChange(threshold: 0.01) { visible in
-                        guard !vm.isPrivacyLocked else { return }
-                        if visible && segment.chapterIndex != vm.currentChapterIndex {
-                            vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                        }
-                        guard segment.chapterIndex == vm.currentChapterIndex,
-                              let firstVisible = verticalParagraphVisibilityBox.value.update(
-                                paragraphIndex: idx, isVisible: visible,
-                                renderToken: renderToken, currentRenderToken: vm.renderToken
-                              ), vm.pendingVerticalScrollAnchor == nil else { return }
-                        vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                        handleVerticalStreamParagraphVisibility(
+                            vm: vm,
+                            segment: segment,
+                            paragraphIndex: idx,
+                            isVisible: visible,
+                            renderToken: renderToken
+                        )
                     }
                     .onDisappear {
-                        guard segment.chapterIndex == vm.currentChapterIndex else { return }
-                        if let firstVisible = verticalParagraphVisibilityBox.value.update(
-                            paragraphIndex: idx, isVisible: false,
-                            renderToken: renderToken, currentRenderToken: vm.renderToken
-                        ), vm.pendingVerticalScrollAnchor == nil {
-                            vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
-                        }
+                        handleVerticalStreamParagraphVisibility(
+                            vm: vm,
+                            segment: segment,
+                            paragraphIndex: idx,
+                            isVisible: false,
+                            renderToken: renderToken
+                        )
                     }
                 case .thoughtBubble:
                     HStack(alignment: .bottom, spacing: 6) {
@@ -792,33 +787,28 @@ extension ReaderView {
         content()
             .onScrollVisibilityChange(threshold: 1) { visible in
                 guard visible, !vm.isPrivacyLocked else { return }
-                if segment.chapterIndex != vm.currentChapterIndex {
-                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                }
-                if segment.chapterIndex == vm.currentChapterIndex, vm.renderToken == renderToken {
-                    vm.markAIParagraphVisible(idx, text: para)
+                let expectedToken = vm.verticalStreamChapters.first(where: { $0.chapterIndex == segment.chapterIndex })?.renderToken
+                if expectedToken == renderToken {
+                    vm.markAIParagraphVisible(idx, text: para, chapterIndex: segment.chapterIndex)
                 }
             }
             .onScrollVisibilityChange(threshold: 0.01) { visible in
-                guard !vm.isPrivacyLocked else { return }
-                if visible && segment.chapterIndex != vm.currentChapterIndex {
-                    vm.activateScrolledVerticalChapter(to: segment.chapterIndex)
-                }
-                guard segment.chapterIndex == vm.currentChapterIndex,
-                      let firstVisible = verticalParagraphVisibilityBox.value.update(
-                        paragraphIndex: idx, isVisible: visible,
-                        renderToken: renderToken, currentRenderToken: vm.renderToken
-                      ), vm.pendingVerticalScrollAnchor == nil else { return }
-                vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
+                handleVerticalStreamParagraphVisibility(
+                    vm: vm,
+                    segment: segment,
+                    paragraphIndex: idx,
+                    isVisible: visible,
+                    renderToken: renderToken
+                )
             }
             .onDisappear {
-                guard segment.chapterIndex == vm.currentChapterIndex else { return }
-                if let firstVisible = verticalParagraphVisibilityBox.value.update(
-                    paragraphIndex: idx, isVisible: false,
-                    renderToken: renderToken, currentRenderToken: vm.renderToken
-                ), vm.pendingVerticalScrollAnchor == nil {
-                    vm.updateVerticalReadingPosition(paragraphIndex: firstVisible, renderToken: renderToken)
-                }
+                handleVerticalStreamParagraphVisibility(
+                    vm: vm,
+                    segment: segment,
+                    paragraphIndex: idx,
+                    isVisible: false,
+                    renderToken: renderToken
+                )
             }
             .padding(.leading, showTTSLeftBar ? 10 : (hasTint ? 6 : 0))
             .padding(.trailing, hasTint ? 6 : 0)
@@ -928,6 +918,37 @@ extension ReaderView {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    private func handleVerticalStreamParagraphVisibility(
+        vm: ReaderViewModel,
+        segment: ReaderViewModel.VerticalScrollChapterSegment,
+        paragraphIndex: Int,
+        isVisible: Bool,
+        renderToken: UUID
+    ) {
+        guard !vm.isPrivacyLocked else { return }
+        let mountedChapters = vm.verticalStreamChapters
+        let expectedToken = mountedChapters.first(where: { $0.chapterIndex == segment.chapterIndex })?.renderToken
+        let mountedSet = Set(mountedChapters.map(\.chapterIndex))
+        guard let active = verticalParagraphVisibilityBox.value.updateStream(
+            chapterIndex: segment.chapterIndex,
+            paragraphIndex: paragraphIndex,
+            isVisible: isVisible,
+            segmentRenderToken: renderToken,
+            expectedSegmentRenderToken: expectedToken,
+            streamResetToken: vm.verticalStreamResetToken,
+            mountedChapterIndices: mountedSet
+        ), vm.pendingVerticalScrollAnchor == nil else { return }
+
+        if active.chapterIndex != vm.currentChapterIndex {
+            vm.activateScrolledVerticalChapter(
+                to: active.chapterIndex,
+                initialParagraphIndex: active.paragraphIndex
+            )
+        }
+        let activeToken = mountedChapters.first(where: { $0.chapterIndex == active.chapterIndex })?.renderToken ?? vm.renderToken
+        vm.updateVerticalReadingPosition(paragraphIndex: active.paragraphIndex, renderToken: activeToken)
     }
 }
 

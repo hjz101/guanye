@@ -268,7 +268,8 @@ struct AICompanionChatWorkspaceView: View {
         .sheet(isPresented: $showCharacterGraph) {
             CharacterRelationGraphSheet(
                 book: book,
-                currentChapterIndex: currentChapterIndex
+                currentChapterIndex: currentChapterIndex,
+                currentChapterVisibleText: currentChapterText
             )
         }
     }

@@ -121,6 +121,7 @@ struct ReaderAIMascotOrbHostView: View {
     @State private var shownEchoChapters: Set<Int> = []
     @State private var chapterDwellTask: Task<Void, Never>? = nil
     @State private var verifiedReadChapters: Set<Int> = []
+    @State private var lastSilentAutoCollectTarget: Int = -1
     @State private var showPickerSheet = false
     @State private var showArchiveSheet = false
 
@@ -303,8 +304,11 @@ struct ReaderAIMascotOrbHostView: View {
             }
         }
         .onChange(of: hidden) { _, isNowHidden in
-            if !isNowHidden && !isDockedHalfHidden {
-                scheduleIdleDock()
+            if !isNowHidden {
+                evaluateForeshadowingEcho(for: currentChapterIndex)
+                if !isDockedHalfHidden {
+                    scheduleIdleDock()
+                }
             }
         }
         .onChange(of: ttsPlayer.isActive) { _, active in
@@ -579,13 +583,18 @@ struct ReaderAIMascotOrbHostView: View {
             }
         } else {
             Button {
+                let visiblePairs = AICompanionSimulatedCommentsStore.visibleIndexedParagraphs(
+                    from: currentChapterReadTextProvider(),
+                    chapterParagraphs: currentChapterParagraphs
+                )
                 Task {
                     let generated = try? await AICompanionSimulatedCommentsStore.shared.generate(
                         bookID: book.id,
                         bookTitle: book.title,
                         chapterIndex: currentChapterIndex,
                         chapterTitle: currentChapterTitle,
-                        paragraphs: currentChapterParagraphs
+                        paragraphs: visiblePairs.map(\.text),
+                        indexedVisibleParagraphs: visiblePairs
                     )
                     if let generated, !generated.isEmpty {
                         onSimulatedCommentsUpdated()
@@ -733,10 +742,10 @@ struct ReaderAIMascotOrbHostView: View {
         guard !hidden,
               chapterIndex > 0,
               !shownEchoChapters.contains(chapterIndex),
-              !currentChapterParagraphs.isEmpty,
               status.phase == .idle,
               activeReminder == nil else { return }
-        let sample = currentChapterParagraphs.prefix(40).joined(separator: "\n")
+        let sample = currentChapterReadTextProvider().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sample.isEmpty else { return }
         let allBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
         let booksByID = Dictionary(allBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if let hit = SeriesUniverseKnowledgeService.matchingPendingCluesAcrossUniverse(
@@ -965,13 +974,20 @@ struct ReaderAIMascotOrbHostView: View {
               !verifiedReadChapters.isEmpty else { return }
         let threshold = max(2, mascotStore.autoCollectChapterInterval)
         guard onExit || verifiedReadChapters.count >= threshold else { return }
-        let highestVerified = verifiedReadChapters.max() ?? currentChapterIndex
-        guard memoryStore.pendingCollectionRange(for: book.id, throughChapterIndex: highestVerified) != nil else { return }
-        verifiedReadChapters.removeAll()
+        let completedVerified = verifiedReadChapters.filter { $0 < currentChapterIndex }
+        guard let highestCompleted = completedVerified.max() else { return }
+        let completedTarget = min(currentChapterIndex - 1, highestCompleted)
+        guard completedTarget >= 0,
+              completedTarget > lastSilentAutoCollectTarget,
+              memoryStore.pendingCollectionRange(for: book.id, throughChapterIndex: completedTarget) != nil else {
+            return
+        }
+        lastSilentAutoCollectTarget = completedTarget
+        verifiedReadChapters = verifiedReadChapters.filter { $0 > completedTarget }
         collector.collect(
             book: book,
-            throughChapterIndex: highestVerified,
-            currentChapterReadText: currentChapterReadTextProvider(),
+            throughChapterIndex: completedTarget,
+            currentChapterReadText: nil,
             forceRecollectCurrent: false,
             silent: true,
             modelContext: modelContext

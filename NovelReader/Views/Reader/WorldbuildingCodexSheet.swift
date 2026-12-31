@@ -11,6 +11,7 @@ struct WorldbuildingCodexSheet: View {
     let currentChapterText: String
     var book: Book? = nil
     var currentChapterIndex: Int = 0
+    var currentChapterVisibleText: String? = nil
     var onJumpToChapter: ((Int, Int) -> Void)? = nil
 
     @State private var store = WorldbuildingCodexStore.shared
@@ -27,17 +28,21 @@ struct WorldbuildingCodexSheet: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    private var spoilerCeiling: Int? {
+        book != nil ? max(0, currentChapterIndex) : nil
+    }
+
     private var genre: BookWorldbuildingGenre {
         BookWorldbuildingGenre.detect(
             bookTitle: bookTitle,
             bookIntro: book?.intro ?? "",
             sampleText: currentChapterText,
-            entries: store.entries(for: bookID)
+            entries: store.entries(for: bookID, throughChapterIndex: spoilerCeiling)
         )
     }
 
     private var visibleEntries: [WorldbuildingEntry] {
-        store.entries(for: bookID, category: selectedCategory)
+        store.entries(for: bookID, category: selectedCategory, throughChapterIndex: spoilerCeiling)
     }
 
     var body: some View {
@@ -62,8 +67,13 @@ struct WorldbuildingCodexSheet: View {
                     // Quick tools: scan chapter + starter templates
                     HStack(spacing: 10) {
                         Button {
-                            let added = store.scanAndImport(from: currentChapterText, bookID: bookID, genre: activeGenre)
-                            toastMessage = added > 0 ? "已从本章离线提取 \(added) 条设定" : "本章未发现新的高频设定词条"
+                            let added = store.scanAndImport(
+                                from: currentChapterText,
+                                bookID: bookID,
+                                genre: activeGenre,
+                                chapterIndex: currentChapterIndex
+                            )
+                            toastMessage = added > 0 ? "已从本章已读内容提取 \(added) 条设定" : "本章已读内容未发现新的高频设定词条"
                         } label: {
                             Label("扫描本章设定", systemImage: "wand.and.stars")
                                 .font(.caption.weight(.semibold))
@@ -232,7 +242,8 @@ struct WorldbuildingCodexSheet: View {
                         book: book,
                         entityName: entry.name,
                         aliases: [],
-                        currentChapterIndex: currentChapterIndex
+                        currentChapterIndex: currentChapterIndex,
+                        currentChapterVisibleText: currentChapterVisibleText ?? currentChapterText
                     ) { targetIdx, charOffset in
                         arcTargetEntry = nil
                         dismiss()
@@ -271,7 +282,8 @@ struct WorldbuildingCodexSheet: View {
                                         category: newCategory,
                                         name: newName,
                                         summary: newSummary,
-                                        tierRank: newCategory == .realm ? newTierRank : nil
+                                        tierRank: newCategory == .realm ? newTierRank : nil,
+                                        firstSeenChapterIndex: currentChapterIndex
                                     )
                                 )
                                 showAddSheet = false

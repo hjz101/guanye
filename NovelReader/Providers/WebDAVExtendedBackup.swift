@@ -428,6 +428,7 @@ enum ExtendedUserBackupCoordinator {
                     name: entry.name,
                     summary: entry.summary,
                     tierRank: entry.tierRank,
+                    firstSeenChapterIndex: entry.firstSeenChapterIndex,
                     createdAt: entry.createdAt
                 )
             }

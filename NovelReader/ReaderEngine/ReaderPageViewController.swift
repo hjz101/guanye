@@ -219,7 +219,7 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
             }
             if let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController {
                 let pointInPage = currentVC.view.convert(location, from: hostView)
-                return currentVC.characterIndex(at: pointInPage) != nil
+                return currentVC.selectableCharacterIndex(at: pointInPage) != nil
             }
             return true
         }
@@ -701,13 +701,9 @@ struct ReaderPageViewControllerRepresentable: UIViewControllerRepresentable {
                   let currentVC = pageViewController?.viewControllers?.first as? ReaderPageContentViewController else { return }
             let location = gesture.location(in: view)
             let pointInPage = currentVC.view.convert(location, from: view)
-            guard let index = currentVC.characterIndex(at: pointInPage) else { return }
-            let pageText = currentVC.selectionText
-            let range = ReaderTextSelectionResolver.wordRange(at: index, in: pageText)
-            let selected = ReaderTextSelectionResolver.selectedText(in: pageText, range: range)
-            guard !selected.isEmpty else { return }
+            guard let payload = currentVC.cleanSelectionPayload(at: pointInPage) else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            onSelectText(selected, pageText, range)
+            onSelectText(payload.selected, payload.pageText, payload.range)
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {

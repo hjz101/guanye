@@ -224,7 +224,10 @@ final class ReaderViewModel {
     var sourceGeneration: UInt64 = 0
     var directoryGeneration: UInt64 = 0
     var renderedChapterIndex: Int?
+    @ObservationIgnored var fullAttributedTextChapterIndex: Int?
     @ObservationIgnored var visibleAIParagraphs: [Int: String] = [:]
+    @ObservationIgnored var visibleAIParagraphsByChapter: [Int: [Int: String]] = [:]
+    @ObservationIgnored var lastVerticalPositionByChapter: [Int: (paragraphIndex: Int, charOffset: Int)] = [:]
     @ObservationIgnored var cachedCleanedParagraphsText: String?
     @ObservationIgnored var cachedCleanedParagraphs: [String] = []
     @ObservationIgnored var cachedParagraphPageMapToken: UUID?
@@ -386,6 +389,10 @@ final class ReaderViewModel {
         isChapterLoadInFlight = false
         isLoading = false
         renderedChapterIndex = nil
+        fullAttributedTextChapterIndex = nil
+        visibleAIParagraphs.removeAll()
+        visibleAIParagraphsByChapter.removeAll()
+        lastVerticalPositionByChapter.removeAll()
         previousChapterLastPage = nil
         nextChapterFirstPage = nil
         fullAttributedText = NSAttributedString()
@@ -619,7 +626,7 @@ final class ReaderViewModel {
         }
         AppDiagnosticLog.shared.debug(
             .reader,
-            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.effectivePageTurnMode.rawValue) cached=\(isInstantAvailable) forceRefresh=\(ignoreCache)"
+            "加载章节 idx=\(index)/\(chapters.count) mode=\(settings.effectivePageTurnMode(for: book.id).rawValue) cached=\(isInstantAvailable) forceRefresh=\(ignoreCache)"
         )
 
         do {
@@ -831,8 +838,11 @@ final class ReaderViewModel {
                 ? layout.scrollCharOffset
                 : slices[page].range.location
             renderedChapterIndex = index
+            fullAttributedTextChapterIndex = index
             lastPaginatedViewportSize = effectiveSize
             visibleAIParagraphs.removeAll()
+            visibleAIParagraphsByChapter.removeAll()
+            lastVerticalPositionByChapter.removeAll()
             renderToken = UUID()
             verticalAppendTask?.cancel()
             verticalAppendTask = nil
@@ -854,6 +864,7 @@ final class ReaderViewModel {
             )
             verticalHeadSegment = headSegment
             currentVerticalParagraphIndex = renderedParagraphIndex(forUTF16Offset: layout.scrollCharOffset, in: headSegment)
+            lastVerticalPositionByChapter[index] = (currentVerticalParagraphIndex, currentCharOffset)
             if startsNewViewport {
                 verticalStreamResetToken = UUID()
             }
@@ -924,7 +935,9 @@ final class ReaderViewModel {
                 chapterIndex: index, chapterTitle: match.chapterTitle,
                 bodyParagraphIndex: match.bodyParagraphIndex, paragraphOccurrence: match.paragraphOccurrence,
                 paragraphText: match.paragraphText, localHitRange: match.localHitRange,
-                needle: match.needle, snippet: match.snippet
+                needle: match.needle, snippet: match.snippet,
+                relevanceScore: match.relevanceScore,
+                isPostPipeline: match.isPostPipeline
             ))
         case .paragraph(let paragraph):
             guard let generation = await loadChapter(at: index), generation == chapterLoadGeneration,
@@ -940,7 +953,7 @@ final class ReaderViewModel {
         let anchor = ScrollAnchor(chapterIndex: currentChapterIndex, renderToken: renderToken,
                                   charOffset: charOffset ?? currentCharOffset, startsNewViewport: startsNewViewport)
         scrollAnchor = anchor
-        pendingVerticalScrollAnchor = settings.effectivePageTurnMode == .vertical ? anchor : nil
+        pendingVerticalScrollAnchor = settings.effectivePageTurnMode(for: book.id) == .vertical ? anchor : nil
         applyingVerticalScrollAnchor = nil
     }
 

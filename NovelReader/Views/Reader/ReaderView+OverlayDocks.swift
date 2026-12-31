@@ -415,7 +415,11 @@ extension ReaderView {
             }
         }
         let fallback: String? = (trimmed.count <= 14 && !trimmed.isEmpty) ? trimmed : nil
-        let matchedLore = WorldbuildingCodexStore.shared.matchingEntries(in: trimmed, bookID: book.id)
+        let matchedLore = WorldbuildingCodexStore.shared.matchingEntries(
+            in: trimmed,
+            bookID: book.id,
+            throughChapterIndex: vm.currentChapterIndex
+        )
         let shouldShowEmptyEntriesForLoreHit = matched.isEmpty && !matchedLore.isEmpty
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             showHUD = false

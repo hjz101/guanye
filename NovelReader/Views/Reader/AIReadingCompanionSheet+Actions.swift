@@ -626,7 +626,8 @@ extension AICompanionChatWorkspaceView {
                                 category: draft.category,
                                 name: draft.name,
                                 summary: draft.summary,
-                                tierRank: draft.tierRank
+                                tierRank: draft.tierRank,
+                                firstSeenChapterIndex: chapterIndex
                             )
                         )
                     }
@@ -665,7 +666,7 @@ extension AICompanionChatWorkspaceView {
                         lastSeenChapterIndex: $0.lastSeenChapterIndex
                     )
                 }
-            let lore = WorldbuildingCodexStore.shared.entries(for: prequelID)
+            let lore = WorldbuildingCodexStore.shared.entries(for: prequelID, throughChapterIndex: ceiling)
             guard !digests.isEmpty || !chars.isEmpty || !lore.isEmpty else { return nil }
             return AIReadingContext.PrequelMemoryBlock(
                 bookTitle: prequel.title,

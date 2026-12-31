@@ -246,6 +246,7 @@ struct AICompanionMemoryDrawerView: View {
                         case .worldbuilding:
                             AICompanionWorldbuildingTabView(
                                 book: book,
+                                currentChapterIndex: currentChapterIndex,
                                 isExtractingCodex: isExtractingCodex,
                                 statusMessage: codexStatusMessage,
                                 palette: palette,
@@ -313,7 +314,10 @@ struct AICompanionMemoryDrawerView: View {
         let digestItems = digests.map {
             ObsidianBookExportPayload.PlotDigestItem(rangeLabel: $0.rangeLabel, summary: $0.summary)
         }
-        let codexItems = WorldbuildingCodexStore.shared.entries(for: bookID).map {
+        let codexItems = WorldbuildingCodexStore.shared.entries(
+            for: bookID,
+            throughChapterIndex: currentChapterIndex
+        ).map {
             ObsidianBookExportPayload.WorldbuildingItem(
                 categoryName: $0.category.displayName,
                 name: $0.name,

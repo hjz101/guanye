@@ -409,12 +409,14 @@ extension ReaderView {
             }
 
         case .worldbuildingCodex:
+            let readSoFar = viewModel?.aiReadContextText ?? ""
             WorldbuildingCodexSheet(
                 bookID: book.id,
                 bookTitle: book.title,
-                currentChapterText: viewModel?.currentChapterText ?? "",
+                currentChapterText: readSoFar,
                 book: book,
                 currentChapterIndex: viewModel?.currentChapterIndex ?? book.currentChapterIndex,
+                currentChapterVisibleText: viewModel != nil ? readSoFar : nil,
                 onJumpToChapter: { targetIdx, charOffset in
                     showHUD = false
                     if let vm = viewModel {
@@ -522,7 +524,8 @@ extension ReaderView {
             if let vm = viewModel {
                 CharacterRelationGraphSheet(
                     book: book,
-                    currentChapterIndex: vm.currentChapterIndex
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterVisibleText: vm.aiReadContextText
                 ) { targetChapterIdx, charOffset in
                     showHUD = false
                     Task {
@@ -539,7 +542,8 @@ extension ReaderView {
                     query: term,
                     book: book,
                     chapters: vm.chapters,
-                    currentChapterIndex: vm.currentChapterIndex
+                    currentChapterIndex: vm.currentChapterIndex,
+                    currentChapterVisibleText: vm.aiReadContextText
                 ) { targetChapterIndex, charOffset in
                     showHUD = false
                     Task {

@@ -181,7 +181,7 @@ enum ReadingRecapEngine {
 
         let codexHighlights = Array(
             codexEntries
-                .filter { $0.bookID == bookID }
+                .filter { $0.bookID == bookID && ($0.firstSeenChapterIndex ?? 0) <= ceiling }
                 .prefix(4)
                 .map { "\($0.name)：\($0.summary)" }
         )

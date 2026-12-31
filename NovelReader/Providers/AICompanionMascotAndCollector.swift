@@ -357,8 +357,25 @@ final class AICompanionAutoCollector {
     nonisolated static let maxCharsPerBatch = 11_000
     nonisolated static let maxCharsPerChapter = 2_400
 
+    private let companionStore: AIReadingCompanionStore
+    private let memoryStore: AICompanionMemoryStore
+    private let codexStore: WorldbuildingCodexStore
+    private let clueStore: ForeshadowingStore
+
     private(set) var statusByBook: [UUID: AICompanionBookCollectionStatus] = [:]
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
+
+    init(
+        companionStore: AIReadingCompanionStore = .shared,
+        memoryStore: AICompanionMemoryStore = .shared,
+        codexStore: WorldbuildingCodexStore = .shared,
+        clueStore: ForeshadowingStore = .shared
+    ) {
+        self.companionStore = companionStore
+        self.memoryStore = memoryStore
+        self.codexStore = codexStore
+        self.clueStore = clueStore
+    }
 
     func status(for bookID: UUID) -> AICompanionBookCollectionStatus {
         statusByBook[bookID] ?? AICompanionBookCollectionStatus()
@@ -435,6 +452,78 @@ final class AICompanionAutoCollector {
         return batches
     }
 
+    struct ReaderReadBoundaryOutcome: Equatable, Sendable {
+        let chapters: [AIReadingContext.ChapterExcerpt]
+        let isTargetPartiallyRead: Bool
+        let watermarkCeiling: Int?
+    }
+
+    /// Enforces the active Reader's visible reading boundary (`currentChapterReadText != nil`) so full cached/disk text
+    /// of `targetChapterIndex` never overrides the visible page/scroll boundary and partial chapters never advance
+    /// the persistent collection watermark past `targetChapterIndex - 1`.
+    nonisolated static func applyReaderReadBoundary(
+        loadedChapters: [AIReadingContext.ChapterExcerpt],
+        targetChapterIndex: Int,
+        targetChapterTitle: String,
+        currentChapterReadText: String?,
+        pendingLowerBound: Int
+    ) -> ReaderReadBoundaryOutcome {
+        guard let rawCurrentRead = currentChapterReadText else {
+            let ceiling = targetChapterIndex >= pendingLowerBound ? targetChapterIndex : nil
+            return ReaderReadBoundaryOutcome(
+                chapters: loadedChapters,
+                isTargetPartiallyRead: false,
+                watermarkCeiling: ceiling
+            )
+        }
+
+        let trimmedRead = rawCurrentRead.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullLoadedTarget = loadedChapters.first(where: { $0.index == targetChapterIndex })?.text
+        let normalizedFullBaseline: String? = fullLoadedTarget.map { rawFull in
+            let stripped = TextPaginator.stripDuplicateLeadingTitle(chapterTitle: targetChapterTitle, content: rawFull)
+            let joined = ChapterBodyText.paragraphs(in: stripped).map(\.text).joined(separator: "\n")
+            return joined.isEmpty ? rawFull.trimmingCharacters(in: .whitespacesAndNewlines) : joined
+        }
+
+        var adjusted = loadedChapters
+        let isPartiallyRead: Bool
+        if trimmedRead.isEmpty {
+            adjusted.removeAll { $0.index == targetChapterIndex }
+            isPartiallyRead = true
+        } else {
+            let excerpt = AIReadingContext.ChapterExcerpt(
+                index: targetChapterIndex,
+                title: targetChapterTitle,
+                text: trimmedRead
+            )
+            if let existingIdx = adjusted.firstIndex(where: { $0.index == targetChapterIndex }) {
+                adjusted[existingIdx] = excerpt
+            } else {
+                adjusted.append(excerpt)
+                adjusted.sort { $0.index < $1.index }
+            }
+            if let baseline = normalizedFullBaseline, !baseline.isEmpty {
+                isPartiallyRead = trimmedRead.count < baseline.count
+            } else {
+                isPartiallyRead = false
+            }
+        }
+
+        let ceiling: Int?
+        if isPartiallyRead {
+            let candidate = targetChapterIndex - 1
+            ceiling = (candidate >= pendingLowerBound && candidate >= 0) ? candidate : nil
+        } else {
+            ceiling = targetChapterIndex >= pendingLowerBound ? targetChapterIndex : nil
+        }
+
+        return ReaderReadBoundaryOutcome(
+            chapters: adjusted,
+            isTargetPartiallyRead: isPartiallyRead,
+            watermarkCeiling: ceiling
+        )
+    }
+
     /// Collects all uncollected chapters from `(previousWatermark + 1)` through `throughChapterIndex` (inclusive).
     /// When already up to date, emits `.upToDate` unless `forceRecollectCurrent == true`.
     func collect(
@@ -461,7 +550,7 @@ final class AICompanionAutoCollector {
         }
 
         let pendingRange: ClosedRange<Int>
-        if let uncovered = AICompanionMemoryStore.shared.pendingCollectionRange(for: bookID, throughChapterIndex: safeTarget) {
+        if let uncovered = memoryStore.pendingCollectionRange(for: bookID, throughChapterIndex: safeTarget) {
             pendingRange = uncovered
         } else if forceRecollectCurrent {
             pendingRange = safeTarget...safeTarget
@@ -495,7 +584,7 @@ final class AICompanionAutoCollector {
 
         let config: AICompanionRequestConfiguration
         do {
-            config = try AIReadingCompanionStore.shared.captureRequestConfiguration(tier: .fast)
+            config = try companionStore.captureRequestConfiguration(tier: .fast)
         } catch {
             statusByBook[bookID] = AICompanionBookCollectionStatus(
                 phase: .failed,
@@ -524,7 +613,7 @@ final class AICompanionAutoCollector {
             guard let self else { return }
             defer { self.activeTasks.removeValue(forKey: bookID) }
 
-            var loaded = await Task.detached(priority: .userInitiated) {
+            let diskLoaded = await Task.detached(priority: .userInitiated) {
                 AIReadingContext.loadReadableChaptersOffMain(
                     bookID: bookID,
                     sourceType: sourceType,
@@ -534,32 +623,25 @@ final class AICompanionAutoCollector {
                 .filter { $0.index >= pendingRange.lowerBound && $0.index <= pendingRange.upperBound }
             }.value
 
-            if loaded.isEmpty && !currentReadFallback.isEmpty {
-                loaded = [
-                    AIReadingContext.ChapterExcerpt(
-                        index: safeTarget,
-                        title: targetTitle,
-                        text: currentReadFallback
-                    )
-                ]
-            } else if !currentReadFallback.isEmpty,
-                      !loaded.contains(where: { $0.index == safeTarget }) {
-                loaded.append(
-                    AIReadingContext.ChapterExcerpt(
-                        index: safeTarget,
-                        title: targetTitle,
-                        text: currentReadFallback
-                    )
-                )
-            }
+            let boundary = Self.applyReaderReadBoundary(
+                loadedChapters: diskLoaded,
+                targetChapterIndex: safeTarget,
+                targetChapterTitle: targetTitle,
+                currentChapterReadText: currentChapterReadText,
+                pendingLowerBound: pendingRange.lowerBound
+            )
+            let loaded = boundary.chapters
 
             let batches = Self.buildBatches(chapters: loaded)
             guard !batches.isEmpty else {
+                let emptyMsg = (currentChapterReadText != nil && currentReadFallback.isEmpty)
+                    ? "当前章节尚未显示可收集正文，请先阅读后再收集"
+                    : "未找到已缓存章节正文，请先阅读或缓存章节"
                 self.statusByBook[bookID] = AICompanionBookCollectionStatus(
                     phase: .failed,
                     startChapterIndex: pendingRange.lowerBound,
                     targetChapterIndex: pendingRange.upperBound,
-                    message: "未找到已缓存章节正文，请先阅读或缓存章节"
+                    message: emptyMsg
                 )
                 return
             }
@@ -602,8 +684,8 @@ final class AICompanionAutoCollector {
                     throughChapterIndex: batch.endChapterIndex,
                     in: modelContext
                 )
-                let existingClues = ForeshadowingStore.shared.clues(for: bookID)
-                let existingCodex = WorldbuildingCodexStore.shared.entries(for: bookID)
+                let existingClues = self.clueStore.clues(for: bookID).filter { $0.chapterIndex <= batch.endChapterIndex }
+                let existingCodex = self.codexStore.entries(for: bookID, throughChapterIndex: batch.endChapterIndex)
 
                 let prompt = Self.buildUnifiedExtractionPrompt(
                     bookTitle: bookTitle,
@@ -614,7 +696,7 @@ final class AICompanionAutoCollector {
                 )
 
                 do {
-                    let reply = try await AIReadingCompanionStore.shared.askWithPrompt(
+                    let reply = try await self.companionStore.askWithPrompt(
                         systemPrompt: prompt.system,
                         userPrompt: prompt.user,
                         maxTokens: 1_800,
@@ -634,6 +716,8 @@ final class AICompanionAutoCollector {
                         bookID: bookID,
                         bookTitle: bookTitle,
                         batch: batch,
+                        isTargetPartiallyRead: boundary.isTargetPartiallyRead,
+                        safeTarget: safeTarget,
                         modelContext: modelContext
                     )
                     totalChars += batchDelta.characters
@@ -641,15 +725,21 @@ final class AICompanionAutoCollector {
                     totalCodex += batchDelta.codex
                     totalDigests += batchDelta.digests
 
-                    // Commit watermark per batch so partial progress survives cancellation or network errors.
-                    AICompanionMemoryStore.shared.recordCollectionWatermark(
-                        bookID: bookID,
-                        throughChapterIndex: batch.endChapterIndex,
-                        addedCharacters: batchDelta.characters,
-                        addedClues: batchDelta.clues,
-                        addedCodex: batchDelta.codex,
-                        addedDigests: batchDelta.digests
-                    )
+                    // Commit watermark per batch so partial progress survives cancellation or network errors,
+                    // never marking a partially-read current chapter as fully collected.
+                    let batchWatermarkTarget = boundary.isTargetPartiallyRead
+                        ? min(batch.endChapterIndex, safeTarget - 1)
+                        : batch.endChapterIndex
+                    if batchWatermarkTarget >= pendingRange.lowerBound && batchWatermarkTarget >= 0 {
+                        self.memoryStore.recordCollectionWatermark(
+                            bookID: bookID,
+                            throughChapterIndex: batchWatermarkTarget,
+                            addedCharacters: batchDelta.characters,
+                            addedClues: batchDelta.clues,
+                            addedCodex: batchDelta.codex,
+                            addedDigests: batchDelta.digests
+                        )
+                    }
                 } catch {
                     if Task.isCancelled { return }
                     let partialHint = idx > 0 ? "（已完成前 \(idx) 批）" : ""
@@ -671,15 +761,17 @@ final class AICompanionAutoCollector {
                 }
             }
 
-            // Ensure watermark covers the requested target chapter even if intermediate online chapters had no cache.
-            AICompanionMemoryStore.shared.recordCollectionWatermark(
-                bookID: bookID,
-                throughChapterIndex: pendingRange.upperBound,
-                addedCharacters: totalChars,
-                addedClues: totalClues,
-                addedCodex: totalCodex,
-                addedDigests: totalDigests
-            )
+            // Ensure watermark covers completed chapters up to `watermarkCeiling` without prematurely marking a partial target chapter done.
+            if let finalWatermarkTarget = boundary.watermarkCeiling {
+                self.memoryStore.recordCollectionWatermark(
+                    bookID: bookID,
+                    throughChapterIndex: finalWatermarkTarget,
+                    addedCharacters: totalChars,
+                    addedClues: totalClues,
+                    addedCodex: totalCodex,
+                    addedDigests: totalDigests
+                )
+            }
 
             // Opt-in auto portrait generation for newly collected characters (off by default to protect API quota).
             if totalChars > 0 && CharacterAvatarStore.shared.autoGenerateOnCollect {
@@ -697,6 +789,17 @@ final class AICompanionAutoCollector {
                 )
             }
 
+            let completionMessage: String
+            if boundary.isTargetPartiallyRead {
+                if currentReadFallback.isEmpty, let ceiling = boundary.watermarkCeiling {
+                    completionMessage = "已收录至第 \(ceiling + 1) 章"
+                } else {
+                    completionMessage = "已收录至第 \(safeTarget + 1) 章当前已读页"
+                }
+            } else {
+                completionMessage = "已收录至第 \(pendingRange.upperBound + 1) 章"
+            }
+
             self.statusByBook[bookID] = AICompanionBookCollectionStatus(
                 phase: .completed,
                 startChapterIndex: pendingRange.lowerBound,
@@ -710,7 +813,7 @@ final class AICompanionAutoCollector {
                 addedClues: totalClues,
                 addedCodex: totalCodex,
                 addedDigests: totalDigests,
-                message: "已收录至第 \(pendingRange.upperBound + 1) 章",
+                message: completionMessage,
                 isSilent: silent
             )
             let doneMascot = AICompanionMascotStore.shared.activeDisplayName
@@ -718,7 +821,7 @@ final class AICompanionAutoCollector {
             GuanyeLiveActivityManager.shared.startOrUpdate(
                 kind: .aiCollect,
                 title: "\(doneMascot) · \(liveDoneBookTitle)",
-                subtitle: "已收录至第 \(pendingRange.upperBound + 1) 章（+\(totalChars)人 +\(totalClues)伏笔）",
+                subtitle: "\(completionMessage)（+\(totalChars)人 +\(totalClues)伏笔）",
                 progress: 1.0,
                 statusBadge: "完成",
                 isCompleted: true
@@ -731,6 +834,8 @@ final class AICompanionAutoCollector {
         bookID: UUID,
         bookTitle: String,
         batch: AICompanionCollectionBatch,
+        isTargetPartiallyRead: Bool,
+        safeTarget: Int,
         modelContext: ModelContext
     ) -> (characters: Int, clues: Int, codex: Int, digests: Int) {
         var addedChars = 0
@@ -750,7 +855,7 @@ final class AICompanionAutoCollector {
 
         var addedClues = 0
         if !parsed.clues.isEmpty {
-            let existing = ForeshadowingStore.shared.clues(for: bookID)
+            let existing = clueStore.clues(for: bookID)
             let chapterTitle = batch.chapters.last?.title ?? "第 \(batch.endChapterIndex + 1) 章"
             for draft in parsed.clues {
                 let norm = draft.note.lowercased()
@@ -759,7 +864,7 @@ final class AICompanionAutoCollector {
                     return old == norm || old.contains(norm) || norm.contains(old)
                 }
                 guard !duplicated else { continue }
-                ForeshadowingStore.shared.addClue(
+                clueStore.addClue(
                     bookID: bookID,
                     bookTitle: bookTitle,
                     chapterIndex: batch.endChapterIndex,
@@ -774,29 +879,38 @@ final class AICompanionAutoCollector {
 
         var addedCodex = 0
         if !parsed.worldbuilding.isEmpty {
-            let beforeCount = WorldbuildingCodexStore.shared.entries(for: bookID).count
+            let beforeCount = codexStore.entries(for: bookID).count
             for draft in parsed.worldbuilding {
-                WorldbuildingCodexStore.shared.add(
+                codexStore.add(
                     WorldbuildingEntry(
                         bookID: bookID,
                         category: draft.category,
                         name: draft.name,
                         summary: draft.summary,
-                        tierRank: draft.tierRank
+                        tierRank: draft.tierRank,
+                        firstSeenChapterIndex: batch.endChapterIndex
                     )
                 )
             }
-            addedCodex = max(0, WorldbuildingCodexStore.shared.entries(for: bookID).count - beforeCount)
+            addedCodex = max(0, codexStore.entries(for: bookID).count - beforeCount)
         }
 
         var addedDigests = 0
         if !parsed.summary.isEmpty {
-            if AICompanionMemoryStore.shared.upsertPlotDigest(
+            let digestEnd: Int?
+            if isTargetPartiallyRead && batch.endChapterIndex >= safeTarget {
+                let capped = safeTarget - 1
+                digestEnd = (capped >= batch.startChapterIndex && capped >= 0) ? capped : nil
+            } else {
+                digestEnd = batch.endChapterIndex
+            }
+            if let digestEnd,
+               memoryStore.upsertPlotDigest(
                 bookID: bookID,
                 startChapterIndex: batch.startChapterIndex,
-                endChapterIndex: batch.endChapterIndex,
+                endChapterIndex: digestEnd,
                 summary: parsed.summary
-            ) != nil {
+               ) != nil {
                 addedDigests = 1
             }
         }

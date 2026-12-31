@@ -213,6 +213,7 @@ struct AICompanionForeshadowingTabView: View {
 /// Level-2 tab inside `AICompanionMemoryDrawerView` for Worldbuilding Codex entries (synced with `WorldbuildingCodexStore`).
 struct AICompanionWorldbuildingTabView: View {
     let book: Book
+    var currentChapterIndex: Int? = nil
     let isExtractingCodex: Bool
     let statusMessage: String?
     let palette: AppSkinPalette
@@ -223,7 +224,7 @@ struct AICompanionWorldbuildingTabView: View {
     @State private var selectedCategory: WorldbuildingCategory? = nil
 
     private var allBookEntries: [WorldbuildingEntry] {
-        codexStore.entries(for: book.id)
+        codexStore.entries(for: book.id, throughChapterIndex: currentChapterIndex)
     }
 
     private var genre: BookWorldbuildingGenre {
@@ -231,7 +232,7 @@ struct AICompanionWorldbuildingTabView: View {
     }
 
     private var entries: [WorldbuildingEntry] {
-        codexStore.entries(for: book.id, category: selectedCategory)
+        codexStore.entries(for: book.id, category: selectedCategory, throughChapterIndex: currentChapterIndex)
     }
 
     var body: some View {

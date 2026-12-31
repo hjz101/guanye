@@ -11,6 +11,7 @@ struct CharacterArcTimelineSheet: View {
     let entityName: String
     let aliases: [String]
     let currentChapterIndex: Int
+    var currentChapterVisibleText: String? = nil
     let onJumpToChapter: (Int, Int) -> Void
 
     @State private var includeFutureChapters = false
@@ -132,6 +133,12 @@ struct CharacterArcTimelineSheet: View {
         inputs.reserveCapacity(sorted.count)
         for (pos, ch) in sorted.enumerated() {
             if let limit, pos > limit { continue }
+            if !includeFutureChapters, pos == currentChapterIndex, let visibleText = currentChapterVisibleText {
+                if !visibleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    inputs.append(.init(index: pos, title: ch.title, text: visibleText))
+                }
+                continue
+            }
             if let cached = ch.cachedContent, !cached.isEmpty {
                 inputs.append(.init(index: pos, title: ch.title, text: cached))
             } else if sourceType == .localTXT {

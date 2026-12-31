@@ -3,7 +3,7 @@ import Foundation
 /// Builds spoiler-safe model context from the visible reading boundary, long-term book memory
 /// (characters, rolling plot digests, reader notes), and on-device historical recall (RAG).
 enum AIReadingContext {
-    struct ChapterExcerpt: Sendable {
+    struct ChapterExcerpt: Equatable, Sendable {
         let index: Int
         let title: String
         let text: String
@@ -98,7 +98,8 @@ enum AIReadingContext {
         text.enumerateAttributes(in: NSRange(location: 0, length: end)) { attributes, range, _ in
             guard attributes[.novelParagraphIndex] != nil,
                   attributes[.novelChapterTitleLine] == nil,
-                  attributes[.novelCommentAnchorID] == nil else { return }
+                  attributes[.novelCommentAnchorID] == nil,
+                  attributes[.novelCommentBubbleKind] == nil else { return }
             result += string.substring(with: range)
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -208,6 +209,7 @@ enum AIReadingContext {
         let safeCharacters = characters.filter { $0.firstSeenChapterIndex <= currentChapterIndex }
         let safeDigests = digests.filter { $0.endChapterIndex <= currentChapterIndex && !$0.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let safeNotes = notes.filter { $0.chapterIndex >= 0 && $0.chapterIndex <= currentChapterIndex && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let safeWorldbuilding = worldbuilding.filter { ($0.firstSeenChapterIndex ?? 0) <= currentChapterIndex }
         let safeClues = pendingClues.filter { $0.chapterIndex >= 0 && $0.chapterIndex <= currentChapterIndex && $0.status == .pending }
 
         var sections: [String] = []
@@ -279,18 +281,18 @@ enum AIReadingContext {
         }
 
         // L2c. Worldbuilding codex entries (BM25 + mention priority when query is given)
-        if !worldbuilding.isEmpty {
+        if !safeWorldbuilding.isEmpty {
             let queryAndCurrent = userQuery + "\n" + currentReadText
             let trimmedForRank = userQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             let codexBM25: [Double]
             if !trimmedForRank.isEmpty {
                 let qTokens = LocalSemanticSearchEngine.tokenize(trimmedForRank)
-                let docs = worldbuilding.map { LocalSemanticSearchEngine.tokenize("\($0.name) \($0.summary)") }
+                let docs = safeWorldbuilding.map { LocalSemanticSearchEngine.tokenize("\($0.name) \($0.summary)") }
                 codexBM25 = LocalSemanticSearchEngine.bm25Scores(queryTokens: qTokens, documents: docs)
             } else {
-                codexBM25 = Array(repeating: 0, count: worldbuilding.count)
+                codexBM25 = Array(repeating: 0, count: safeWorldbuilding.count)
             }
-            let ranked = worldbuilding.enumerated().sorted { lhs, rhs in
+            let ranked = safeWorldbuilding.enumerated().sorted { lhs, rhs in
                 let lScore = codexBM25[lhs.offset] + (queryAndCurrent.contains(lhs.element.name) ? 3.0 : 0.0)
                 let rScore = codexBM25[rhs.offset] + (queryAndCurrent.contains(rhs.element.name) ? 3.0 : 0.0)
                 if abs(lScore - rScore) > 0.01 { return lScore > rScore }

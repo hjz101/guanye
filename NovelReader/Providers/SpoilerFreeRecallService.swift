@@ -47,7 +47,8 @@ enum SpoilerFreeRecallService {
         bookDescriptor: BookDescriptor,
         chapters: [ChapterInput],
         scriptMode: ChineseScriptMode = .original,
-        maxHits: Int = 20
+        maxHits: Int = 20,
+        currentChapterVisibleText: String? = nil
     ) async -> SpoilerFreeRecallResult {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let clampedCeiling = max(0, ceilingChapterIndex)
@@ -78,7 +79,10 @@ enum SpoilerFreeRecallService {
             for entry in eligible {
                 if Task.isCancelled { break }
                 let rawBody: String?
-                if let cached = entry.cachedContent, !cached.isEmpty {
+                if entry.position == clampedCeiling, let visibleText = currentChapterVisibleText {
+                    let trimmedVisible = visibleText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    rawBody = trimmedVisible.isEmpty ? nil : visibleText
+                } else if let cached = entry.cachedContent, !cached.isEmpty {
                     rawBody = cached
                 } else if bookDescriptor.sourceType == .localTXT {
                     rawBody = try? await txtProvider.fetchContent(for: bookDescriptor, chapter: entry.meta)

@@ -100,7 +100,7 @@ extension InteractiveReaderPageContainerController {
         // spacing summon the HUD in 0ms instead of waiting ~280ms for double-tap timeout.
         if let currentVC {
             let pointInPage = currentVC.view.convert(location, from: view)
-            return currentVC.characterIndex(at: pointInPage) != nil
+            return currentVC.selectableCharacterIndex(at: pointInPage) != nil
         }
         return true
     }
@@ -133,13 +133,9 @@ extension InteractiveReaderPageContainerController {
               let currentVC, let onSelectText = state.onSelectText else { return }
         let location = gesture.location(in: tapView)
         let pointInPage = currentVC.view.convert(location, from: tapView)
-        guard let index = currentVC.characterIndex(at: pointInPage) else { return }
-        let pageText = currentVC.selectionText
-        let range = ReaderTextSelectionResolver.wordRange(at: index, in: pageText)
-        let selected = ReaderTextSelectionResolver.selectedText(in: pageText, range: range)
-        guard !selected.isEmpty else { return }
+        guard let payload = currentVC.cleanSelectionPayload(at: pointInPage) else { return }
         AppHaptics.light()
-        onSelectText(selected, pageText, range)
+        onSelectText(payload.selected, payload.pageText, payload.range)
     }
 
     @objc func handleTap(_ gesture: UITapGestureRecognizer) {

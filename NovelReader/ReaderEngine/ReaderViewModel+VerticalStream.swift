@@ -21,7 +21,7 @@ extension ReaderViewModel {
 
     var isInVerticalTailSegment: Bool {
         settings.effectivePageTurnMode(for: book.id) == .vertical
-            && verticalHeadSegment?.chapterIndex != currentChapterIndex
+            && fullAttributedTextChapterIndex != currentChapterIndex
     }
 
     var lastLoadedVerticalChapterIndex: Int {
@@ -86,7 +86,7 @@ extension ReaderViewModel {
     /// Returns a cached `NSAttributedString` built with the exact same `TextPaginator` pipeline as head chapters
     /// so offsets saved from continuous vertical tail segments match `loadChapter(at:targetCharOffset:)` 1:1.
     func renderedAttributedText(for segment: VerticalScrollChapterSegment) -> NSAttributedString {
-        if segment.chapterIndex == verticalHeadSegment?.chapterIndex, fullAttributedText.length > 0 {
+        if segment.chapterIndex == fullAttributedTextChapterIndex, fullAttributedText.length > 0 {
             return fullAttributedText
         }
         if let cached = activeTailAttributedCache,
@@ -121,7 +121,7 @@ extension ReaderViewModel {
         let cachedAttributed: NSAttributedString?
         if allowBuildIfMissing {
             cachedAttributed = renderedAttributedText(for: segment)
-        } else if segment.chapterIndex == verticalHeadSegment?.chapterIndex, fullAttributedText.length > 0 {
+        } else if segment.chapterIndex == fullAttributedTextChapterIndex, fullAttributedText.length > 0 {
             cachedAttributed = fullAttributedText
         } else if let cached = activeTailAttributedCache,
                   cached.chapterIndex == segment.chapterIndex,
@@ -504,10 +504,7 @@ extension ReaderViewModel {
                 renderToken: UUID()
             )
             verticalTailSegments.append(segment)
-            if verticalTailSegments.count > Self.maxVerticalTailSegments {
-                let excess = verticalTailSegments.count - Self.maxVerticalTailSegments
-                verticalTailSegments.removeFirst(excess)
-            }
+            trimExcessVerticalTailSegmentsIfNeeded()
             verticalNextLoadState = .idle
             schedulePreloadAndAdjacentPages(around: nextIndex)
             scheduleRemoteChapterCommentPrefetch(
@@ -525,9 +522,35 @@ extension ReaderViewModel {
         }
     }
 
+    /// Shifts the mounted vertical stream contiguously when `verticalTailSegments` exceeds `maxVerticalTailSegments`,
+    /// promoting the last removed prefix segment to `verticalHeadSegment` so `[ch1] + [ch2, ch3..ch8]` trims
+    /// contiguously to `[ch2] + [ch3..ch8]` instead of dropping `ch2` between `ch1` and `ch3`.
+    func trimExcessVerticalTailSegmentsIfNeeded() {
+        guard verticalTailSegments.count > Self.maxVerticalTailSegments else { return }
+        let excess = verticalTailSegments.count - Self.maxVerticalTailSegments
+        var droppedChapterIndices: [Int] = []
+        if let oldHead = verticalHeadSegment {
+            droppedChapterIndices.append(oldHead.chapterIndex)
+        }
+        if excess > 1 {
+            droppedChapterIndices.append(contentsOf: verticalTailSegments.prefix(excess - 1).map(\.chapterIndex))
+        }
+        let promotedHead = verticalTailSegments[excess - 1]
+        verticalHeadSegment = promotedHead
+        verticalTailSegments.removeFirst(excess)
+
+        for droppedIdx in droppedChapterIndices {
+            visibleAIParagraphsByChapter.removeValue(forKey: droppedIdx)
+            lastVerticalPositionByChapter.removeValue(forKey: droppedIdx)
+            if activeTailAttributedCache?.chapterIndex == droppedIdx {
+                activeTailAttributedCache = nil
+            }
+        }
+    }
+
     /// Synchronizes active chapter metadata and reading progress as the user scrolls naturally
     /// across chapter boundaries in continuous vertical scroll mode, without resetting the ScrollView.
-    func activateScrolledVerticalChapter(to chapterIndex: Int) {
+    func activateScrolledVerticalChapter(to chapterIndex: Int, initialParagraphIndex: Int? = nil) {
         guard settings.effectivePageTurnMode(for: book.id) == .vertical,
               !isPrivacyLocked,
               chapters.indices.contains(chapterIndex),
@@ -535,6 +558,30 @@ extension ReaderViewModel {
 
         guard let segment = verticalStreamChapters.first(where: { $0.chapterIndex == chapterIndex }) else {
             return
+        }
+
+        // Preserve outgoing chapter's spoiler-safe read paragraphs and last reading offset so minor
+        // oscillations across a chapter boundary never erase read context or reset chapter N to offset 0.
+        visibleAIParagraphsByChapter[currentChapterIndex] = visibleAIParagraphs
+        lastVerticalPositionByChapter[currentChapterIndex] = (
+            paragraphIndex: currentVerticalParagraphIndex,
+            charOffset: currentCharOffset
+        )
+
+        let resolvedParagraphIndex: Int
+        let resolvedCharOffset: Int
+        if let initialParagraphIndex {
+            let clamped = segment.paragraphs.isEmpty
+                ? 0
+                : min(max(0, initialParagraphIndex), segment.paragraphs.count - 1)
+            resolvedParagraphIndex = clamped
+            resolvedCharOffset = renderedUTF16Offset(forParagraphIndex: clamped, in: segment)
+        } else if let saved = lastVerticalPositionByChapter[chapterIndex] {
+            resolvedParagraphIndex = saved.paragraphIndex
+            resolvedCharOffset = saved.charOffset
+        } else {
+            resolvedParagraphIndex = 0
+            resolvedCharOffset = 0
         }
 
         currentChapterIndex = chapterIndex
@@ -548,9 +595,10 @@ extension ReaderViewModel {
         currentChapterLocalNotes = segment.localNotes
         paragraphHighlights = segment.highlights
         renderToken = segment.renderToken
-        visibleAIParagraphs.removeAll()
-        currentVerticalParagraphIndex = 0
-        currentCharOffset = 0
+        visibleAIParagraphs = visibleAIParagraphsByChapter[chapterIndex] ?? [:]
+        currentVerticalParagraphIndex = resolvedParagraphIndex
+        currentCharOffset = resolvedCharOffset
+        lastVerticalPositionByChapter[chapterIndex] = (resolvedParagraphIndex, resolvedCharOffset)
         activeTailAttributedCache = nil
         // Immediately discard any throttled pending save belonging to the previous chapter so neither
         // the 1.2s debounce timer nor exiting the reader can overwrite this newly entered chapter,

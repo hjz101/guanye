@@ -935,6 +935,36 @@ final class ReaderPageContentViewController: UIViewController {
     /// Plain-text copy of the rendered page, matching the UTF-16 indices `characterIndex` returns.
     var selectionText: String { pageAttributedText.string }
 
+    /// Hit-tests a selectable body-text UTF-16 index under `pointInView`, ignoring inline comment badges,
+    /// god/hot comments, and chapter comment bars.
+    func selectableCharacterIndex(at pointInView: CGPoint) -> Int? {
+        guard let rawIndex = characterIndex(at: pointInView),
+              rawIndex >= 0,
+              rawIndex < pageAttributedText.length else {
+            return nil
+        }
+        let attrs = pageAttributedText.attributes(at: rawIndex, effectiveRange: nil)
+        guard !ReaderTextSelectionResolver.isCommentAttributes(attrs) else {
+            return nil
+        }
+        return rawIndex
+    }
+
+    /// Resolves a double-tap word selection against the comment-stripped page text so inline comment counts
+    /// (`" ✦15"`) and spoiler reader comments are never selected or leaked into AI prompts.
+    func cleanSelectionPayload(at pointInView: CGPoint) -> (selected: String, pageText: String, range: ReaderTextSelection)? {
+        guard let rawIndex = selectableCharacterIndex(at: pointInView) else { return nil }
+        let stripped = ReaderTextSelectionResolver.stripCommentRuns(
+            from: pageAttributedText,
+            mappingUTF16Offset: rawIndex
+        )
+        guard let cleanIndex = stripped.mappedIndex, !stripped.text.isEmpty else { return nil }
+        let range = ReaderTextSelectionResolver.wordRange(at: cleanIndex, in: stripped.text)
+        let selected = ReaderTextSelectionResolver.selectedText(in: stripped.text, range: range)
+        guard !selected.isEmpty else { return nil }
+        return (selected, stripped.text, range)
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshRenderedPageIfNeeded()

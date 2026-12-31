@@ -520,6 +520,7 @@ extension ReaderViewModel {
                chapters[currentChapterIndex].byteOffset == renderedMeta.byteOffset,
                chapters[currentChapterIndex].byteLength == renderedMeta.byteLength {
                 renderedChapterIndex = currentChapterIndex
+                fullAttributedTextChapterIndex = currentChapterIndex
                 let state = localNotesAndComments(chapterIndex: currentChapterIndex, baseComments: baseChapterComments)
                 currentChapterLocalNotes = state.notes
                 paragraphHighlights = state.highlights
@@ -529,12 +530,15 @@ extension ReaderViewModel {
                 schedulePreloadAndAdjacentPages(around: currentChapterIndex)
             } else {
                 renderedChapterIndex = nil
+                fullAttributedTextChapterIndex = nil
                 currentPageIndex = 0
                 fullAttributedText = NSAttributedString()
                 pageSlices = []
                 currentChapterText = ""
                 rawChapterText = ""
                 visibleAIParagraphs.removeAll()
+                visibleAIParagraphsByChapter.removeAll()
+                lastVerticalPositionByChapter.removeAll()
                 renderToken = UUID()
                 if renderedID != nil || reloadUnrenderedChapter {
                     await loadChapter(at: currentChapterIndex, targetCharOffset: currentCharOffset)

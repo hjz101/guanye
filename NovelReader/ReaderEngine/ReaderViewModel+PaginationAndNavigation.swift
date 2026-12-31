@@ -179,6 +179,7 @@ extension ReaderViewModel {
         }
         activeTypographyConfig = config
         fullAttributedText = attr
+        fullAttributedTextChapterIndex = currentChapterIndex
         if settings.effectivePageTurnMode(for: book.id) == .vertical {
             let bilingualMode = ChapterBilingualStore.shared.mode
             let bilingualTranslations = ChapterBilingualStore.shared.translations(for: book.id, chapterText: currentChapterText)
@@ -212,7 +213,7 @@ extension ReaderViewModel {
         }
         AppDiagnosticLog.shared.debug(
             .reader,
-            "重排完成 mode=\(settings.effectivePageTurnMode.rawValue) size=\(Int(effectiveSize.width))x\(Int(effectiveSize.height)) pages=\(slices.count) page=\(currentPageIndex)"
+            "重排完成 mode=\(settings.effectivePageTurnMode(for: book.id).rawValue) size=\(Int(effectiveSize.width))x\(Int(effectiveSize.height)) pages=\(slices.count) page=\(currentPageIndex)"
         )
     }
 
@@ -336,6 +337,7 @@ extension ReaderViewModel {
             guard let segment = activeSegment else { return }
             currentVerticalParagraphIndex = paragraphIndex
             let newOffset = renderedUTF16Offset(forParagraphIndex: paragraphIndex, in: segment)
+            lastVerticalPositionByChapter[currentChapterIndex] = (paragraphIndex, newOffset)
             guard newOffset != currentCharOffset else { return }
             currentCharOffset = newOffset
             ReadingPaceEstimator.shared.recordPageAdvance(toCharOffset: currentCharOffset)
@@ -351,6 +353,7 @@ extension ReaderViewModel {
         currentVerticalParagraphIndex = paragraphIndex
         if let segment = activeSegment {
             let newOffset = renderedUTF16Offset(forParagraphIndex: paragraphIndex, in: segment)
+            lastVerticalPositionByChapter[currentChapterIndex] = (paragraphIndex, newOffset)
             if let page = pageIndex(containingParagraph: paragraphIndex), page != currentPageIndex {
                 currentPageIndex = page
             }
@@ -483,12 +486,21 @@ extension ReaderViewModel {
         }
     }
 
-    func markAIParagraphVisible(_ index: Int, text: String) {
+    func markAIParagraphVisible(_ index: Int, text: String, chapterIndex: Int? = nil) {
+        let targetChapter = chapterIndex ?? currentChapterIndex
+        if targetChapter != currentChapterIndex {
+            guard let segment = verticalStreamChapters.first(where: { $0.chapterIndex == targetChapter }),
+                  segment.paragraphs.indices.contains(index),
+                  segment.paragraphs[index].rawText == text else { return }
+            visibleAIParagraphsByChapter[targetChapter, default: [:]][index] = text
+            return
+        }
         if visibleAIParagraphs[index] == text { return }
         let paragraphs = cleanedParagraphs
         guard renderedChapterIndex == currentChapterIndex, paragraphs.indices.contains(index),
               paragraphs[index] == text else { return }
         visibleAIParagraphs[index] = text
+        visibleAIParagraphsByChapter[targetChapter, default: [:]][index] = text
     }
 
     func turnPageForward() async {

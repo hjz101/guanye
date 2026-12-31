@@ -120,7 +120,7 @@ struct BookAIArchiveDetailView: View {
     }
 
     private var bookCodex: [WorldbuildingEntry] {
-        codexStore.entries(for: book.id)
+        codexStore.entries(for: book.id, throughChapterIndex: max(0, spoilerCeilingIndex))
     }
 
     private var bookDigests: [AICompanionPlotDigest] {

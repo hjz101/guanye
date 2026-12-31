@@ -92,7 +92,13 @@ struct ReaderParagraphEntityChipsStrip: View {
                 if ch.name.count >= 2 && trimmed.contains(ch.name) { return true }
                 return ch.aliasList.contains { $0.count >= 2 && trimmed.contains($0) }
             }.prefix(5))
-            matchedLore = Array(WorldbuildingCodexStore.shared.matchingEntries(in: trimmed, bookID: bookID).prefix(4))
+            matchedLore = Array(
+                WorldbuildingCodexStore.shared.matchingEntries(
+                    in: trimmed,
+                    bookID: bookID,
+                    throughChapterIndex: currentChapterIndex
+                ).prefix(4)
+            )
         }
     }
 }

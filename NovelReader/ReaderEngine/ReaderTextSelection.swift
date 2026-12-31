@@ -87,4 +87,114 @@ enum ReaderTextSelectionResolver {
         let after = selectedText(in: text, range: ReaderTextSelection(start: safe.end, end: upper))
         return "\(before)【选中：\(selected)】\(after)"
     }
+
+    /// Returns true when an attributed run belongs to an inline paragraph comment badge,
+    /// embedded hot/god comment, or chapter comment bar that must never enter selection or AI prompts.
+    static func isCommentAttributes(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
+        attributes[.novelCommentAnchorID] != nil
+            || attributes[.novelCommentBubbleKind] != nil
+            || attributes[.novelCommentBubblePayload] != nil
+    }
+
+    /// Strips all embedded comment runs (`.novelCommentAnchorID` / `.novelCommentBubbleKind`) from an
+    /// attributed page string and maps a UTF-16 `NSRange` onto the stripped plain string.
+    static func stripCommentRuns(
+        from attributedText: NSAttributedString,
+        mapping rawRange: NSRange
+    ) -> (text: String, range: NSRange) {
+        let totalLength = attributedText.length
+        guard totalLength > 0 else {
+            return ("", NSRange(location: 0, length: 0))
+        }
+        let rawStart = min(max(0, rawRange.location), totalLength)
+        let rawSpan = max(0, rawRange.length)
+        let rawEnd = min(max(rawStart, rawStart + rawSpan), totalLength)
+        let nsString = attributedText.string as NSString
+
+        var cleanText = ""
+        cleanText.reserveCapacity(totalLength)
+        var mappedStart = 0
+        var mappedEnd = 0
+
+        attributedText.enumerateAttributes(
+            in: NSRange(location: 0, length: totalLength),
+            options: []
+        ) { attributes, runRange, _ in
+            guard runRange.length > 0, !isCommentAttributes(attributes) else { return }
+            let runStart = runRange.location
+            let runEnd = runRange.location + runRange.length
+            mappedStart += max(0, min(runEnd, rawStart) - runStart)
+            mappedEnd += max(0, min(runEnd, rawEnd) - runStart)
+            cleanText.append(nsString.substring(with: runRange))
+        }
+
+        return (
+            cleanText,
+            NSRange(location: mappedStart, length: max(0, mappedEnd - mappedStart))
+        )
+    }
+
+    /// Strips all embedded comment runs and maps a `ReaderTextSelection` onto the stripped plain string.
+    static func stripCommentRuns(
+        from attributedText: NSAttributedString,
+        mapping rawSelection: ReaderTextSelection
+    ) -> (text: String, range: ReaderTextSelection) {
+        let rawNSRange = NSRange(
+            location: max(0, rawSelection.start),
+            length: max(0, rawSelection.end - max(0, rawSelection.start))
+        )
+        let stripped = stripCommentRuns(from: attributedText, mapping: rawNSRange)
+        return (
+            stripped.text,
+            ReaderTextSelection(
+                start: stripped.range.location,
+                end: stripped.range.location + stripped.range.length
+            )
+        )
+    }
+
+    /// Strips all embedded comment runs and maps a hit-tested UTF-16 character index onto the stripped string.
+    /// Returns `mappedIndex == nil` when `rawIndex` falls inside an embedded comment badge or hot/chapter comment.
+    static func stripCommentRuns(
+        from attributedText: NSAttributedString,
+        mappingUTF16Offset rawIndex: Int
+    ) -> (text: String, mappedIndex: Int?) {
+        let totalLength = attributedText.length
+        guard totalLength > 0 else { return ("", nil) }
+        let nsString = attributedText.string as NSString
+
+        var cleanText = ""
+        cleanText.reserveCapacity(totalLength)
+        var cleanOffset = 0
+        var mappedIndex: Int?
+
+        attributedText.enumerateAttributes(
+            in: NSRange(location: 0, length: totalLength),
+            options: []
+        ) { attributes, runRange, _ in
+            guard runRange.length > 0 else { return }
+            let runStart = runRange.location
+            let runEnd = runRange.location + runRange.length
+            if isCommentAttributes(attributes) {
+                return
+            }
+            if rawIndex >= runStart && rawIndex < runEnd {
+                mappedIndex = cleanOffset + (rawIndex - runStart)
+            }
+            cleanText.append(nsString.substring(with: runRange))
+            cleanOffset += runRange.length
+        }
+
+        return (cleanText, mappedIndex)
+    }
+
+    /// Builds a comment-free surrounding excerpt around a raw UTF-16 selection on a rendered attributed page.
+    static func context(
+        in attributedText: NSAttributedString,
+        around rawRange: ReaderTextSelection,
+        radius: Int = 60
+    ) -> String {
+        let stripped = stripCommentRuns(from: attributedText, mapping: rawRange)
+        return context(in: stripped.text, around: stripped.range, radius: radius)
+    }
 }

@@ -324,6 +324,7 @@ extension ReaderView {
                 }
 
                 // Optional swipe-up gesture to exit reading (with tactile threshold preview pill)
+                let swipeExitTurnMode = settings.effectivePageTurnMode(for: book.id)
                 ReaderSwipeUpExitHostView(
                     isEnabled: settings.swipeUpToExitEnabled
                         && !showHUD
@@ -334,8 +335,8 @@ extension ReaderView {
                         && inlineAIQuery == nil
                         && characterLookupRequest == nil
                         && inlineTranslationText == nil,
-                    restrictToBottomZone: settings.pageTurnMode == .vertical
-                        || settings.pageTurnMode.isVerticalPaged,
+                    restrictToBottomZone: swipeExitTurnMode == .vertical
+                        || swipeExitTurnMode.isVerticalPaged,
                     palette: palette
                 ) {
                     if !book.isInBookshelf {

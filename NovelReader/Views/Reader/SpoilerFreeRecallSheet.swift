@@ -15,6 +15,7 @@ struct SpoilerFreeRecallSheet: View {
     let book: Book
     let chapters: [Chapter]
     let currentChapterIndex: Int
+    var currentChapterVisibleText: String? = nil
     let onJumpToChapter: (Int, Int) -> Void
 
     @State private var result: SpoilerFreeRecallResult? = nil
@@ -296,7 +297,8 @@ struct SpoilerFreeRecallSheet: View {
             ceilingChapterIndex: currentChapterIndex,
             bookDescriptor: BookDescriptor(book: book),
             chapters: inputs,
-            scriptMode: settings.chineseScriptMode(for: book.id)
+            scriptMode: settings.chineseScriptMode(for: book.id),
+            currentChapterVisibleText: currentChapterVisibleText
         )
     }
 }

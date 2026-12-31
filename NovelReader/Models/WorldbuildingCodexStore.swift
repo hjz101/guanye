@@ -158,6 +158,7 @@ struct WorldbuildingEntry: Identifiable, Codable, Equatable, Sendable {
     var summary: String
     /// Used for `.realm` entries to render power-level ladder order (1 = lowest, higher = stronger).
     var tierRank: Int?
+    var firstSeenChapterIndex: Int?
     var createdAt: Date
 
     init(
@@ -167,6 +168,7 @@ struct WorldbuildingEntry: Identifiable, Codable, Equatable, Sendable {
         name: String,
         summary: String,
         tierRank: Int? = nil,
+        firstSeenChapterIndex: Int? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -175,6 +177,7 @@ struct WorldbuildingEntry: Identifiable, Codable, Equatable, Sendable {
         self.name = name
         self.summary = summary
         self.tierRank = tierRank
+        self.firstSeenChapterIndex = firstSeenChapterIndex
         self.createdAt = createdAt
     }
 }
@@ -272,9 +275,20 @@ final class WorldbuildingCodexStore {
         load()
     }
 
-    func entries(for bookID: UUID, category: WorldbuildingCategory? = nil) -> [WorldbuildingEntry] {
+    func entries(
+        for bookID: UUID,
+        category: WorldbuildingCategory? = nil,
+        throughChapterIndex: Int? = nil
+    ) -> [WorldbuildingEntry] {
         let filtered = allEntries.filter { entry in
-            entry.bookID == bookID && (category == nil || entry.category == category)
+            guard entry.bookID == bookID,
+                  (category == nil || entry.category == category) else {
+                return false
+            }
+            if let ceiling = throughChapterIndex {
+                return (entry.firstSeenChapterIndex ?? 0) <= ceiling
+            }
+            return true
         }
         return filtered.sorted { lhs, rhs in
             if lhs.category == .realm && rhs.category == .realm {
@@ -286,10 +300,14 @@ final class WorldbuildingCodexStore {
         }
     }
 
-    func matchingEntries(in text: String, bookID: UUID) -> [WorldbuildingEntry] {
+    func matchingEntries(
+        in text: String,
+        bookID: UUID,
+        throughChapterIndex: Int? = nil
+    ) -> [WorldbuildingEntry] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        return entries(for: bookID).filter { entry in
+        return entries(for: bookID, throughChapterIndex: throughChapterIndex).filter { entry in
             trimmed.contains(entry.name) || entry.name.contains(trimmed)
         }
     }
@@ -297,8 +315,17 @@ final class WorldbuildingCodexStore {
     func add(_ entry: WorldbuildingEntry) {
         let normalized = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
-        if !allEntries.contains(where: { $0.bookID == entry.bookID && $0.name == normalized && $0.category == entry.category }) {
-            allEntries.append(entry)
+        if let idx = allEntries.firstIndex(where: { $0.bookID == entry.bookID && $0.name == normalized && $0.category == entry.category }) {
+            if let incomingFirst = entry.firstSeenChapterIndex,
+               let existingFirst = allEntries[idx].firstSeenChapterIndex,
+               incomingFirst < existingFirst {
+                allEntries[idx].firstSeenChapterIndex = incomingFirst
+                persist()
+            }
+        } else {
+            var normalizedEntry = entry
+            normalizedEntry.name = normalized
+            allEntries.append(normalizedEntry)
             persist()
         }
     }
@@ -331,7 +358,12 @@ final class WorldbuildingCodexStore {
 
     /// Lightweight offline scanner for recurring factions, institutions/artifacts, and locations in chapter text.
     @discardableResult
-    func scanAndImport(from text: String, bookID: UUID, genre: BookWorldbuildingGenre = .general) -> Int {
+    func scanAndImport(
+        from text: String,
+        bookID: UUID,
+        genre: BookWorldbuildingGenre = .general,
+        chapterIndex: Int? = nil
+    ) -> Int {
         guard !text.isEmpty else { return 0 }
         let patterns: [(WorldbuildingCategory, String)] = genre == .historical
             ? [
@@ -362,7 +394,8 @@ final class WorldbuildingCodexStore {
                             bookID: bookID,
                             category: category,
                             name: word,
-                            summary: "离线扫描自正文（本章出现 \(cnt) 次）"
+                            summary: "离线扫描自正文（本章出现 \(cnt) 次）",
+                            firstSeenChapterIndex: chapterIndex
                         )
                     )
                     added += 1
@@ -380,6 +413,12 @@ final class WorldbuildingCodexStore {
             if let idx = allEntries.firstIndex(where: { $0.id == item.id || ($0.bookID == item.bookID && $0.category == item.category && $0.name == item.name) }) {
                 if allEntries[idx].summary.isEmpty && !item.summary.isEmpty {
                     allEntries[idx].summary = item.summary
+                    changed = true
+                }
+                if let incomingFirst = item.firstSeenChapterIndex,
+                   let existingFirst = allEntries[idx].firstSeenChapterIndex,
+                   incomingFirst < existingFirst {
+                    allEntries[idx].firstSeenChapterIndex = incomingFirst
                     changed = true
                 }
             } else {

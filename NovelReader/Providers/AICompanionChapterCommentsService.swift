@@ -20,7 +20,11 @@ struct AISimulatedGodComment: Identifiable, Equatable, Codable, Sendable {
     }
 
     /// Parses lines in format: `段号｜书友昵称｜神评内容` (1-based or 0-based tolerant, bounded to `0...maxParagraphIndex`).
-    nonisolated static func parse(_ raw: String, maxParagraphIndex: Int) -> [AISimulatedGodComment] {
+    nonisolated static func parse(
+        _ raw: String,
+        maxParagraphIndex: Int,
+        allowedParagraphIndices: Set<Int>? = nil
+    ) -> [AISimulatedGodComment] {
         guard maxParagraphIndex >= 0 else { return [] }
         var out: [AISimulatedGodComment] = []
         var usedParagraphs = Set<Int>()
@@ -42,6 +46,9 @@ struct AISimulatedGodComment: Identifiable, Equatable, Codable, Sendable {
             let digits = parts[0].filter(\.isNumber)
             guard let rawNumber = Int(digits), rawNumber >= 1 else { continue }
             let paraIdx = min(max(0, rawNumber - 1), maxParagraphIndex)
+            if let allowedParagraphIndices, !allowedParagraphIndices.contains(paraIdx) {
+                continue
+            }
             guard !usedParagraphs.contains(paraIdx) else { continue }
 
             let author: String
@@ -135,16 +142,49 @@ final class AICompanionSimulatedCommentsStore {
         revision &+= 1
     }
 
-    /// Generates 4–5 lively reader-style inline god comments strictly from the current chapter's paragraphs (zero spoilers).
+    /// Maps the spoiler-safe visible `readText` lines onto their 0-based `chapterParagraphs` indices without
+    /// ever sending unread chapter paragraphs (or unread tails of a split page-boundary paragraph) to the model.
+    nonisolated static func visibleIndexedParagraphs(
+        from readText: String,
+        chapterParagraphs: [String] = []
+    ) -> [(index: Int, text: String)] {
+        let visibleLines = ChapterBodyText.paragraphs(in: readText).map(\.text)
+        guard !visibleLines.isEmpty else { return [] }
+        guard !chapterParagraphs.isEmpty else {
+            return visibleLines.enumerated().map { ($0.offset, $0.element) }
+        }
+        var out: [(index: Int, text: String)] = []
+        out.reserveCapacity(visibleLines.count)
+        var cursor = 0
+        for line in visibleLines {
+            if let exactIdx = chapterParagraphs[cursor...].firstIndex(where: { $0 == line }) {
+                out.append((exactIdx, line))
+                cursor = exactIdx + 1
+            } else if let prefixIdx = chapterParagraphs[cursor...].firstIndex(where: { $0.hasPrefix(line) }) {
+                out.append((prefixIdx, line))
+                cursor = prefixIdx + 1
+            } else {
+                let fallbackIdx = min(cursor, chapterParagraphs.count - 1)
+                out.append((fallbackIdx, line))
+                cursor = min(fallbackIdx + 1, chapterParagraphs.count)
+            }
+        }
+        return out
+    }
+
+    /// Generates 4–5 lively reader-style inline god comments strictly from the current chapter's visible paragraphs (zero spoilers).
     @discardableResult
     func generate(
         bookID: UUID,
         bookTitle: String,
         chapterIndex: Int,
         chapterTitle: String,
-        paragraphs: [String]
+        paragraphs: [String],
+        indexedVisibleParagraphs: [(index: Int, text: String)]? = nil
     ) async throws -> [AISimulatedGodComment] {
-        guard !paragraphs.isEmpty else { return [] }
+        let resolvedPairs: [(index: Int, text: String)] = indexedVisibleParagraphs
+            ?? paragraphs.enumerated().map { ($0.offset, $0.element) }
+        guard !resolvedPairs.isEmpty else { return [] }
         let k = key(bookID: bookID, chapterIndex: chapterIndex)
         guard !generatingKeys.contains(k) else { return comments(for: bookID, chapterIndex: chapterIndex) }
 
@@ -155,11 +195,11 @@ final class AICompanionSimulatedCommentsStore {
             revision &+= 1
         }
 
-        // Sample up to 36 non-trivial paragraphs with explicit 1-based paragraph numbers
-        let indexedLines: [String] = paragraphs.enumerated()
-            .filter { $0.element.count >= 12 }
-            .prefix(36)
-            .map { idx, text in "[\(idx + 1)] \(String(text.prefix(110)))" }
+        // Sample up to 36 non-trivial visible paragraphs with explicit 1-based paragraph numbers
+        let eligiblePairs = resolvedPairs.filter { $0.text.count >= 12 }
+        let sampledPairs = Array((eligiblePairs.isEmpty ? resolvedPairs : eligiblePairs).prefix(36))
+        let indexedLines: [String] = sampledPairs
+            .map { pair in "[\(pair.index + 1)] \(String(pair.text.prefix(110)))" }
 
         let personaLabel = AIReadingCompanionStore.shared.persona.displayName
         let system = """
@@ -182,7 +222,13 @@ final class AICompanionSimulatedCommentsStore {
             tier: .fast,
             usageContext: AICompanionUsageContext(bookID: bookID, bookTitle: bookTitle, taskTag: "AI陪看神评")
         )
-        let parsed = AISimulatedGodComment.parse(reply, maxParagraphIndex: paragraphs.count - 1)
+        let maxIdx = resolvedPairs.map(\.index).max() ?? 0
+        let allowedSet: Set<Int>? = indexedVisibleParagraphs != nil ? Set(resolvedPairs.map(\.index)) : nil
+        let parsed = AISimulatedGodComment.parse(
+            reply,
+            maxParagraphIndex: maxIdx,
+            allowedParagraphIndices: allowedSet
+        )
         if !parsed.isEmpty {
             cache[k] = parsed
             persist(parsed, forKey: k)

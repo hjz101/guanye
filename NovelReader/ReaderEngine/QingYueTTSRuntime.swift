@@ -527,7 +527,8 @@ final class QingYueTTSRuntime: NSObject {
                 contentType: http.value(forHTTPHeaderField: "Content-Type") ?? "",
                 mode: .auto,
                 jsonFieldPath: "",
-                session: session
+                session: session,
+                sourceBaseURL: nil
             )
 
         default:
@@ -914,9 +915,9 @@ final class QingYueTTSRuntime: NSObject {
 
     nonisolated private static func makeRedirectDelegate(enforceMiMoHost: Bool) -> WebArticleImporter.SafeRedirectDelegate {
         if enforceMiMoHost {
-            return WebArticleImporter.SafeRedirectDelegate { url in
+            return WebArticleImporter.SafeRedirectDelegate(additionalURLValidator: { url in
                 QingYueTTSRuntime.isAllowedMiMoHost(url.host)
-            }
+            })
         }
         return WebArticleImporter.SafeRedirectDelegate()
     }

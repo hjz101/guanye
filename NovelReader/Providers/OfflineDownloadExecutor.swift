@@ -170,7 +170,11 @@ final class OfflineDownloadExecutor {
             let stream = try await LegadoProvider(source: source).fetchAudioStream(for: descriptor, chapter: target.meta)
             try validate()
             guard let file = try await AudioEpisodeCache.shared.downloadEpisode(
-                bookID: id, chapterIndex: target.meta.index, stream: stream, beforeCommit: validate
+                bookID: id,
+                chapterIndex: target.meta.index,
+                stream: stream,
+                sourceBaseURL: source.bookSourceUrl,
+                beforeCommit: validate
             ) else { throw BookProviderError.parseError("该音频流不支持离线缓存") }
             try validate()
             return Int64((try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
@@ -196,7 +200,7 @@ final class OfflineDownloadExecutor {
                     nextIndex += 1
                     group.addTask {
                         try await validate()
-                        _ = try await MangaImageCache.shared.fetchImage(image, beforeCommit: validate)
+                        _ = try await MangaImageCache.shared.fetchImage(image, sourceURL: source.bookSourceUrl, beforeCommit: validate)
                     }
                 }
                 for _ in 0..<min(maxPageConcurrency, totalImages) {

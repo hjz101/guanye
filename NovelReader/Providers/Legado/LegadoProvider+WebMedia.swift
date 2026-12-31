@@ -6,6 +6,15 @@ extension LegadoProvider {
         var finalURL = chapter.url
         var statusCode: Int?
         var extracted = ""
+        let sourceBaseURL = source.bookSourceUrl
+        func validatedStream(_ stream: ResolvedAudioStream) throws -> ResolvedAudioStream {
+            guard let scheme = stream.url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  WebArticleImporter.isAllowedBookSourceURL(stream.url, sourceBaseURL: sourceBaseURL) else {
+                throw BookProviderError.networkError("\(media)播放地址不安全，已拦截")
+            }
+            return stream
+        }
         do {
             try Task.checkCancellation()
             guard !chapter.url.isEmpty else { throw BookProviderError.parseError("媒体章节链接为空") }
@@ -18,14 +27,14 @@ extension LegadoProvider {
             if contentRule.isEmpty,
                LegadoMediaMatcher.extract(from: chapterURL, baseURL: source.bookSourceUrl) != nil,
                let stream = Self.parseAudioStreamSpec(chapter.url, baseUrl: source.bookSourceUrl, fallbackHeaders: baseHeaders) {
-                return stream
+                return try validatedStream(stream)
             }
 
             if contentRule.isEmpty,
                let mediaURL = await LegadoNetwork.probeMediaResponse(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
                                                                      sourceHeaderJSON: header, store: store, session: session,
                                                                      sourceKey: source.bookSourceUrl, enabledCookieJar: source.enabledCookieJar) {
-                return ResolvedAudioStream(url: mediaURL, headers: baseHeaders)
+                return try validatedStream(ResolvedAudioStream(url: mediaURL, headers: baseHeaders))
             }
 
             let response = try await LegadoNetwork.fetch(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
@@ -58,10 +67,10 @@ extension LegadoProvider {
                                                     isJavaScriptResult: !contentRule.isEmpty && !wantsBrowser),
                !["html", "htm"].contains(url.pathExtension.lowercased()) {
                 let inline = Self.parseAudioStreamSpec(extracted, baseUrl: baseURL, fallbackHeaders: baseHeaders)
-                return ResolvedAudioStream(url: url, headers: inline?.headers ?? baseHeaders)
+                return try validatedStream(ResolvedAudioStream(url: url, headers: inline?.headers ?? baseHeaders))
             }
             if let url = LegadoMediaMatcher.extract(from: finalURL, baseURL: baseURL) {
-                return ResolvedAudioStream(url: url, headers: baseHeaders)
+                return try validatedStream(ResolvedAudioStream(url: url, headers: baseHeaders))
             }
             if wantsBrowser {
                 let request = try LegadoNetwork.mediaBrowserRequest(urlSpec: chapter.url, baseUrl: source.bookSourceUrl,
@@ -72,7 +81,7 @@ extension LegadoProvider {
                 try Task.checkCancellation()
                 var headers = baseHeaders
                 if headers.keys.allSatisfy({ $0.caseInsensitiveCompare("Referer") != .orderedSame }) { headers["Referer"] = baseURL }
-                return ResolvedAudioStream(url: url, headers: headers)
+                return try validatedStream(ResolvedAudioStream(url: url, headers: headers))
             }
             throw BookProviderError.parseError("未能从书源解析出有效的\(media)播放地址")
         } catch {

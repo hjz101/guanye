@@ -108,7 +108,7 @@ final class MediaCacheLifecycleTests: XCTestCase {
         defer { server.close() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioEpisodeCache(directory: directory)
+        let cache = AudioEpisodeCache(directory: directory, allowLoopbackForTesting: true)
         let book = UUID()
         let stream = LegadoProvider.ResolvedAudioStream(url: server.url, headers: ["Cookie": "one"])
         let cancelledReturned = XCTestExpectation(description: "audio caller cancelled promptly")
@@ -138,7 +138,7 @@ final class MediaCacheLifecycleTests: XCTestCase {
         defer { server.close() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioEpisodeCache(directory: directory)
+        let cache = AudioEpisodeCache(directory: directory, allowLoopbackForTesting: true)
         let stream = LegadoProvider.ResolvedAudioStream(url: server.url, headers: [:])
         let task = Task { try await cache.downloadEpisode(bookID: UUID(), chapterIndex: 0, stream: stream) }
         await fulfillment(of: [server.started], timeout: 2)
@@ -154,7 +154,7 @@ final class MediaCacheLifecycleTests: XCTestCase {
         defer { server.close() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioEpisodeCache(directory: directory)
+        let cache = AudioEpisodeCache(directory: directory, allowLoopbackForTesting: true)
         let book = UUID()
         let a = LegadoProvider.ResolvedAudioStream(url: server.url, headers: ["Cookie": "account=A"])
         let b = LegadoProvider.ResolvedAudioStream(url: server.url, headers: ["Cookie": "account=B"])
@@ -182,7 +182,7 @@ final class MediaCacheLifecycleTests: XCTestCase {
         defer { server.close() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioEpisodeCache(directory: directory, byteLimit: Int64(wav.count))
+        let cache = AudioEpisodeCache(directory: directory, byteLimit: Int64(wav.count), allowLoopbackForTesting: true)
         let book = UUID()
         let folder = cache.bookFolder(for: book)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -204,7 +204,7 @@ final class MediaCacheLifecycleTests: XCTestCase {
         defer { server.close() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioEpisodeCache(directory: directory)
+        let cache = AudioEpisodeCache(directory: directory, allowLoopbackForTesting: true)
         let clearedBook = UUID()
         let survivingBook = UUID()
         let stream = LegadoProvider.ResolvedAudioStream(url: server.url, headers: [:])
@@ -347,7 +347,7 @@ final class MediaCacheLifecycleTests: XCTestCase {
         defer { server.close() }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = AudioEpisodeCache(directory: directory)
+        let cache = AudioEpisodeCache(directory: directory, allowLoopbackForTesting: true)
         let stream = LegadoProvider.ResolvedAudioStream(url: server.url, headers: [:])
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }

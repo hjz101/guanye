@@ -27,13 +27,20 @@ final class AudioEpisodeCache: @unchecked Sendable {
         return URLSession(configuration: config)
     }
     private let session: URLSession
+    private let allowLoopbackForTesting: Bool
 
     private let flights = SharedMediaFlights<URL?>()
     private let disk: MediaDiskStore
     let cacheDirectory: URL
 
-    init(directory: URL? = nil, session: URLSession? = nil, byteLimit: Int64 = 2 * 1024 * 1024 * 1024) {
+    init(
+        directory: URL? = nil,
+        session: URLSession? = nil,
+        byteLimit: Int64 = 2 * 1024 * 1024 * 1024,
+        allowLoopbackForTesting: Bool = false
+    ) {
         self.session = session ?? Self.makeSession()
+        self.allowLoopbackForTesting = allowLoopbackForTesting
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         cacheDirectory = directory ?? base.appendingPathComponent("NovelReader/AudioCache", isDirectory: true)
@@ -69,8 +76,18 @@ final class AudioEpisodeCache: @unchecked Sendable {
 
     /// Request identity is separate from the offline chapter slot: changed authorization never joins an old download.
     func downloadEpisode(bookID: UUID, chapterIndex: Int, stream: LegadoProvider.ResolvedAudioStream,
+                         sourceBaseURL: String? = nil,
                          beforeCommit: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> URL? {
         try Task.checkCancellation()
+        guard let scheme = stream.url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            throw BookProviderError.networkError("音频下载地址仅支持 HTTP/HTTPS")
+        }
+        if !allowLoopbackForTesting {
+            guard WebArticleImporter.isAllowedBookSourceURL(stream.url, sourceBaseURL: sourceBaseURL) else {
+                throw BookProviderError.networkError("音频下载地址不安全，已拦截")
+            }
+        }
         guard Self.isCacheableSingleFileStream(stream.url) else { return nil }
         var request = URLRequest(url: stream.url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -85,10 +102,17 @@ final class AudioEpisodeCache: @unchecked Sendable {
         return try await flights.value(for: key) { [self, request] token in
             try token.check()
             if let existing = disk.find(in: folder, prefix: prefix, minimumSize: 1024) { return existing }
-            let (temporary, response) = try await session.download(for: request)
+            let redirectDelegate = allowLoopbackForTesting ? nil : WebArticleImporter.SafeRedirectDelegate(sourceBaseURL: sourceBaseURL)
+            let (temporary, response) = try await session.download(for: request, delegate: redirectDelegate)
             defer { try? FileManager.default.removeItem(at: temporary) }
             try token.check()
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if redirectDelegate?.didBlockRedirect == true {
+                throw BookProviderError.networkError("音频重定向目标不安全，已拦截")
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw BookProviderError.networkError("音频下载响应无效")
+            }
+            if !(200...299).contains(http.statusCode) {
                 throw BookProviderError.networkError("音频下载失败（HTTP \(http.statusCode)）")
             }
             let mime = (response.mimeType ?? "").lowercased()

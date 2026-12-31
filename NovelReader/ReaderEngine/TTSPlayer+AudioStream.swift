@@ -494,7 +494,8 @@ extension TTSPlayer {
                     if let savedURL = try await AudioEpisodeCache.shared.downloadEpisode(
                         bookID: bookID,
                         chapterIndex: meta.index,
-                        stream: resolved
+                        stream: resolved,
+                        sourceBaseURL: source.bookSourceUrl
                     ), savedURL.isFileURL {
                         guard self?.activeBook?.id == bookID, !Task.isCancelled else { return }
                         self?.refreshCachedEpisodeIndices()
@@ -548,7 +549,10 @@ extension TTSPlayer {
                     retryRunner: { _ in
                         guard let stream = try? await provider.fetchAudioStream(for: descriptor, chapter: meta),
                               let saved = try await AudioEpisodeCache.shared.downloadEpisode(
-                                  bookID: bookID, chapterIndex: meta.index, stream: stream
+                                  bookID: bookID,
+                                  chapterIndex: meta.index,
+                                  stream: stream,
+                                  sourceBaseURL: source.bookSourceUrl
                               ), saved.isFileURL else {
                             throw NSError(domain: "OfflineDownload", code: -1, userInfo: [NSLocalizedDescriptionKey: "有声剧集下载失败"])
                         }
@@ -561,7 +565,8 @@ extension TTSPlayer {
                    let saved = try? await AudioEpisodeCache.shared.downloadEpisode(
                        bookID: bookID,
                        chapterIndex: meta.index,
-                       stream: stream
+                       stream: stream,
+                       sourceBaseURL: source.bookSourceUrl
                    ), saved.isFileURL {
                     downloadedBytes = (try? saved.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
                     if self.activeBook?.id == bookID { self.refreshCachedEpisodeIndices() }

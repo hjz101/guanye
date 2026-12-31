@@ -186,4 +186,32 @@ struct LocalMOBIProviderTests {
             _ = try LocalMOBIProvider.parse(data: Data("not-a-mobi-file".utf8))
         }
     }
+
+    @Test("O(N) HTML 实体解码无二次反转义且支持 GB18030 (936/54936) 与 Big5 (950) 编码")
+    func htmlEntityLinearDecodeAndCJKCodepages() throws {
+        let rawEntities = "&ldquo;&#x4E2D;&#25991;&rdquo;&nbsp;&mdash;&nbsp;&amp;lt;tag&amp;gt;&amp;#65;&#39;&unknown;"
+        let decoded = LocalMOBIProvider.decodeHTMLEntities(rawEntities)
+        #expect(decoded == "“中文” — &lt;tag&gt;&#65;'&unknown;")
+
+        let bulkInput = String(repeating: "&#27721;&#x5B57;&ldquo;测试&rdquo;", count: 4_000)
+        let bulkDecoded = LocalMOBIProvider.decodeHTMLEntities(bulkInput)
+        #expect(bulkDecoded == String(repeating: "汉字“测试”", count: 4_000))
+
+        let simplified = "第一章 烟雨江南\n孤舟蓑笠翁，独钓寒江雪。"
+        let gbEnc = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        )
+        let gbBytes = try #require(simplified.data(using: gbEnc))
+        #expect(LocalMOBIProvider.decodeString(gbBytes, encodingCode: 936) == simplified)
+        #expect(LocalMOBIProvider.decodeString(gbBytes, encodingCode: 54936) == simplified)
+        // Even if MOBI header falsely declares 65001 (UTF-8), fallback detects GB18030 cleanly
+        #expect(LocalMOBIProvider.decodeString(gbBytes, encodingCode: 65001) == simplified)
+
+        let traditional = "第一章 臺灣風雲\n繁體中文電子書測試，龍飛鳳舞。"
+        let big5Enc = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue))
+        )
+        let big5Bytes = try #require(traditional.data(using: big5Enc))
+        #expect(LocalMOBIProvider.decodeString(big5Bytes, encodingCode: 950) == traditional)
+    }
 }

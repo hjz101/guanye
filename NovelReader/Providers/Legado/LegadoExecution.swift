@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Cooperative budget for a rule operation, including its native bridges. Public JSC APIs
 /// cannot interrupt arbitrary CPU-only JavaScript; a timed-out script may retain one worker.
@@ -72,6 +73,23 @@ private final class LegadoCompletion<Value: Sendable>: @unchecked Sendable {
     }
 }
 
+private final class OnceLeaseBox: Sendable {
+    private let lock: OSAllocatedUnfairLock<ProviderRequestLifetime.Lease?>
+
+    init(_ lease: ProviderRequestLifetime.Lease?) {
+        self.lock = OSAllocatedUnfairLock(initialState: lease)
+    }
+
+    func release() {
+        let taken = lock.withLock { state -> ProviderRequestLifetime.Lease? in
+            let current = state
+            state = nil
+            return current
+        }
+        withExtendedLifetime(taken) {}
+    }
+}
+
 /// Fixed serial workers avoid GCD overcommit from blocked admission semaphores. Nested
 /// sync calls inherit their worker and deadline, so dynamic source headers cannot deadlock.
 enum LegadoExecutor {
@@ -98,12 +116,21 @@ enum LegadoExecutor {
     private static func workerQueue(at index: Int) -> DispatchQueue {
         lock.withLock { workers[index % workers.count] }
     }
-    private static func retireWedgedWorker(at index: Int, expected queue: DispatchQueue) {
+    @discardableResult
+    private static func retireWedgedWorker(at index: Int, expected queue: DispatchQueue) -> Bool {
         lock.withLock {
             let slot = index % workers.count
-            guard workers[slot] === queue, quarantinedWorkers < maxQuarantinedWorkers else { return }
+            guard workers[slot] === queue, quarantinedWorkers < maxQuarantinedWorkers else { return false }
             quarantinedWorkers += 1
             workers[slot] = makeWorker(index: slot, generation: quarantinedWorkers)
+            return true
+        }
+    }
+    private static func reclaimRetiredWorker() {
+        lock.withLock {
+            if quarantinedWorkers > 0 {
+                quarantinedWorkers -= 1
+            }
         }
     }
     static func sync<T>(worker: Int, execution: LegadoExecution, _ body: () throws -> T) throws -> T {
@@ -119,6 +146,10 @@ enum LegadoExecutor {
         if DispatchQueue.getSpecific(key: key) == worker { return try operation() }
         return try workerQueue(at: worker).sync(execute: operation)
     }
+    private struct WorkerLifecycleState: Sendable {
+        var exited = false
+        var retired = false
+    }
     static func run<T: Sendable>(timeout: TimeInterval, _ body: @escaping @Sendable () throws -> T) async throws -> T {
         let execution = LegadoExecution(timeout: timeout)
         let completion = LegadoCompletion<T>()
@@ -128,15 +159,41 @@ enum LegadoExecutor {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 completion.attach(continuation)
-                let lease = execution.requestLifetime?.retain()
+                let leaseBox = OnceLeaseBox(execution.requestLifetime?.retain())
+                let workerState = OSAllocatedUnfairLock(initialState: WorkerLifecycleState())
                 targetQueue.async {
-                    defer { withExtendedLifetime(lease) {} }
-                    completion.finish(Result { try sync(worker: index, execution: execution, body) })
+                    defer {
+                        let shouldReclaim = workerState.withLock { state -> Bool in
+                            state.exited = true
+                            let wasRetired = state.retired
+                            state.retired = false
+                            return wasRetired
+                        }
+                        if shouldReclaim {
+                            reclaimRetiredWorker()
+                        }
+                        leaseBox.release()
+                    }
+                    let outcome = Result { try sync(worker: index, execution: execution, body) }
+                    workerState.withLock { $0.exited = true }
+                    completion.finish(outcome)
                 }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + execution.remaining) {
-                    if completion.finish(.failure(BookProviderError.parseError("书源执行超过时间预算"))) {
+                    let stillRunning = workerState.withLock { !$0.exited }
+                    if stillRunning {
                         execution.cancel()
-                        retireWedgedWorker(at: index, expected: targetQueue)
+                        if retireWedgedWorker(at: index, expected: targetQueue) {
+                            let alreadyExited = workerState.withLock { state -> Bool in
+                                if state.exited { return true }
+                                state.retired = true
+                                return false
+                            }
+                            if alreadyExited {
+                                reclaimRetiredWorker()
+                            }
+                        }
+                        leaseBox.release()
+                        _ = completion.finish(.failure(BookProviderError.parseError("书源执行超过时间预算")))
                     }
                 }
             }

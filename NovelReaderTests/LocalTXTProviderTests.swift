@@ -40,6 +40,24 @@ final class LocalTXTProviderTests: XCTestCase {
         }
     }
 
+    func testDecodeBOMLessUTF16LEAndBEForASCIIAndCJK() throws {
+        let samples = [
+            "Chapter 1: Dawn\nThe wind rose quietly over the valley.\nChapter 2: Dusk\nStars appeared.",
+            "第一章 初入江湖\n风雨骤起，少年提剑出门。",
+            "第一章 臺灣風景\n繁體中文小說，龍飛鳳舞，學習閱讀與夢想。",
+            "天地玄黄，宇宙洪荒。日月盈昃，辰宿列张。"
+        ]
+        for sample in samples {
+            let leData = try XCTUnwrap(sample.data(using: .utf16LittleEndian))
+            XCTAssertFalse(leData.starts(with: [0xFF, 0xFE]))
+            XCTAssertEqual(try LocalTXTProvider.decodeText(from: leData), sample)
+
+            let beData = try XCTUnwrap(sample.data(using: .utf16BigEndian))
+            XCTAssertFalse(beData.starts(with: [0xFE, 0xFF]))
+            XCTAssertEqual(try LocalTXTProvider.decodeText(from: beData), sample)
+        }
+    }
+
     func testHeadingsRequireLineLocalDelimiterAndKeepBlankLinesInPreviousChapter() {
         let text = "第一章 启程\n正文\n\n第五章高校联赛即将开始\n这是一句正文。\n\n第五章 决赛\n结束"
         let chapters = LocalTXTProvider.splitChapters(utf8Text: text)

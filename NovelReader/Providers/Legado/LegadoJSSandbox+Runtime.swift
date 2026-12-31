@@ -402,23 +402,22 @@ extension LegadoJSSandbox {
                 }
                 return config.store.getCookie(for: url, sourceKey: sourceKey)
             }
-            let symmetricCryptoFn: @convention(block) (String, String, JSValue?) -> [String: Any] = { transformation, keyStr, ivVal in
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+            let symmetricCryptoFn: @convention(block) (String, JSValue?, JSValue?) -> [String: Any] = { transformation, keyVal, ivVal in
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
                 let encryptFn: @convention(block) (JSValue?) -> String = { plainVal in
-                    if let nums = plainVal?.toObject() as? [NSNumber] {
-                        let bytes = Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                        return LegadoJSSandbox.symmetricCryptData(bytes, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
+                    if let bytes = LegadoJSSandbox.jsBytesToData(plainVal) {
+                        return LegadoJSSandbox.symmetricCryptData(bytes, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: false)
                     }
                     let plain = LegadoJSSandbox.jsValueToString(plainVal)
-                    return LegadoJSSandbox.symmetricCryptBase64(input: plain, key: keyStr, iv: ivStr, transformation: transformation, decrypt: false)
+                    return LegadoJSSandbox.symmetricCryptBase64(input: plain, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: false)
                 }
                 let decryptFn: @convention(block) (JSValue?) -> String = { cipherVal in
-                    if let nums = cipherVal?.toObject() as? [NSNumber] {
-                        let bytes = Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                        return LegadoJSSandbox.symmetricCryptData(bytes, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                    if let bytes = LegadoJSSandbox.jsBytesToData(cipherVal) {
+                        return LegadoJSSandbox.symmetricCryptData(bytes, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: true)
                     }
                     let cipher = LegadoJSSandbox.jsValueToString(cipherVal)
-                    return LegadoJSSandbox.symmetricCryptBase64(input: cipher, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                    return LegadoJSSandbox.symmetricCryptBase64(input: cipher, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: true)
                 }
                 return [
                     "encrypt": encryptFn,
@@ -427,27 +426,29 @@ extension LegadoJSSandbox {
                     "decryptStr": decryptFn
                 ]
             }
-            let aesBase64DecodeToStringFn: @convention(block) (String, String, JSValue?, JSValue?) -> String = { b64, keyStr, transVal, ivVal in
+            let aesBase64DecodeToStringFn: @convention(block) (String, JSValue?, JSValue?, JSValue?) -> String = { b64, keyVal, transVal, ivVal in
                 let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
                 let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
                 return LegadoJSSandbox.symmetricCryptBase64(
                     input: b64,
-                    key: keyStr,
-                    iv: ivStr,
+                    keyData: keyData,
+                    ivData: ivData,
                     transformation: transformation,
                     decrypt: true
                 )
             }
-            let aesBase64DecodeToByteArrayFn: @convention(block) (String, String, JSValue?, JSValue?) -> [Int] = { b64, keyStr, transVal, ivVal in
+            let aesBase64DecodeToByteArrayFn: @convention(block) (String, JSValue?, JSValue?, JSValue?) -> [Int] = { b64, keyVal, transVal, ivVal in
                 let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
                 let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
                 guard let cipher = Data(base64Encoded: b64.trimmingCharacters(in: .whitespacesAndNewlines), options: .ignoreUnknownCharacters),
                       let plain = LegadoJSSandbox.symmetricCryptRawBytes(
                           cipher,
-                          keyData: Data(keyStr.utf8),
-                          ivData: Data(ivStr.utf8),
+                          keyData: keyData,
+                          ivData: ivData,
                           transformation: transformation,
                           decrypt: true
                       ) else {
@@ -455,58 +456,82 @@ extension LegadoJSSandbox {
                 }
                 return plain.map { Int($0) }
             }
-            let aesDecodeToStringFn: @convention(block) (JSValue?, String, JSValue?, JSValue?) -> String = { inputVal, keyStr, transVal, ivVal in
+            let aesDecodeToStringFn: @convention(block) (JSValue?, JSValue?, JSValue?, JSValue?) -> String = { inputVal, keyVal, transVal, ivVal in
                 let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
                 let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
-                if let nums = inputVal?.toObject() as? [NSNumber] {
-                    let bytes = Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                    return LegadoJSSandbox.symmetricCryptData(bytes, key: keyStr, iv: ivStr, transformation: transformation, decrypt: true)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
+                if let bytes = LegadoJSSandbox.jsBytesToData(inputVal) {
+                    return LegadoJSSandbox.symmetricCryptData(bytes, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: true)
                 }
                 return LegadoJSSandbox.symmetricCryptBase64(
                     input: LegadoJSSandbox.jsValueToString(inputVal),
-                    key: keyStr,
-                    iv: ivStr,
+                    keyData: keyData,
+                    ivData: ivData,
                     transformation: transformation,
                     decrypt: true
                 )
             }
-            let aesEncodeToBase64StringFn: @convention(block) (String, String, JSValue?, JSValue?) -> String = { plain, keyStr, transVal, ivVal in
+            let aesEncodeToBase64StringFn: @convention(block) (JSValue?, JSValue?, JSValue?, JSValue?) -> String = { plainVal, keyVal, transVal, ivVal in
                 let rawTrans = LegadoJSSandbox.jsValueToString(transVal).trimmingCharacters(in: .whitespacesAndNewlines)
                 let transformation = rawTrans.isEmpty ? "AES/ECB/PKCS5Padding" : rawTrans
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
+                if let bytes = LegadoJSSandbox.jsBytesToData(plainVal) {
+                    return LegadoJSSandbox.symmetricCryptData(bytes, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: false)
+                }
                 return LegadoJSSandbox.symmetricCryptBase64(
-                    input: plain,
-                    key: keyStr,
-                    iv: ivStr,
+                    input: LegadoJSSandbox.jsValueToString(plainVal),
+                    keyData: keyData,
+                    ivData: ivData,
                     transformation: transformation,
                     decrypt: false
                 )
             }
-            let tripleDESEncodeFn: @convention(block) (String, String, JSValue?, JSValue?, JSValue?) -> String = { plain, keyStr, modeVal, paddingVal, ivVal in
+            let tripleDESEncodeFn: @convention(block) (JSValue?, JSValue?, JSValue?, JSValue?, JSValue?) -> String = { plainVal, keyVal, modeVal, paddingVal, ivVal in
                 let mode = LegadoJSSandbox.jsValueToString(modeVal)
                 let padding = LegadoJSSandbox.jsValueToString(paddingVal)
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
                 let m = mode.isEmpty ? "CBC" : mode
                 let p = padding.isEmpty ? "PKCS5Padding" : padding
+                if let bytes = LegadoJSSandbox.jsBytesToData(plainVal) {
+                    return LegadoJSSandbox.symmetricCryptData(
+                        bytes,
+                        keyData: keyData,
+                        ivData: ivData,
+                        transformation: "DESede/\(m)/\(p)",
+                        decrypt: false
+                    )
+                }
                 return LegadoJSSandbox.symmetricCryptBase64(
-                    input: plain,
-                    key: keyStr,
-                    iv: ivStr,
+                    input: LegadoJSSandbox.jsValueToString(plainVal),
+                    keyData: keyData,
+                    ivData: ivData,
                     transformation: "DESede/\(m)/\(p)",
                     decrypt: false
                 )
             }
-            let tripleDESDecodeFn: @convention(block) (String, String, JSValue?, JSValue?, JSValue?) -> String = { cipher, keyStr, modeVal, paddingVal, ivVal in
+            let tripleDESDecodeFn: @convention(block) (JSValue?, JSValue?, JSValue?, JSValue?, JSValue?) -> String = { cipherVal, keyVal, modeVal, paddingVal, ivVal in
                 let mode = LegadoJSSandbox.jsValueToString(modeVal)
                 let padding = LegadoJSSandbox.jsValueToString(paddingVal)
-                let ivStr = LegadoJSSandbox.jsValueToString(ivVal)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
                 let m = mode.isEmpty ? "CBC" : mode
                 let p = padding.isEmpty ? "PKCS5Padding" : padding
+                if let bytes = LegadoJSSandbox.jsBytesToData(cipherVal) {
+                    return LegadoJSSandbox.symmetricCryptData(
+                        bytes,
+                        keyData: keyData,
+                        ivData: ivData,
+                        transformation: "DESede/\(m)/\(p)",
+                        decrypt: true
+                    )
+                }
                 return LegadoJSSandbox.symmetricCryptBase64(
-                    input: cipher,
-                    key: keyStr,
-                    iv: ivStr,
+                    input: LegadoJSSandbox.jsValueToString(cipherVal),
+                    keyData: keyData,
+                    ivData: ivData,
                     transformation: "DESede/\(m)/\(p)",
                     decrypt: true
                 )
@@ -1076,21 +1101,45 @@ extension LegadoJSSandbox {
                 guard let el = jsoupStoreRef.element(for: handleID) else { return }
                 _ = try? el.attr(key, val)
             }
-            let utf8BytesToStrFn: @convention(block) ([NSNumber]) -> String = { arr in
-                let bytes = arr.map { UInt8(truncatingIfNeeded: $0.intValue) }
-                return String(data: Data(bytes), encoding: .utf8) ?? ""
+            let utf8BytesToStrFn: @convention(block) (JSValue?) -> String = { val in
+                guard let bytes = LegadoJSSandbox.jsBytesToData(val) else {
+                    return LegadoJSSandbox.jsValueToString(val)
+                }
+                return String(data: bytes, encoding: .utf8) ?? ""
             }
-            let aesGcmOpenFn: @convention(block) ([NSNumber], [NSNumber], [NSNumber], Int) -> [Int] = { keyNums, ivNums, combinedNums, tagBits in
-                let keyData = Data(keyNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                let ivData = Data(ivNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                let combinedData = Data(combinedNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                let decrypted = LegadoJSSandbox.aesGcmDecryptBytes(key: keyData, iv: ivData, combinedCipherAndTag: combinedData, tagBitLength: tagBits)
+            let aesGcmSealFn: @convention(block) (JSValue?, JSValue?, JSValue?, Int) -> Any = { keyVal, ivVal, plainVal, tagBits in
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
+                let plainData = LegadoJSSandbox.jsBytesToData(plainVal) ?? Data(LegadoJSSandbox.jsValueToString(plainVal).utf8)
+                guard let sealed = LegadoJSSandbox.aesGcmEncryptBytes(
+                    key: keyData,
+                    iv: ivData,
+                    plaintext: plainData,
+                    tagBitLength: tagBits
+                ) else {
+                    return NSNull()
+                }
+                return sealed.map { Int($0) }
+            }
+            let aesGcmOpenFn: @convention(block) (JSValue?, JSValue?, JSValue?, Int) -> Any = { keyVal, ivVal, combinedVal, tagBits in
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
+                guard let combinedData = LegadoJSSandbox.jsBytesToData(combinedVal)
+                        ?? Data(base64Encoded: LegadoJSSandbox.jsValueToString(combinedVal).trimmingCharacters(in: .whitespacesAndNewlines), options: .ignoreUnknownCharacters),
+                      let decrypted = LegadoJSSandbox.aesGcmDecryptBytesOptional(
+                          key: keyData,
+                          iv: ivData,
+                          combinedCipherAndTag: combinedData,
+                          tagBitLength: tagBits
+                      ) else {
+                    return NSNull()
+                }
                 return decrypted.map { Int($0) }
             }
-            let symmetricCryptBytesFn: @convention(block) ([NSNumber], [NSNumber], [NSNumber], String, Bool) -> Any = { inNums, keyNums, ivNums, transformation, decrypt in
-                let inData = Data(inNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                let keyData = Data(keyNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
-                let ivData = Data(ivNums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+            let symmetricCryptBytesFn: @convention(block) (JSValue?, JSValue?, JSValue?, String, Bool) -> Any = { inVal, keyVal, ivVal, transformation, decrypt in
+                let inData = LegadoJSSandbox.jsBytesToData(inVal) ?? Data(LegadoJSSandbox.jsValueToString(inVal).utf8)
+                let keyData = LegadoJSSandbox.jsKeyOrIVToData(keyVal)
+                let ivData = LegadoJSSandbox.jsKeyOrIVToData(ivVal)
                 guard let out = LegadoJSSandbox.symmetricCryptRawBytes(
                     inData,
                     keyData: keyData,
@@ -1144,6 +1193,7 @@ extension LegadoJSSandbox {
             context.setObject(strToUtf8BytesFn, forKeyedSubscript: "__legadoStrToUtf8" as NSString)
             context.setObject(strToCharsetBytesFn, forKeyedSubscript: "__legadoStrToBytes" as NSString)
             context.setObject(utf8BytesToStrFn, forKeyedSubscript: "__legadoUtf8ToStr" as NSString)
+            context.setObject(aesGcmSealFn, forKeyedSubscript: "__legadoAesGcmSeal" as NSString)
             context.setObject(aesGcmOpenFn, forKeyedSubscript: "__legadoAesGcmOpen" as NSString)
             context.setObject(symmetricCryptBytesFn, forKeyedSubscript: "__legadoSymmetricCryptBytes" as NSString)
             context.setObject(directHTTPFn, forKeyedSubscript: "__legadoDirectHTTP" as NSString)

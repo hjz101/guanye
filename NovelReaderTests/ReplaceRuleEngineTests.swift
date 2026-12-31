@@ -49,4 +49,40 @@ final class ReplaceRuleEngineTests: XCTestCase {
         XCTAssertFalse(cleanedOther.contains("www.example.com"))
         XCTAssertTrue(cleanedOther.contains("错别字"))
     }
+
+    func testCatastrophicBacktrackingRegexAbortsWithinTimeoutAndPreservesText() {
+        let evil = ReplaceRuleSnapshot(
+            name: "灾难回溯",
+            pattern: "(a+)+$",
+            replacement: "X",
+            isRegex: true,
+            isEnabled: true,
+            scope: ""
+        )
+        let followUp = ReplaceRuleSnapshot(
+            name: "后续正常规则",
+            pattern: "!",
+            replacement: "。",
+            isRegex: true,
+            isEnabled: true,
+            scope: ""
+        )
+        let pathological = String(repeating: "a", count: 40) + "!"
+        let tailRange = NSRange(location: 40, length: 1)
+
+        let started = ProcessInfo.processInfo.systemUptime
+        let result = ReplaceRuleEngine.apply(
+            rules: [evil, followUp],
+            to: pathological,
+            bookTitle: "测试书",
+            tracking: [tailRange],
+            regexTimeout: 0.08
+        )
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+
+        XCTAssertLessThan(elapsed, 1.0, "Catastrophic regex should abort promptly at deadline")
+        XCTAssertEqual(result.text, String(repeating: "a", count: 40) + "。")
+        XCTAssertTrue(result.ranges[0].wasReplaced)
+        XCTAssertEqual(result.ranges[0].range, NSRange(location: 40, length: 1))
+    }
 }

@@ -80,6 +80,8 @@ enum CompiledRegexCache {
 }
 
 enum ReplaceRuleEngine {
+    static let defaultRegexTimeout: TimeInterval = 1.5
+
     struct LegadoReplaceRuleDTO: Codable, Sendable {
         let name: String?
         let pattern: String
@@ -89,8 +91,13 @@ enum ReplaceRuleEngine {
         let scope: String?
     }
 
-    static func apply(rules: [ReplaceRuleSnapshot], to text: String, bookTitle: String) -> String {
-        apply(rules: rules, to: text, bookTitle: bookTitle, tracking: []).text
+    static func apply(
+        rules: [ReplaceRuleSnapshot],
+        to text: String,
+        bookTitle: String,
+        regexTimeout: TimeInterval = defaultRegexTimeout
+    ) -> String {
+        apply(rules: rules, to: text, bookTitle: bookTitle, tracking: [], regexTimeout: regexTimeout).text
     }
 
     struct TrackedRange {
@@ -118,9 +125,17 @@ enum ReplaceRuleEngine {
     }
 
     /// Tracks only the requested source spans; the chapter still uses the existing whole-string replacement semantics.
-    static func apply(rules: [ReplaceRuleSnapshot], to text: String, bookTitle: String, tracking ranges: [NSRange]) -> TrackedResult {
+    static func apply(
+        rules: [ReplaceRuleSnapshot],
+        to text: String,
+        bookTitle: String,
+        tracking ranges: [NSRange],
+        regexTimeout: TimeInterval = defaultRegexTimeout
+    ) -> TrackedResult {
         var result = text
         var tracked = ranges.map { TrackedRange(range: $0) }
+        let boundedTimeout = max(0.01, regexTimeout)
+
         for rule in rules {
             guard rule.isEnabled, !rule.pattern.isEmpty else { continue }
             if !matchesScope(rule.scope, bookTitle: bookTitle) { continue }
@@ -129,14 +144,49 @@ enum ReplaceRuleEngine {
                 if let regex = CompiledRegexCache.regex(pattern: rule.pattern, options: [.anchorsMatchLines]) {
                     let string = result as NSString
                     let range = NSRange(location: 0, length: string.length)
-                    if !tracked.isEmpty {
-                        for match in regex.matches(in: result, range: range).reversed() {
-                            let replacement = regex.replacementString(for: match, in: result, offset: 0, template: rule.replacement)
-                            guard !replacement.utf16.elementsEqual(string.substring(with: match.range).utf16) else { continue }
-                            for index in tracked.indices { tracked[index].apply(replacement: match.range, length: replacement.utf16.count) }
+                    let deadline = ProcessInfo.processInfo.systemUptime + boundedTimeout
+                    var matches: [NSTextCheckingResult] = []
+                    var timedOut = false
+
+                    regex.enumerateMatches(in: result, options: [.reportProgress, .reportCompletion], range: range) { hit, _, regexStop in
+                        if ProcessInfo.processInfo.systemUptime >= deadline {
+                            timedOut = true
+                            regexStop.pointee = true
+                            return
+                        }
+                        if let hit {
+                            matches.append(hit)
                         }
                     }
-                    result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: rule.replacement)
+
+                    guard !timedOut, !matches.isEmpty else { continue }
+
+                    let replacements: [(range: NSRange, text: String)] = matches.map { match in
+                        (match.range, regex.replacementString(for: match, in: result, offset: 0, template: rule.replacement))
+                    }
+
+                    if !tracked.isEmpty {
+                        for item in replacements.reversed() {
+                            guard !item.text.utf16.elementsEqual(string.substring(with: item.range).utf16) else { continue }
+                            for index in tracked.indices {
+                                tracked[index].apply(replacement: item.range, length: item.text.utf16.count)
+                            }
+                        }
+                    }
+
+                    let out = NSMutableString(capacity: max(string.length, 16))
+                    var cursor = 0
+                    for item in replacements {
+                        if item.range.location > cursor {
+                            out.append(string.substring(with: NSRange(location: cursor, length: item.range.location - cursor)))
+                        }
+                        out.append(item.text)
+                        cursor = NSMaxRange(item.range)
+                    }
+                    if cursor < string.length {
+                        out.append(string.substring(from: cursor))
+                    }
+                    result = out as String
                 }
             } else {
                 if !tracked.isEmpty {

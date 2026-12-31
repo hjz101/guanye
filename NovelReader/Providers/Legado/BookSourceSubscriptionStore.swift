@@ -75,9 +75,21 @@ final class BookSourceSubscriptionStore {
     init(
         defaults: UserDefaults = .standard,
         fetch: @escaping @MainActor (URL) async throws -> Data = { url in
-            let (data, response) = try await URLSession.shared.data(from: url)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            guard WebArticleImporter.isSafePublicURL(url) else {
+                throw URLError(.badURL)
+            }
+            var req = URLRequest(url: url, timeoutInterval: 25)
+            req.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+            let redirectDelegate = WebArticleImporter.SafeRedirectDelegate()
+            let (data, response) = try await URLSession.shared.data(for: req, delegate: redirectDelegate)
+            if redirectDelegate.didBlockRedirect {
+                throw URLError(.badURL)
+            }
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
+            }
+            guard data.count <= 16 * 1024 * 1024 else {
+                throw URLError(.dataLengthExceedsMaximum)
             }
             return data
         },
@@ -95,8 +107,7 @@ final class BookSourceSubscriptionStore {
     func addSubscription(name: String, urlString: String) -> BookSourceSubscription? {
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = URL(string: trimmedURL),
-              let scheme = parsed.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
+              WebArticleImporter.isSafePublicURL(parsed) else {
             return nil
         }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -196,9 +207,10 @@ final class BookSourceSubscriptionStore {
         for subscription in requestedSubscriptions {
             guard !Task.isCancelled else { break }
             guard subscriptions.contains(where: { $0.id == subscription.id && $0.urlString == subscription.urlString }) else { continue }
-            guard let url = URL(string: subscription.urlString) else {
+            guard let url = URL(string: subscription.urlString),
+                  WebArticleImporter.isSafePublicURL(url) else {
                 if let idx = subscriptions.firstIndex(where: { $0.id == subscription.id }) {
-                    subscriptions[idx].lastErrorMessage = "无效的订阅链接"
+                    subscriptions[idx].lastErrorMessage = "无效或不安全的订阅链接"
                     persist()
                 }
                 failSubs += 1

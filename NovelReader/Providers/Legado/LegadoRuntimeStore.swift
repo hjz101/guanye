@@ -6,6 +6,8 @@ import PublicSuffixList
 /// Thread-safe persistent store for Legado 3.0 cookies, cache, source variables, and login credentials.
 final class LegadoRuntimeStore: @unchecked Sendable {
     static let shared = LegadoRuntimeStore()
+    static let maxSingleVariableBytes = 64 * 1024
+    static let maxTotalVariableBytes = 256 * 1024
 
     private let lock = NSLock()
     private let defaults: UserDefaults
@@ -86,6 +88,75 @@ final class LegadoRuntimeStore: @unchecked Sendable {
 
     // MARK: - Source Variable & Login Info
 
+    private func runtimeVarPrefix(forSourceKey sourceKey: String) -> String {
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Prefix.runtimeVar + normalizedKey(trimmed) + "."
+    }
+
+    private func runtimeVarStorageKey(sourceKey: String, key: String) -> String {
+        runtimeVarPrefix(forSourceKey: sourceKey) + normalizedKey(key)
+    }
+
+    private func legacyRuntimeVarStorageKeys(sourceKey: String, key: String) -> [String] {
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLegacy = Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key)
+        let trimmedLegacy = Prefix.runtimeVar + normalizedKey(trimmed + "::" + key)
+        return rawLegacy == trimmedLegacy ? [rawLegacy] : [rawLegacy, trimmedLegacy]
+    }
+
+    private func totalRuntimeVarBytesLocked(forSourceKey sourceKey: String, excluding excludedStorageKey: String? = nil) -> Int {
+        let prefix = runtimeVarPrefix(forSourceKey: sourceKey)
+        var total = 0
+        for (k, v) in defaults.dictionaryRepresentation() where k.hasPrefix(prefix) && k != excludedStorageKey {
+            if let s = v as? String {
+                total += s.utf8.count
+            }
+        }
+        return total
+    }
+
+    private func readRuntimeVarLocked(sourceKey: String, key: String) -> String {
+        let scopedKey = runtimeVarStorageKey(sourceKey: sourceKey, key: key)
+        if let val = defaults.string(forKey: scopedKey) {
+            return val
+        }
+        for legacyKey in legacyRuntimeVarStorageKeys(sourceKey: sourceKey, key: key) {
+            if let legacyVal = defaults.string(forKey: legacyKey) {
+                let existingBytes = totalRuntimeVarBytesLocked(forSourceKey: sourceKey, excluding: scopedKey)
+                    + getSourceVariableLocked(sourceKey: sourceKey).utf8.count
+                if legacyVal.utf8.count <= Self.maxSingleVariableBytes,
+                   existingBytes + legacyVal.utf8.count <= Self.maxTotalVariableBytes {
+                    defaults.set(legacyVal, forKey: scopedKey)
+                }
+                defaults.removeObject(forKey: legacyKey)
+                return legacyVal
+            }
+        }
+        return ""
+    }
+
+    private func writeRuntimeVarLocked(sourceKey: String, key: String, value: String) {
+        for legacyKey in legacyRuntimeVarStorageKeys(sourceKey: sourceKey, key: key) {
+            defaults.removeObject(forKey: legacyKey)
+        }
+        let scopedKey = runtimeVarStorageKey(sourceKey: sourceKey, key: key)
+        if value.isEmpty {
+            defaults.removeObject(forKey: scopedKey)
+            return
+        }
+        let valueBytes = value.utf8.count
+        guard key.utf8.count <= Self.maxSingleVariableBytes,
+              valueBytes <= Self.maxSingleVariableBytes else {
+            return
+        }
+        let existingBytes = totalRuntimeVarBytesLocked(forSourceKey: sourceKey, excluding: scopedKey)
+            + getSourceVariableLocked(sourceKey: sourceKey).utf8.count
+        guard existingBytes + valueBytes <= Self.maxTotalVariableBytes else {
+            return
+        }
+        defaults.set(value, forKey: scopedKey)
+    }
+
     func getSourceVariable(sourceKey: String) -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -95,6 +166,13 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func setSourceVariable(_ value: String, sourceKey: String) {
         lock.lock()
         defer { lock.unlock() }
+        if !value.isEmpty {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let singleCap = trimmed.hasPrefix("{") ? Self.maxTotalVariableBytes : Self.maxSingleVariableBytes
+            guard value.utf8.count <= singleCap else { return }
+            let rtBytes = totalRuntimeVarBytesLocked(forSourceKey: sourceKey)
+            guard rtBytes + value.utf8.count <= Self.maxTotalVariableBytes else { return }
+        }
         setSourceVariableLocked(value, sourceKey: sourceKey)
     }
 
@@ -111,7 +189,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             guard let val = dict[key], !(val is NSNull) else { return "" }
             return "\(val)"
         }
-        return defaults.string(forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key)) ?? ""
+        return readRuntimeVarLocked(sourceKey: sourceKey, key: key)
     }
 
     /// Persists a key in the Keychain-backed per-source JSON variable map (`source.put(key, value)` in Legado 3.0),
@@ -119,6 +197,12 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func putSourceVariableKey(_ key: String, value: String, sourceKey: String) {
         lock.lock()
         defer { lock.unlock() }
+        if !value.isEmpty {
+            guard key.utf8.count <= Self.maxSingleVariableBytes,
+                  value.utf8.count <= Self.maxSingleVariableBytes else {
+                return
+            }
+        }
         let raw = getSourceVariableLocked(sourceKey: sourceKey).trimmingCharacters(in: .whitespacesAndNewlines)
         var dict: [String: Any]
         if raw.isEmpty {
@@ -128,7 +212,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
                   let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             dict = parsed
         } else {
-            defaults.set(value, forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key))
+            writeRuntimeVarLocked(sourceKey: sourceKey, key: key, value: value)
             return
         }
         if value.isEmpty {
@@ -140,6 +224,10 @@ final class LegadoRuntimeStore: @unchecked Sendable {
             setSourceVariableLocked("", sourceKey: sourceKey)
         } else if let encoded = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
                   let json = String(data: encoded, encoding: .utf8) {
+            if !value.isEmpty {
+                let rtBytes = totalRuntimeVarBytesLocked(forSourceKey: sourceKey)
+                guard rtBytes + encoded.count <= Self.maxTotalVariableBytes else { return }
+            }
             setSourceVariableLocked(json, sourceKey: sourceKey)
         }
     }
@@ -175,12 +263,14 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         defaults.set(value, forKey: legacyKey)
     }
 
-    /// Removes persisted login credentials, cookies, and source variables when a source or TTS profile is deleted.
+    /// Removes persisted login credentials, cookies, runtime variables, and source variables when a source or TTS profile is deleted.
     func purgeAllData(forSourceKey sourceKey: String) {
         let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let normalized = normalizedKey(trimmed)
         let activeCookieKey = cookieStorageKey(trimmed)
+        let rtPrefix = runtimeVarPrefix(forSourceKey: trimmed)
+        let memPrefix = trimmed + "::"
         lock.lock()
         defer { lock.unlock() }
         _ = saveCredentialLocked("", account: Prefix.loginKeychain + normalized)
@@ -194,6 +284,12 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         defaults.removeObject(forKey: Prefix.cookie + normalized)
         defaults.removeObject(forKey: Prefix.cookieV2 + normalized)
         defaults.removeObject(forKey: activeCookieKey)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(rtPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+        for key in Array(memoryCache.keys) where key.hasPrefix(memPrefix) {
+            memoryCache.removeValue(forKey: key)
+        }
         cookieRecordCache.removeValue(forKey: Prefix.cookieV2 + normalized)
         cookieRecordCache.removeValue(forKey: activeCookieKey)
         if self === LegadoRuntimeStore.shared {
@@ -208,13 +304,13 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     func putSourceRuntimeVar(sourceKey: String, key: String, value: String) {
         lock.lock()
         defer { lock.unlock() }
-        defaults.set(value, forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key))
+        writeRuntimeVarLocked(sourceKey: sourceKey, key: key, value: value)
     }
 
     func getSourceRuntimeVar(sourceKey: String, key: String) -> String {
         lock.lock()
         defer { lock.unlock() }
-        return defaults.string(forKey: Prefix.runtimeVar + normalizedKey(sourceKey + "::" + key)) ?? ""
+        return readRuntimeVarLocked(sourceKey: sourceKey, key: key)
     }
 
     func getLoginInfoJSON(sourceKey: String) -> String {
@@ -336,8 +432,21 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         defer { lock.unlock() }
         let storageKey = Prefix.bookVariable + normalizedKey(bookKey)
         guard let key, !key.isEmpty else {
+            if value.isEmpty {
+                defaults.removeObject(forKey: storageKey)
+                return
+            }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cap = trimmed.hasPrefix("{") ? Self.maxTotalVariableBytes : Self.maxSingleVariableBytes
+            guard value.utf8.count <= cap else { return }
             defaults.set(value, forKey: storageKey)
             return
+        }
+        if !value.isEmpty {
+            guard key.utf8.count <= Self.maxSingleVariableBytes,
+                  value.utf8.count <= Self.maxSingleVariableBytes else {
+                return
+            }
         }
         var dict: [String: Any] = [:]
         if let raw = defaults.string(forKey: storageKey),
@@ -345,9 +454,20 @@ final class LegadoRuntimeStore: @unchecked Sendable {
            let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             dict = existing
         }
-        dict[key] = value
+        if value.isEmpty {
+            dict.removeValue(forKey: key)
+        } else {
+            dict[key] = value
+        }
+        if dict.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+            return
+        }
         if let encoded = try? JSONSerialization.data(withJSONObject: dict),
            let str = String(data: encoded, encoding: .utf8) {
+            if !value.isEmpty {
+                guard encoded.count <= Self.maxTotalVariableBytes else { return }
+            }
             defaults.set(str, forKey: storageKey)
         }
     }

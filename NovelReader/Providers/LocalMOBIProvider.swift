@@ -509,45 +509,66 @@ struct LocalMOBIProvider: Sendable {
         return lines.joined(separator: "\n")
     }
 
-    private static func decodeHTMLEntities(_ input: String) -> String {
-        var s = input
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&ldquo;", with: "“")
-            .replacingOccurrences(of: "&rdquo;", with: "”")
-            .replacingOccurrences(of: "&mdash;", with: "—")
-            .replacingOccurrences(of: "&hellip;", with: "…")
+    private static let htmlEntityRegex = try? NSRegularExpression(
+        pattern: #"&(?:#[xX]([0-9A-Fa-f]{1,6})|#([0-9]{1,7})|([A-Za-z]{2,10}));"#
+    )
 
-        // Decode numeric entities &#1234; and &#x1A2B;
-        if s.contains("&#"),
-           let numRegex = try? NSRegularExpression(pattern: #"&#(?:x([0-9A-Fa-f]+)|([0-9]+));"#) {
-            let ns = s as NSString
-            let matches = numRegex.matches(in: s, range: NSRange(location: 0, length: ns.length))
-            if !matches.isEmpty {
-                var mutable = s
-                for m in matches.reversed() {
-                    let codePoint: UInt32?
-                    if m.range(at: 1).location != NSNotFound {
-                        codePoint = UInt32(ns.substring(with: m.range(at: 1)), radix: 16)
-                    } else if m.range(at: 2).location != NSNotFound {
-                        codePoint = UInt32(ns.substring(with: m.range(at: 2)), radix: 10)
-                    } else {
-                        codePoint = nil
-                    }
-                    if let cp = codePoint, let scalar = UnicodeScalar(cp),
-                       let swiftRange = Range(m.range, in: mutable) {
-                        mutable.replaceSubrange(swiftRange, with: String(scalar))
-                    }
-                }
-                s = mutable
+    static func decodeHTMLEntities(_ input: String) -> String {
+        guard input.contains("&"), let regex = htmlEntityRegex else { return input }
+        let ns = input as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        let matches = regex.matches(in: input, range: fullRange)
+        guard !matches.isEmpty else { return input }
+
+        let out = NSMutableString(capacity: ns.length)
+        var cursor = 0
+        for m in matches {
+            if m.range.location > cursor {
+                out.append(ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)))
             }
+            var decoded: String?
+            if m.range(at: 1).location != NSNotFound {
+                if let cp = UInt32(ns.substring(with: m.range(at: 1)), radix: 16),
+                   let scalar = UnicodeScalar(cp) {
+                    decoded = String(scalar)
+                }
+            } else if m.range(at: 2).location != NSNotFound {
+                if let cp = UInt32(ns.substring(with: m.range(at: 2)), radix: 10),
+                   let scalar = UnicodeScalar(cp) {
+                    decoded = String(scalar)
+                }
+            } else if m.range(at: 3).location != NSNotFound {
+                switch ns.substring(with: m.range(at: 3)).lowercased() {
+                case "nbsp": decoded = " "
+                case "amp": decoded = "&"
+                case "lt": decoded = "<"
+                case "gt": decoded = ">"
+                case "quot": decoded = "\""
+                case "apos": decoded = "'"
+                case "ldquo": decoded = "“"
+                case "rdquo": decoded = "”"
+                case "lsquo": decoded = "‘"
+                case "rsquo": decoded = "’"
+                case "mdash": decoded = "—"
+                case "ndash": decoded = "–"
+                case "hellip": decoded = "…"
+                case "middot": decoded = "·"
+                case "emsp": decoded = "\u{2003}"
+                case "ensp": decoded = "\u{2002}"
+                default: break
+                }
+            }
+            if let decoded {
+                out.append(decoded)
+            } else {
+                out.append(ns.substring(with: m.range))
+            }
+            cursor = NSMaxRange(m.range)
         }
-        return s
+        if cursor < ns.length {
+            out.append(ns.substring(from: cursor))
+        }
+        return out as String
     }
 
     private static func normalizeCoverJPEGData(_ raw: Data) -> Data? {
@@ -563,12 +584,32 @@ struct LocalMOBIProvider: Sendable {
         return nil
     }
 
-    private static func decodeString(_ data: Data, encodingCode: UInt32) -> String? {
+    static func decodeString(_ data: Data, encodingCode: UInt32) -> String? {
+        if data.isEmpty { return "" }
         if encodingCode == 1252 {
             return String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1)
         }
+        if encodingCode == 936 || encodingCode == 54936 {
+            let gbEnc = CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            )
+            if let gb = String(data: data, encoding: String.Encoding(rawValue: gbEnc)) {
+                return gb
+            }
+        }
+        if encodingCode == 950 {
+            let big5Enc = CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.big5.rawValue)
+            )
+            if let big5 = String(data: data, encoding: String.Encoding(rawValue: big5Enc)) {
+                return big5
+            }
+        }
         if let utf8 = String(data: data, encoding: .utf8) {
             return utf8
+        }
+        if let detected = try? LocalTXTProvider.decodeText(from: data), !detected.isEmpty {
+            return detected
         }
         let lossy = String(decoding: data, as: UTF8.self)
         return lossy.isEmpty ? nil : lossy

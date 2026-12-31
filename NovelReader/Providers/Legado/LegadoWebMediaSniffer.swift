@@ -8,6 +8,7 @@ final class LegadoWebMediaSniffer: NSObject, WKNavigationDelegate, WKScriptMessa
     private var continuation: CheckedContinuation<URL, Error>?
     private var pollingTask: Task<Void, Never>?
     private var baseURL = ""
+    private var sourceBaseURL = ""
     private var regex: String?
     private var webJS: String?
     private var privacyGeneration: UInt64 = 0
@@ -17,8 +18,15 @@ final class LegadoWebMediaSniffer: NSObject, WKNavigationDelegate, WKScriptMessa
                timeout: TimeInterval = 15) async throws -> URL {
         try Task.checkCancellation()
         guard !OfflineDownloadManager.shared.isPrivacyLocked else { throw CancellationError() }
+        guard let reqURL = request.url,
+              let reqScheme = reqURL.scheme?.lowercased(),
+              (reqScheme == "http" || reqScheme == "https"),
+              WebArticleImporter.isAllowedBookSourceURL(reqURL, sourceBaseURL: source.bookSourceUrl) else {
+            throw BookProviderError.networkError("已拦截不安全的非公网或非 HTTP(S) 网页媒体嗅探请求")
+        }
         privacyGeneration = OfflineDownloadManager.shared.privacyGeneration
-        baseURL = request.url?.absoluteString ?? source.bookSourceUrl
+        sourceBaseURL = source.bookSourceUrl
+        baseURL = reqURL.absoluteString
         regex = source.ruleContent?.sourceRegex
         webJS = source.ruleContent?.webJs
         let configuration = WKWebViewConfiguration()
@@ -78,7 +86,8 @@ final class LegadoWebMediaSniffer: NSObject, WKNavigationDelegate, WKScriptMessa
     private func consider(_ raw: String, isJavaScriptResult: Bool = false) {
         guard (try? checkPrivacy()) != nil,
               let url = LegadoMediaMatcher.extract(from: raw, baseURL: webView?.url?.absoluteString ?? baseURL,
-                                                  sourceRegex: regex, isJavaScriptResult: isJavaScriptResult) else { return }
+                                                  sourceRegex: regex, isJavaScriptResult: isJavaScriptResult),
+              WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceBaseURL) else { return }
         finish(.success(url))
     }
 
@@ -106,17 +115,36 @@ final class LegadoWebMediaSniffer: NSObject, WKNavigationDelegate, WKScriptMessa
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard (try? checkPrivacy()) != nil else { decisionHandler(.cancel); finish(.failure(CancellationError())); return }
-        if let url = navigationAction.request.url {
-            consider(url.absoluteString)
-            guard ["http", "https", "about"].contains(url.scheme?.lowercased() ?? "") else { decisionHandler(.cancel); return }
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
         }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "about" {
+            decisionHandler(completed ? .cancel : .allow)
+            return
+        }
+        guard (scheme == "http" || scheme == "https"),
+              WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceBaseURL) else {
+            decisionHandler(.cancel)
+            return
+        }
+        consider(url.absoluteString)
         decisionHandler(completed ? .cancel : .allow)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
         guard (try? checkPrivacy()) != nil else { decisionHandler(.cancel); finish(.failure(CancellationError())); return }
-        if let url = navigationResponse.response.url { consider(url.absoluteString) }
+        if let url = navigationResponse.response.url {
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme != "about",
+               (!(scheme == "http" || scheme == "https") || !WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceBaseURL)) {
+                decisionHandler(.cancel)
+                return
+            }
+            consider(url.absoluteString)
+        }
         decisionHandler(completed ? .cancel : .allow)
     }
 

@@ -294,21 +294,23 @@ extension LegadoJSSandbox {
                 },
                 doFinal: function(inputBytes) {
                   var upper = this._transformation.toUpperCase();
-                  if (upper.indexOf('GCM') >= 0 && this._mode === 2) {
-                    var res = __legadoAesGcmOpen(
-                      this._keySpec.keyBytes,
-                      this._paramSpec.ivBytes,
-                      inputBytes,
-                      this._paramSpec.tLen || 128
-                    );
-                    if (!res || res.length === 0) throw new Error('AES-GCM decrypt failed');
-                    return res;
+                  var keyBytes = this._keySpec ? this._keySpec.keyBytes : [];
+                  var ivBytes = (this._paramSpec && this._paramSpec.ivBytes != null) ? this._paramSpec.ivBytes : [];
+                  var tLen = (this._paramSpec && this._paramSpec.tLen) ? this._paramSpec.tLen : 128;
+                  if (upper.indexOf('GCM') >= 0) {
+                    if (this._mode === 1) {
+                      var sealed = __legadoAesGcmSeal(keyBytes, ivBytes, inputBytes, tLen);
+                      if (sealed == null) throw new Error('AES-GCM encrypt failed');
+                      return sealed;
+                    }
+                    var opened = __legadoAesGcmOpen(keyBytes, ivBytes, inputBytes, tLen);
+                    if (opened == null) throw new Error('AES-GCM decrypt failed');
+                    return opened;
                   }
                   if (upper.indexOf('AES') >= 0 || upper.indexOf('DES') >= 0) {
-                    var ivBytes = (this._paramSpec && this._paramSpec.ivBytes) ? this._paramSpec.ivBytes : [];
                     var out = __legadoSymmetricCryptBytes(
                       inputBytes,
-                      this._keySpec.keyBytes,
+                      keyBytes,
                       ivBytes,
                       this._transformation,
                       this._mode === 2
@@ -527,20 +529,65 @@ extension LegadoJSSandbox {
         return mutable as String
     }
 
-    static func aesGcmDecryptBytes(key: Data, iv: Data, combinedCipherAndTag: Data, tagBitLength: Int = 128) -> Data {
+    private static func normalizedAESKey(_ rawKey: Data) -> Data {
+        let keySize: Int
+        if rawKey.count <= kCCKeySizeAES128 {
+            keySize = kCCKeySizeAES128
+        } else if rawKey.count <= kCCKeySizeAES192 {
+            keySize = kCCKeySizeAES192
+        } else {
+            keySize = kCCKeySizeAES256
+        }
+        if rawKey.count == keySize { return rawKey }
+        if rawKey.count < keySize {
+            var padded = rawKey
+            padded.append(Data(repeating: 0, count: keySize - rawKey.count))
+            return padded
+        }
+        return Data(rawKey.prefix(keySize))
+    }
+
+    private static func normalizedAESGCMNonce(_ rawIV: Data) -> Data {
+        if rawIV.count >= 12 { return rawIV }
+        var padded = rawIV
+        padded.append(Data(repeating: 0, count: 12 - rawIV.count))
+        return padded
+    }
+
+    static func aesGcmEncryptBytes(key: Data, iv: Data, plaintext: Data, tagBitLength: Int = 128) -> Data? {
+        guard tagBitLength == 128 else { return nil }
+        do {
+            let symKey = SymmetricKey(data: normalizedAESKey(key))
+            let nonce = try AES.GCM.Nonce(data: normalizedAESGCMNonce(iv))
+            let sealed = try AES.GCM.seal(plaintext, using: symKey, nonce: nonce)
+            var combined = Data()
+            combined.reserveCapacity(sealed.ciphertext.count + sealed.tag.count)
+            combined.append(sealed.ciphertext)
+            combined.append(sealed.tag)
+            return combined
+        } catch {
+            return nil
+        }
+    }
+
+    static func aesGcmDecryptBytesOptional(key: Data, iv: Data, combinedCipherAndTag: Data, tagBitLength: Int = 128) -> Data? {
         let tagLen = max(12, tagBitLength / 8)
-        guard combinedCipherAndTag.count >= tagLen else { return Data() }
+        guard tagBitLength == 128, combinedCipherAndTag.count >= tagLen else { return nil }
         let cipherCount = combinedCipherAndTag.count - tagLen
         let ciphertext = combinedCipherAndTag.prefix(cipherCount)
         let tag = combinedCipherAndTag.suffix(tagLen)
         do {
-            let symKey = SymmetricKey(data: key)
-            let nonce = try AES.GCM.Nonce(data: iv)
+            let symKey = SymmetricKey(data: normalizedAESKey(key))
+            let nonce = try AES.GCM.Nonce(data: normalizedAESGCMNonce(iv))
             let sealedBox = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
             return try AES.GCM.open(sealedBox, using: symKey)
         } catch {
-            return Data()
+            return nil
         }
+    }
+
+    static func aesGcmDecryptBytes(key: Data, iv: Data, combinedCipherAndTag: Data, tagBitLength: Int = 128) -> Data {
+        aesGcmDecryptBytesOptional(key: key, iv: iv, combinedCipherAndTag: combinedCipherAndTag, tagBitLength: tagBitLength) ?? Data()
     }
 
     static func hexDecodeToString(_ hex: String) -> String {
@@ -584,8 +631,12 @@ extension LegadoJSSandbox {
         symmetricCryptBase64(input: input, key: key, iv: iv, transformation: transformation, decrypt: decrypt)
     }
 
-    /// Supports AES, single DES (`DES/CBC/PKCS5Padding`), and 3DES/DESede (`DESede/CBC/PKCS5Padding`, `ECB`, `NoPadding`).
+    /// Supports AES (ECB/CBC/CTR/GCM), single DES (`DES/CBC/PKCS5Padding`), and 3DES/DESede (`DESede/CBC/PKCS5Padding`, `ECB`, `NoPadding`).
     static func symmetricCryptBase64(input: String, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        symmetricCryptBase64(input: input, keyData: Data(key.utf8), ivData: Data(iv.utf8), transformation: transformation, decrypt: decrypt)
+    }
+
+    static func symmetricCryptBase64(input: String, keyData: Data, ivData: Data, transformation: String, decrypt: Bool) -> String {
         let inputData: Data
         if decrypt {
             guard let decoded = Data(base64Encoded: input.trimmingCharacters(in: .whitespacesAndNewlines), options: .ignoreUnknownCharacters) else {
@@ -595,14 +646,18 @@ extension LegadoJSSandbox {
         } else {
             inputData = Data(input.utf8)
         }
-        return symmetricCryptData(inputData, key: key, iv: iv, transformation: transformation, decrypt: decrypt)
+        return symmetricCryptData(inputData, keyData: keyData, ivData: ivData, transformation: transformation, decrypt: decrypt)
     }
 
     static func symmetricCryptData(_ inputData: Data, key: String, iv: String, transformation: String, decrypt: Bool) -> String {
+        symmetricCryptData(inputData, keyData: Data(key.utf8), ivData: Data(iv.utf8), transformation: transformation, decrypt: decrypt)
+    }
+
+    static func symmetricCryptData(_ inputData: Data, keyData: Data, ivData: Data, transformation: String, decrypt: Bool) -> String {
         guard let outData = symmetricCryptRawBytes(
             inputData,
-            keyData: Data(key.utf8),
-            ivData: Data(iv.utf8),
+            keyData: keyData,
+            ivData: ivData,
             transformation: transformation,
             decrypt: decrypt
         ) else {
@@ -620,6 +675,12 @@ extension LegadoJSSandbox {
         let is3DES = upper.contains("DESEDE") || upper.contains("3DES") || upper.contains("TRIPLEDES")
         let isDES = !is3DES && (upper == "DES" || upper.hasPrefix("DES/"))
 
+        if !is3DES && !isDES && upper.contains("GCM") {
+            return decrypt
+                ? aesGcmDecryptBytesOptional(key: rawKey, iv: rawIV, combinedCipherAndTag: inputData)
+                : aesGcmEncryptBytes(key: rawKey, iv: rawIV, plaintext: inputData)
+        }
+
         let algorithm: CCAlgorithm
         let keySize: Int
         let blockSize: Int
@@ -633,7 +694,7 @@ extension LegadoJSSandbox {
             if paddedKey.count < keySize {
                 paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
             } else if paddedKey.count > keySize {
-                paddedKey = paddedKey.prefix(keySize)
+                paddedKey = Data(paddedKey.prefix(keySize))
             }
         } else if isDES {
             algorithm = CCAlgorithm(kCCAlgorithmDES)
@@ -642,23 +703,72 @@ extension LegadoJSSandbox {
             if paddedKey.count < keySize {
                 paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
             } else if paddedKey.count > keySize {
-                paddedKey = paddedKey.prefix(keySize)
+                paddedKey = Data(paddedKey.prefix(keySize))
             }
         } else {
             algorithm = CCAlgorithm(kCCAlgorithmAES)
             blockSize = kCCBlockSizeAES128
-            if rawKey.count <= kCCKeySizeAES128 {
-                keySize = kCCKeySizeAES128
-            } else if rawKey.count <= kCCKeySizeAES192 {
-                keySize = kCCKeySizeAES192
-            } else {
-                keySize = kCCKeySizeAES256
+            paddedKey = normalizedAESKey(rawKey)
+            keySize = paddedKey.count
+        }
+
+        if upper.contains("CTR") {
+            var ivData = rawIV
+            if ivData.count < blockSize {
+                ivData.append(Data(repeating: 0, count: blockSize - ivData.count))
+            } else if ivData.count > blockSize {
+                ivData = Data(ivData.prefix(blockSize))
             }
-            if paddedKey.count < keySize {
-                paddedKey.append(Data(repeating: 0, count: keySize - paddedKey.count))
-            } else if paddedKey.count > keySize {
-                paddedKey = paddedKey.prefix(keySize)
+
+            var cryptor: CCCryptorRef?
+            let createStatus = paddedKey.withUnsafeBytes { keyPtr in
+                ivData.withUnsafeBytes { ivPtr in
+                    CCCryptorCreateWithMode(
+                        CCOperation(decrypt ? kCCDecrypt : kCCEncrypt),
+                        CCMode(kCCModeCTR),
+                        algorithm,
+                        CCPadding(ccNoPadding),
+                        ivPtr.baseAddress,
+                        keyPtr.baseAddress,
+                        keySize,
+                        nil,
+                        0,
+                        0,
+                        CCModeOptions(kCCModeOptionCTR_BE),
+                        &cryptor
+                    )
+                }
             }
+            guard createStatus == kCCSuccess, let activeCryptor = cryptor else { return nil }
+            defer { CCCryptorRelease(activeCryptor) }
+
+            let outCapacity = inputData.count + blockSize
+            var outBytes = [UInt8](repeating: 0, count: outCapacity)
+            var updateMoved: size_t = 0
+            let updateStatus = inputData.withUnsafeBytes { dataPtr in
+                CCCryptorUpdate(
+                    activeCryptor,
+                    dataPtr.baseAddress,
+                    inputData.count,
+                    &outBytes,
+                    outCapacity,
+                    &updateMoved
+                )
+            }
+            guard updateStatus == kCCSuccess else { return nil }
+
+            var finalMoved: size_t = 0
+            let finalStatus = outBytes.withUnsafeMutableBytes { outPtr in
+                let tailPtr = outPtr.baseAddress?.advanced(by: updateMoved)
+                return CCCryptorFinal(
+                    activeCryptor,
+                    tailPtr,
+                    outCapacity - updateMoved,
+                    &finalMoved
+                )
+            }
+            guard finalStatus == kCCSuccess else { return nil }
+            return Data(bytes: outBytes, count: updateMoved + finalMoved)
         }
 
         let isECB = upper.contains("ECB")
@@ -674,7 +784,7 @@ extension LegadoJSSandbox {
             if ivData.count < blockSize {
                 ivData.append(Data(repeating: 0, count: blockSize - ivData.count))
             } else if ivData.count > blockSize {
-                ivData = ivData.prefix(blockSize)
+                ivData = Data(ivData.prefix(blockSize))
             }
         }
 
@@ -750,6 +860,91 @@ extension LegadoJSSandbox {
             }
         }
         return String(decoding: out, as: UTF8.self)
+    }
+
+    private static let maxJSByteArrayLength = 16 * 1024 * 1024
+
+    /// Extracts raw bytes from a JS numeric `Array` (`[NSNumber]`), TypedArray (`Uint8Array`, `Int8Array`, etc.),
+    /// `DataView`, or `ArrayBuffer`, returning `nil` for strings or non-byte objects.
+    static func jsBytesToData(_ value: JSValue?) -> Data? {
+        guard let value, !value.isUndefined, !value.isNull else { return nil }
+        if value.isString || value.isNumber || value.isBoolean { return nil }
+        guard value.isObject else { return nil }
+
+        if value.isArray {
+            if let nums = value.toObject() as? [NSNumber] {
+                guard nums.count <= maxJSByteArrayLength else { return nil }
+                return Data(nums.map { UInt8(truncatingIfNeeded: $0.intValue) })
+            }
+            guard let arr = value.toArray(), arr.count <= maxJSByteArrayLength else { return nil }
+            var out = [UInt8]()
+            out.reserveCapacity(arr.count)
+            for item in arr {
+                guard let num = item as? NSNumber else { return nil }
+                out.append(UInt8(truncatingIfNeeded: num.intValue))
+            }
+            return Data(out)
+        }
+
+        let ctorName = value.objectForKeyedSubscript("constructor")?.objectForKeyedSubscript("name")?.toString() ?? ""
+        if ctorName == "ArrayBuffer",
+           let ctx = value.context,
+           let uint8Ctor = ctx.objectForKeyedSubscript("Uint8Array"),
+           let view = uint8Ctor.construct(withArguments: [value]) {
+            let len = Int(view.objectForKeyedSubscript("length")?.toInt32() ?? 0)
+            guard len >= 0, len <= maxJSByteArrayLength else { return nil }
+            var out = [UInt8]()
+            out.reserveCapacity(len)
+            for i in 0..<len {
+                out.append(UInt8(truncatingIfNeeded: view.atIndex(i).toInt32()))
+            }
+            return Data(out)
+        }
+
+        let isTypedView = ctorName == "Uint8Array"
+            || ctorName == "Int8Array"
+            || ctorName == "Uint8ClampedArray"
+            || (value.hasProperty("buffer") && value.hasProperty("byteLength") && value.hasProperty("byteOffset"))
+        if isTypedView {
+            let bytesPerElement = Int(value.objectForKeyedSubscript("BYTES_PER_ELEMENT")?.toInt32() ?? 0)
+            if bytesPerElement == 1 {
+                let len = Int(value.objectForKeyedSubscript("length")?.toInt32() ?? 0)
+                guard len >= 0, len <= maxJSByteArrayLength else { return nil }
+                var out = [UInt8]()
+                out.reserveCapacity(len)
+                for i in 0..<len {
+                    out.append(UInt8(truncatingIfNeeded: value.atIndex(i).toInt32()))
+                }
+                return Data(out)
+            }
+            if let ctx = value.context,
+               let uint8Ctor = ctx.objectForKeyedSubscript("Uint8Array"),
+               let buffer = value.objectForKeyedSubscript("buffer"),
+               let offset = value.objectForKeyedSubscript("byteOffset"),
+               let byteLen = value.objectForKeyedSubscript("byteLength"),
+               let view = uint8Ctor.construct(withArguments: [buffer, offset, byteLen]) {
+                let len = Int(view.objectForKeyedSubscript("length")?.toInt32() ?? 0)
+                guard len >= 0, len <= maxJSByteArrayLength else { return nil }
+                var out = [UInt8]()
+                out.reserveCapacity(len)
+                for i in 0..<len {
+                    out.append(UInt8(truncatingIfNeeded: view.atIndex(i).toInt32()))
+                }
+                return Data(out)
+            }
+        }
+
+        return nil
+    }
+
+    /// Decodes a JS key or IV argument as raw bytes when given a byte array / TypedArray / ArrayBuffer,
+    /// falling back to UTF-8 string bytes otherwise.
+    static func jsKeyOrIVToData(_ value: JSValue?) -> Data {
+        guard let value, !value.isUndefined, !value.isNull else { return Data() }
+        if let bytes = jsBytesToData(value) {
+            return bytes
+        }
+        return Data(jsValueToString(value).utf8)
     }
 
     static func jsValueToString(_ value: JSValue?) -> String {

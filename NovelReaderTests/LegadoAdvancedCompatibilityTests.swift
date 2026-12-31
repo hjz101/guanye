@@ -1,7 +1,9 @@
 import SwiftData
 import CryptoKit
+import UIKit
 import XCTest
 import WebKit
+import os
 @testable import NovelReader
 
 final class LegadoAdvancedCompatibilityTests: XCTestCase {
@@ -891,6 +893,360 @@ final class LegadoAdvancedCompatibilityTests: XCTestCase {
         XCTAssertEqual(page3Exhausted.merged.map(\.id), ["1", "2", "3"])
         XCTAssertEqual(page3Exhausted.addedCount, 0)
     }
+
+    // MARK: - Batch 4 Audit Regression Tests (C5, C6, C7, I9, I10)
+
+    func testPreTimeoutCancelledWedgedWorkersRetireSlotAndDrainRequestLifetime() async throws {
+        let workerCount = LegadoExecutor.workerLimit
+        let enteredCount = OSAllocatedUnfairLock(initialState: 0)
+        let releaseGate = DispatchSemaphore(value: 0)
+        defer {
+            for _ in 0..<workerCount {
+                releaseGate.signal()
+            }
+        }
+
+        let drained = OSAllocatedUnfairLock(initialState: false)
+        let lifetime = ProviderRequestLifetime {
+            drained.withLock { $0 = true }
+        }
+
+        let tasks: [Task<String, Error>] = ProviderRequestLifetime.$current.withValue(lifetime) {
+            (0..<workerCount).map { _ in
+                Task {
+                    try await LegadoExecutor.run(timeout: 0.18) {
+                        enteredCount.withLock { $0 += 1 }
+                        _ = releaseGate.wait(timeout: .now() + 5.0)
+                        return "wedged"
+                    }
+                }
+            }
+        }
+
+        let enterDeadline = Date().addingTimeInterval(1.5)
+        while enteredCount.withLock({ $0 }) < workerCount, Date() < enterDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(enteredCount.withLock { $0 }, workerCount)
+
+        // Release outer operation count; the 4 active worker leases must keep `lifetime` alive until watchdog retirement.
+        lifetime.finish()
+        XCTAssertFalse(drained.withLock { $0 })
+
+        // Cancel every caller task BEFORE the 0.18s watchdog fires.
+        for task in tasks {
+            task.cancel()
+        }
+        for task in tasks {
+            do {
+                _ = try await task.value
+                XCTFail("Cancelled task unexpectedly succeeded")
+            } catch {
+                XCTAssertTrue(error is CancellationError)
+            }
+        }
+
+        let drainDeadline = Date().addingTimeInterval(1.5)
+        while !drained.withLock({ $0 }), Date() < drainDeadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertTrue(drained.withLock { $0 }, "Watchdog must release ProviderRequestLifetime lease even after pre-timeout caller cancellation")
+
+        // Even while the 4 retired threads remain blocked on `releaseGate`, fresh tasks must succeed immediately on replacement workers.
+        let freshOut = try await LegadoExecutor.run(timeout: 1.0) { "recovered-worker" }
+        XCTAssertEqual(freshOut, "recovered-worker")
+    }
+
+    func testJMMangaUnscramblerRejectsOversizedPixelDimensionsAndGuardsMangaSSRF() async throws {
+        XCTAssertFalse(JMMangaImageUnscrambler.isWithinPixelBounds(width: 8_193, height: 100))
+        XCTAssertFalse(JMMangaImageUnscrambler.isWithinPixelBounds(width: 100, height: 24_577))
+        XCTAssertFalse(JMMangaImageUnscrambler.isWithinPixelBounds(width: 8_000, height: 5_001))
+        XCTAssertTrue(JMMangaImageUnscrambler.isWithinPixelBounds(width: 8_000, height: 5_000))
+
+        // 8000 x 5001 = 40,008,000 pixels (> 40 MP cap), backed by a compact 5 MB 1-bit grayscale buffer.
+        let rowBytes = 1_000
+        let height = 5_001
+        let monoData = Data(count: rowBytes * height)
+        let provider = try XCTUnwrap(CGDataProvider(data: monoData as CFData))
+        let oversizedCG = try XCTUnwrap(CGImage(
+            width: 8_000,
+            height: height,
+            bitsPerComponent: 1,
+            bitsPerPixel: 1,
+            bytesPerRow: rowBytes,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        XCTAssertNil(JMMangaImageUnscrambler.unscramble(oversizedCG, stripCount: 10))
+
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        let validImg = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 200), format: fmt).image { ctx in
+            UIColor.darkGray.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 200))
+        }
+        let validCG = try XCTUnwrap(validImg.cgImage)
+        XCTAssertNotNil(JMMangaImageUnscrambler.unscramble(validCG, stripCount: 10))
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("MangaSSRF-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let mangaCache = MangaImageCache(directory: tempDir)
+        let loopbackItem = LegadoProvider.ResolvedMangaImage(
+            index: 0,
+            url: URL(string: "http://127.0.0.1/media/photos/300000/00001.jpg")!,
+            headers: [:],
+            sourceURL: "https://www.cdnhjk.net"
+        )
+        do {
+            _ = try await mangaCache.fetchImage(loopbackItem)
+            XCTFail("Expected MangaImageCache to block loopback URL")
+        } catch {}
+    }
+
+    func testLegadoSymmetricCryptoByteKeysAndAESGCMCTRRoundTrips() async throws {
+        let script = #"""
+        var keyArr = [0, 129, 254, 255, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204];
+        var iv16 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 250, 251, 252, 253];
+        var nonce12 = [11, 22, 33, 44, 55, 66, 77, 88, 99, 110, 121, 132];
+        var keyU8 = new Uint8Array(keyArr);
+        var ivU8 = new Uint8Array(iv16);
+        var nonceU8 = new Uint8Array(nonce12);
+
+        // 1. Byte-array & Uint8Array Key/IV in CBC mode (contains non-UTF-8 bytes 0x81, 0xFE, 0xFF and NUL 0x00)
+        var cbcEnc = java.createSymmetricCrypto('AES/CBC/PKCS5Padding', keyArr, iv16).encryptBase64('观页-字节密钥CBC');
+        var cbcDec = java.aesBase64DecodeToString(cbcEnc, keyU8, 'AES/CBC/PKCS5Padding', ivU8);
+
+        // 2. AES/GCM/NoPadding encrypt + decrypt across java.* and Packages.javax.crypto.Cipher
+        var gcmPlain = '观页-AES-GCM认证加密';
+        var gcmB64 = java.aesEncodeToBase64String(gcmPlain, keyU8, 'AES/GCM/NoPadding', nonceU8);
+        var Cipher = Packages.javax.crypto.Cipher;
+        var SecretKeySpec = Packages.javax.crypto.spec.SecretKeySpec;
+        var GCMParameterSpec = Packages.javax.crypto.spec.GCMParameterSpec;
+        var IvParameterSpec = Packages.javax.crypto.spec.IvParameterSpec;
+
+        var gcmDecCipher = Cipher.getInstance('AES/GCM/NoPadding');
+        gcmDecCipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(keyU8, 'AES'), new GCMParameterSpec(128, nonceU8));
+        var gcmOpenedBytes = gcmDecCipher.doFinal(java.base64DecodeToByteArray(gcmB64));
+        var gcmOpenedStr = String(Packages.java.lang.String(gcmOpenedBytes));
+
+        var gcmEncCipher = Cipher.getInstance('AES/GCM/NoPadding');
+        gcmEncCipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keyArr, 'AES'), new GCMParameterSpec(128, nonce12));
+        var plainBytes = java.strToBytes(gcmPlain, 'UTF-8');
+        var sealedBytes = gcmEncCipher.doFinal(plainBytes);
+        var tagDelta = sealedBytes.length - plainBytes.length;
+        var gcmDec2 = java.createSymmetricCrypto('AES/GCM/NoPadding', keyU8, nonceU8).decryptStr(sealedBytes);
+
+        var tamperRejected = false;
+        try {
+          var tampered = sealedBytes.slice();
+          tampered[tampered.length - 1] ^= 1;
+          var badCipher = Cipher.getInstance('AES/GCM/NoPadding');
+          badCipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(keyArr, 'AES'), new GCMParameterSpec(128, nonce12));
+          badCipher.doFinal(tampered);
+        } catch (e) {
+          tamperRejected = true;
+        }
+
+        // 3. AES/CTR/NoPadding stream mode (non-block-aligned length must not add PKCS7 padding)
+        var ctrPlain = '观页-CTR流加密-19B';
+        var ctrPlainBytes = java.strToBytes(ctrPlain, 'UTF-8');
+        var ctrEncCipher = Cipher.getInstance('AES/CTR/NoPadding');
+        ctrEncCipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keyU8, 'AES'), new IvParameterSpec(ivU8));
+        var ctrCipherBytes = ctrEncCipher.doFinal(ctrPlainBytes);
+        var ctrSameLen = (ctrCipherBytes.length === ctrPlainBytes.length);
+        var ctrDec = java.createSymmetricCrypto('AES/CTR/NoPadding', keyArr, iv16).decryptStr(ctrCipherBytes);
+
+        [cbcDec, gcmOpenedStr, tagDelta, gcmDec2, tamperRejected, ctrSameLen, ctrDec].join('|');
+        """#
+
+        let output = try await LegadoJSSandbox.evaluateAsync(
+            script: script,
+            result: "",
+            config: LegadoJSContextConfig(baseUrl: "https://crypto-batch4.test", executionTimeout: 5)
+        )
+        XCTAssertEqual(
+            output,
+            "观页-字节密钥CBC|观页-AES-GCM认证加密|16|观页-AES-GCM认证加密|true|true|观页-CTR流加密-19B"
+        )
+    }
+
+    func testRuntimeStorePurgesRuntimeVarsMigratesLegacyKeysAndEnforcesQuotas() throws {
+        let suite = "Batch4RuntimeStore.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LegadoRuntimeStore(defaults: defaults, useKeychainForCookies: false)
+
+        let sourceA = "https://source-a.batch4.test"
+        let sourceB = "https://source-b.batch4.test"
+
+        // 1. Seed a legacy `legado.runtimeVar.<hash(source + "::" + key)>` entry and verify transparent read + migration
+        let legacyDigest = SHA256.hash(data: Data((sourceA + "::legacyToken").utf8))
+            .prefix(12)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let legacyStorageKey = "legado.runtimeVar." + legacyDigest
+        defaults.set("migrated_v1", forKey: legacyStorageKey)
+
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "legacyToken"), "migrated_v1")
+        XCTAssertNil(defaults.string(forKey: legacyStorageKey), "Legacy ungrouped runtimeVar key must be removed on migration")
+
+        // 2. `purgeAllData(forSourceKey:)` removes all runtimeVar entries of `sourceA` without touching `sourceB`
+        store.putSourceRuntimeVar(sourceKey: sourceA, key: "deviceFlag", value: "ios")
+        store.putSourceRuntimeVar(sourceKey: sourceB, key: "deviceFlag", value: "keep_b")
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "deviceFlag"), "ios")
+
+        store.purgeAllData(forSourceKey: sourceA)
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "legacyToken"), "")
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "deviceFlag"), "")
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceB, key: "deviceFlag"), "keep_b")
+
+        // 3. Enforce 64 KB single-variable cap and 256 KB total per-source / per-book cap
+        let overSingle = String(repeating: "a", count: 65 * 1024)
+        store.putSourceRuntimeVar(sourceKey: sourceA, key: "tooBig", value: overSingle)
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "tooBig"), "")
+
+        store.putSourceVariableKey("tooBig", value: overSingle, sourceKey: sourceA)
+        XCTAssertEqual(store.getSourceVariableKey("tooBig", sourceKey: sourceA), "")
+
+        let bookKey = "https://book.batch4.test/1"
+        store.setBookVariable(overSingle, bookKey: bookKey, key: "tooBig")
+        XCTAssertEqual(store.getBookVariable(bookKey: bookKey, key: "tooBig"), "")
+
+        let chunk60K = String(repeating: "b", count: 60 * 1024)
+        for idx in 0..<4 {
+            store.putSourceRuntimeVar(sourceKey: sourceA, key: "k\(idx)", value: chunk60K)
+        }
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "k3"), chunk60K)
+        // 5th 60 KB chunk would push sourceA to 300 KB (> 256 KB cap) and must be rejected safely
+        store.putSourceRuntimeVar(sourceKey: sourceA, key: "k4", value: chunk60K)
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "k4"), "")
+        XCTAssertEqual(store.getSourceRuntimeVar(sourceKey: sourceA, key: "k0"), chunk60K)
+    }
+
+    @MainActor
+    func testSSRFBlocks6to4AndIPv4CompatibleIPv6AndHardensTTSWebViewAndMediaCaches() async throws {
+        let blockedURLs = [
+            "http://[2002:7f00:0001::1]/secret",
+            "http://[2002:0a00:0001::1]/secret",
+            "http://[2002:c0a8:0101::1]/secret",
+            "http://[2002:a9fe:a9fe::1]/latest/meta-data",
+            "http://[::127.0.0.1]/secret",
+            "http://[::10.0.0.1]/secret",
+            "http://[::192.168.1.1]/secret",
+            "http://[::169.254.169.254]/latest/meta-data"
+        ]
+        for raw in blockedURLs {
+            let url = try XCTUnwrap(URL(string: raw), "Failed to parse \(raw)")
+            XCTAssertFalse(WebArticleImporter.isSafePublicURL(url), "Should block \(raw)")
+            XCTAssertFalse(
+                WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: "https://public.source.test"),
+                "Public book source must not reach \(raw)"
+            )
+        }
+
+        let public6to4 = try XCTUnwrap(URL(string: "https://[2002:0808:0808::1]/feed"))
+        XCTAssertTrue(WebArticleImporter.isSafePublicURL(public6to4))
+
+        // LegadoWebViewSheet navigation policy helper blocks loopback/IPv6-mapped/file URLs
+        let browserReq = LegadoBrowserRequest(
+            id: UUID(),
+            url: "https://public.source.test/login",
+            title: "登录",
+            htmlContent: nil,
+            sourceKey: "https://public.source.test"
+        )
+        XCTAssertTrue(browserReq.isAllowedNavigationURL(URL(string: "https://cdn.public.test/auth")!))
+        XCTAssertFalse(browserReq.isAllowedNavigationURL(URL(string: "http://127.0.0.1:8080/admin")!))
+        XCTAssertFalse(browserReq.isAllowedNavigationURL(URL(string: "http://[2002:7f00:0001::1]/")!))
+        XCTAssertFalse(browserReq.isAllowedNavigationURL(URL(string: "file:///etc/passwd")!))
+
+        // Custom HTTP TTS / QingYue 2nd-hop audio URL decoder blocks `file://` and loopback
+        let ephemeralSession = URLSession(configuration: .ephemeral)
+        defer { ephemeralSession.invalidateAndCancel() }
+        for payload in [
+            #"{"audio_url":"file:///etc/passwd"}"#,
+            #"{"audio_url":"http://127.0.0.1:9000/internal.mp3"}"#,
+            #"{"audio_url":"http://[2002:7f00:0001::1]/internal.mp3"}"#
+        ] {
+            do {
+                _ = try await TTSRemoteSynthesizer.decodeCustomAudioResponse(
+                    data: Data(payload.utf8),
+                    contentType: "application/json",
+                    mode: .auto,
+                    jsonFieldPath: "",
+                    session: ephemeralSession,
+                    sourceBaseURL: nil
+                )
+                XCTFail("Expected 2nd-hop TTS SSRF guard to reject \(payload)")
+            } catch {}
+        }
+
+        // Subscription store, CoverImageCache, and default AudioEpisodeCache reject SSRF targets
+        let subSuite = "Batch4Subs.\(UUID().uuidString)"
+        let subDefaults = try XCTUnwrap(UserDefaults(suiteName: subSuite))
+        defer { subDefaults.removePersistentDomain(forName: subSuite) }
+        let subStore = BookSourceSubscriptionStore(defaults: subDefaults)
+        XCTAssertNil(subStore.addSubscription(name: "Local", urlString: "http://127.0.0.1/sources.json"))
+        XCTAssertNil(subStore.addSubscription(name: "6to4", urlString: "http://[2002:7f00:0001::1]/sources.json"))
+        XCTAssertNil(CoverImageCache.parseCoverRequest("http://127.0.0.1/cover.jpg", fallbackReferer: "https://public.source.test"))
+
+        let audioDir = FileManager.default.temporaryDirectory.appendingPathComponent("Batch4Audio-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: audioDir) }
+        let prodAudioCache = AudioEpisodeCache(directory: audioDir)
+        do {
+            _ = try await prodAudioCache.downloadEpisode(
+                bookID: UUID(),
+                chapterIndex: 0,
+                stream: LegadoProvider.ResolvedAudioStream(url: URL(string: "http://127.0.0.1/ep.mp3")!, headers: [:]),
+                sourceBaseURL: "https://public.source.test"
+            )
+            XCTFail("Default AudioEpisodeCache must reject loopback stream")
+        } catch {}
+
+        // VideoOfflineCacheService blocks SSRF URLs and prunes oldest cached episodes to `maxTotalBytes`
+        let videoDir = FileManager.default.temporaryDirectory.appendingPathComponent("Batch4Video-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: videoDir) }
+        let videoCfg = URLSessionConfiguration.ephemeral
+        videoCfg.protocolClasses = [Batch4VideoMockURLProtocol.self]
+        let videoSession = URLSession(configuration: videoCfg)
+        defer { videoSession.invalidateAndCancel() }
+
+        let videoCache = VideoOfflineCacheService(rootDirectory: videoDir, maxTotalBytes: 9_000, session: videoSession)
+        let bookID = UUID()
+        for badVideo in ["http://127.0.0.1/ep.mp4", "http://[::127.0.0.1]/ep.mp4", "file:///tmp/ep.mp4"] {
+            do {
+                _ = try await videoCache.cacheEpisode(
+                    bookID: bookID,
+                    episodeIndex: 0,
+                    episodeTitle: "Bad",
+                    stream: LegadoProvider.ResolvedVideoStream(url: URL(string: badVideo)!, headers: [:], rawSpec: badVideo)
+                )
+                XCTFail("VideoOfflineCacheService should reject \(badVideo)")
+            } catch let err as VideoOfflineCacheService.CacheError {
+                XCTAssertEqual(err, .unsafeURL)
+            }
+        }
+
+        for idx in 0..<3 {
+            let url = URL(string: "https://cdn.video-batch4.test/ep\(idx).mp4")!
+            _ = try await videoCache.cacheEpisode(
+                bookID: bookID,
+                episodeIndex: idx,
+                episodeTitle: "第\(idx + 1)集",
+                stream: LegadoProvider.ResolvedVideoStream(url: url, headers: [:], rawSpec: url.absoluteString)
+            )
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        // Each mock MP4 is 4,096 bytes; cap is 9,000 bytes -> oldest episode 0 must be evicted, keeping 1 and 2 (8,192 bytes).
+        XCTAssertNil(videoCache.cachedFileURL(bookID: bookID, episodeIndex: 0))
+        XCTAssertNotNil(videoCache.cachedFileURL(bookID: bookID, episodeIndex: 1))
+        XCTAssertNotNil(videoCache.cachedFileURL(bookID: bookID, episodeIndex: 2))
+        XCTAssertLessThanOrEqual(videoCache.totalCachedBytesAllBooks, 9_000)
+    }
 }
 
 private final class BookshelfPostMockURLProtocol: URLProtocol {
@@ -1107,6 +1463,28 @@ private final class MowanMockURLProtocol: URLProtocol {
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class Batch4VideoMockURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "cdn.video-batch4.test"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let payload = Data(repeating: 0x42, count: 4_096)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+            "Content-Type": "video/mp4",
+            "Content-Length": "\(payload.count)"
+        ])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: payload)
         client?.urlProtocolDidFinishLoading(self)
     }
 

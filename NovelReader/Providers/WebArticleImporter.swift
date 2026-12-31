@@ -256,9 +256,14 @@ enum WebArticleImporter {
     final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         private let lock = NSLock()
         private var _didBlockRedirect = false
+        private let sourceBaseURL: String?
         private let additionalURLValidator: (@Sendable (URL) -> Bool)?
 
-        init(additionalURLValidator: (@Sendable (URL) -> Bool)? = nil) {
+        init(
+            sourceBaseURL: String? = nil,
+            additionalURLValidator: (@Sendable (URL) -> Bool)? = nil
+        ) {
+            self.sourceBaseURL = sourceBaseURL
             self.additionalURLValidator = additionalURLValidator
             super.init()
         }
@@ -277,8 +282,15 @@ enum WebArticleImporter {
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
             let extraAllowed = request.url.map { additionalURLValidator?($0) ?? true } ?? false
+            let baseAllowed: Bool = {
+                guard let targetURL = request.url else { return false }
+                if let sourceBaseURL {
+                    return WebArticleImporter.isAllowedBookSourceURL(targetURL, sourceBaseURL: sourceBaseURL)
+                }
+                return WebArticleImporter.isSafePublicURL(targetURL)
+            }()
             guard let targetURL = request.url,
-                  WebArticleImporter.isSafePublicURL(targetURL),
+                  baseAllowed,
                   extraAllowed else {
                 lock.lock()
                 _didBlockRedirect = true
@@ -286,8 +298,70 @@ enum WebArticleImporter {
                 completionHandler(nil)
                 return
             }
-            completionHandler(request)
+            var redirected = request
+            if SameOriginAuthRedirectDelegate.shouldStripCredentials(from: task.originalRequest?.url, to: targetURL) {
+                for name in SameOriginAuthRedirectDelegate.credentialHeaders {
+                    redirected.setValue(nil, forHTTPHeaderField: name)
+                }
+            }
+            completionHandler(redirected)
         }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            didFinishCollecting metrics: URLSessionTaskMetrics
+        ) {
+            for tx in metrics.transactionMetrics {
+                guard let rawIP = tx.remoteAddress?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawIP.isEmpty else {
+                    continue
+                }
+                let cleanIP: String
+                if let pct = rawIP.firstIndex(of: "%") {
+                    cleanIP = String(rawIP[..<pct])
+                } else {
+                    cleanIP = rawIP
+                }
+                let ipURLString = cleanIP.contains(":") ? "http://[\(cleanIP)]/" : "http://\(cleanIP)/"
+                guard let ipURL = URL(string: ipURLString) else { continue }
+                let allowed: Bool
+                if let sourceBaseURL {
+                    if WebArticleImporter.isLoopbackOrLinkLocalURL(ipURL) {
+                        allowed = false
+                    } else if let baseURL = WebArticleImporter.parsedSourceBaseURL(from: sourceBaseURL),
+                              !WebArticleImporter.isSafePublicURL(baseURL) {
+                        // Explicitly configured private LAN source (e.g. mDNS `.local` or LAN IP).
+                        allowed = true
+                    } else {
+                        allowed = WebArticleImporter.isSafePublicURL(ipURL)
+                    }
+                } else {
+                    allowed = WebArticleImporter.isSafePublicURL(ipURL)
+                }
+                if !allowed {
+                    lock.lock()
+                    _didBlockRedirect = true
+                    lock.unlock()
+                    task.cancel()
+                    return
+                }
+            }
+        }
+    }
+
+    private static func makeIPv4Addr(_ b0: UInt8, _ b1: UInt8, _ b2: UInt8, _ b3: UInt8) -> in_addr {
+        var addr = in_addr()
+        addr.s_addr = (UInt32(b0) << 24 | UInt32(b1) << 16 | UInt32(b2) << 8 | UInt32(b3)).bigEndian
+        return addr
+    }
+
+    private static func isLoopbackOrLinkLocalIPv4Bytes(_ b0: UInt8, _ b1: UInt8, _ b2: UInt8, _ b3: UInt8) -> Bool {
+        isLoopbackOrLinkLocalIPv4(makeIPv4Addr(b0, b1, b2, b3))
+    }
+
+    private static func isBlockedIPv4Bytes(_ b0: UInt8, _ b1: UInt8, _ b2: UInt8, _ b3: UInt8) -> Bool {
+        isBlockedIPv4(makeIPv4Addr(b0, b1, b2, b3))
     }
 
     private static func isLoopbackOrLinkLocalIPv4(_ addr: in_addr) -> Bool {
@@ -322,13 +396,26 @@ enum WebArticleImporter {
         if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true } // fe80::/10 link-local
         if bytes[0] == 0xFF { return true }              // ff00::/8 multicast
         if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
-            var mapped = in_addr()
-            mapped.s_addr = (UInt32(bytes[12]) << 24 | UInt32(bytes[13]) << 16 | UInt32(bytes[14]) << 8 | UInt32(bytes[15])).bigEndian
-            return isLoopbackOrLinkLocalIPv4(mapped)
+            return isLoopbackOrLinkLocalIPv4Bytes(bytes[12], bytes[13], bytes[14], bytes[15])
         }
-        // 64:ff9b::/96 NAT64 embedding
-        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B && bytes[4..<12].allSatisfy({ $0 == 0 }) {
-            return true
+        // 64:ff9b::/96 well-known NAT64 & 64:ff9b:1::/48 local-use NAT64
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B {
+            if bytes[4..<12].allSatisfy({ $0 == 0 }) || (bytes[4] == 0x00 && bytes[5] == 0x01) {
+                return true
+            }
+        }
+        // 2002::/16 6to4 embedding IPv4 in bytes[2..5]
+        if bytes[0] == 0x20 && bytes[1] == 0x02 {
+            if isLoopbackOrLinkLocalIPv4Bytes(bytes[2], bytes[3], bytes[4], bytes[5]) {
+                return true
+            }
+        }
+        // ::w.x.y.z deprecated IPv4-compatible IPv6
+        if bytes[0..<12].allSatisfy({ $0 == 0 })
+            && (bytes[12] != 0 || bytes[13] != 0 || bytes[14] != 0 || bytes[15] > 1) {
+            if isLoopbackOrLinkLocalIPv4Bytes(bytes[12], bytes[13], bytes[14], bytes[15]) {
+                return true
+            }
         }
         return false
     }
@@ -340,6 +427,19 @@ enum WebArticleImporter {
         if (bytes[0] & 0xFE) == 0xFC { return true }     // fc00::/7 private ULA
         if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
             return true                                  // ::ffff:0:0/96 IPv4-mapped IPv6
+        }
+        // 2002::/16 6to4 embedding IPv4 in bytes[2..5]
+        if bytes[0] == 0x20 && bytes[1] == 0x02 {
+            if isBlockedIPv4Bytes(bytes[2], bytes[3], bytes[4], bytes[5]) {
+                return true
+            }
+        }
+        // ::w.x.y.z deprecated IPv4-compatible IPv6
+        if bytes[0..<12].allSatisfy({ $0 == 0 })
+            && (bytes[12] != 0 || bytes[13] != 0 || bytes[14] != 0 || bytes[15] > 1) {
+            if isBlockedIPv4Bytes(bytes[12], bytes[13], bytes[14], bytes[15]) {
+                return true
+            }
         }
         return false
     }
@@ -387,6 +487,44 @@ enum WebArticleImporter {
         return true
     }
 
+    private static func isLoopbackOrLinkLocalURL(_ url: URL) -> Bool {
+        guard let targetHost = normalizedHost(from: url) else { return true }
+        if targetHost == "localhost" || targetHost.hasSuffix(".localhost") {
+            return true
+        }
+        if looksLikeNumericOrHexIPv4Literal(targetHost) && !isCanonicalDecimalIPv4Literal(targetHost) {
+            return true
+        }
+        var v4 = in_addr()
+        if targetHost.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 && isLoopbackOrLinkLocalIPv4(v4) {
+            return true
+        }
+        if targetHost.withCString({ Darwin.inet_aton($0, &v4) }) == 1 && isLoopbackOrLinkLocalIPv4(v4) {
+            return true
+        }
+        var v6 = in6_addr()
+        if targetHost.withCString({ Darwin.inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            if isLoopbackOrLinkLocalIPv6(v6) { return true }
+        }
+        return false
+    }
+
+    private static func parsedSourceBaseURL(from sourceBaseURL: String?) -> URL? {
+        guard let rawBase = sourceBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawBase.isEmpty else {
+            return nil
+        }
+        let candidate = URL(string: rawBase)
+            ?? rawBase.components(separatedBy: CharacterSet(charactersIn: "{,")).first
+                .flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard let baseURL = candidate,
+              let scheme = baseURL.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https") else {
+            return nil
+        }
+        return baseURL
+    }
+
     static func isSafePublicURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
@@ -428,25 +566,10 @@ enum WebArticleImporter {
               let targetHost = normalizedHost(from: url) else {
             return false
         }
-        if targetHost == "localhost" || targetHost.hasSuffix(".localhost") {
+        if isLoopbackOrLinkLocalURL(url) {
             return false
         }
-        if looksLikeNumericOrHexIPv4Literal(targetHost) && !isCanonicalDecimalIPv4Literal(targetHost) {
-            return false
-        }
-        var v4 = in_addr()
-        if targetHost.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 && isLoopbackOrLinkLocalIPv4(v4) {
-            return false
-        }
-        if targetHost.withCString({ Darwin.inet_aton($0, &v4) }) == 1 && isLoopbackOrLinkLocalIPv4(v4) {
-            return false
-        }
-        var v6 = in6_addr()
-        if targetHost.withCString({ Darwin.inet_pton(AF_INET6, $0, &v6) }) == 1 {
-            if isLoopbackOrLinkLocalIPv6(v6) { return false }
-        }
-        guard let rawBase = sourceBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let baseURL = URL(string: rawBase),
+        guard let baseURL = parsedSourceBaseURL(from: sourceBaseURL),
               let allowedPrivateHost = normalizedHost(from: baseURL) else {
             return false
         }

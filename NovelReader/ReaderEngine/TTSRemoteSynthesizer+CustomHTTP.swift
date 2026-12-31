@@ -115,11 +115,26 @@ extension TTSRemoteSynthesizer {
             }
         }
 
+        guard let reqURL = request.url,
+              let reqScheme = reqURL.scheme?.lowercased(),
+              (reqScheme == "http" || reqScheme == "https"),
+              WebArticleImporter.isAllowedBookSourceURL(reqURL, sourceBaseURL: config.urlTemplate) else {
+            throw TTSSynthesisError.invalidConfiguration("已拦截不安全或非 HTTP(S) 的自定义音频请求地址")
+        }
+
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
         }
 
-        let (data, response) = try await session.data(for: request)
+        let maxCustomAudioBytes = 15 * 1024 * 1024
+        let redirectDelegate = WebArticleImporter.SafeRedirectDelegate(sourceBaseURL: config.urlTemplate)
+        let (data, response) = try await session.data(for: request, delegate: redirectDelegate)
+        if redirectDelegate.didBlockRedirect {
+            throw TTSSynthesisError.invalidConfiguration("已拦截自定义音频接口的不安全重定向")
+        }
+        guard data.count <= maxCustomAudioBytes else {
+            throw TTSSynthesisError.protocolError("自定义音频接口响应超过 15 MB 上限")
+        }
         guard let http = response as? HTTPURLResponse else {
             throw TTSSynthesisError.networkFailure("自定义音频接口无有效 HTTP 响应")
         }
@@ -133,7 +148,8 @@ extension TTSRemoteSynthesizer {
             contentType: http.value(forHTTPHeaderField: "Content-Type") ?? config.contentType,
             mode: config.responseMode,
             jsonFieldPath: config.jsonFieldPath,
-            session: session
+            session: session,
+            sourceBaseURL: config.urlTemplate
         )
     }
 
@@ -371,8 +387,13 @@ extension TTSRemoteSynthesizer {
         contentType: String,
         mode: CustomHTTPResponseMode,
         jsonFieldPath: String,
-        session: URLSession
+        session: URLSession,
+        sourceBaseURL: String? = nil
     ) async throws -> Data {
+        let maxCustomAudioBytes = 15 * 1024 * 1024
+        guard data.count <= maxCustomAudioBytes else {
+            throw TTSSynthesisError.protocolError("自定义音频接口响应超过 15 MB 上限")
+        }
         let lowerCT = contentType.lowercased()
         let looksLikeJSON = lowerCT.contains("json") ||
             (data.first == UInt8(ascii: "{") || data.first == UInt8(ascii: "["))
@@ -386,7 +407,7 @@ extension TTSRemoteSynthesizer {
 
         case .jsonAudioURL:
             let audioURLStr = try extractStringField(from: data, path: jsonFieldPath, fallbackKeys: ["url", "audio_url", "audioUrl", "data"])
-            return try await downloadAudioFromURL(audioURLStr, session: session)
+            return try await downloadAudioFromURL(audioURLStr, session: session, sourceBaseURL: sourceBaseURL)
 
         case .jsonBase64:
             let b64 = try extractStringField(from: data, path: jsonFieldPath, fallbackKeys: ["audio", "base64", "data", "content"])
@@ -403,8 +424,12 @@ extension TTSRemoteSynthesizer {
                    fallbackKeys: ["audio_url", "audioUrl", "tts_url", "ttsUrl", "mp3", "url", "audio", "audio_data", "audioData", "speech", "base64", "data"]
                ) {
                 let trimmed = field.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
-                    return try await downloadAudioFromURL(trimmed, session: session)
+                let lowerTrimmed = trimmed.lowercased()
+                if lowerTrimmed.hasPrefix("http://") || lowerTrimmed.hasPrefix("https://") {
+                    return try await downloadAudioFromURL(trimmed, session: session, sourceBaseURL: sourceBaseURL)
+                }
+                if lowerTrimmed.hasPrefix("file://") {
+                    throw TTSSynthesisError.invalidConfiguration("已拦截不安全的本地文件音频链接")
                 }
                 if let decoded = try? decodeBase64Audio(trimmed) {
                     return decoded
@@ -417,13 +442,39 @@ extension TTSRemoteSynthesizer {
         }
     }
 
-    private static func downloadAudioFromURL(_ urlStr: String, session: URLSession) async throws -> Data {
-        guard let url = URL(string: urlStr.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            throw TTSSynthesisError.protocolError("JSON 返回的音频链接无效：\(urlStr)")
+    private static func downloadAudioFromURL(
+        _ urlStr: String,
+        session: URLSession,
+        sourceBaseURL: String? = nil
+    ) async throws -> Data {
+        guard let url = URL(string: urlStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https") else {
+            throw TTSSynthesisError.protocolError("JSON 返回的音频链接无效或非 HTTP(S)：\(urlStr)")
         }
-        let (audioData, resp) = try await session.data(from: url)
-        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw TTSSynthesisError.networkFailure("下载音频文件失败 (HTTP \(http.statusCode))")
+        let isAllowed: Bool
+        if let sourceBaseURL {
+            isAllowed = WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceBaseURL)
+        } else {
+            isAllowed = WebArticleImporter.isSafePublicURL(url)
+        }
+        guard isAllowed else {
+            throw TTSSynthesisError.invalidConfiguration("已拦截不安全的本地或私网音频下载链接：\(urlStr)")
+        }
+        let maxCustomAudioBytes = 15 * 1024 * 1024
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue(LegadoNetwork.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        let redirectDelegate = WebArticleImporter.SafeRedirectDelegate(sourceBaseURL: sourceBaseURL)
+        let (audioData, resp) = try await session.data(for: request, delegate: redirectDelegate)
+        if redirectDelegate.didBlockRedirect {
+            throw TTSSynthesisError.invalidConfiguration("已拦截音频下载的不安全重定向")
+        }
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw TTSSynthesisError.networkFailure("下载音频文件失败 (HTTP \(status))")
+        }
+        guard audioData.count <= maxCustomAudioBytes else {
+            throw TTSSynthesisError.protocolError("下载的音频文件超过 15 MB 上限")
         }
         guard audioData.count > 64 else {
             throw TTSSynthesisError.emptyAudio("下载的音频文件为空")
@@ -439,6 +490,9 @@ extension TTSRemoteSynthesizer {
         cleaned = cleaned.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
         guard let decoded = Data(base64Encoded: cleaned), decoded.count > 64 else {
             throw TTSSynthesisError.protocolError("Base64 音频解码失败")
+        }
+        guard decoded.count <= 15 * 1024 * 1024 else {
+            throw TTSSynthesisError.protocolError("Base64 音频体积超过 15 MB 上限")
         }
         return decoded
     }

@@ -125,7 +125,8 @@ final class CoverImageCache: @unchecked Sendable {
         guard let url = URL(string: urlPart)
             ?? urlPart.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)),
               let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
+              scheme == "http" || scheme == "https",
+              WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: fallbackReferer) else {
             return nil
         }
 
@@ -189,7 +190,7 @@ final class CoverImageCache: @unchecked Sendable {
             }
             for stripReferer in [false, true] {
                 try token.check()
-                if let fetched = try await fetchRemoteImage(parsed: parsed, stripReferer: stripReferer) {
+                if let fetched = try await fetchRemoteImage(parsed: parsed, stripReferer: stripReferer, sourceBaseURL: referer) {
                     try token.commit {
                         _ = try? disk.write(fetched.data, to: fileURL)
                         storeInMemory(fetched.image, forKey: key, rawKey: fastKey)
@@ -223,7 +224,12 @@ final class CoverImageCache: @unchecked Sendable {
         return image.preparingForDisplay() ?? image
     }
 
-    private func fetchRemoteImage(parsed: ParsedCoverRequest, stripReferer: Bool) async throws -> (image: UIImage, data: Data)? {
+    private func fetchRemoteImage(parsed: ParsedCoverRequest, stripReferer: Bool, sourceBaseURL: String?) async throws -> (image: UIImage, data: Data)? {
+        guard let scheme = parsed.url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              WebArticleImporter.isAllowedBookSourceURL(parsed.url, sourceBaseURL: sourceBaseURL) else {
+            return nil
+        }
         var request = URLRequest(url: parsed.url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpShouldHandleCookies = false
@@ -231,10 +237,12 @@ final class CoverImageCache: @unchecked Sendable {
             if stripReferer && key.caseInsensitiveCompare("Referer") == .orderedSame { continue }
             request.setValue(value, forHTTPHeaderField: key)
         }
+        let redirectDelegate = WebArticleImporter.SafeRedirectDelegate(sourceBaseURL: sourceBaseURL)
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, delegate: redirectDelegate)
             try Task.checkCancellation()
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { return nil }
+            guard !redirectDelegate.didBlockRedirect else { return nil }
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
             guard !data.isEmpty, data.count <= 12 * 1024 * 1024, let image = Self.decode(data) else { return nil }
             try Task.checkCancellation()
             return (image, data)

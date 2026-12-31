@@ -316,6 +316,7 @@ extension LegadoProvider {
         let index: Int
         let url: URL
         let headers: [String: String]
+        var sourceURL: String? = nil
 
         var id: String { "\(index):\(url.absoluteString)" }
     }
@@ -324,6 +325,7 @@ extension LegadoProvider {
         let url: URL
         let headers: [String: String]
         let rawSpec: String
+        var sourceURL: String? = nil
     }
 
     /// Reads the active tab/mode from a multi-mode aggregate source (`loginInfo` / `sourceVariable`)
@@ -671,12 +673,18 @@ extension LegadoProvider {
         let (raw, resolvedHeader, finalURL) = try await fetchRawChapterContent(for: book, chapter: chapter)
         let fallbackHeaders = Self.decodeHeaderJSON(resolvedHeader ?? source.header)
         let effectiveBaseURL = (URL(string: finalURL)?.host != nil) ? finalURL : source.bookSourceUrl
-        let images = Self.detectMangaImageURLs(
+        let rawImages = Self.detectMangaImageURLs(
             raw,
             baseUrl: effectiveBaseURL,
             fallbackHeaders: fallbackHeaders,
             forceManga: true
         )
+        let images = rawImages
+            .filter { WebArticleImporter.isAllowedBookSourceURL($0.url, sourceBaseURL: source.bookSourceUrl) }
+            .enumerated()
+            .map { idx, item in
+                ResolvedMangaImage(index: idx, url: item.url, headers: item.headers, sourceURL: source.bookSourceUrl)
+            }
         if images.isEmpty {
             throw NSError(domain: "LegadoProvider", code: 404, userInfo: [NSLocalizedDescriptionKey: "本话未解析到漫画图片，请尝试换源或检查书源登录状态"])
         }
@@ -686,6 +694,11 @@ extension LegadoProvider {
     /// Resolves a playable video stream URL + headers for a Legado video/short-drama episode.
     func fetchVideoStream(for book: BookDescriptor, chapter: ChapterMeta) async throws -> ResolvedVideoStream {
         let stream = try await resolveMediaStream(for: book, chapter: chapter, media: "视频")
-        return ResolvedVideoStream(url: stream.url, headers: stream.headers, rawSpec: stream.url.absoluteString)
+        return ResolvedVideoStream(
+            url: stream.url,
+            headers: stream.headers,
+            rawSpec: stream.url.absoluteString,
+            sourceURL: source.bookSourceUrl
+        )
     }
 }

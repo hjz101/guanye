@@ -88,23 +88,41 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         if data.isEmpty { return "" }
 
         // 1. BOM checks
-        if data.count >= 3, data[0] == 0xEF, data[1] == 0xBB, data[2] == 0xBF {
-            if let str = String(data: data.dropFirst(3), encoding: .utf8) {
+        if data.count >= 3 {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.index(data.startIndex, offsetBy: 1)]
+            let b2 = data[data.index(data.startIndex, offsetBy: 2)]
+            if b0 == 0xEF, b1 == 0xBB, b2 == 0xBF,
+               let str = String(data: data.dropFirst(3), encoding: .utf8) {
                 return str
             }
         }
         if data.count >= 2 {
-            if data[0] == 0xFF, data[1] == 0xFE, let str = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.index(data.startIndex, offsetBy: 1)]
+            if b0 == 0xFF, b1 == 0xFE, let str = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) {
                 return str
             }
-            if data[0] == 0xFE, data[1] == 0xFF, let str = String(data: data.dropFirst(2), encoding: .utf16BigEndian) {
+            if b0 == 0xFE, b1 == 0xFF, let str = String(data: data.dropFirst(2), encoding: .utf16BigEndian) {
                 return str
             }
         }
 
-        // 2. Strict UTF-8
+        // 2. BOM-less UTF-16 zero-byte parity detection (runs before UTF-8 because ASCII UTF-16 bytes 0x00..0x7F are valid UTF-8)
+        if let zeroRatioUTF16 = detectBOMLessZeroRatioUTF16Encoding(in: data),
+           let decoded = String(data: data, encoding: zeroRatioUTF16) {
+            return decoded
+        }
+
+        // 3. Strict UTF-8
         if let utf8 = String(data: data, encoding: .utf8) {
             return utf8
+        }
+
+        // 4. BOM-less pure-CJK UTF-16LE/BE detection (runs before GB18030/Big5 so CJK UTF-16 isn't misdecoded as mojibake)
+        if let cjkUTF16 = detectBOMLessCJKUTF16Encoding(in: data),
+           let decoded = String(data: data, encoding: cjkUTF16) {
+            return decoded
         }
 
         // Foundation's language-aware detector disambiguates Big5 from GB18030;
@@ -120,7 +138,7 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         ], convertedString: &detected, usedLossyConversion: nil)
         if encoding != 0, let detected { return detected as String }
 
-        // 3. GB18030 (superset of GBK & GB2312, covers mainstream Chinese TXT novels)
+        // 5. GB18030 (superset of GBK & GB2312, covers mainstream Chinese TXT novels)
         let gb18030Encoding = CFStringConvertEncodingToNSStringEncoding(
             CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
         )
@@ -128,7 +146,7 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
             return gb
         }
 
-        // 4. Big5
+        // 6. Big5
         let big5Encoding = CFStringConvertEncodingToNSStringEncoding(
             CFStringEncoding(CFStringEncodings.big5.rawValue)
         )
@@ -136,7 +154,7 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
             return big5
         }
 
-        // 5. Fallback UTF-16 / Latin1
+        // 7. Fallback UTF-16 / Latin1
         if let utf16 = String(data: data, encoding: .utf16) {
             return utf16
         }
@@ -145,6 +163,136 @@ struct LocalTXTProvider: BookContentProvider, Sendable {
         }
 
         throw BookProviderError.unsupportedEncoding
+    }
+
+    private static func detectBOMLessZeroRatioUTF16Encoding(in data: Data) -> String.Encoding? {
+        guard data.count >= 4, data.count % 2 == 0 else { return nil }
+        let sampleBytes = min(data.count, 4096) & ~1
+        let pairs = sampleBytes / 2
+        guard pairs >= 2 else { return nil }
+
+        return data.withUnsafeBytes { rawBuf -> String.Encoding? in
+            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            var evenZeros = 0
+            var oddZeros = 0
+            for i in 0..<pairs {
+                if ptr[2 * i] == 0 { evenZeros += 1 }
+                if ptr[2 * i + 1] == 0 { oddZeros += 1 }
+            }
+            let evenRatio = Double(evenZeros) / Double(pairs)
+            let oddRatio = Double(oddZeros) / Double(pairs)
+            if oddRatio >= 0.25 && evenRatio <= 0.02 {
+                return .utf16LittleEndian
+            }
+            if evenRatio >= 0.25 && oddRatio <= 0.02 {
+                return .utf16BigEndian
+            }
+            return nil
+        }
+    }
+
+    private static func isLikelyBMPProseUnit(_ u: UInt16) -> Bool {
+        if u == 0x0009 || u == 0x000A || u == 0x000D { return true }
+        if (0x0020...0x007E).contains(u) { return true }
+        if u == 0x00A0 || u == 0x00B7 { return true }
+        if (0x2010...0x203F).contains(u) { return true }
+        if (0x3000...0x30FF).contains(u) { return true }
+        if (0x3400...0x4DBF).contains(u) { return true }
+        if (0x4E00...0x9FFF).contains(u) { return true }
+        if (0xF900...0xFAFF).contains(u) { return true }
+        if (0xFE30...0xFE4F).contains(u) { return true }
+        if (0xFF01...0xFF65).contains(u) { return true }
+        return false
+    }
+
+    private static func detectBOMLessCJKUTF16Encoding(in data: Data) -> String.Encoding? {
+        guard data.count >= 4, data.count % 2 == 0 else { return nil }
+        let sampleBytes = min(data.count, 4096) & ~1
+        let units = sampleBytes / 2
+        guard units >= 2 else { return nil }
+
+        return data.withUnsafeBytes { rawBuf -> String.Encoding? in
+            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            var hasC0Byte = false
+            for idx in 0..<sampleBytes {
+                let b = ptr[idx]
+                if b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D {
+                    hasC0Byte = true
+                    break
+                }
+            }
+
+            func score(littleEndian: Bool) -> (ratio: Double, invalid: Int, hasUTF16Signal: Bool) {
+                var valid = 0
+                var invalid = 0
+                var checked = 0
+                var asciiPairCJK = 0
+                var i = 0
+                while i < units {
+                    let b0 = ptr[2 * i]
+                    let b1 = ptr[2 * i + 1]
+                    let u: UInt16 = littleEndian
+                        ? (UInt16(b0) | (UInt16(b1) << 8))
+                        : ((UInt16(b0) << 8) | UInt16(b1))
+                    if (0xD800...0xDBFF).contains(u) {
+                        if i + 1 < units {
+                            let c0 = ptr[2 * (i + 1)]
+                            let c1 = ptr[2 * (i + 1) + 1]
+                            let u2: UInt16 = littleEndian
+                                ? (UInt16(c0) | (UInt16(c1) << 8))
+                                : ((UInt16(c0) << 8) | UInt16(c1))
+                            if (0xDC00...0xDFFF).contains(u2) {
+                                valid += 2
+                                checked += 2
+                                i += 2
+                                continue
+                            } else {
+                                invalid += 1
+                                checked += 1
+                                i += 1
+                                continue
+                            }
+                        } else {
+                            if sampleBytes == data.count {
+                                invalid += 1
+                                checked += 1
+                            }
+                            break
+                        }
+                    }
+                    if (0xDC00...0xDFFF).contains(u)
+                        || (u < 0x0020 && u != 0x0009 && u != 0x000A && u != 0x000D)
+                        || (0x007F...0x009F).contains(u)
+                        || u >= 0xFFFE {
+                        invalid += 1
+                        checked += 1
+                        i += 1
+                        continue
+                    }
+                    checked += 1
+                    if isLikelyBMPProseUnit(u) {
+                        valid += 1
+                        if (0x3000...0x9FFF).contains(u) && b0 < 0x80 && b1 < 0x80 {
+                            asciiPairCJK += 1
+                        }
+                    }
+                    i += 1
+                }
+                let ratio = checked > 0 ? Double(valid) / Double(checked) : 0.0
+                let signal = hasC0Byte || (checked >= 2 && asciiPairCJK * 4 >= checked)
+                return (ratio, invalid, signal)
+            }
+
+            let le = score(littleEndian: true)
+            let be = score(littleEndian: false)
+            if le.invalid == 0 && le.hasUTF16Signal && le.ratio >= 0.85 && le.ratio > be.ratio + 0.20 {
+                return .utf16LittleEndian
+            }
+            if be.invalid == 0 && be.hasUTF16Signal && be.ratio >= 0.85 && be.ratio > le.ratio + 0.20 {
+                return .utf16BigEndian
+            }
+            return nil
+        }
     }
 
     // MARK: - Import & Chapter Splitting

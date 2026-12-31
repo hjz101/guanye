@@ -13,6 +13,7 @@ struct LegadoWebViewSheet: View {
     @State private var currentURL: String = ""
     @State private var isLoading = true
     @State private var webViewRef: WKWebView?
+    @State private var didConfirmDone = false
     @State private var didFinish = false
     @State private var pendingImportTarget: LegadoBrowserRequest.LegadoImportTarget?
     @State private var isImportingBookSource = false
@@ -60,6 +61,7 @@ struct LegadoWebViewSheet: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") {
+                        didConfirmDone = true
                         Task { await syncCookiesAndDismiss() }
                     }
                     .fontWeight(.semibold)
@@ -117,12 +119,10 @@ struct LegadoWebViewSheet: View {
         }
         .interactiveDismissDisabled(false)
         .onDisappear {
-            // Ensure `startBrowserAwait` semaphore is never left dangling if user swipes sheet down.
-            // Interactive `data:text/html` settings modals treat swipe-down as cancel (empty body) so users can cancel without saving.
-            if isInteractiveHTMLModal {
+            // Only an explicit tap on "完成" may evaluate `outerHTML` or persist cookies;
+            // swipe-down or cancellation completes pending waiters cleanly with an empty body.
+            if !didConfirmDone {
                 Task { await dismissCancelled() }
-            } else {
-                Task { await syncCookiesAndDismiss() }
             }
         }
     }
@@ -131,10 +131,9 @@ struct LegadoWebViewSheet: View {
     private func dismissCancelled() async {
         guard !didFinish else { return }
         didFinish = true
-        let finalURL = webViewRef?.url?.absoluteString ?? (currentURL.isEmpty ? request.url : currentURL)
         guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
         webViewRef = nil
-        onFinish(LegadoBrowserResult(url: finalURL, body: ""))
+        onFinish(LegadoBrowserResult(url: request.url, body: ""))
     }
 
     @MainActor
@@ -225,12 +224,21 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = request.makeWebConfiguration()
+        let isHTMLModal = !(request.htmlContent?.isEmpty ?? true)
+        if isHTMLModal {
+            config.userContentController.addUserScript(
+                WKUserScript(
+                    source: OfflineHTMLSandbox.disableWebRTCScript,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: false
+                )
+            )
+        }
         let webView = WKWebView(frame: .zero, configuration: config)
         let parsed = LegadoBrowserRequest.parseURLSpec(request.url)
         webView.customUserAgent = parsed.customUserAgent ?? LegadoNetwork.defaultUserAgent
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        let isHTMLModal = !(request.htmlContent?.isEmpty ?? true)
         if !isHTMLModal {
             config.websiteDataStore.httpCookieStore.add(context.coordinator)
         }
@@ -246,23 +254,17 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             }
             guard LegadoUIBridge.shared.isBrowserRequestActive(request.id) else { return }
             if let html = request.htmlContent, !html.isEmpty {
-                let validBaseURL: URL? = {
-                    guard let u = parsed.url,
-                          let scheme = u.scheme?.lowercased(),
-                          scheme == "http" || scheme == "https" else {
-                        return nil
-                    }
-                    return u
-                }()
-                webView.loadHTMLString(html, baseURL: validBaseURL)
+                // Always use an opaque null origin (`baseURL: nil`) so inline HTML never inherits an arbitrary origin.
+                webView.loadHTMLString(html, baseURL: nil)
             } else if let url = parsed.url,
-                      let scheme = url.scheme?.lowercased(),
-                      scheme == "http" || scheme == "https" {
+                      request.isAllowedNavigationURL(url) {
                 var urlRequest = URLRequest(url: url)
                 for (key, value) in parsed.headers {
                     urlRequest.setValue(value, forHTTPHeaderField: key)
                 }
                 webView.load(urlRequest)
+            } else {
+                isLoading = false
             }
         }
 
@@ -309,7 +311,11 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
                 return
             }
             let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
-            if scheme == "http" || scheme == "https" || scheme == "about" {
+            if scheme == "about" {
+                decisionHandler(.allow)
+            } else if (scheme == "http" || scheme == "https"),
+                      let navURL = navigationAction.request.url,
+                      request.isAllowedNavigationURL(navURL) {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
@@ -347,6 +353,10 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
             isLoading = false
         }
 
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            isLoading = false
+        }
+
         func webView(
             _ webView: WKWebView,
             createWebViewWith configuration: WKWebViewConfiguration,
@@ -359,7 +369,9 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
                 return nil
             }
             if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? true) {
-                webView.load(navigationAction.request)
+                if let url = navigationAction.request.url, request.isAllowedNavigationURL(url) {
+                    webView.load(navigationAction.request)
+                }
             }
             return nil
         }
@@ -397,6 +409,14 @@ private struct LegadoWebViewRepresentable: UIViewRepresentable {
 }
 
 extension LegadoBrowserRequest {
+    func isAllowedNavigationURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https") else {
+            return false
+        }
+        return WebArticleImporter.isAllowedBookSourceURL(url, sourceBaseURL: sourceKey)
+    }
+
     static func parseURLSpec(_ raw: String) -> (url: URL?, headers: [String: String], customUserAgent: String?) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return (nil, [:], nil) }

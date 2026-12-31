@@ -212,6 +212,7 @@ final class VideoSubtitleStore {
 @MainActor
 final class VideoOfflineCacheService {
     static let shared = VideoOfflineCacheService()
+    static let defaultMaxTotalBytes: Int64 = 2 * 1024 * 1024 * 1024 // 2 GB
 
     struct CachedEpisodeMeta: Identifiable, Codable, Equatable, Sendable {
         var id: String { "\(bookID.uuidString)#\(episodeIndex)" }
@@ -225,17 +226,23 @@ final class VideoOfflineCacheService {
 
     enum CacheError: LocalizedError, Equatable {
         case hlsNotDirectDownloadable
+        case unsafeURL
         case httpFailed(Int)
         case emptyPayload
+        case oversizedPayload
 
         var errorDescription: String? {
             switch self {
             case .hlsNotDirectDownloadable:
                 return "当前分集为 HLS（.m3u8）流媒体切片，暂仅支持直链 MP4 / MOV 视频离线缓存"
+            case .unsafeURL:
+                return "视频下载地址或重定向目标不安全，已拦截"
             case .httpFailed(let code):
                 return "视频下载失败（HTTP \(code)）"
             case .emptyPayload:
                 return "下载到的视频数据为空"
+            case .oversizedPayload:
+                return "单集视频体积超出离线缓存上限"
             }
         }
     }
@@ -244,8 +251,14 @@ final class VideoOfflineCacheService {
     private(set) var activeDownloadKeys: Set<String> = []
     private let rootDirectory: URL
     private let manifestURL: URL
+    private let maxTotalBytes: Int64
+    private let session: URLSession
 
-    init(rootDirectory: URL? = nil) {
+    init(
+        rootDirectory: URL? = nil,
+        maxTotalBytes: Int64 = VideoOfflineCacheService.defaultMaxTotalBytes,
+        session: URLSession = .shared
+    ) {
         let dir = rootDirectory ?? {
             let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
@@ -253,6 +266,8 @@ final class VideoOfflineCacheService {
         }()
         self.rootDirectory = dir
         self.manifestURL = dir.appendingPathComponent("manifest.json")
+        self.maxTotalBytes = maxTotalBytes
+        self.session = session
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         if let data = try? Data(contentsOf: manifestURL),
@@ -287,6 +302,10 @@ final class VideoOfflineCacheService {
         cachedEpisodes(for: bookID).reduce(0) { $0 + $1.byteSize }
     }
 
+    var totalCachedBytesAllBooks: Int64 {
+        cachedEpisodes.values.reduce(0) { $0 + $1.byteSize }
+    }
+
     func isDownloading(bookID: UUID, episodeIndex: Int) -> Bool {
         activeDownloadKeys.contains(key(bookID: bookID, episodeIndex: episodeIndex))
     }
@@ -295,8 +314,15 @@ final class VideoOfflineCacheService {
         bookID: UUID,
         episodeIndex: Int,
         episodeTitle: String,
-        stream: LegadoProvider.ResolvedVideoStream
+        stream: LegadoProvider.ResolvedVideoStream,
+        sourceBaseURL: String? = nil
     ) async throws -> URL {
+        let effectiveBase = sourceBaseURL ?? stream.sourceURL
+        guard let scheme = stream.url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              WebArticleImporter.isAllowedBookSourceURL(stream.url, sourceBaseURL: effectiveBase) else {
+            throw CacheError.unsafeURL
+        }
         let lowerPath = stream.url.path.lowercased()
         let lowerAbs = stream.url.absoluteString.lowercased()
         if lowerPath.hasSuffix(".m3u8") || lowerAbs.contains(".m3u8") {
@@ -313,10 +339,26 @@ final class VideoOfflineCacheService {
             request.setValue(hVal, forHTTPHeaderField: hKey)
         }
 
-        let (tempURL, response) = try await URLSession.shared.download(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        let redirectDelegate = WebArticleImporter.SafeRedirectDelegate(sourceBaseURL: effectiveBase)
+        let (tempURL, response) = try await session.download(for: request, delegate: redirectDelegate)
+        if redirectDelegate.didBlockRedirect {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw CacheError.unsafeURL
+        }
+        guard let http = response as? HTTPURLResponse else {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw CacheError.unsafeURL
+        }
+        if !(200...299).contains(http.statusCode) {
             try? FileManager.default.removeItem(at: tempURL)
             throw CacheError.httpFailed(http.statusCode)
+        }
+
+        let tempAttrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path)
+        let tempSize = (tempAttrs?[.size] as? NSNumber)?.int64Value ?? 0
+        if maxTotalBytes > 0 && tempSize > maxTotalBytes {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw CacheError.oversizedPayload
         }
 
         let ext = stream.url.pathExtension.isEmpty ? "mp4" : stream.url.pathExtension.lowercased()
@@ -334,6 +376,10 @@ final class VideoOfflineCacheService {
             try? FileManager.default.removeItem(at: destURL)
             throw CacheError.emptyPayload
         }
+        if maxTotalBytes > 0 && size > maxTotalBytes {
+            try? FileManager.default.removeItem(at: destURL)
+            throw CacheError.oversizedPayload
+        }
 
         let meta = CachedEpisodeMeta(
             bookID: bookID,
@@ -344,8 +390,32 @@ final class VideoOfflineCacheService {
             cachedAt: .now
         )
         cachedEpisodes[k] = meta
+        pruneToQuotaIfNeeded(protectingKey: k)
         persistManifest()
         return destURL
+    }
+
+    private func pruneToQuotaIfNeeded(protectingKey: String?) {
+        guard maxTotalBytes > 0 else { return }
+        var total = totalCachedBytesAllBooks
+        guard total > maxTotalBytes else { return }
+
+        let evictionOrder = cachedEpisodes
+            .filter { $0.key != protectingKey }
+            .sorted { lhs, rhs in
+                if lhs.value.cachedAt != rhs.value.cachedAt {
+                    return lhs.value.cachedAt < rhs.value.cachedAt
+                }
+                return lhs.key < rhs.key
+            }
+
+        for (evictKey, meta) in evictionOrder {
+            guard total > maxTotalBytes else { break }
+            cachedEpisodes.removeValue(forKey: evictKey)
+            let fileURL = rootDirectory.appendingPathComponent(meta.relativePath)
+            try? FileManager.default.removeItem(at: fileURL)
+            total -= meta.byteSize
+        }
     }
 
     func removeCachedEpisode(bookID: UUID, episodeIndex: Int) {

@@ -33,6 +33,7 @@ xcodebuild build \
   -destination "generic/platform=iOS" \
   -derivedDataPath "$derived_data" \
   SWIFT_COMPILATION_MODE=singlefile \
+  SWIFT_OPTIMIZATION_LEVEL=-Onone \
   DEBUG_INFORMATION_FORMAT=dwarf \
   COMPILER_INDEX_STORE_ENABLE=NO \
   ENABLE_PREVIEWS=NO \

@@ -32,6 +32,10 @@ xcodebuild build \
   -sdk iphoneos \
   -destination "generic/platform=iOS" \
   -derivedDataPath "$derived_data" \
+  SWIFT_COMPILATION_MODE=singlefile \
+  DEBUG_INFORMATION_FORMAT=dwarf \
+  COMPILER_INDEX_STORE_ENABLE=NO \
+  ENABLE_PREVIEWS=NO \
   CODE_SIGN_IDENTITY="" \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGNING_ALLOWED=NO

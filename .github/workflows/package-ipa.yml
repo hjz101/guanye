@@ -2,6 +2,15 @@ name: Package IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to upload the built IPA to (e.g. v0.3.23)"
+        required: false
+        type: string
+      source_run_id:
+        description: "Optional completed Package IPA run ID to reuse its IPA artifact"
+        required: false
+        type: string
   push:
     tags:
       - "v*"
@@ -10,11 +19,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-ipa-${{ github.ref }}
+  group: package-ipa-${{ github.ref }}-${{ inputs.release_tag || 'build' }}
   cancel-in-progress: true
 
 jobs:
   package-ipa:
+    if: ${{ inputs.source_run_id == '' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -40,3 +50,52 @@ jobs:
             build/${{ steps.package.outputs.ipa_name }}.sha256
           if-no-files-found: error
           retention-days: 14
+
+  upload-release-asset:
+    needs: [package-ipa]
+    if: ${{ always() && !cancelled() && (needs.package-ipa.result == 'success' || needs.package-ipa.result == 'skipped') && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download artifact from current run
+        if: ${{ inputs.source_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Download artifact from existing run
+        if: ${{ inputs.source_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download "$SOURCE_RUN_ID" -R "$REPO" --dir dist
+          find dist -mindepth 2 -type f -exec mv -f {} dist/ \;
+      - name: Verify checksum and upload IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$REF_NAME}"
+          cd dist
+          sha256sum -c ./*.sha256
+          shopt -s nullglob
+          ipas=(./*.ipa)
+          if [[ ${#ipas[@]} -ne 1 ]]; then
+            echo "Expected exactly 1 IPA in dist/, found ${#ipas[@]}" >&2
+            exit 1
+          fi
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$tag" "${ipas[0]}" -R "$REPO" --clobber
+          else
+            echo "Release $tag does not exist yet; skipping upload."
+          fi

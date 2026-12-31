@@ -124,6 +124,43 @@ enum SwiftDataStoreRecovery {
         }
     }
 
+    /// Removes newly created empty/partial SQLite store files at `storeURL` and moves quarantined
+    /// store files back from `quarantineDirectoryURL` when a recovery restore fails mid-flight.
+    static func rollbackQuarantinedStore(
+        from quarantineDirectoryURL: URL,
+        to storeURL: URL,
+        fileManager: FileManager = .default
+    ) {
+        guard fileManager.fileExists(atPath: quarantineDirectoryURL.path) else { return }
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let candidate = suffix.isEmpty ? storeURL : URL(fileURLWithPath: storeURL.path + suffix)
+            if fileManager.fileExists(atPath: candidate.path) {
+                try? fileManager.removeItem(at: candidate)
+            }
+        }
+        let parentDir = storeURL.deletingLastPathComponent()
+        try? fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let quarantinedFiles = (try? fileManager.contentsOfDirectory(
+            at: quarantineDirectoryURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        for qFile in quarantinedFiles {
+            let destination = parentDir.appendingPathComponent(qFile.lastPathComponent)
+            if fileManager.fileExists(atPath: destination.path) {
+                try? fileManager.removeItem(at: destination)
+            }
+            try? fileManager.moveItem(at: qFile, to: destination)
+        }
+        let remaining = (try? fileManager.contentsOfDirectory(
+            at: quarantineDirectoryURL,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        if remaining.isEmpty {
+            try? fileManager.removeItem(at: quarantineDirectoryURL)
+        }
+    }
+
     private static func copyAndArchiveStoreFiles(
         storeURL: URL,
         rescueRootURL: URL,
@@ -241,7 +278,8 @@ final class AppModelContainerBootstrap {
         settings: ReaderSettingsStore,
         themeManager: ThemeManager,
         rescueRootURL: URL? = nil,
-        backupsDirectory: URL? = nil
+        backupsDirectory: URL? = nil,
+        localBooksRoot: URL? = nil
     ) throws -> BackupRestoreSummary {
         guard let storeURL else {
             throw SwiftDataStoreRecoveryError.quarantineFailed("未找到书库路径")
@@ -250,28 +288,49 @@ final class AppModelContainerBootstrap {
         // Validate archive & passphrase BEFORE quarantining the live store.
         _ = try backupService.previewRestore(from: backupURL, password: password)
 
-        let (fresh, _) = try SwiftDataStoreRecovery.quarantineAndResetStore(
-            schema: schema,
-            storeURL: storeURL,
-            rescueRootURL: rescueRootURL
-        )
-        let summary = try backupService.restoreSnapshot(
-            from: backupURL,
-            password: password,
-            modelContext: fresh.mainContext,
-            settings: settings,
-            themeManager: themeManager,
-            backupsDirectory: backupsDirectory
-        )
-        activateContainer(fresh)
-        return summary
+        var freshContainer: ModelContainer?
+        let quarantineDir: URL
+        do {
+            let (created, qDir) = try SwiftDataStoreRecovery.quarantineAndResetStore(
+                schema: schema,
+                storeURL: storeURL,
+                rescueRootURL: rescueRootURL
+            )
+            freshContainer = created
+            quarantineDir = qDir
+        }
+
+        do {
+            guard let activeFresh = freshContainer else {
+                throw SwiftDataStoreRecoveryError.quarantineFailed("新建书库容器不可用")
+            }
+            let summary = try backupService.restoreSnapshot(
+                from: backupURL,
+                password: password,
+                modelContext: activeFresh.mainContext,
+                settings: settings,
+                themeManager: themeManager,
+                backupsDirectory: backupsDirectory,
+                localBooksRoot: localBooksRoot,
+                createSafetyPoint: false
+            )
+            activateContainer(activeFresh)
+            return summary
+        } catch {
+            freshContainer = nil
+            SwiftDataStoreRecovery.rollbackQuarantinedStore(
+                from: quarantineDir,
+                to: storeURL
+            )
+            throw error
+        }
     }
 
     private func activateContainer(_ newContainer: ModelContainer) {
         container = newContainer
         recoveryContext = nil
         containerGeneration += 1
-        BackgroundUpdateNotifier.shared.registerHandler(modelContainer: newContainer)
+        BackgroundUpdateNotifier.shared.updateContainer(newContainer)
     }
 }
 
@@ -330,6 +389,12 @@ struct SwiftDataStoreRecoveryView: View {
                 in: LocalBackupSnapshotService.defaultBackupsDirectory()
             )
         }
+        .onDisappear {
+            if !isWorking && !pendingBackupNeedsPassword {
+                cleanupTemporaryImportedBackupIfNeeded(pendingBackupURL)
+                pendingBackupURL = nil
+            }
+        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.guanyeBackup, .zip, .data],
@@ -353,12 +418,14 @@ struct SwiftDataStoreRecoveryView: View {
                 }
             }
             Button("取消", role: .cancel) {
+                cleanupTemporaryImportedBackupIfNeeded(pendingBackupURL)
                 pendingBackupURL = nil
                 backupPassword = ""
             }
         } message: {
             Text("该本地备份已加密，校验密码通过后才会重置并恢复书库。")
         }
+        .studyPrivacyProtected()
     }
 
     private var headerCard: some View {
@@ -518,6 +585,7 @@ struct SwiftDataStoreRecoveryView: View {
                 try FileManager.default.copyItem(at: picked, to: staging)
                 prepareRestore(from: staging)
             } catch {
+                cleanupTemporaryImportedBackupIfNeeded(staging)
                 statusMessage = "读取备份文件失败：\(error.localizedDescription)"
             }
         case .failure(let error):
@@ -528,6 +596,10 @@ struct SwiftDataStoreRecoveryView: View {
     }
 
     private func prepareRestore(from url: URL) {
+        if let previous = pendingBackupURL, previous != url {
+            cleanupTemporaryImportedBackupIfNeeded(previous)
+            pendingBackupURL = nil
+        }
         let service = LocalBackupSnapshotService()
         do {
             _ = try service.previewRestore(from: url, password: nil)
@@ -537,6 +609,7 @@ struct SwiftDataStoreRecoveryView: View {
             backupPassword = ""
             pendingBackupNeedsPassword = true
         } catch {
+            cleanupTemporaryImportedBackupIfNeeded(url)
             statusMessage = "备份校验失败（未改动原书库）：\(error.localizedDescription)"
         }
     }
@@ -545,7 +618,13 @@ struct SwiftDataStoreRecoveryView: View {
         isWorking = true
         defer {
             isWorking = false
-            pendingBackupURL = nil
+            cleanupTemporaryImportedBackupIfNeeded(url)
+            if pendingBackupURL == url {
+                pendingBackupURL = nil
+            } else {
+                cleanupTemporaryImportedBackupIfNeeded(pendingBackupURL)
+                pendingBackupURL = nil
+            }
             backupPassword = ""
         }
         do {
@@ -558,5 +637,18 @@ struct SwiftDataStoreRecoveryView: View {
         } catch {
             statusMessage = "恢复失败：\(error.localizedDescription)"
         }
+    }
+
+    private static func isTemporaryRescueImportURL(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidate = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = tempRoot.hasSuffix("/") ? tempRoot : tempRoot + "/"
+        return candidate.hasPrefix(prefix) && url.lastPathComponent.hasPrefix("rescue_import_")
+    }
+
+    private func cleanupTemporaryImportedBackupIfNeeded(_ url: URL?) {
+        guard let url, Self.isTemporaryRescueImportURL(url) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }

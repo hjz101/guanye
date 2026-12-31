@@ -310,7 +310,10 @@ enum AudiobookLiveActivityController {
 
         Task {
             let activities = Activity<AudiobookActivityAttributes>.activities
-            if let existing = activities.first, existing.attributes.bookID == bookID {
+            if let existing = activities.first,
+               existing.attributes.bookID == bookID,
+               existing.attributes.bookTitle == bookTitle,
+               existing.attributes.author == author {
                 await existing.update(ActivityContent(state: state, staleDate: nil))
                 return
             }

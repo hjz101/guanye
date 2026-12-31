@@ -158,6 +158,7 @@ final class ShareInboxCoordinator {
                 && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         }
         guard !jsonURLs.isEmpty else {
+            Self.pruneOrphanSharedFiles(in: inboxDirectory, fileManager: fileManager)
             return DrainResult(importedArticlesCount: 0, forwardedFilesCount: 0, discardedInvalidCount: 0)
         }
 
@@ -291,16 +292,8 @@ final class ShareInboxCoordinator {
                     discarded += 1
                     continue
                 }
-                let docsInbox = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first?
-                    .appendingPathComponent("Inbox", isDirectory: true)
-                let stagingDir: URL
-                if let docsInbox {
-                    stagingDir = docsInbox.appendingPathComponent("ShareInbox-\(payload.id.uuidString)", isDirectory: true)
-                } else {
-                    stagingDir = fileManager.temporaryDirectory
-                        .appendingPathComponent("ShareInboxStaging", isDirectory: true)
-                        .appendingPathComponent(payload.id.uuidString, isDirectory: true)
-                }
+                let stagingDir = fileManager.temporaryDirectory
+                    .appendingPathComponent("ShareInboxStaging/\(UUID().uuidString)", isDirectory: true)
                 let cleanName = (payload.originalFileName ?? validatedURL.lastPathComponent)
                     .replacingOccurrences(of: "/", with: "_")
                     .replacingOccurrences(of: "..", with: "_")
@@ -324,10 +317,65 @@ final class ShareInboxCoordinator {
             }
         }
 
+        Self.pruneOrphanSharedFiles(in: inboxDirectory, fileManager: fileManager)
+
         return DrainResult(
             importedArticlesCount: importedArticles,
             forwardedFilesCount: forwardedFiles,
             discardedInvalidCount: discarded
         )
+    }
+
+    /// Opportunistically deletes orphan files in `<ShareInbox>/Files/` older than 24 hours
+    /// that are not referenced by any remaining `.json` envelope in `<ShareInbox>/`.
+    private static func pruneOrphanSharedFiles(
+        in inboxDirectory: URL,
+        fileManager: FileManager
+    ) {
+        let filesDir = inboxDirectory.appendingPathComponent("Files", isDirectory: true)
+        guard let fileURLs = try? fileManager.contentsOfDirectory(
+            at: filesDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .creationDateKey],
+            options: [.skipsHiddenFiles]
+        ), !fileURLs.isEmpty else {
+            return
+        }
+
+        let remainingEntries = (try? fileManager.contentsOfDirectory(
+            at: inboxDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var referencedFileNames = Set<String>()
+        for entry in remainingEntries where entry.pathExtension.lowercased() == "json" {
+            if let data = try? Data(contentsOf: entry),
+               let payload = try? decoder.decode(ShareInboxPayload.self, from: data),
+               let relPath = payload.relativeFilePath {
+                let refName = (relPath as NSString).lastPathComponent
+                if !refName.isEmpty {
+                    referencedFileNames.insert(refName)
+                }
+            } else {
+                let stem = entry.deletingPathExtension().lastPathComponent
+                if !stem.isEmpty {
+                    for candidate in fileURLs where candidate.lastPathComponent.hasPrefix(stem) {
+                        referencedFileNames.insert(candidate.lastPathComponent)
+                    }
+                }
+            }
+        }
+
+        let cutoff = Date.now.addingTimeInterval(-86_400)
+        for fileURL in fileURLs {
+            let fileName = fileURL.lastPathComponent
+            guard !referencedFileNames.contains(fileName) else { continue }
+            let rv = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+            let modifiedAt = rv?.contentModificationDate ?? rv?.creationDate
+            if let modifiedAt, modifiedAt < cutoff {
+                try? fileManager.removeItem(at: fileURL)
+            }
+        }
     }
 }

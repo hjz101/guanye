@@ -197,12 +197,19 @@ enum SpotlightIndexService {
                 )
             }
 
-        let vocabEntries = VocabularyStore.shared.entries
+        let privateTitles = Set(
+            books
+                .filter { PrivateBookshelfStore.shared.isPrivate($0.id) }
+                .map(\.title)
+                .filter { !$0.isEmpty }
+        )
+        let vocabEntries = VocabularyStore.shared.entries.filter {
+            $0.bookTitle.isEmpty || !privateTitles.contains($0.bookTitle)
+        }
         var hasher = Hasher()
         hasher.combine(bookRecords)
         hasher.combine(noteRecords)
-        hasher.combine(vocabEntries.count)
-        hasher.combine(vocabEntries.first?.id)
+        hasher.combine(vocabEntries.map(\.id))
         let fingerprint = hasher.finalize()
         guard fingerprint != lastFingerprint else { return }
         lastFingerprint = fingerprint

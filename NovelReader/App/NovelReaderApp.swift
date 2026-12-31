@@ -249,6 +249,7 @@ struct NovelReaderApp: App {
     @State private var globalFont = AppGlobalFontStore.shared
     @State private var eyeCare = EyeCareSettingsStore.shared
     @State private var ttsPlayer = TTSPlayer()
+    @State private var lockManager = AppLockManager.shared
     @State private var storeBootstrap: AppModelContainerBootstrap
 
     init() {
@@ -259,6 +260,7 @@ struct NovelReaderApp: App {
         #endif
         let bootstrap = AppModelContainerBootstrap.launch(schema: Self.appSchema, inMemoryOnly: inMemoryOnly)
         _storeBootstrap = State(initialValue: bootstrap)
+        AppLockManager.shared.initialize(enabled: UserDefaults.standard.bool(forKey: "security.appLockEnabled"))
 
         var priorityFonts: Set<String> = []
         if let activeReaderFont = UserDefaults.standard.string(forKey: "reader.customFontPSName"),
@@ -279,9 +281,9 @@ struct NovelReaderApp: App {
         }
         AppDiagnosticLog.shared.installRuntimeMonitors()
         CustomFontManager.registerStoredFontsForLaunch(priorityPostScriptNames: priorityFonts)
-        if bootstrap.recoveryContext == nil {
-            BackgroundUpdateNotifier.shared.registerHandler(modelContainer: bootstrap.container)
-        }
+        BackgroundUpdateNotifier.shared.registerHandler(
+            modelContainer: bootstrap.recoveryContext == nil ? bootstrap.container : nil
+        )
         #if DEBUG
         if FeatureUITestFixture.enabled {
             do { try FeatureUITestFixture.install(in: bootstrap.container.mainContext) }
@@ -304,6 +306,7 @@ struct NovelReaderApp: App {
             .eyeCareDisplay(eyeCare, surface: .global)
             .fontDesign(globalFont.resolvedFontDesign)
             .environment(\.font, globalFont.resolvedEnvironmentFont)
+            .environment(lockManager)
             .environment(settings)
             .environment(apiConfig)
             .environment(themeManager)
@@ -319,6 +322,7 @@ struct NovelReaderApp: App {
             GuanyeIPadCommands(settings: settings, themeManager: themeManager)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
+            lockManager.initialize(enabled: settings.appLockEnabled)
             themeManager.setApplicationActive(phase == .active)
             let phaseLabel: String = switch phase {
             case .active: "active"
@@ -332,6 +336,9 @@ struct NovelReaderApp: App {
                 isBackground: phase == .background
             )
             if phase == .background {
+                CredentialVault.shared.flush()
+                lockManager.lockIfNeeded(enabled: settings.appLockEnabled)
+                ttsPlayer.setPrivacyLocked(settings.appLockEnabled)
                 BackgroundUpdateNotifier.shared.scheduleNextRefresh()
             }
         }
@@ -343,6 +350,7 @@ struct NovelReaderApp: App {
                 .eyeCareDisplay(eyeCare, surface: .global)
                 .fontDesign(globalFont.resolvedFontDesign)
                 .environment(\.font, globalFont.resolvedEnvironmentFont)
+                .environment(lockManager)
                 .environment(settings)
                 .environment(apiConfig)
                 .environment(themeManager)

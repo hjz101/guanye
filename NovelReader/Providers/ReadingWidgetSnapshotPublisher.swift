@@ -24,10 +24,11 @@ struct ReadingWidgetBookInput: Hashable, Sendable {
     /// Selects the top-N most recently read books in a single O(N) pass without sorting the entire library.
     @MainActor
     static func topRecentBooks(from books: [Book], limit: Int = 3) -> [Book] {
+        _ = PrivateBookshelfStore.shared.privateBookIDs
         guard limit > 0, !books.isEmpty else { return [] }
         var top: [Book] = []
         top.reserveCapacity(limit)
-        for book in books {
+        for book in books where !PrivateBookshelfStore.shared.isPrivate(book.id) {
             var insertAt: Int? = nil
             for idx in top.indices {
                 let existing = top[idx]
@@ -180,6 +181,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
 
     @State private var lastJournalPublishUptime: TimeInterval = 0
     @State private var lastPublishedRedacted: Bool?
+    @State private var lastPublishedPrivateIDs: Set<UUID>?
 
     private struct ScalarTriggerKey: Equatable {
         struct Entry: Equatable {
@@ -190,6 +192,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
             let lastReadAt: Date
         }
         let redacted: Bool
+        let privateBookIDs: Set<UUID>
         let topThree: [Entry]
     }
 
@@ -198,8 +201,9 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
     }
 
     private var scalarTriggerKey: ScalarTriggerKey {
+        let privateIDs = PrivateBookshelfStore.shared.privateBookIDs
         if isRedacted {
-            return ScalarTriggerKey(redacted: true, topThree: [])
+            return ScalarTriggerKey(redacted: true, privateBookIDs: privateIDs, topThree: [])
         }
         let top = ReadingWidgetBookInput.topRecentBooks(from: books, limit: 3).map {
             ScalarTriggerKey.Entry(
@@ -210,29 +214,34 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
                 lastReadAt: $0.lastReadAt
             )
         }
-        return ScalarTriggerKey(redacted: false, topThree: top)
+        return ScalarTriggerKey(redacted: false, privateBookIDs: privateIDs, topThree: top)
     }
 
     private var currentInputs: [ReadingWidgetBookInput] {
         isRedacted ? [] : ReadingWidgetBookInput.recent(from: books, modelContext: modelContext)
     }
 
+    private var needsImmediateJournalRepublish: Bool {
+        lastPublishedRedacted != isRedacted
+            || lastPublishedPrivateIDs != PrivateBookshelfStore.shared.privateBookIDs
+    }
+
     func body(content: Content) -> some View {
         content
             .onChange(of: scalarTriggerKey, initial: true) { _, _ in
                 publisher.update(currentInputs)
-                scheduleJournalSnapshotPublish(force: lastPublishedRedacted != isRedacted)
+                scheduleJournalSnapshotPublish(force: needsImmediateJournalRepublish)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     let latest = currentInputs
-                    publishJournalSnapshot(force: lastPublishedRedacted != isRedacted)
+                    publishJournalSnapshot(force: needsImmediateJournalRepublish)
                     Task { await publisher.flush(latest) }
                 }
             }
             .onDisappear {
                 let latest = currentInputs
-                scheduleJournalSnapshotPublish(force: lastPublishedRedacted != isRedacted)
+                scheduleJournalSnapshotPublish(force: needsImmediateJournalRepublish)
                 Task { await publisher.flush(latest) }
             }
     }
@@ -251,21 +260,40 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
 
     private func publishJournalSnapshot(force: Bool = false) {
         let nowUptime = ProcessInfo.processInfo.systemUptime
-        if !force, lastPublishedRedacted == isRedacted, (nowUptime - lastJournalPublishUptime) < 45 {
+        let currentPrivateIDs = PrivateBookshelfStore.shared.privateBookIDs
+        if !force,
+           lastPublishedRedacted == isRedacted,
+           lastPublishedPrivateIDs == currentPrivateIDs,
+           (nowUptime - lastJournalPublishUptime) < 45 {
             return
         }
         lastJournalPublishUptime = nowUptime
         lastPublishedRedacted = isRedacted
+        lastPublishedPrivateIDs = currentPrivateIDs
         if isRedacted {
             ReadingJournalWidgetStore.save(.empty)
             DailyQuoteWidgetStore.save(nil)
             SpotlightIndexService.syncIndex(books: [], notes: [], isPrivacyLocked: true)
             return
         }
-        let sessions = (try? modelContext.fetch(FetchDescriptor<ReadingSession>())) ?? []
+        let allSessions = (try? modelContext.fetch(FetchDescriptor<ReadingSession>())) ?? []
         let allNotes = (try? modelContext.fetch(FetchDescriptor<LocalReaderNote>())) ?? []
+        let fetchedBooks = (try? modelContext.fetch(FetchDescriptor<Book>())) ?? []
+        var combinedBooksByID: [UUID: Book] = [:]
+        for b in fetchedBooks { combinedBooksByID[b.id] = b }
+        for b in books { combinedBooksByID[b.id] = b }
+        let allKnownBooks = Array(combinedBooksByID.values)
+        let privateTitles = Set(
+            allKnownBooks
+                .filter { PrivateBookshelfStore.shared.isPrivate($0.id) }
+                .map(\.title)
+                .filter { !$0.isEmpty }
+        )
+        let sessions = allSessions.filter {
+            !PrivateBookshelfStore.shared.isPrivate($0.bookID)
+                && ($0.bookTitle.isEmpty || !privateTitles.contains($0.bookTitle))
+        }
         let notes = allNotes.filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
-        let visibleBooks = books.filter { !PrivateBookshelfStore.shared.isPrivate($0.id) }
         let todayKey = ReadingStatsCalculator.dayKey(for: .now)
         let snapshot = Self.buildJournalStatsSnapshot(
             sessions: sessions,
@@ -274,7 +302,7 @@ struct ReadingWidgetSnapshotModifier: ViewModifier {
         )
         ReadingJournalWidgetStore.save(snapshot)
         DailyQuoteReviewStore.shared.publishDailyQuoteToWidget(from: notes, isPrivacyLocked: false, dayKey: todayKey)
-        SpotlightIndexService.syncIndex(books: visibleBooks, notes: notes, isPrivacyLocked: false)
+        SpotlightIndexService.syncIndex(books: allKnownBooks, notes: notes, isPrivacyLocked: false)
     }
 
     nonisolated private static func fastDayKey(for date: Date, calendar: Calendar) -> String {

@@ -70,6 +70,7 @@ enum AppFileImport {
         ) else { return [] }
         return entries
             .filter {
+                guard !$0.lastPathComponent.hasPrefix("ShareInbox-") else { return false }
                 let rv = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
                 return rv?.isRegularFile == true || rv?.isDirectory == true
             }

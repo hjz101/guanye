@@ -99,30 +99,37 @@ struct GlobalAIKnowledgeBrainSheet: View {
                 cachedChapters: cached
             )
         }
-        let noteInputs = notes.map {
-            GlobalKnowledgeBrainService.NoteInput(
-                id: $0.id,
-                bookID: $0.bookID,
-                chapterIndex: $0.chapterIndex,
-                chapterTitle: $0.chapterTitle,
-                excerpt: $0.paragraphExcerpt,
-                content: $0.content
-            )
-        }
-        let charInputs = characters.map {
-            GlobalKnowledgeBrainService.CharacterInput(
-                id: $0.id,
-                bookID: $0.bookID,
-                name: $0.name,
-                aliases: $0.aliases,
-                summary: $0.summary,
-                firstSeenChapterIndex: $0.firstSeenChapterIndex,
-                lastSeenChapterIndex: $0.lastSeenChapterIndex
-            )
-        }
+        let noteInputs = notes
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
+            .map {
+                GlobalKnowledgeBrainService.NoteInput(
+                    id: $0.id,
+                    bookID: $0.bookID,
+                    chapterIndex: $0.chapterIndex,
+                    chapterTitle: $0.chapterTitle,
+                    excerpt: $0.paragraphExcerpt,
+                    content: $0.content
+                )
+            }
+        let charInputs = characters
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
+            .map {
+                GlobalKnowledgeBrainService.CharacterInput(
+                    id: $0.id,
+                    bookID: $0.bookID,
+                    name: $0.name,
+                    aliases: $0.aliases,
+                    summary: $0.summary,
+                    firstSeenChapterIndex: $0.firstSeenChapterIndex,
+                    lastSeenChapterIndex: $0.lastSeenChapterIndex
+                )
+            }
         let codex = WorldbuildingCodexStore.shared.allEntries
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
         let clues = ForeshadowingStore.shared.clues
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
         let memories = AICompanionMemoryStore.shared.exportAllMemories()
+            .filter { !PrivateBookshelfStore.shared.isPrivate($0.bookID) }
         let spoilerFlag = strictSpoilerFree
 
         let docs = await Task.detached(priority: .userInitiated) {

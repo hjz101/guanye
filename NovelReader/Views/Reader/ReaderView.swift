@@ -149,7 +149,7 @@ struct ReaderView: View {
                     onRequestClose: closeReader
                 )
                     .onAppear {
-                        if book.isInBookshelf {
+                        if book.isInBookshelf && !PrivateBookshelfStore.shared.isPrivate(book.id) {
                             RecentBookBridge.remember(book.id)
                         }
                     }
@@ -163,7 +163,7 @@ struct ReaderView: View {
                         let activePackID = themeManager.effectiveReaderPack(for: settings.effectiveIsDark ? .dark : .light).id
                         AmbientSoundPlayer.shared.setReaderActive(true, themePackID: activePackID)
                         ReadingFocusTimer.shared.setReaderActive(true)
-                        if book.isInBookshelf {
+                        if book.isInBookshelf && !PrivateBookshelfStore.shared.isPrivate(book.id) {
                             RecentBookBridge.remember(book.id)
                         }
                         updateReadingSession()

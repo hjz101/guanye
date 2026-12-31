@@ -277,9 +277,6 @@
 				</array>
 			</dict>
 		</dict>
-	</array>
-	<key>UTImportedTypeDeclarations</key>
-	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>com.amazon.mobipocket-ebook</string>

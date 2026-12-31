@@ -705,6 +705,8 @@ final class TTSPlayer: NSObject {
         } else {
             persistProseProgressIfNeeded()
         }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        AudiobookLiveActivityController.endAll()
         releaseAudioSessionIfIdle()
     }
 

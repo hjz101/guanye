@@ -205,6 +205,8 @@ struct MainTabView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
 
+    @Environment(AppLockManager.self) private var injectedLockManager: AppLockManager?
+    private var lockManager: AppLockManager { injectedLockManager ?? .shared }
     @State private var uiBridge = LegadoUIBridge.shared
     @State private var urlRelay = ExternalURLRelay.shared
     @State private var importFeedback = ExternalImportFeedbackStore.shared
@@ -213,7 +215,6 @@ struct MainTabView: View {
     @State private var didPlayColdLaunch = false
     @State private var isMainContentMounted = true
     @State private var lastBackgroundDate: Date?
-    @State private var lockManager = AppLockManager()
     @State private var ingress = AppIngressCoordinator<PreparedExternalImport>()
     @State private var pendingAudioReaderBook: Book?
     @State private var dockVisibility = DockVisibilityStore()
@@ -665,7 +666,12 @@ struct MainTabView: View {
             if newPhase == .background {
                 lastBackgroundDate = Date()
                 CredentialVault.shared.flush()
-                lockManager.lockIfNeeded(enabled: settings.appLockEnabled)
+                let anyOtherActiveScene = UIApplication.shared.connectedScenes.contains {
+                    $0.activationState == .foregroundActive
+                }
+                if !anyOtherActiveScene {
+                    lockManager.lockIfNeeded(enabled: settings.appLockEnabled)
+                }
                 configurePrivacy()
                 WebDAVAutoSyncCoordinator.shared.scheduleSilentSync(modelContext: modelContext, trigger: "切入后台")
             } else if newPhase == .active {
@@ -1232,7 +1238,7 @@ struct MainTabView: View {
     // MARK: - Privacy Lock Overlay
 
     private var studyLockOverlay: some View {
-        StudyAppLockView(manager: lockManager, palette: palette)
+        StudyLockOverlayView(manager: lockManager, palette: palette)
     }
 }
 

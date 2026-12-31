@@ -6,6 +6,8 @@ import Observation
 @Observable
 @MainActor
 final class AppLockManager {
+    static let shared = AppLockManager()
+
     private(set) var isLocked: Bool
     private(set) var isInitialized = false
     private(set) var authError: String?

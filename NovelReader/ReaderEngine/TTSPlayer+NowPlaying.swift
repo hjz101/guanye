@@ -13,7 +13,7 @@ extension TTSPlayer {
     }
 
     func resolveNowPlayingArtwork() -> MPMediaItemArtwork? {
-        guard let book = activeBook else { return nil }
+        guard let book = activeBook, !PrivateBookshelfStore.shared.isPrivate(book.id) else { return nil }
         if cachedArtworkBookID == book.id, let cachedNowPlayingArtwork {
             return cachedNowPlayingArtwork
         }
@@ -69,12 +69,18 @@ extension TTSPlayer {
     }
 
     func updateNowPlayingInfo() {
+        if isPrivacyLocked {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            AudiobookLiveActivityController.endAll()
+            return
+        }
+        let isPrivateBook = activeBook.map { PrivateBookshelfStore.shared.isPrivate($0.id) } ?? false
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: currentChapterTitle,
-            MPMediaItemPropertyAlbumTitle: currentBookTitle,
+            MPMediaItemPropertyTitle: isPrivateBook ? "私密书房朗读" : currentChapterTitle,
+            MPMediaItemPropertyAlbumTitle: isPrivateBook ? "私密藏书" : currentBookTitle,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rateMultiplier : 0.0
         ]
-        if let artwork = resolveNowPlayingArtwork() {
+        if !isPrivateBook, let artwork = resolveNowPlayingArtwork() {
             info[MPMediaItemPropertyArtwork] = artwork
         }
         if isAudioStreamMode {
@@ -109,11 +115,16 @@ extension TTSPlayer {
                     return String(format: "%d:%02d", m, s)
                 }
             }()
+            let displayBookTitle = isPrivateBook
+                ? "私密藏书"
+                : (currentBookTitle.isEmpty ? book.title : currentBookTitle)
+            let displayAuthor = isPrivateBook ? "" : book.author
+            let displayChapterTitle = isPrivateBook ? "私密书房朗读" : currentChapterTitle
             AudiobookLiveActivityController.startOrUpdate(
                 bookID: book.id.uuidString,
-                bookTitle: currentBookTitle.isEmpty ? book.title : currentBookTitle,
-                author: book.author,
-                chapterTitle: currentChapterTitle,
+                bookTitle: displayBookTitle,
+                author: displayAuthor,
+                chapterTitle: displayChapterTitle,
                 isPlaying: isPlaying,
                 progress: progressValue,
                 sleepTimerLabel: timerLabel

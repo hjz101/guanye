@@ -572,9 +572,10 @@ final class AICompanionAutoCollector {
             for (idx, batch) in batches.enumerated() {
                 if Task.isCancelled { return }
                 let mascotLabel = AICompanionMascotStore.shared.activeDisplayName
+                let liveBookTitle = PrivateBookshelfStore.shared.isPrivate(bookID) ? "私密藏书" : bookTitle
                 GuanyeLiveActivityManager.shared.startOrUpdate(
                     kind: .aiCollect,
-                    title: "\(mascotLabel) · \(bookTitle)",
+                    title: "\(mascotLabel) · \(liveBookTitle)",
                     subtitle: "正在收集 \(batch.rangeLabel)",
                     progress: Double(idx) / Double(max(1, batches.count)),
                     statusBadge: "\(idx + 1)/\(batches.count)"
@@ -713,9 +714,10 @@ final class AICompanionAutoCollector {
                 isSilent: silent
             )
             let doneMascot = AICompanionMascotStore.shared.activeDisplayName
+            let liveDoneBookTitle = PrivateBookshelfStore.shared.isPrivate(bookID) ? "私密藏书" : bookTitle
             GuanyeLiveActivityManager.shared.startOrUpdate(
                 kind: .aiCollect,
-                title: "\(doneMascot) · \(bookTitle)",
+                title: "\(doneMascot) · \(liveDoneBookTitle)",
                 subtitle: "已收录至第 \(pendingRange.upperBound + 1) 章（+\(totalChars)人 +\(totalClues)伏笔）",
                 progress: 1.0,
                 statusBadge: "完成",

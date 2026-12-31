@@ -46,6 +46,7 @@ struct ReadingStatsView: View {
     @State private var cachedMetrics: CachedJournalMetrics?
     @State private var currentDayKey = ReadingStatsCalculator.dayKey(for: .now)
     @State private var widgetStore = JournalWidgetStore.shared
+    @State private var privateShelf = PrivateBookshelfStore.shared
     private let goals = ReadingGoalStore.shared
 
     private var palette: AppSkinPalette {
@@ -86,22 +87,59 @@ struct ReadingStatsView: View {
         return rows
     }
 
+    private var privateBookTitles: Set<String> {
+        _ = privateShelf.privateBookIDs
+        return Set(
+            books
+                .filter { privateShelf.isPrivate($0.id) }
+                .map(\.title)
+                .filter { !$0.isEmpty }
+        )
+    }
+
+    private var visibleBooks: [Book] {
+        _ = privateShelf.privateBookIDs
+        return books.filter { !privateShelf.isPrivate($0.id) }
+    }
+
     private var shelfBooks: [Book] {
-        books.filter(\.isInBookshelf)
+        visibleBooks.filter(\.isInBookshelf)
+    }
+
+    private var visibleNotes: [LocalReaderNote] {
+        _ = privateShelf.privateBookIDs
+        return notes.filter { !privateShelf.isPrivate($0.bookID) }
+    }
+
+    private var visibleSessions: [ReadingSession] {
+        let hiddenTitles = privateBookTitles
+        return sessions.filter { session in
+            !privateShelf.isPrivate(session.bookID)
+                && (session.bookTitle.isEmpty || !hiddenTitles.contains(session.bookTitle))
+        }
     }
 
     private var metricsSignature: String {
         let todayGoal = goals.goal(on: currentDayKey)
         let todayGoalSig = "\(todayGoal?.readingSeconds ?? -1):\(todayGoal?.listeningSeconds ?? -1)"
-        let s0 = sessions.first
-        let n0 = notes.first
+        let vSessions = visibleSessions
+        let vNotes = visibleNotes
+        let s0 = vSessions.first
+        let n0 = vNotes.first
         let shelf = shelfBooks
         let latestBook = shelf.max(by: { $0.lastReadAt < $1.lastReadAt })
-        return "\(currentDayKey)|\(sessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(shelf.count)|\(latestBook?.id.uuidString ?? "")|\(latestBook?.lastReadAt.timeIntervalSince1970 ?? 0)|\(notes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSig)"
+        let privateSig = privateShelf.privateBookIDs.map(\.uuidString).sorted().joined(separator: ",")
+        return "\(currentDayKey)|\(vSessions.count)|\(s0?.recordedAt.timeIntervalSince1970 ?? 0)|\(s0?.durationSeconds ?? 0)|\(shelf.count)|\(latestBook?.id.uuidString ?? "")|\(latestBook?.lastReadAt.timeIntervalSince1970 ?? 0)|\(vNotes.count)|\(n0?.createdAt.timeIntervalSince1970 ?? 0)|\(todayGoalSig)|priv:\(privateSig)"
     }
 
     private func computeMetrics(signature: String) -> CachedJournalMetrics {
-        let snapshots = sessions.map { $0.snapshot }
+        let hiddenTitles = privateBookTitles
+        let snapshots = visibleSessions
+            .map { $0.snapshot }
+            .filter { snap in
+                snap.bookID.map { privateShelf.isPrivate($0) } != true
+                    && (snap.bookTitle.isEmpty || !hiddenTitles.contains(snap.bookTitle))
+            }
         let todayKey = ReadingStatsCalculator.dayKey(for: .now)
         let todayMins = ReadingStatsCalculator.todayMinutes(sessions: snapshots)
         let totalMins = ReadingStatsCalculator.totalMinutes(sessions: snapshots)
@@ -341,21 +379,21 @@ struct ReadingStatsView: View {
         .sheet(isPresented: $showMonthlyReport) {
             MonthlyReportSheet(
                 sessions: snapshots,
-                books: books,
-                notes: notes
+                books: visibleBooks,
+                notes: visibleNotes
             )
         }
         .sheet(isPresented: $showAnnualReport) {
             AnnualReportSheet(
                 sessions: snapshots,
-                notes: notes.map { ($0.createdAt, $0.bookID) }
+                notes: visibleNotes.map { ($0.createdAt, $0.bookID) }
             )
         }
         .sheet(isPresented: $showBooklistPoster) {
             BooklistPosterSheet(books: recentBooks)
         }
         .sheet(isPresented: $showDailyQuoteReview) {
-            DailyQuoteReviewSheet(notes: notes)
+            DailyQuoteReviewSheet(notes: visibleNotes)
         }
         .sheet(isPresented: $showNotesHub) {
             NavigationStack {
@@ -371,7 +409,7 @@ struct ReadingStatsView: View {
             VocabularySheet(initialText: "", contextSentence: "", bookTitle: "")
         }
         .sheet(isPresented: $showSealWall) {
-            StudySealWallView(sessions: snapshots, books: books, notesCount: notes.count)
+            StudySealWallView(sessions: snapshots, books: visibleBooks, notesCount: visibleNotes.count)
         }
         .alert("导出失败", isPresented: Binding(
             get: { exportError != nil },
@@ -633,7 +671,7 @@ struct ReadingStatsView: View {
                 definition: customDef,
                 size: entry.size,
                 snapshot: widgetSnapshot,
-                recentBooks: cachedMetrics?.recentBooks ?? books,
+                recentBooks: cachedMetrics?.recentBooks ?? shelfBooks,
                 palette: palette,
                 customTitleOverride: entry.customTitle
             )
@@ -643,8 +681,8 @@ struct ReadingStatsView: View {
                 size: entry.size,
                 customTitle: entry.customTitle,
                 snapshots: snapshots,
-                books: books,
-                notes: notes,
+                books: visibleBooks,
+                notes: visibleNotes,
                 todayMins: todayMins,
                 goalMins: goalMins,
                 goalSummary: goalSummary,
@@ -673,10 +711,11 @@ struct ReadingStatsView: View {
         recentBooks: [Book]
     ) -> JournalStatsSnapshot {
         let shelf = shelfBooks
+        let vNotes = visibleNotes
         let calDays = ReadingStatsCalculator.calendarHeatmap(sessions: snapshots, weeks: 4)
         let media = ReadingStatsCalculator.mediaBreakdown(sessions: snapshots, books: shelf)
         let topMedia = media.first
-        let latestNoteText = notes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt } ?? ""
+        let latestNoteText = vNotes.first.map { $0.paragraphExcerpt.isEmpty ? $0.content : $0.paragraphExcerpt } ?? ""
         let cal = Calendar.current
         let now = Date()
         let month = cal.component(.month, from: now)
@@ -692,7 +731,7 @@ struct ReadingStatsView: View {
             weekDays: weekPoints.map(\.minutes),
             heatmapLevels: calDays.map(\.level),
             booksCount: shelf.count,
-            notesCount: notes.count,
+            notesCount: vNotes.count,
             recentBookTitle: recentBooks.first?.title ?? "",
             latestQuote: latestNoteText,
             topMediaLabel: topMedia?.category.label ?? "小说",

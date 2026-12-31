@@ -17,6 +17,7 @@ struct AICompanionHubView: View {
     @State private var clueStore = ForeshadowingStore.shared
     @State private var codexStore = WorldbuildingCodexStore.shared
     @State private var collector = AICompanionAutoCollector.shared
+    @State private var privateShelf = PrivateBookshelfStore.shared
 
     @State private var searchText = ""
     @State private var selectedBookID: UUID? = nil
@@ -42,8 +43,51 @@ struct AICompanionHubView: View {
         themeManager.resolvedPalette(colorScheme: colorScheme)
     }
 
+    private var privateBookTitles: Set<String> {
+        _ = privateShelf.privateBookIDs
+        return Set(
+            books
+                .filter { privateShelf.isPrivate($0.id) }
+                .map(\.title)
+                .filter { !$0.isEmpty }
+        )
+    }
+
     private var readableBooks: [Book] {
-        books.filter { !($0.isPreviewOnly ?? false) && $0.sourceType.mediaCategory == .novel }
+        _ = privateShelf.privateBookIDs
+        return books.filter {
+            !($0.isPreviewOnly ?? false)
+                && $0.sourceType.mediaCategory == .novel
+                && !privateShelf.isPrivate($0.id)
+        }
+    }
+
+    private var visibleReadingSessions: [ReadingSession] {
+        let hiddenTitles = privateBookTitles
+        return readingSessions.filter { session in
+            !privateShelf.isPrivate(session.bookID)
+                && (session.bookTitle.isEmpty || !hiddenTitles.contains(session.bookTitle))
+        }
+    }
+
+    private var visibleLocalNotes: [LocalReaderNote] {
+        _ = privateShelf.privateBookIDs
+        return localNotes.filter { !privateShelf.isPrivate($0.bookID) }
+    }
+
+    private var visibleClues: [ForeshadowingClue] {
+        _ = privateShelf.privateBookIDs
+        return clueStore.clues.filter { !privateShelf.isPrivate($0.bookID) }
+    }
+
+    private var visibleCharacters: [BookCharacterEntry] {
+        _ = privateShelf.privateBookIDs
+        return allCharacters.filter { !privateShelf.isPrivate($0.bookID) }
+    }
+
+    private var visibleCodexEntries: [WorldbuildingEntry] {
+        _ = privateShelf.privateBookIDs
+        return codexStore.allEntries.filter { !privateShelf.isPrivate($0.bookID) }
     }
 
     private struct BookArchiveSummary: Identifiable {
@@ -68,11 +112,11 @@ struct AICompanionHubView: View {
     private var allSummaries: [BookArchiveSummary] {
         _ = memoryStore.revision
         var charMap: [UUID: Int] = [:]
-        for entry in allCharacters { charMap[entry.bookID, default: 0] += 1 }
+        for entry in visibleCharacters { charMap[entry.bookID, default: 0] += 1 }
         var cluesByBook: [UUID: Int] = [:]
-        for c in clueStore.clues { cluesByBook[c.bookID, default: 0] += 1 }
+        for c in visibleClues { cluesByBook[c.bookID, default: 0] += 1 }
         var codexByBook: [UUID: Int] = [:]
-        for e in codexStore.allEntries { codexByBook[e.bookID, default: 0] += 1 }
+        for e in visibleCodexEntries { codexByBook[e.bookID, default: 0] += 1 }
 
         return readableBooks.map { book in
             let mem = memoryStore.memory(for: book.id)
@@ -116,13 +160,13 @@ struct AICompanionHubView: View {
 
     private var todayReadingMinutes: Int {
         let todayKey = AICompanionButlerStore.todayKey()
-        let secs = readingSessions.filter { $0.dayKey == todayKey }.reduce(0) { $0 + $1.durationSeconds }
+        let secs = visibleReadingSessions.filter { $0.dayKey == todayKey }.reduce(0) { $0 + $1.durationSeconds }
         return secs / 60
     }
 
     private var weeklyStats: (minutes: Int, activeDays: Int, topBooks: [String]) {
         let cutoff = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-        let recent = readingSessions.filter { $0.recordedAt >= cutoff }
+        let recent = visibleReadingSessions.filter { $0.recordedAt >= cutoff }
         let totalSecs = recent.reduce(0) { $0 + $1.durationSeconds }
         let days = Set(recent.map(\.dayKey)).count
         var byTitle: [String: Int] = [:]
@@ -134,7 +178,7 @@ struct AICompanionHubView: View {
     }
 
     private func dailyEcho(from archived: [BookArchiveSummary]) -> DailyMemoryEcho? {
-        let noteTuples = localNotes.prefix(30).map {
+        let noteTuples = visibleLocalNotes.prefix(30).map {
             (bookID: $0.bookID, bookTitle: $0.bookTitle, excerpt: $0.paragraphExcerpt, content: $0.content, chapterTitle: $0.chapterTitle)
         }
         var digestTuples: [(bookID: UUID, bookTitle: String, digest: AICompanionPlotDigest)] = []
@@ -145,7 +189,7 @@ struct AICompanionHubView: View {
         }
         return AICompanionButlerStore.pickDailyEcho(
             notes: noteTuples,
-            clues: clueStore.clues,
+            clues: visibleClues,
             digests: digestTuples
         )
     }
@@ -179,15 +223,19 @@ struct AICompanionHubView: View {
 
     private var hubSnapshotSignature: String {
         let todayKey = AICompanionButlerStore.todayKey()
-        let firstBook = books.first
-        let firstSession = readingSessions.first
-        let firstNote = localNotes.first
+        let vBooks = readableBooks
+        let vSessions = visibleReadingSessions
+        let vNotes = visibleLocalNotes
+        let firstBook = vBooks.first
+        let firstSession = vSessions.first
+        let firstNote = vNotes.first
+        let privateSig = privateShelf.privateBookIDs.map(\.uuidString).sorted().joined(separator: ",")
         let activeCollecting = collector.statusByBook
             .filter(\.value.isRunning)
             .map(\.key.uuidString)
             .sorted()
             .joined(separator: ",")
-        return "\(todayKey)|b:\(books.count):\(firstBook?.id.uuidString ?? ""):\(firstBook?.currentChapterIndex ?? -1):\(firstBook?.unreadUpdateCount ?? 0)|c:\(allCharacters.count)|cl:\(clueStore.clues.count)|cx:\(codexStore.allEntries.count)|m:\(memoryStore.revision)|s:\(readingSessions.count):\(firstSession?.durationSeconds ?? 0)|n:\(localNotes.count):\(firstNote?.id.uuidString ?? "")|col:\(activeCollecting)"
+        return "\(todayKey)|b:\(vBooks.count):\(firstBook?.id.uuidString ?? ""):\(firstBook?.currentChapterIndex ?? -1):\(firstBook?.unreadUpdateCount ?? 0)|c:\(visibleCharacters.count)|cl:\(visibleClues.count)|cx:\(visibleCodexEntries.count)|m:\(memoryStore.revision)|s:\(vSessions.count):\(firstSession?.durationSeconds ?? 0)|n:\(vNotes.count):\(firstNote?.id.uuidString ?? "")|col:\(activeCollecting)|priv:\(privateSig)"
     }
 
     private func buildHubSnapshot(signature: String) -> CachedHubSnapshot {
@@ -263,9 +311,9 @@ struct AICompanionHubView: View {
                     weeklyMinutes: stats.minutes,
                     activeDays: stats.activeDays,
                     topBookTitles: stats.topBooks,
-                    totalCharacters: allCharacters.count,
-                    totalClues: clueStore.clues.count,
-                    totalCodex: codexStore.allEntries.count,
+                    totalCharacters: visibleCharacters.count,
+                    totalClues: visibleClues.count,
+                    totalCodex: visibleCodexEntries.count,
                     palette: palette
                 )
             }
@@ -283,8 +331,8 @@ struct AICompanionHubView: View {
             .sheet(isPresented: $showKnowledgeBrain) {
                 GlobalAIKnowledgeBrainSheet(
                     books: readableBooks,
-                    characters: allCharacters,
-                    notes: localNotes
+                    characters: visibleCharacters,
+                    notes: visibleLocalNotes
                 ) { bookID in
                     selectedBookID = bookID
                     navigationPath.append(bookID)

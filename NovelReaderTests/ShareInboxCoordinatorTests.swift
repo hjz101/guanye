@@ -211,4 +211,71 @@ struct ShareInboxCoordinatorTests {
         #expect(books.count == 1)
         #expect(books.first?.title == "联网恢复后的完整长文")
     }
+
+    @Test("文件载荷暂存至 temporaryDirectory/ShareInboxStaging 且自动清理超过 24 小时的孤立共享文件")
+    @MainActor
+    func stagesFilesInTemporaryDirectoryAndPrunesStaleOrphans() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ShareInboxOrphanTest_\(UUID().uuidString)", isDirectory: true)
+        let inboxDir = root.appendingPathComponent("ShareInbox", isDirectory: true)
+        let filesDir = inboxDir.appendingPathComponent("Files", isDirectory: true)
+        try fm.createDirectory(at: filesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        // 1. Stale orphan (> 24h old, no referencing .json) -> must be deleted
+        let staleOrphan = filesDir.appendingPathComponent("stale_orphan.epub")
+        try Data("stale".utf8).write(to: staleOrphan)
+        try fm.setAttributes(
+            [.modificationDate: Date.now.addingTimeInterval(-90_000)],
+            ofItemAtPath: staleOrphan.path
+        )
+
+        // 2. Fresh orphan (< 24h old, e.g. Share Extension mid-write) -> must be preserved
+        let freshOrphan = filesDir.appendingPathComponent("fresh_in_flight.epub")
+        try Data("fresh".utf8).write(to: freshOrphan)
+
+        // 3. Valid file envelope -> must stage into temporaryDirectory/ShareInboxStaging/<UUID>/
+        let validID = UUID()
+        let storedName = "\(validID.uuidString)_book.txt"
+        try Data("第一章 测试".utf8).write(to: filesDir.appendingPathComponent(storedName))
+        let payload = ShareInboxPayload(
+            id: validID,
+            kind: .file,
+            title: "book.txt",
+            urlString: nil,
+            textContent: nil,
+            relativeFilePath: "Files/\(storedName)",
+            originalFileName: "book.txt",
+            createdAt: .now
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(payload).write(to: inboxDir.appendingPathComponent("\(validID.uuidString).json"))
+
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: Book.self, Chapter.self, Bookmark.self, configurations: config)
+        let coordinator = ShareInboxCoordinator()
+        var stagedURLs: [URL] = []
+
+        let result = await coordinator.drainInbox(
+            at: inboxDir,
+            modelContext: container.mainContext,
+            onEnqueueFile: { stagedURLs.append($0) }
+        )
+        defer {
+            for url in stagedURLs {
+                AppFileImport.cleanupInboxFileIfNeeded(url)
+            }
+        }
+
+        #expect(result.forwardedFilesCount == 1)
+        let staged = try #require(stagedURLs.first)
+        let tempStagingPrefix = fm.temporaryDirectory
+            .appendingPathComponent("ShareInboxStaging", isDirectory: true)
+            .resolvingSymlinksInPath()
+            .path + "/"
+        #expect(staged.resolvingSymlinksInPath().path.hasPrefix(tempStagingPrefix))
+        #expect(!fm.fileExists(atPath: staleOrphan.path))
+        #expect(fm.fileExists(atPath: freshOrphan.path))
+    }
 }

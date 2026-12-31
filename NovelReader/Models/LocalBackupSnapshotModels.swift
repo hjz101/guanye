@@ -144,7 +144,7 @@ struct BackupRestoreDiffPreview: Sendable, Equatable {
 }
 
 struct BackupRestoreSummary: Sendable, Equatable {
-    let safetyPointURL: URL
+    let safetyPointURL: URL?
     let restoredBooksCount: Int
     let restoredBookmarksCount: Int
     let restoredReplaceRulesCount: Int
@@ -165,9 +165,10 @@ struct BackupRestoreSummary: Sendable, Equatable {
         if restoredNotesCount > 0 { parts.append("\(restoredNotesCount) 条批注") }
         if restoredSessionsCount > 0 { parts.append("\(restoredSessionsCount) 条阅读记录") }
         if restoredThemesCount > 0 { parts.append("\(restoredThemesCount) 套自定义主题") }
+        let safetySuffix = safetyPointURL != nil ? "，并自动保存了安全点快照。" : "。"
         var msg = parts.isEmpty
-            ? "恢复完成：已同步配置与扩展档案，并自动保存了安全点快照。"
-            : "恢复完成：已同步 \(parts.joined(separator: "、"))，并自动保存了安全点快照。"
+            ? "恢复完成：已同步配置与扩展档案\(safetySuffix)"
+            : "恢复完成：已同步 \(parts.joined(separator: "、"))\(safetySuffix)"
         if !localBooksRequiringImport.isEmpty {
             msg += " 以下本地书未附带原文件，需手动导入：\(localBooksRequiringImport.joined(separator: "、"))。"
         }

@@ -39,7 +39,7 @@ extension LocalBackupSnapshotService {
     }
 
     /// Restores a verified snapshot (both v1 lightweight and v2 full scoped backups),
-    /// automatically taking a pre-restore safety-point snapshot first.
+    /// automatically taking a pre-restore safety-point snapshot first when `createSafetyPoint` is `true`.
     func restoreSnapshot(
         from backupURL: URL,
         password: String? = nil,
@@ -49,7 +49,8 @@ extension LocalBackupSnapshotService {
         backupsDirectory: URL? = nil,
         localBooksRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        createSafetyPoint: Bool = true
     ) throws -> BackupRestoreSummary {
         let localBookStagingDir = fileManager.temporaryDirectory
             .appendingPathComponent("guanye_restore_books_\(UUID().uuidString)", isDirectory: true)
@@ -62,17 +63,23 @@ extension LocalBackupSnapshotService {
             fileManager: fileManager
         )
 
-        // Mandatory safety-point snapshot before mutating current state (preserve encryption password & protect restore target from rolling prune)
-        let safetyURL = try createSnapshot(
-            label: "safety_point",
-            password: password,
-            modelContext: modelContext,
-            settings: settings,
-            themeManager: themeManager,
-            backupsDirectory: backupsDirectory,
-            excludingFromPrune: backupURL,
-            fileManager: fileManager
-        )
+        // Mandatory safety-point snapshot before mutating current state (preserve encryption password & protect restore target from rolling prune).
+        // Skipped when restoring into a freshly reset recovery container so an empty DB snapshot never prunes user backups.
+        let safetyURL: URL?
+        if createSafetyPoint {
+            safetyURL = try createSnapshot(
+                label: "safety_point",
+                password: password,
+                modelContext: modelContext,
+                settings: settings,
+                themeManager: themeManager,
+                backupsDirectory: backupsDirectory,
+                excludingFromPrune: backupURL,
+                fileManager: fileManager
+            )
+        } else {
+            safetyURL = nil
+        }
 
         let effectiveScope = extracted.manifest.includedScope ?? .all
         var restoredBooks = 0
@@ -246,7 +253,9 @@ extension LocalBackupSnapshotService {
             Self.restoreNonSecretTTSConfigData(ttsConfigData, defaults: defaults)
         }
 
-        lastStatusMessage = "已恢复本地备份（已自动留存安全点）"
+        lastStatusMessage = createSafetyPoint
+            ? "已恢复本地备份（已自动留存安全点）"
+            : "已恢复本地备份"
         return BackupRestoreSummary(
             safetyPointURL: safetyURL,
             restoredBooksCount: restoredBooks,

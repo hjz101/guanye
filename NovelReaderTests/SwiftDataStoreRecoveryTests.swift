@@ -350,4 +350,225 @@ struct SwiftDataStoreRecoveryTests {
             #expect((try? Data(contentsOf: fileURL)) == expectedData)
         }
     }
+
+    @Test("resetAndRestore 跳过空白 safety_point 快照，不裁剪已有的 5 份本地备份")
+    @MainActor
+    func resetAndRestoreDoesNotPruneExistingSnapshots() throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory
+            .appendingPathComponent("GuanyeNoPruneRestoreTest_\(UUID().uuidString)", isDirectory: true)
+        let backupsDir = rootDir.appendingPathComponent("Backups", isDirectory: true)
+        let rescueRoot = rootDir.appendingPathComponent("Rescue", isDirectory: true)
+        let storeURL = rootDir.appendingPathComponent("default.store")
+        let themeDir = rootDir.appendingPathComponent("Themes", isDirectory: true)
+        let assetsDir = rootDir.appendingPathComponent("Assets", isDirectory: true)
+        for dir in [backupsDir, rescueRoot, themeDir, assetsDir] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: rootDir) }
+
+        let suiteName = "GuanyeNoPrune.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let srcContainer = try ModelContainer(
+            for: NovelReaderApp.appSchema,
+            configurations: ModelConfiguration(schema: NovelReaderApp.appSchema, isStoredInMemoryOnly: true)
+        )
+        srcContainer.mainContext.insert(Book(title: "道诡异仙", author: "狐尾的笔", sourceType: .localTXT, currentChapterIndex: 15))
+        try srcContainer.mainContext.save()
+
+        let themeManager = ThemeManager(
+            defaults: defaults,
+            storageDirectory: themeDir,
+            assetStore: ThemeAssetStore(directoryURL: assetsDir)
+        )
+        let settings = ReaderSettingsStore()
+        let backupService = LocalBackupSnapshotService()
+
+        var createdURLs: [URL] = []
+        for idx in 1...LocalBackupSnapshotService.maxRollingSnapshots {
+            let snapURL = try backupService.createSnapshot(
+                label: "snap_\(idx)",
+                password: nil,
+                modelContext: srcContainer.mainContext,
+                settings: settings,
+                themeManager: themeManager,
+                backupsDirectory: backupsDir
+            )
+            createdURLs.append(snapURL)
+        }
+        let expectedNames = Set(createdURLs.map(\.lastPathComponent))
+        #expect(expectedNames.count == 5)
+        #expect(LocalBackupSnapshotService.listSnapshots(in: backupsDir).count == 5)
+
+        try Data("CORRUPT-STORE-BYTES".utf8).write(to: storeURL)
+        guard case .recoveredInMemory(let fallback, let context) = SwiftDataStoreRecovery.openOrRescue(
+            schema: NovelReaderApp.appSchema,
+            storeURL: storeURL,
+            rescueRootURL: rescueRoot,
+            fileManager: fm
+        ) else {
+            Issue.record("Expected corrupted store to enter recovery mode")
+            return
+        }
+        let bootstrap = AppModelContainerBootstrap(
+            schema: NovelReaderApp.appSchema,
+            storeURL: storeURL,
+            container: fallback,
+            recoveryContext: context
+        )
+
+        let summary = try bootstrap.resetAndRestore(
+            from: createdURLs[0],
+            password: nil,
+            settings: settings,
+            themeManager: themeManager,
+            rescueRootURL: rescueRoot,
+            backupsDirectory: backupsDir
+        )
+        #expect(summary.safetyPointURL == nil)
+        #expect(bootstrap.recoveryContext == nil)
+
+        let remainingNames = Set(LocalBackupSnapshotService.listSnapshots(in: backupsDir).map(\.fileName))
+        #expect(remainingNames == expectedNames)
+        #expect(!remainingNames.contains(where: { $0.contains("safety_point") }))
+    }
+
+    @Test("resetAndRestore 恢复中途失败时清理新建空库并将已隔离原数据库与 WAL/SHM 完整回滚到 storeURL")
+    @MainActor
+    func resetAndRestoreRollsBackQuarantinedStoreOnMidRestoreFailure() throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory
+            .appendingPathComponent("GuanyeRollbackRestoreTest_\(UUID().uuidString)", isDirectory: true)
+        let backupsDir = rootDir.appendingPathComponent("Backups", isDirectory: true)
+        let rescueRoot = rootDir.appendingPathComponent("Rescue", isDirectory: true)
+        let localBooksRoot = rootDir.appendingPathComponent("LocalBooks", isDirectory: true)
+        let storeURL = rootDir.appendingPathComponent("default.store")
+        let walURL = URL(fileURLWithPath: storeURL.path + "-wal")
+        let shmURL = URL(fileURLWithPath: storeURL.path + "-shm")
+        let themeDir = rootDir.appendingPathComponent("Themes", isDirectory: true)
+        let assetsDir = rootDir.appendingPathComponent("Assets", isDirectory: true)
+        for dir in [backupsDir, rescueRoot, localBooksRoot, themeDir, assetsDir] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: rootDir) }
+
+        let suiteName = "GuanyeRollback.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Build an archive that passes previewRestore (valid outer ZIP + valid SHA-256 manifest checksums)
+        // but fails mid-restore when extracting `local_books/<uuid>.zip`.
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let booksData = try encoder.encode(BackupBooksProgressPayload(books: [], bookmarks: [], reviewMeta: [:]))
+        let brokenLocalBookID = UUID()
+        let brokenInnerZipPath = "local_books/\(brokenLocalBookID.uuidString).zip"
+        let brokenInnerZipBytes = Data("CORRUPT-INNER-LOCAL-BOOK-ARCHIVE".utf8)
+        let manifest = BackupSnapshotManifest(
+            schemaVersion: BackupSnapshotManifest.currentSchemaVersion,
+            deviceName: "TestDevice",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            label: "mid_fail",
+            isEncrypted: false,
+            moduleCounts: ["books": 0, "localBooks": 1],
+            sha256Checksums: [
+                "books_progress.json": LocalBackupCrypto.sha256Hex(of: booksData),
+                brokenInnerZipPath: LocalBackupCrypto.sha256Hex(of: brokenInnerZipBytes)
+            ],
+            includedScope: .all
+        )
+        let manifestData = try encoder.encode(manifest)
+        let failingBackupURL = backupsDir.appendingPathComponent("mid_fail.guanyebackup")
+        let archive = try Archive(url: failingBackupURL, accessMode: .create)
+        for (entryPath, payload) in [
+            ("manifest.json", manifestData),
+            ("books_progress.json", booksData),
+            (brokenInnerZipPath, brokenInnerZipBytes)
+        ] {
+            try archive.addEntry(
+                with: entryPath,
+                type: .file,
+                uncompressedSize: Int64(payload.count),
+                compressionMethod: .deflate
+            ) { position, size in
+                let start = Int(position)
+                let end = min(start + size, payload.count)
+                return payload.subdata(in: start..<end)
+            }
+        }
+
+        let backupService = LocalBackupSnapshotService()
+        _ = try backupService.previewRestore(from: failingBackupURL, password: nil)
+
+        let origStoreBytes = Data("ORIGINAL-STORE-PAYLOAD-BEFORE-QUARANTINE".utf8)
+        let origWalBytes = Data("ORIGINAL-WAL-PAYLOAD".utf8)
+        let origShmBytes = Data("ORIGINAL-SHM-PAYLOAD".utf8)
+        try origStoreBytes.write(to: storeURL)
+        try origWalBytes.write(to: walURL)
+        try origShmBytes.write(to: shmURL)
+
+        guard case .recoveredInMemory(let fallback, let context) = SwiftDataStoreRecovery.openOrRescue(
+            schema: NovelReaderApp.appSchema,
+            storeURL: storeURL,
+            rescueRootURL: rescueRoot,
+            fileManager: fm
+        ) else {
+            Issue.record("Expected corrupted store to enter recovery mode")
+            return
+        }
+        let bootstrap = AppModelContainerBootstrap(
+            schema: NovelReaderApp.appSchema,
+            storeURL: storeURL,
+            container: fallback,
+            recoveryContext: context
+        )
+        let themeManager = ThemeManager(
+            defaults: defaults,
+            storageDirectory: themeDir,
+            assetStore: ThemeAssetStore(directoryURL: assetsDir)
+        )
+        let settings = ReaderSettingsStore()
+
+        #expect(throws: Error.self) {
+            _ = try bootstrap.resetAndRestore(
+                from: failingBackupURL,
+                password: nil,
+                settings: settings,
+                themeManager: themeManager,
+                rescueRootURL: rescueRoot,
+                backupsDirectory: backupsDir,
+                localBooksRoot: localBooksRoot
+            )
+        }
+
+        #expect((try? Data(contentsOf: storeURL)) == origStoreBytes)
+        #expect((try? Data(contentsOf: walURL)) == origWalBytes)
+        #expect((try? Data(contentsOf: shmURL)) == origShmBytes)
+        #expect(bootstrap.recoveryContext != nil)
+        #expect(bootstrap.containerGeneration == 0)
+    }
+
+    @Test("Info.plist 无重复键覆盖并完整声明全部 6 项 UTImportedTypeDeclarations")
+    func infoPlistContainsAllSixImportedUTTypeDeclarations() throws {
+        let bundle = Bundle(for: AppLockManager.self)
+        let infoURL = try #require(bundle.url(forResource: "Info", withExtension: "plist"))
+        let plistData = try Data(contentsOf: infoURL)
+        let plist = try #require(
+            try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any]
+        )
+        let importedDecls = try #require(plist["UTImportedTypeDeclarations"] as? [[String: Any]])
+        let identifiers = Set(importedDecls.compactMap { $0["UTTypeIdentifier"] as? String })
+
+        let expected: Set<String> = [
+            "com.novelreader.external.red",
+            "com.novelreader.external.qitheme",
+            "com.novelreader.external.qipreset",
+            "com.novelreader.external.styles",
+            "com.amazon.mobipocket-ebook",
+            "com.amazon.azw3-ebook"
+        ]
+        #expect(expected.isSubset(of: identifiers))
+    }
 }

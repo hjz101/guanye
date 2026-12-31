@@ -19,6 +19,7 @@ final class BackgroundUpdateNotifier {
 
     private let defaults: UserDefaults
     private var isRegistered = false
+    @ObservationIgnored private var activeContainer: ModelContainer?
     private var activeTask: Task<Void, Never>?
 
     var isEnabled: Bool {
@@ -49,18 +50,24 @@ final class BackgroundUpdateNotifier {
     }
 
     /// Registers the background app refresh handler once during app launch.
-    func registerHandler(modelContainer: ModelContainer) {
+    func registerHandler(modelContainer: ModelContainer?) {
+        activeContainer = modelContainer
         guard !isRegistered else { return }
         isRegistered = true
         Self.registerLaunchHandler(identifier: Self.taskIdentifier) { [weak self] boxed in
             Task { @MainActor [weak self] in
-                guard let self else {
+                guard let self, let container = self.activeContainer else {
                     boxed.task.setTaskCompleted(success: false)
                     return
                 }
-                self.handleBackgroundRefresh(boxed.task, modelContainer: modelContainer)
+                self.handleBackgroundRefresh(boxed.task, modelContainer: container)
             }
         }
+    }
+
+    /// Updates the active SwiftData container after startup recovery without re-registering `BGTaskScheduler`.
+    func updateContainer(_ modelContainer: ModelContainer) {
+        activeContainer = modelContainer
     }
 
     /// Runs `BGTaskScheduler.register` in a `nonisolated` context so background-queue wakeup

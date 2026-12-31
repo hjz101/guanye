@@ -58,5 +58,6 @@ struct BookWindowReaderScene: View {
                 }
             }
         }
+        .studyPrivacyProtected()
     }
 }

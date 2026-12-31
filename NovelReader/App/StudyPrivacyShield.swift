@@ -142,3 +142,103 @@ struct StudyAppLockView: View {
         }
     }
 }
+
+/// Shared AppSkinPalette-themed privacy lock overlay used across `MainTabView`, `BookWindowReaderScene`, and `SwiftDataStoreRecoveryView`.
+struct StudyLockOverlayView: View {
+    let manager: AppLockManager
+    let palette: AppSkinPalette
+
+    var body: some View {
+        StudyAppLockView(manager: manager, palette: palette)
+    }
+}
+
+/// Attaches the window-level `StudyPrivacyShield`, in-hierarchy `StudyLockOverlayView`, and `appPrivacyLocked`
+/// environment propagation to secondary scenes and startup recovery screens.
+private struct StudyScenePrivacyProtectionModifier: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(AppLockManager.self) private var injectedLockManager: AppLockManager?
+    @Environment(ReaderSettingsStore.self) private var settings: ReaderSettingsStore?
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+    @Environment(TTSPlayer.self) private var ttsPlayer: TTSPlayer?
+
+    private var lockManager: AppLockManager { injectedLockManager ?? .shared }
+
+    private var appLockEnabled: Bool {
+        settings?.appLockEnabled ?? UserDefaults.standard.bool(forKey: "security.appLockEnabled")
+    }
+
+    private var palette: AppSkinPalette {
+        (themeManager ?? .shared).resolvedPalette(colorScheme: colorScheme)
+    }
+
+    private var privacyLocked: Bool {
+        appLockEnabled && (!lockManager.isInitialized || lockManager.isLocked || scenePhase != .active)
+    }
+
+    private var lockOverlay: some View {
+        StudyLockOverlayView(manager: lockManager, palette: palette)
+    }
+
+    func body(content: Content) -> some View {
+        ZStack {
+            content
+                .environment(\.appPrivacyLocked, privacyLocked)
+                .allowsHitTesting(!privacyLocked)
+                .accessibilityHidden(privacyLocked)
+
+            if privacyLocked {
+                lockOverlay
+                    .transition(.opacity)
+                    .zIndex(100)
+            }
+        }
+        .animation(AppMotion.gentle, value: privacyLocked)
+        .background {
+            StudyPrivacyShield(locked: privacyLocked) {
+                lockOverlay
+            }
+        }
+        .onAppear {
+            syncPrivacyState(authenticate: true)
+        }
+        .onChange(of: appLockEnabled) { _, _ in
+            syncPrivacyState(authenticate: true)
+        }
+        .onChange(of: lockManager.isLocked) { _, _ in
+            syncPrivacyState(authenticate: false)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                let anyOtherActiveScene = UIApplication.shared.connectedScenes.contains {
+                    $0.activationState == .foregroundActive
+                }
+                if !anyOtherActiveScene {
+                    CredentialVault.shared.flush()
+                    lockManager.lockIfNeeded(enabled: appLockEnabled)
+                }
+                syncPrivacyState(authenticate: false)
+            } else if phase == .active {
+                syncPrivacyState(authenticate: true)
+            } else {
+                syncPrivacyState(authenticate: false)
+            }
+        }
+    }
+
+    private func syncPrivacyState(authenticate: Bool) {
+        lockManager.initialize(enabled: appLockEnabled)
+        let locked = privacyLocked
+        ttsPlayer?.setPrivacyLocked(locked)
+        if locked, authenticate, lockManager.isLocked, scenePhase == .active {
+            Task { await lockManager.authenticate() }
+        }
+    }
+}
+
+extension View {
+    func studyPrivacyProtected() -> some View {
+        modifier(StudyScenePrivacyProtectionModifier())
+    }
+}

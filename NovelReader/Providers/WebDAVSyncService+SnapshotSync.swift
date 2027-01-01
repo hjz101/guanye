@@ -139,10 +139,14 @@ extension WebDAVSyncService {
         let preferencesDTO: AppPreferencesBackupDTO?
         if scope.readerPreferences {
             let storedPreload = defaults.object(forKey: "reader.chapterPreloadCount") as? Int
+            let sanitizedHiddenTabs = MainTabView.RootTab.sanitizedHiddenOptionalRawValues(
+                defaults.stringArray(forKey: "app.tabBar.hiddenOptionalTabs") ?? []
+            )
             let userCustomWidgets = journalWidgets.customWidgets.filter { !$0.isBuiltInTemplate }
             preferencesDTO = AppPreferencesBackupDTO(
                 chapterPreloadCount: ReaderSettingsStore.clampedChapterPreloadCount(storedPreload ?? ReaderSettingsStore.defaultChapterPreloadCount),
                 tabBarFourPlusOneEnabled: defaults.object(forKey: "app.tabBarFourPlusOneEnabled") as? Bool ?? false,
+                hiddenOptionalTabs: Array(sanitizedHiddenTabs).sorted(),
                 eyeCare: EyeCareBackupDTO(
                     isEnabled: eyeCare.isEnabled,
                     scopeRaw: eyeCare.scope.rawValue,
@@ -608,6 +612,11 @@ extension WebDAVSyncService {
             }
             if let fourPlusOne = prefs.tabBarFourPlusOneEnabled {
                 defaults.set(fourPlusOne, forKey: "app.tabBarFourPlusOneEnabled")
+                didTouchReaderDefaults = true
+            }
+            if let hiddenTabs = prefs.hiddenOptionalTabs {
+                let sanitized = MainTabView.RootTab.sanitizedHiddenOptionalRawValues(hiddenTabs)
+                defaults.set(Array(sanitized).sorted(), forKey: "app.tabBar.hiddenOptionalTabs")
                 didTouchReaderDefaults = true
             }
             if didTouchReaderDefaults {

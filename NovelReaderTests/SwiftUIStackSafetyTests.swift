@@ -216,5 +216,62 @@ struct SwiftUIStackSafetyTests {
         readerSheetHost.view.setNeedsLayout()
         readerSheetHost.view.layoutIfNeeded()
         #expect(readerSheetHost.view.bounds.width == 390)
+
+        let isolatedSuite = "test.stack.tabicons.\(UUID().uuidString)"
+        if let isolatedDefaults = UserDefaults(suiteName: isolatedSuite) {
+            defer { isolatedDefaults.removePersistentDomain(forName: isolatedSuite) }
+            let isolatedSettings = ReaderSettingsStore(defaults: isolatedDefaults)
+            isolatedSettings.setTabVisibleInDock(false, for: .discover)
+            isolatedSettings.setTabVisibleInDock(false, for: .aiCompanion)
+
+            for scheme in [ColorScheme.light, .dark] {
+                let tabIconsHost = UIHostingController(
+                    rootView: NavigationStack {
+                        ThemeTabAndIconsView()
+                    }
+                    .environment(\.colorScheme, scheme)
+                    .environment(isolatedSettings)
+                    .environment(themeManager)
+                    .modelContainer(container)
+                )
+                tabIconsHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+                tabIconsHost.view.setNeedsLayout()
+                tabIconsHost.view.layoutIfNeeded()
+                #expect(tabIconsHost.view.bounds.width == 390)
+
+                let sourcesHubHost = UIHostingController(
+                    rootView: NavigationStack {
+                        SettingsSourcesHubView()
+                    }
+                    .environment(\.colorScheme, scheme)
+                    .environment(isolatedSettings)
+                    .environment(apiConfig)
+                    .environment(themeManager)
+                    .environment(ttsPlayer)
+                    .modelContainer(container)
+                )
+                sourcesHubHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+                sourcesHubHost.view.setNeedsLayout()
+                sourcesHubHost.view.layoutIfNeeded()
+                #expect(sourcesHubHost.view.bounds.width == 390)
+
+                let audioHubHost = UIHostingController(
+                    rootView: NavigationStack {
+                        SettingsAudioAndCompanionHubView()
+                    }
+                    .environment(\.colorScheme, scheme)
+                    .environment(isolatedSettings)
+                    .environment(apiConfig)
+                    .environment(themeManager)
+                    .environment(ttsPlayer)
+                    .modelContainer(container)
+                )
+                audioHubHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+                audioHubHost.view.setNeedsLayout()
+                audioHubHost.view.layoutIfNeeded()
+                #expect(audioHubHost.view.bounds.width == 390)
+            }
+        }
     }
 }
+

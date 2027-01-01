@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class SevenFeaturesRegressionTests: XCTestCase {
 
-    // MARK: - 1. 3+1 / 4+1 Bottom Dock & Scroll Collapse
+    // MARK: - 1. Customizable Bottom Dock (2+1 .. 5+1) & Scroll Collapse
 
     func testTabDockStructureToggleAndScrollCollapse() throws {
         let suite = "test.dock.\(UUID().uuidString)"
@@ -15,12 +15,20 @@ final class SevenFeaturesRegressionTests: XCTestCase {
 
         let store = ReaderSettingsStore(defaults: defaults)
         XCTAssertTrue(store.tabBarFourPlusOneEnabled)
-        XCTAssertEqual(MainTabView.RootTab.primaryTabs(fourPlusOne: false), [.bookshelf, .discover, .journal, .settings])
-        XCTAssertEqual(MainTabView.RootTab.primaryTabs(fourPlusOne: true), [.bookshelf, .discover, .journal, .settings])
-
-        store.tabBarFourPlusOneEnabled = true
-        let reloaded = ReaderSettingsStore(defaults: defaults)
-        XCTAssertTrue(reloaded.tabBarFourPlusOneEnabled)
+        XCTAssertTrue(store.hiddenOptionalTabRawValues.isEmpty)
+        XCTAssertEqual(
+            MainTabView.RootTab.primaryTabs(),
+            [.bookshelf, .discover, .aiCompanion, .journal, .settings]
+        )
+        XCTAssertEqual(
+            MainTabView.RootTab.primaryTabs(hiddenOptionalTabs: ["aiCompanion"]),
+            [.bookshelf, .discover, .journal, .settings]
+        )
+        XCTAssertEqual(
+            MainTabView.RootTab.primaryTabs(hiddenOptionalTabs: ["discover", "aiCompanion", "journal"]),
+            [.bookshelf, .settings]
+        )
+        XCTAssertEqual(store.visiblePrimaryTabs, [.bookshelf, .discover, .aiCompanion, .journal, .settings])
 
         let dock = DockVisibilityStore()
         XCTAssertFalse(dock.isDockCollapsed)
@@ -28,6 +36,102 @@ final class SevenFeaturesRegressionTests: XCTestCase {
         XCTAssertTrue(dock.isDockCollapsed)
         dock.handleScrollOffset(40)
         XCTAssertFalse(dock.isDockCollapsed)
+    }
+
+    func testCustomizableTabBarPinningPersistenceAndCanonicalOrder() throws {
+        let suite = "test.dock.custom.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(MainTabView.RootTab.bookshelf.isCustomizableVisibility)
+        XCTAssertFalse(MainTabView.RootTab.settings.isCustomizableVisibility)
+        XCTAssertFalse(MainTabView.RootTab.search.isCustomizableVisibility)
+        XCTAssertTrue(MainTabView.RootTab.discover.isCustomizableVisibility)
+        XCTAssertTrue(MainTabView.RootTab.aiCompanion.isCustomizableVisibility)
+        XCTAssertTrue(MainTabView.RootTab.journal.isCustomizableVisibility)
+
+        let store = ReaderSettingsStore(defaults: defaults)
+        for tab in MainTabView.RootTab.allCases {
+            XCTAssertTrue(store.isTabVisibleInDock(tab))
+        }
+
+        // Pinned tabs (bookshelf, settings, search) must never be hidden
+        store.setTabVisibleInDock(false, for: .bookshelf)
+        store.setTabVisibleInDock(false, for: .settings)
+        store.setTabVisibleInDock(false, for: .search)
+        XCTAssertTrue(store.hiddenOptionalTabRawValues.isEmpty)
+        XCTAssertTrue(store.isTabVisibleInDock(.bookshelf))
+        XCTAssertTrue(store.isTabVisibleInDock(.settings))
+        XCTAssertTrue(store.isTabVisibleInDock(.search))
+
+        // Toggle optional tabs down to minimal 2+1
+        store.setTabVisibleInDock(false, for: .journal)
+        XCTAssertEqual(store.visiblePrimaryTabs, [.bookshelf, .discover, .aiCompanion, .settings])
+
+        store.setTabVisibleInDock(false, for: .discover)
+        XCTAssertEqual(store.visiblePrimaryTabs, [.bookshelf, .aiCompanion, .settings])
+
+        store.setTabVisibleInDock(false, for: .aiCompanion)
+        XCTAssertEqual(store.visiblePrimaryTabs, [.bookshelf, .settings])
+
+        // Re-enable in reverse order and confirm canonical order is preserved
+        store.setTabVisibleInDock(true, for: .journal)
+        store.setTabVisibleInDock(true, for: .discover)
+        XCTAssertEqual(store.visiblePrimaryTabs, [.bookshelf, .discover, .journal, .settings])
+
+        // Reload from UserDefaults
+        let reloaded = ReaderSettingsStore(defaults: defaults)
+        XCTAssertEqual(reloaded.hiddenOptionalTabRawValues, ["aiCompanion"])
+        XCTAssertEqual(reloaded.visiblePrimaryTabs, [.bookshelf, .discover, .journal, .settings])
+
+        // Tampered / legacy raw values in UserDefaults must strip pinned & unknown keys
+        defaults.set(
+            ["bookshelf", "settings", "search", "unknown_tab", "discover", "journal"],
+            forKey: "app.tabBar.hiddenOptionalTabs"
+        )
+        reloaded.reloadSyncedPreferencesFromDefaults()
+        XCTAssertEqual(reloaded.hiddenOptionalTabRawValues, ["discover", "journal"])
+        XCTAssertEqual(reloaded.visiblePrimaryTabs, [.bookshelf, .aiCompanion, .settings])
+        XCTAssertTrue(reloaded.isTabVisibleInDock(.search))
+
+        reloaded.resetOptionalTabsVisibility()
+        XCTAssertTrue(reloaded.hiddenOptionalTabRawValues.isEmpty)
+        XCTAssertEqual(reloaded.visiblePrimaryTabs, [.bookshelf, .discover, .aiCompanion, .journal, .settings])
+    }
+
+    func testReconcileTabStateEvictsHiddenTabsAndPreservesPinnedSearch() {
+        // 1. Active optional tab is turned off -> fall back to bookshelf and evict from visitedTabs
+        let activeHidden = MainTabView.reconcileTabStateOnVisibilityChange(
+            selectedTab: .aiCompanion,
+            lastPrimaryTab: .aiCompanion,
+            visitedTabs: [.bookshelf, .discover, .aiCompanion, .search],
+            visiblePrimaryTabs: [.bookshelf, .discover, .settings]
+        )
+        XCTAssertEqual(activeHidden.selectedTab, .bookshelf)
+        XCTAssertEqual(activeHidden.lastPrimaryTab, .bookshelf)
+        XCTAssertEqual(activeHidden.visitedTabs, [.bookshelf, .discover, .search])
+
+        // 2. Currently in pinned Search while previous primary tab (discover) gets hidden -> keep Search active
+        let searchActive = MainTabView.reconcileTabStateOnVisibilityChange(
+            selectedTab: .search,
+            lastPrimaryTab: .discover,
+            visitedTabs: [.bookshelf, .discover, .search],
+            visiblePrimaryTabs: [.bookshelf, .journal, .settings]
+        )
+        XCTAssertEqual(searchActive.selectedTab, .search)
+        XCTAssertEqual(searchActive.lastPrimaryTab, .bookshelf)
+        XCTAssertEqual(searchActive.visitedTabs, [.bookshelf, .search])
+
+        // 3. All optional tabs hidden (2+1 minimal) -> evict all 3 optional tabs
+        let minimal = MainTabView.reconcileTabStateOnVisibilityChange(
+            selectedTab: .journal,
+            lastPrimaryTab: .journal,
+            visitedTabs: [.bookshelf, .discover, .aiCompanion, .journal, .settings],
+            visiblePrimaryTabs: [.bookshelf, .settings]
+        )
+        XCTAssertEqual(minimal.selectedTab, .bookshelf)
+        XCTAssertEqual(minimal.lastPrimaryTab, .bookshelf)
+        XCTAssertEqual(minimal.visitedTabs, [.bookshelf, .settings])
     }
 
     // MARK: - 4. Search Media Category Routing

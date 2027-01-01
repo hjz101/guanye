@@ -745,6 +745,19 @@ struct SettingsReadingAndLayoutHubView: View {
                     }
                 )
 
+                AnyView(
+                    NavigationLink { ThemeTabAndIconsView() } label: {
+                        PorcelainHubHeroLabel(
+                            palette: palette,
+                            glaze: .parchmentAmber,
+                            title: "底栏栏目与图标",
+                            subtitle: "当前显示 \(settings.visiblePrimaryTabs.count)+1 项 · 自定义栏目开关与图标",
+                            slot: .themeTabIcons
+                        )
+                    }
+                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+                )
+
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     AnyView(
                         NavigationLink { IPadLayoutSettingsView() } label: {
@@ -859,11 +872,53 @@ struct SettingsReadingAndLayoutHubView: View {
     }
 }
 
+private struct ModalHiddenTabFallbackSheet<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var modalDockVisibility = DockVisibilityStore()
+    let palette: AppSkinPalette
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("关闭")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 34)
+                    .liquidGlassSurface(palette, in: Capsule(), interactive: true)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .studyCanvas(palette)
+        .environment(modalDockVisibility)
+    }
+}
+
 struct SettingsSourcesHubView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(CustomAPIConfigStore.self) private var apiConfig
     @Environment(ThemeManager.self) private var themeManager
     @Query private var bookSources: [BookSourceRecord]
+    @State private var showDiscoverFallbackSheet = false
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -923,6 +978,23 @@ struct SettingsSourcesHubView: View {
                         .buttonStyle(StudyCardPressStyle(pressedScale: 0.975))
                     }
                 )
+
+                if !settings.isTabVisibleInDock(.discover) {
+                    AnyView(
+                        Button {
+                            showDiscoverFallbackSheet = true
+                        } label: {
+                            PorcelainHubHeroLabel(
+                                palette: palette,
+                                glaze: .celadonJade,
+                                title: "打开在线发现广场",
+                                subtitle: "底栏已隐藏「发现」· 点击在此浏览各书源榜单",
+                                slot: .tabDiscover
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+                    )
+                }
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
@@ -932,14 +1004,26 @@ struct SettingsSourcesHubView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("书源与书库")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showDiscoverFallbackSheet) {
+            AnyView(
+                ModalHiddenTabFallbackSheet(palette: palette) {
+                    DiscoverView()
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+        }
     }
 }
 
 struct SettingsAudioAndCompanionHubView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlayer.self) private var ttsPlayer
     @State private var aiCompanion = AIReadingCompanionStore.shared
+    @State private var showAICompanionFallbackSheet = false
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -983,6 +1067,23 @@ struct SettingsAudioAndCompanionHubView: View {
                     }
                 )
 
+                if !settings.isTabVisibleInDock(.aiCompanion) {
+                    AnyView(
+                        Button {
+                            showAICompanionFallbackSheet = true
+                        } label: {
+                            PorcelainHubHeroLabel(
+                                palette: palette,
+                                glaze: .twilightIndigo,
+                                title: "打开 AI 伴读档案",
+                                subtitle: "底栏已隐藏「伴读」· 点击查看角色图谱与伴读记忆",
+                                slot: .tabAICompanion
+                            )
+                        }
+                        .buttonStyle(StudyCardPressStyle(pressedScale: 0.985))
+                    )
+                }
+
                 sectionHeader("书房手账与摘录")
                 AnyView(
                     LazyVGrid(columns: gridColumns, spacing: 12) {
@@ -1020,6 +1121,16 @@ struct SettingsAudioAndCompanionHubView: View {
         .groupedStudyCanvas(palette)
         .navigationTitle("听书与 AI 伴读")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showAICompanionFallbackSheet) {
+            AnyView(
+                ModalHiddenTabFallbackSheet(palette: palette) {
+                    AICompanionHubView()
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+        }
     }
 
     private func sectionHeader(_ text: String) -> some View {

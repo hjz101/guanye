@@ -19,19 +19,15 @@ struct ThemeTabAndIconsView: View {
     }
 
     private var dockPreviewSlots: [(slot: ThemeIconSlot, title: String)] {
-        [
-            (.tabBookshelf, "书架"),
-            (.tabDiscover, "发现"),
-            (.tabJournal, "手账"),
-            (.tabSettings, "设置")
-        ]
+        settings.visiblePrimaryTabs.map { ($0.iconSlot, $0.title) }
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                liveDockPreviewCard
-                iconSlotsGridCard
+                AnyView(liveDockPreviewCard)
+                AnyView(tabVisibilityConfigCard)
+                AnyView(iconSlotsGridCard)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
@@ -40,6 +36,12 @@ struct ThemeTabAndIconsView: View {
         .navigationTitle("Tab 栏与全站图标")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMainDock()
+        .onChange(of: dockPreviewSlots.count) { _, newCount in
+            let maxValidIndex = max(0, newCount - 1)
+            if previewSelectedIndex > maxValidIndex {
+                previewSelectedIndex = maxValidIndex
+            }
+        }
         .sheet(item: $editingSlot) { slot in
             IconSlotPickerSheet(
                 slot: slot,
@@ -62,9 +64,13 @@ struct ThemeTabAndIconsView: View {
     }
 
     private var liveDockPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let slots = dockPreviewSlots
+        let safeCount = max(1, slots.count)
+        let clampedSelection = min(max(0, previewSelectedIndex), safeCount - 1)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("底栏实时预览（点图标体验选中态）")
+                Text("底栏实时预览（\(slots.count)+1 · 点图标体验选中态）")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.inkSecondary)
                 Spacer()
@@ -75,8 +81,8 @@ struct ThemeTabAndIconsView: View {
 
             HStack(spacing: 10) {
                 HStack(spacing: 4) {
-                    ForEach(Array(dockPreviewSlots.enumerated()), id: \.offset) { idx, item in
-                        let isSelected = (previewSelectedIndex % dockPreviewSlots.count) == idx
+                    ForEach(Array(slots.enumerated()), id: \.element.slot) { idx, item in
+                        let isSelected = clampedSelection == idx
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 previewSelectedIndex = idx
@@ -97,8 +103,8 @@ struct ThemeTabAndIconsView: View {
                                     .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
                                     .foregroundStyle(isSelected ? palette.accent : palette.inkMuted)
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .padding(.vertical, 4)
                             .background(
                                 isSelected ? palette.accent.opacity(0.12) : Color.clear,
                                 in: Capsule()
@@ -110,6 +116,7 @@ struct ThemeTabAndIconsView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .liquidGlassSurface(palette, in: Capsule())
+                .animation(AppMotion.snappy, value: slots.count)
 
                 Button {
                     editingSlot = .tabSearch
@@ -130,6 +137,136 @@ struct ThemeTabAndIconsView: View {
         }
         .padding(14)
         .groupedStudyCard(palette)
+    }
+
+    private var tabVisibilityConfigCard: some View {
+        let allTabs = MainTabView.RootTab.allCases
+        let hasHiddenTabs = !settings.hiddenOptionalTabRawValues.isEmpty
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("底栏栏目显示")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("书架、设置与最右侧搜索常驻；其余三项可按需开关")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkMuted)
+                }
+
+                Spacer(minLength: 6)
+
+                if hasHiddenTabs {
+                    Button {
+                        withAnimation(AppMotion.snappy) {
+                            settings.resetOptionalTabsVisibility()
+                        }
+                    } label: {
+                        Text("恢复默认")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("\(settings.visiblePrimaryTabs.count)+1")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(allTabs.enumerated()), id: \.element) { idx, tab in
+                    tabVisibilityRow(for: tab)
+                    if idx < allTabs.count - 1 {
+                        Rectangle()
+                            .fill(palette.cardBorder.opacity(0.45))
+                            .frame(height: 0.5)
+                            .padding(.leading, 38)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .groupedStudyCard(palette)
+    }
+
+    private func tabVisibilityRow(for tab: MainTabView.RootTab) -> some View {
+        let isVisible = settings.isTabVisibleInDock(tab)
+        let rowTitle = (tab == .search) ? "右侧搜索按钮" : tab.title
+
+        return HStack(spacing: 12) {
+            ThemeSlotIconView(
+                slot: tab.iconSlot,
+                size: 18,
+                weight: .medium,
+                customImageSize: 24,
+                isSelected: isVisible,
+                explicitPack: activePack
+            )
+            .foregroundStyle(isVisible ? palette.accent : palette.inkMuted)
+            .frame(width: 26, height: 26)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rowTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isVisible ? palette.inkPrimary : palette.inkSecondary)
+                Text(tabVisibilitySubtitle(for: tab))
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if tab.isCustomizableVisibility {
+                Toggle(
+                    rowTitle,
+                    isOn: Binding(
+                        get: { settings.isTabVisibleInDock(tab) },
+                        set: { newValue in
+                            withAnimation(AppMotion.snappy) {
+                                settings.setTabVisibleInDock(newValue, for: tab)
+                            }
+                        }
+                    )
+                )
+                .labelsHidden()
+                .tint(palette.accent)
+                .frame(minWidth: 44, minHeight: 44)
+            } else {
+                Text("常驻")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.inkMuted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(palette.cardElevated, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.cardBorder.opacity(0.6), lineWidth: 0.75)
+                    )
+            }
+        }
+        .frame(minHeight: 48)
+    }
+
+    private func tabVisibilitySubtitle(for tab: MainTabView.RootTab) -> String {
+        switch tab {
+        case .bookshelf:
+            return "核心阅读书库入口"
+        case .discover:
+            return "在线书源榜单（关闭后仍可在「书源与书库」打开）"
+        case .aiCompanion:
+            return "角色与伴读档案（关闭后仍可在「听书与 AI 伴读」打开）"
+        case .journal:
+            return "阅读时长统计（关闭后仍可在书架右上角打开）"
+        case .settings:
+            return "全局偏好与外观设置入口"
+        case .search:
+            return "底栏最右侧独立液态玻璃搜索按键"
+        }
     }
 
     private var iconSlotsGridCard: some View {

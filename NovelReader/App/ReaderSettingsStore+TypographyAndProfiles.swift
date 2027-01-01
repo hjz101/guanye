@@ -55,7 +55,12 @@ extension ReaderSettingsStore {
             verticalWritingStandardTapDirection: defaults.object(forKey: Keys.verticalWritingStandardTapDirection) as? Bool,
             autoSilentSourceFailover: defaults.object(forKey: Keys.autoSilentSourceFailover) as? Bool,
             globalFontPresetRaw: defaults.string(forKey: AppGlobalFontStore.Keys.preset),
-            globalCustomFontPostScriptName: defaults.string(forKey: AppGlobalFontStore.Keys.customFontPSName)
+            globalCustomFontPostScriptName: defaults.string(forKey: AppGlobalFontStore.Keys.customFontPSName),
+            hiddenOptionalTabs: Array(
+                MainTabView.RootTab.sanitizedHiddenOptionalRawValues(
+                    defaults.stringArray(forKey: Keys.hiddenOptionalTabs) ?? []
+                )
+            ).sorted()
         )
     }
 
@@ -109,6 +114,10 @@ extension ReaderSettingsStore {
         if let v = dto.autoSilentSourceFailover { defaults.set(v, forKey: Keys.autoSilentSourceFailover) }
         if let v = dto.globalFontPresetRaw { defaults.set(v, forKey: AppGlobalFontStore.Keys.preset) }
         if let v = dto.globalCustomFontPostScriptName { defaults.set(v, forKey: AppGlobalFontStore.Keys.customFontPSName) }
+        if let v = dto.hiddenOptionalTabs {
+            let sanitized = MainTabView.RootTab.sanitizedHiddenOptionalRawValues(v)
+            defaults.set(Array(sanitized).sorted(), forKey: Keys.hiddenOptionalTabs)
+        }
     }
 
     func reloadSyncedPreferencesFromDefaults() {
@@ -116,8 +125,15 @@ extension ReaderSettingsStore {
         let nextPreload = Self.clampedChapterPreloadCount(storedPreload ?? Self.defaultChapterPreloadCount)
         if chapterPreloadCount != nextPreload { chapterPreloadCount = nextPreload }
 
-        let nextTab = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? false
+        let nextTab = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? true
         if tabBarFourPlusOneEnabled != nextTab { tabBarFourPlusOneEnabled = nextTab }
+
+        let nextHiddenTabs = MainTabView.RootTab.sanitizedHiddenOptionalRawValues(
+            defaults.stringArray(forKey: Keys.hiddenOptionalTabs) ?? []
+        )
+        if hiddenOptionalTabRawValues != nextHiddenTabs {
+            hiddenOptionalTabRawValues = nextHiddenTabs
+        }
 
         let nextDualCol = defaults.object(forKey: Keys.landscapeDualColumn) as? Bool ?? true
         if landscapeDualColumnEnabled != nextDualCol { landscapeDualColumnEnabled = nextDualCol }

@@ -53,6 +53,7 @@ struct ReaderSettingsBackupDTO: Codable, Sendable, Equatable {
     var autoSilentSourceFailover: Bool?
     var globalFontPresetRaw: String? = nil
     var globalCustomFontPostScriptName: String? = nil
+    var hiddenOptionalTabs: [String]? = nil
 }
 
 struct ContextualTypesettingBackupDTO: Codable, Sendable, Equatable {

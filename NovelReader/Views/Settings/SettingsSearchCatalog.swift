@@ -27,6 +27,15 @@ enum SettingsSearchCatalog {
             target: .route(.themeStudio)
         ),
         SettingsSearchItem(
+            id: "tabBarVisibility",
+            title: "底栏栏目显示与图标自定义",
+            subtitle: "自由开关发现、伴读、手账栏目，书架、设置与搜索常驻",
+            section: "外观与主题",
+            systemImage: "dock.rectangle",
+            keywords: ["底栏", "导航栏", "栏目", "tab", "dock", "隐藏", "发现", "伴读", "手账", "图标"],
+            target: .route(.readingLayoutHub)
+        ),
+        SettingsSearchItem(
             id: "typography",
             title: "默认字体、字号与中文精排",
             subtitle: "字号、行距、段距、盘古之白、标点挤压、繁简转换、竖排古籍",

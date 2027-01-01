@@ -21,6 +21,9 @@ struct SettingsSearchAndTypographyTests {
         let mobiHits = SettingsSearchCatalog.search("azw3")
         #expect(mobiHits.contains(where: { $0.target == .route(.wifiTransfer) }))
 
+        let dockHits = SettingsSearchCatalog.search("底栏")
+        #expect(dockHits.contains(where: { $0.id == "tabBarVisibility" }))
+
         #expect(SettingsSearchCatalog.search("   ").isEmpty)
         #expect(SettingsSearchCatalog.search("不存在的随机设置词xyz").isEmpty)
     }

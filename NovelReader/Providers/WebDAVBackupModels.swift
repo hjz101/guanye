@@ -475,6 +475,7 @@ struct AnimationBindingsBackupDTO: Codable, Sendable, Equatable {
 struct AppPreferencesBackupDTO: Codable, Sendable, Equatable {
     var chapterPreloadCount: Int?
     var tabBarFourPlusOneEnabled: Bool?
+    var hiddenOptionalTabs: [String]? = nil
     var eyeCare: EyeCareBackupDTO?
     var animationBindings: AnimationBindingsBackupDTO?
     var journalBoardEntries: [JournalBoardEntry]?

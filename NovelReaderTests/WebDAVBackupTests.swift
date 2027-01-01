@@ -646,6 +646,7 @@ final class WebDAVBackupTests: XCTestCase {
 
         srcDefaults.set(7, forKey: "reader.chapterPreloadCount")
         srcDefaults.set(true, forKey: "app.tabBarFourPlusOneEnabled")
+        srcDefaults.set(["discover", "journal", "bookshelf", "search"], forKey: "app.tabBar.hiddenOptionalTabs")
         srcEye.isEnabled = true
         srcEye.eInkEnabled = true
         srcEye.colorTemperature = 0.65
@@ -682,6 +683,10 @@ final class WebDAVBackupTests: XCTestCase {
 
         XCTAssertEqual(dstDefaults.object(forKey: "reader.chapterPreloadCount") as? Int, 7)
         XCTAssertEqual(dstDefaults.object(forKey: "app.tabBarFourPlusOneEnabled") as? Bool, true)
+        XCTAssertEqual(dstDefaults.stringArray(forKey: "app.tabBar.hiddenOptionalTabs"), ["discover", "journal"])
+        let legacyJSON = Data(#"{"chapterPreloadCount":3,"tabBarFourPlusOneEnabled":true}"#.utf8)
+        let legacyPrefs = try JSONDecoder().decode(AppPreferencesBackupDTO.self, from: legacyJSON)
+        XCTAssertNil(legacyPrefs.hiddenOptionalTabs)
         XCTAssertTrue(dstEye.isEnabled)
         XCTAssertTrue(dstEye.eInkEnabled)
         XCTAssertEqual(dstEye.colorTemperature, 0.65, accuracy: 0.001)
@@ -831,6 +836,8 @@ final class WebDAVBackupTests: XCTestCase {
         srcReader.globalPageTurnMode = .inkSpread
         srcReader.pageTurnTuning = PageTurnTuning(speedScale: 1.35, responsiveness: 1.25, animationIntensity: 0.75)
         srcReader.shelfLayoutMode = .kaleidoscope
+        srcReader.setTabVisibleInDock(false, for: .aiCompanion)
+        srcReader.setTabVisibleInDock(false, for: .journal)
 
         let srcContextual = ContextualTypesettingStore(defaults: srcDefaults)
         srcContextual.overrideTheme = true
@@ -871,8 +878,9 @@ final class WebDAVBackupTests: XCTestCase {
         let encoded = try JSONEncoder().encode(exported)
         let decoded = try JSONDecoder().decode(ExtendedUserBackupDTO.self, from: encoded)
 
-        // Restore into clean destination stores
+        // Restore into destination stores (pre-seed a different hidden tab to verify overwrite)
         let dstReader = ReaderSettingsStore(defaults: dstDefaults)
+        dstReader.setTabVisibleInDock(false, for: .discover)
         let dstContextual = ContextualTypesettingStore(defaults: dstDefaults)
         let dstSmartFormat = WebNovelSmartFormatStore(defaults: dstDefaults)
         let dstVocab = VocabularyStore(defaults: dstDefaults)
@@ -899,6 +907,8 @@ final class WebDAVBackupTests: XCTestCase {
         XCTAssertEqual(dstReader.globalPageTurnMode, .inkSpread)
         XCTAssertEqual(dstReader.pageTurnTuning.speedScale, 1.35, accuracy: 0.001)
         XCTAssertEqual(dstReader.shelfLayoutMode, .kaleidoscope)
+        XCTAssertEqual(dstReader.hiddenOptionalTabRawValues, ["aiCompanion", "journal"])
+        XCTAssertEqual(dstReader.visiblePrimaryTabs, [.bookshelf, .discover, .settings])
         XCTAssertTrue(dstContextual.overrideTheme)
         XCTAssertEqual(dstContextual.dialogueHighlightStyle, .liquidGlassBubbles)
         XCTAssertTrue(dstSmartFormat.isEnabled)

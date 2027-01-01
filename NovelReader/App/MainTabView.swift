@@ -139,7 +139,7 @@ extension View {
 }
 
 struct MainTabView: View {
-    enum RootTab: String, CaseIterable, Identifiable {
+    enum RootTab: String, CaseIterable, Identifiable, Sendable {
         case bookshelf
         case discover
         case aiCompanion
@@ -147,9 +147,9 @@ struct MainTabView: View {
         case settings
         case search
 
-        var id: String { rawValue }
+        nonisolated var id: String { rawValue }
 
-        var title: String {
+        nonisolated var title: String {
             switch self {
             case .bookshelf: return "书架"
             case .discover: return "发现"
@@ -160,7 +160,7 @@ struct MainTabView: View {
             }
         }
 
-        var iconSlot: ThemeIconSlot {
+        nonisolated var iconSlot: ThemeIconSlot {
             switch self {
             case .bookshelf: return .tabBookshelf
             case .discover: return .tabDiscover
@@ -171,11 +171,42 @@ struct MainTabView: View {
             }
         }
 
-        static func primaryTabs(fourPlusOne: Bool = true) -> [RootTab] {
-            [.bookshelf, .discover, .aiCompanion, .journal, .settings]
+        nonisolated static let optionalToggleableTabs: [RootTab] = [
+            .discover,
+            .aiCompanion,
+            .journal
+        ]
+
+        nonisolated static let optionalToggleableRawValues: Set<String> = Set(
+            optionalToggleableTabs.map(\.rawValue)
+        )
+
+        /// Only Discover, AI Companion, and Journal can be hidden; Bookshelf, Settings, and Search are permanently pinned.
+        nonisolated var isCustomizableVisibility: Bool {
+            Self.optionalToggleableRawValues.contains(rawValue)
         }
 
-        var primaryOrderIndex: Int? {
+        nonisolated static func sanitizedHiddenOptionalRawValues<S: Sequence>(
+            _ rawValues: S
+        ) -> Set<String> where S.Element == String {
+            var sanitized = Set<String>()
+            for raw in rawValues where optionalToggleableRawValues.contains(raw) {
+                sanitized.insert(raw)
+            }
+            return sanitized
+        }
+
+        nonisolated static func primaryTabs(hiddenOptionalTabs: Set<String> = []) -> [RootTab] {
+            let sanitized = sanitizedHiddenOptionalRawValues(hiddenOptionalTabs)
+            var tabs: [RootTab] = [.bookshelf]
+            for tab in optionalToggleableTabs where !sanitized.contains(tab.rawValue) {
+                tabs.append(tab)
+            }
+            tabs.append(.settings)
+            return tabs
+        }
+
+        nonisolated var primaryOrderIndex: Int? {
             switch self {
             case .bookshelf: return 0
             case .discover: return 1
@@ -185,6 +216,22 @@ struct MainTabView: View {
             case .search: return nil
             }
         }
+    }
+
+    nonisolated static func reconcileTabStateOnVisibilityChange(
+        selectedTab: RootTab,
+        lastPrimaryTab: RootTab,
+        visitedTabs: Set<RootTab>,
+        visiblePrimaryTabs: [RootTab]
+    ) -> (selectedTab: RootTab, lastPrimaryTab: RootTab, visitedTabs: Set<RootTab>) {
+        let visibleSet = Set(visiblePrimaryTabs)
+        let allowedMounted = visibleSet.union([.search])
+        let nextLastPrimary: RootTab = visibleSet.contains(lastPrimaryTab) ? lastPrimaryTab : .bookshelf
+        let nextSelected: RootTab = (selectedTab == .search || visibleSet.contains(selectedTab)) ? selectedTab : .bookshelf
+        var nextVisited = visitedTabs.intersection(allowedMounted)
+        nextVisited.insert(.bookshelf)
+        nextVisited.insert(nextSelected)
+        return (nextSelected, nextLastPrimary, nextVisited)
     }
 
     nonisolated static func transitionDirection(from oldTab: RootTab, to newTab: RootTab) -> CGFloat {
@@ -764,20 +811,40 @@ struct MainTabView: View {
     }
 
     private func selectTab(_ newTab: RootTab) {
-        guard newTab != selectedTab else { return }
-        let dir = Self.transitionDirection(from: selectedTab, to: newTab)
-        visitedTabs.insert(newTab)
-        if newTab != .search {
-            lastPrimaryTab = newTab
+        let resolvedTab: RootTab = (newTab == .search || settings.isTabVisibleInDock(newTab)) ? newTab : .bookshelf
+        guard resolvedTab != selectedTab else { return }
+        let dir = Self.transitionDirection(from: selectedTab, to: resolvedTab)
+        visitedTabs.insert(resolvedTab)
+        if resolvedTab != .search {
+            lastPrimaryTab = resolvedTab
         }
-        tabArrivalDirection[newTab] = dir
-        tabArrivalTokens[newTab, default: 0] &+= 1
-        selectedTab = newTab
+        tabArrivalDirection[resolvedTab] = dir
+        tabArrivalTokens[resolvedTab, default: 0] &+= 1
+        selectedTab = resolvedTab
         dockVisibility.resetScroll()
     }
 
+    private func reconcileVisibleTabState() {
+        let reconciled = Self.reconcileTabStateOnVisibilityChange(
+            selectedTab: selectedTab,
+            lastPrimaryTab: lastPrimaryTab,
+            visitedTabs: visitedTabs,
+            visiblePrimaryTabs: settings.visiblePrimaryTabs
+        )
+        if visitedTabs != reconciled.visitedTabs {
+            visitedTabs = reconciled.visitedTabs
+        }
+        if lastPrimaryTab != reconciled.lastPrimaryTab {
+            lastPrimaryTab = reconciled.lastPrimaryTab
+        }
+        if selectedTab != reconciled.selectedTab {
+            selectedTab = reconciled.selectedTab
+            dockVisibility.resetScroll()
+        }
+    }
+
     private var mountedTabsStage: some View {
-        let primaryTabs = RootTab.primaryTabs()
+        let primaryTabs = settings.visiblePrimaryTabs
         let activeDockTab = (selectedTab == .search) ? lastPrimaryTab : selectedTab
         let navStyle = effectiveIPadNavigationStyle
         let dockHidden = dockVisibility.isHidden(for: selectedTab)
@@ -935,8 +1002,18 @@ struct MainTabView: View {
         .animation(AppMotion.snappy, value: isFileDropTargeted)
         .tint(palette.accent)
         .environment(dockVisibility)
+        .onAppear {
+            reconcileVisibleTabState()
+        }
+        .onChange(of: settings.hiddenOptionalTabRawValues) { _, _ in
+            reconcileVisibleTabState()
+        }
         .onChange(of: selectedTab) { _, newValue in
             // Fallback for programmatic `selectedTab = ...` assignments outside `selectTab(_:)`.
+            guard newValue == .search || settings.isTabVisibleInDock(newValue) else {
+                reconcileVisibleTabState()
+                return
+            }
             if !visitedTabs.contains(newValue) {
                 visitedTabs.insert(newValue)
             }
@@ -1174,9 +1251,9 @@ struct MainTabView: View {
             ttsConfig: ttsPlayer.engineConfig
         )
         if outcome.importedBooksCount > 0 {
-            selectedTab = .bookshelf
-        } else if outcome.category == .widget {
-            selectedTab = .journal
+            selectTab(.bookshelf)
+        } else if outcome.category == .widget, settings.isTabVisibleInDock(.journal) {
+            selectTab(.journal)
         }
         AppDiagnosticLog.shared.info(.app, "外部文件导入完成[\(outcome.category.badgeTitle)]：\(outcome.message)")
         ExternalImportFeedbackStore.shared.succeed(category: outcome.category, message: outcome.message)
@@ -1210,7 +1287,7 @@ struct MainTabView: View {
         barrierKey: Key,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        if active || visitedTabs.contains(tab) {
+        if settings.isTabVisibleInDock(tab) && (active || visitedTabs.contains(tab)) {
             let arrivalToken = reduceMotion ? 0 : (tabArrivalTokens[tab] ?? 0)
             let arrivalDir = tabArrivalDirection[tab] ?? 0
             // Pure-GPU arrival transform outside `TabContentBarrier`:
@@ -1447,16 +1524,14 @@ extension MainTabView {
     @ViewBuilder
     private func globalKeyboardShortcuts(primaryTabs: [RootTab]) -> some View {
         Group {
-            Button("切换到书架") { selectTab(.bookshelf) }
-                .keyboardShortcut("1", modifiers: .command)
-            Button("切换到发现") { selectTab(.discover) }
-                .keyboardShortcut("2", modifiers: .command)
-            Button("切换到 AI 伴读") { selectTab(.aiCompanion) }
-                .keyboardShortcut("3", modifiers: .command)
-            Button("切换到阅读手账") { selectTab(.journal) }
-                .keyboardShortcut("4", modifiers: .command)
-            Button("切换到设置") { selectTab(.settings) }
-                .keyboardShortcut("5", modifiers: .command)
+            ForEach(Array(primaryTabs.enumerated()), id: \.element) { index, tab in
+                if index < 9 {
+                    Button("切换到\(tab.title)") {
+                        selectTab(tab)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
+            }
             Button("全局搜索") {
                 selectTab(.search)
                 searchFocusToken = UUID()

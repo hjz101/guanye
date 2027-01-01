@@ -565,6 +565,7 @@ struct ThemeStudioReaderBookshelfHubView: View {
 
 struct ThemeStudioIconsMotionHubView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(ReaderSettingsStore.self) private var settings
     @Environment(ThemeManager.self) private var themeManager
     let pack: ThemePack
 
@@ -579,6 +580,7 @@ struct ThemeStudioIconsMotionHubView: View {
 
     var body: some View {
         let iconCount = pack.iconOverrides.count
+        let dockCountBadge = "\(settings.visiblePrimaryTabs.count)+1"
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 AnyView(
@@ -588,7 +590,7 @@ struct ThemeStudioIconsMotionHubView: View {
                                 palette: palette,
                                 glaze: .roseAccent,
                                 title: "Tab 栏与全站图标",
-                                subtitle: iconCount > 0 ? "4+1 · \(iconCount)/\(ThemeIconSlot.allCases.count) 槽" : "4+1 · \(ThemeIconSlot.allCases.count) 槽位",
+                                subtitle: iconCount > 0 ? "\(dockCountBadge) · \(iconCount)/\(ThemeIconSlot.allCases.count) 槽" : "\(dockCountBadge) · \(ThemeIconSlot.allCases.count) 槽位",
                                 slot: .themeTabIcons,
                                 trailingSymbol: "chevron.right"
                             )

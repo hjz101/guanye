@@ -55,6 +55,7 @@ final class ReaderSettingsStore {
         static let followThemePaperColors = "reader.followThemePaperColors"
         static let applyThemeTypographyOnSwitch = "reader.applyThemeTypographyOnSwitch"
         static let tabBarFourPlusOneEnabled = "app.tabBarFourPlusOneEnabled"
+        static let hiddenOptionalTabs = "app.tabBar.hiddenOptionalTabs"
         static let chapterPreloadCount = "reader.chapterPreloadCount"
         static let discoverSourceOrder = "discover.sourceOrder.v1"
         static let discoverRefreshInterval = "discover.refreshInterval.v1"
@@ -410,6 +411,37 @@ final class ReaderSettingsStore {
     var tabBarFourPlusOneEnabled: Bool {
         didSet { defaults.set(tabBarFourPlusOneEnabled, forKey: Keys.tabBarFourPlusOneEnabled) }
     }
+    var hiddenOptionalTabRawValues: Set<String> {
+        didSet {
+            let sanitized = MainTabView.RootTab.sanitizedHiddenOptionalRawValues(hiddenOptionalTabRawValues)
+            if sanitized != hiddenOptionalTabRawValues {
+                hiddenOptionalTabRawValues = sanitized
+                return
+            }
+            defaults.set(Array(sanitized).sorted(), forKey: Keys.hiddenOptionalTabs)
+        }
+    }
+    var visiblePrimaryTabs: [MainTabView.RootTab] {
+        MainTabView.RootTab.primaryTabs(hiddenOptionalTabs: hiddenOptionalTabRawValues)
+    }
+
+    func isTabVisibleInDock(_ tab: MainTabView.RootTab) -> Bool {
+        guard tab.isCustomizableVisibility else { return true }
+        return !hiddenOptionalTabRawValues.contains(tab.rawValue)
+    }
+
+    func setTabVisibleInDock(_ isVisible: Bool, for tab: MainTabView.RootTab) {
+        guard tab.isCustomizableVisibility else { return }
+        if isVisible {
+            hiddenOptionalTabRawValues.remove(tab.rawValue)
+        } else {
+            hiddenOptionalTabRawValues.insert(tab.rawValue)
+        }
+    }
+
+    func resetOptionalTabsVisibility() {
+        hiddenOptionalTabRawValues = []
+    }
     var chapterPreloadCount: Int {
         didSet {
             let clamped = Self.clampedChapterPreloadCount(chapterPreloadCount)
@@ -571,6 +603,9 @@ final class ReaderSettingsStore {
         self.verticalWritingStandardTapDirection = defaults.object(forKey: Keys.verticalWritingStandardTapDirection) as? Bool ?? false
         self.autoSilentSourceFailover = defaults.object(forKey: Keys.autoSilentSourceFailover) as? Bool ?? true
         self.tabBarFourPlusOneEnabled = defaults.object(forKey: Keys.tabBarFourPlusOneEnabled) as? Bool ?? true
+        self.hiddenOptionalTabRawValues = MainTabView.RootTab.sanitizedHiddenOptionalRawValues(
+            defaults.stringArray(forKey: Keys.hiddenOptionalTabs) ?? []
+        )
         let storedPreloadCount = defaults.object(forKey: Keys.chapterPreloadCount) as? Int
         self.chapterPreloadCount = Self.clampedChapterPreloadCount(storedPreloadCount ?? Self.defaultChapterPreloadCount)
         self.discoverSourceOrder = Self.deduplicatedSourceURLs(defaults.stringArray(forKey: Keys.discoverSourceOrder) ?? [])

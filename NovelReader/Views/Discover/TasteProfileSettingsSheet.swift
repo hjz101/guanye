@@ -312,6 +312,7 @@ struct TasteProfileSettingsSheet: View {
 struct TasteFilteredSearchResultsView: View {
     let groups: [AggregatedSearchBook]
     let palette: AppSkinPalette
+    let onSelectGroup: (AggregatedSearchBook) -> Void
     let onOpenCompare: (AggregatedSearchBook) -> Void
 
     @State private var tasteStore = TasteProfileStore.shared
@@ -373,8 +374,8 @@ struct TasteFilteredSearchResultsView: View {
                 if showBlocked {
                     ForEach(split.blocked, id: \.0.id) { item in
                         HStack(spacing: 8) {
-                            NavigationLink {
-                                BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
+                            Button {
+                                onSelectGroup(item.0)
                             } label: {
                                 AggregatedSearchRow(
                                     group: item.0,
@@ -420,8 +421,8 @@ struct TasteFilteredSearchResultsView: View {
     @ViewBuilder
     private func searchResultRow(_ item: (AggregatedSearchBook, TasteMatchVerdict)) -> some View {
         HStack(spacing: 8) {
-            NavigationLink {
-                BookDetailView(result: item.0.primary, alternateSources: item.0.sources)
+            Button {
+                onSelectGroup(item.0)
             } label: {
                 AggregatedSearchRow(
                     group: item.0,
@@ -460,6 +461,7 @@ struct TasteFilteredSearchResultsView: View {
 struct TasteFilteredDiscoverFeed<RowContent: View>: View {
     let items: [SearchBookResult]
     let palette: AppSkinPalette
+    let onSelectBook: (SearchBookResult) -> Void
     @ViewBuilder let rowContent: (SearchBookResult, Int, Bool) -> RowContent
 
     @State private var tasteStore = TasteProfileStore.shared
@@ -496,8 +498,8 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                     spacing: 14
                 ) {
                     ForEach(Array(split.visible.enumerated()), id: \.element.0.id) { idx, entry in
-                        NavigationLink {
-                            BookDetailView(result: entry.0)
+                        Button {
+                            onSelectBook(entry.0)
                         } label: {
                             ZStack(alignment: .topTrailing) {
                                 rowContent(entry.0, idx + 1, entry.1)
@@ -515,6 +517,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .lightweightStudySurface(palette, cornerRadius: 18)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .ipadHoverLift()
@@ -523,8 +526,8 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(split.visible.enumerated()), id: \.element.0.id) { idx, entry in
-                        NavigationLink {
-                            BookDetailView(result: entry.0)
+                        Button {
+                            onSelectBook(entry.0)
                         } label: {
                             ZStack(alignment: .topTrailing) {
                                 rowContent(entry.0, idx + 1, entry.1)
@@ -538,6 +541,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                                         .padding(.top, 10)
                                 }
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
 
@@ -574,8 +578,8 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                 if showBlocked {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(split.blocked.enumerated()), id: \.element.0.id) { idx, entry in
-                            NavigationLink {
-                                BookDetailView(result: entry.0)
+                            Button {
+                                onSelectBook(entry.0)
                             } label: {
                                 ZStack(alignment: .topTrailing) {
                                     rowContent(entry.0, idx + 1, false)
@@ -588,6 +592,7 @@ struct TasteFilteredDiscoverFeed<RowContent: View>: View {
                                         .background(palette.cardElevated, in: Capsule())
                                         .padding(.top, 10)
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
 

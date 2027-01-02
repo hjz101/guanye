@@ -12,8 +12,8 @@ extension DiscoverView {
         let current = items[safeIdx]
 
         return VStack(spacing: 10) {
-            NavigationLink {
-                BookDetailView(result: current.book)
+            Button {
+                openBookDetail(current.book)
             } label: {
                 HStack(spacing: 15) {
                     DiscoverHardcoverThumb(
@@ -223,8 +223,8 @@ extension DiscoverView {
                         VStack(spacing: 0) {
                             ForEach(Array(slice.enumerated()), id: \.element.id) { localIdx, item in
                                 let rank = start + localIdx + 1
-                                NavigationLink {
-                                    BookDetailView(result: item)
+                                Button {
+                                    openBookDetail(item)
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text("\(rank)")
@@ -290,8 +290,8 @@ extension DiscoverView {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: isWide ? 16 : 13) {
                     ForEach(Array(filtered.prefix(isWide ? 18 : 12).enumerated()), id: \.element.id) { idx, item in
-                        NavigationLink {
-                            BookDetailView(result: item)
+                        Button {
+                            openBookDetail(item)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 DiscoverHardcoverThumb(
@@ -316,6 +316,7 @@ extension DiscoverView {
                                     .lineLimit(1)
                             }
                             .frame(width: coverW, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .ipadHoverLift()

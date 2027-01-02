@@ -202,6 +202,7 @@ struct SourceSearchView: View {
     @State private var exploreCache = DiscoverExploreCache.shared
     @State private var cachedSourceFilter: (signature: String, sources: [LegadoBookSource])?
     @State private var comparingGroup: AggregatedSearchBook?
+    @State private var selectedBookDetail: BookDetailNavigationTarget?
     @FocusState private var isSearchFieldFocused: Bool
 
     private var palette: AppSkinPalette {
@@ -354,6 +355,13 @@ struct SourceSearchView: View {
                                 TasteFilteredSearchResultsView(
                                     groups: aggregatedResults,
                                     palette: palette,
+                                    onSelectGroup: { group in
+                                        guard selectedBookDetail == nil else { return }
+                                        selectedBookDetail = BookDetailNavigationTarget(
+                                            result: group.primary,
+                                            alternateSources: group.sources
+                                        )
+                                    },
                                     onOpenCompare: { comparingGroup = $0 }
                                 )
                             }
@@ -396,6 +404,9 @@ struct SourceSearchView: View {
             }
             )
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $selectedBookDetail) { target in
+                BookDetailView(result: target.result, alternateSources: target.alternateSources)
+            }
             .onAppear {
                 loadRecentQueries()
                 if searchText.isEmpty {

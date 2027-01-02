@@ -97,6 +97,7 @@ struct DiscoverView: View {
     @State var spotlightIndex = 0
     @State var showCategorySheet = false
     @State var showSourceOrderSheet = false
+    @State var selectedBookDetail: BookDetailNavigationTarget?
     @State var isApplyingFilter = false
     @State var filterStatusNotice: String?
     @State var loadGeneration = UUID()
@@ -201,11 +202,17 @@ struct DiscoverView: View {
         )
     }
 
+    func openBookDetail(_ book: SearchBookResult, alternateSources: [SearchBookResult] = []) {
+        guard selectedBookDetail == nil else { return }
+        selectedBookDetail = BookDetailNavigationTarget(result: book, alternateSources: alternateSources)
+    }
+
     var body: some View {
         NavigationStack {
-            // Stack guard: keeps DiscoverView.Body < 8 KB for iOS 1 MB main-thread stack while
-            // keeping inner discoverScrollCanvas free of nested AnyView wrappers.
-            AnyView(discoverMainStage)
+            discoverMainStage
+                .navigationDestination(item: $selectedBookDetail) { target in
+                    BookDetailView(result: target.result, alternateSources: target.alternateSources)
+                }
                 .sheet(isPresented: $showCategorySheet) {
                     if let source = activeSingleSource {
                         AnyView(categoryPickerSheet(for: source))
@@ -224,7 +231,8 @@ struct DiscoverView: View {
     }
 
     private var discoverMainStage: some View {
-        // iOS 1 MB stack guard: breaks swift_getTypeByMangledName generic nesting depth on real devices.
+        // iOS 1 MB stack guard: single AnyView barrier keeps DiscoverView.Body < 8 KB while exposing
+        // toolbar and navigationDestination directly to NavigationStack.
         AnyView(discoverScrollCanvas)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {

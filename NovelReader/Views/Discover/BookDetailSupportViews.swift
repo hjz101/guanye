@@ -322,7 +322,7 @@ enum BookDetailUseWebIntroHelper {
         var text = unescapeHTML(html)
         // Drop standalone trailing "收藏" header label left behind after button extraction
         if !buttons.isEmpty {
-            text = text.replacingOccurrences(of: #"(?:\n|\s)*收藏\s*$"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"(?:^|\s+)收藏\s*$"#, with: "", options: .regularExpression)
         }
         text = text
             .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)

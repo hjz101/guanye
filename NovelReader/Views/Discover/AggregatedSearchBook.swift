@@ -476,6 +476,7 @@ struct AggregatedSourceCompareSheet: View {
 
     @State private var sortMode: SourceCompareSortMode = .latestChapter
     @State private var preferredSourceID: String?
+    @State private var selectedBookDetail: BookDetailNavigationTarget?
 
     private var palette: AppSkinPalette {
         themeManager.resolvedPalette(colorScheme: colorScheme)
@@ -507,6 +508,9 @@ struct AggregatedSourceCompareSheet: View {
             }
             .navigationTitle("全源比对表")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $selectedBookDetail) { target in
+                BookDetailView(result: target.result, alternateSources: target.alternateSources)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
@@ -569,8 +573,12 @@ struct AggregatedSourceCompareSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    NavigationLink {
-                        BookDetailView(result: entry.result, alternateSources: reorderedAlternates)
+                    Button {
+                        guard selectedBookDetail == nil else { return }
+                        selectedBookDetail = BookDetailNavigationTarget(
+                            result: entry.result,
+                            alternateSources: reorderedAlternates
+                        )
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 6) {

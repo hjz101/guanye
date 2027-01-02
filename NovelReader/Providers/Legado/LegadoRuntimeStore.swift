@@ -21,6 +21,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     private var credentialStates: [String: CredentialState] = [:]
     private var failedCredentialWrites: [String: String] = [:]
     private var memoryCache: [String: String] = [:]
+    private var sourceVariableCache: [String: String] = [:]
     private var cookieRecordCache: [String: [CookieRecord]] = [:]
 
     private enum Prefix {
@@ -233,34 +234,110 @@ final class LegadoRuntimeStore: @unchecked Sendable {
     }
 
     private func getSourceVariableLocked(sourceKey: String) -> String {
-        let normalized = normalizedKey(sourceKey)
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = normalizedKey(trimmed)
         let legacyKey = Prefix.variable + normalized
-        if useKeychainForCookies {
-            let stored = readCredentialLocked(account: legacyKey)
-            if !stored.isEmpty {
-                defaults.removeObject(forKey: legacyKey)
-                return stored
-            }
-            if let legacy = defaults.string(forKey: legacyKey), !legacy.isEmpty {
-                if saveCredentialLocked(legacy, account: legacyKey).isSuccess {
-                    defaults.removeObject(forKey: legacyKey)
-                }
-                return legacy
-            }
-            return ""
+        if let cached = sourceVariableCache[legacyKey] {
+            return cached
         }
-        return defaults.string(forKey: legacyKey) ?? ""
+        let untrimmedLegacyKey: String? = {
+            guard trimmed != sourceKey else { return nil }
+            let rawKey = Prefix.variable + normalizedKey(sourceKey)
+            return rawKey != legacyKey ? rawKey : nil
+        }()
+        if useKeychainForCookies {
+            if let pending = failedCredentialWrites[legacyKey] {
+                sourceVariableCache[legacyKey] = pending
+                return pending
+            }
+            let result = KeychainHelper.read(account: legacyKey, operations: keychain)
+            credentialStates[legacyKey] = result.state
+            switch result {
+            case .value(let stored):
+                if !stored.isEmpty {
+                    defaults.removeObject(forKey: legacyKey)
+                    sourceVariableCache[legacyKey] = stored
+                    return stored
+                }
+                if let legacy = defaults.string(forKey: legacyKey), !legacy.isEmpty {
+                    if saveCredentialLocked(legacy, account: legacyKey).isSuccess {
+                        defaults.removeObject(forKey: legacyKey)
+                    }
+                    sourceVariableCache[legacyKey] = legacy
+                    return legacy
+                }
+                sourceVariableCache[legacyKey] = ""
+                return ""
+            case .notFound:
+                if let untrimmedKey = untrimmedLegacyKey {
+                    let fallback = KeychainHelper.read(account: untrimmedKey, operations: keychain)
+                    if case .value(let rawStored) = fallback, !rawStored.isEmpty {
+                        if saveCredentialLocked(rawStored, account: legacyKey).isSuccess {
+                            _ = saveCredentialLocked("", account: untrimmedKey)
+                        }
+                        sourceVariableCache[legacyKey] = rawStored
+                        return rawStored
+                    }
+                }
+                if let legacy = defaults.string(forKey: legacyKey)
+                    ?? untrimmedLegacyKey.flatMap({ defaults.string(forKey: $0) }),
+                   !legacy.isEmpty {
+                    if saveCredentialLocked(legacy, account: legacyKey).isSuccess {
+                        defaults.removeObject(forKey: legacyKey)
+                        if let untrimmedKey = untrimmedLegacyKey {
+                            defaults.removeObject(forKey: untrimmedKey)
+                        }
+                    }
+                    sourceVariableCache[legacyKey] = legacy
+                    return legacy
+                }
+                sourceVariableCache[legacyKey] = ""
+                return ""
+            case .failure:
+                return ""
+            }
+        }
+        if let value = defaults.string(forKey: legacyKey) {
+            sourceVariableCache[legacyKey] = value
+            return value
+        }
+        if let untrimmedKey = untrimmedLegacyKey, let legacyVal = defaults.string(forKey: untrimmedKey) {
+            defaults.set(legacyVal, forKey: legacyKey)
+            defaults.removeObject(forKey: untrimmedKey)
+            sourceVariableCache[legacyKey] = legacyVal
+            return legacyVal
+        }
+        sourceVariableCache[legacyKey] = ""
+        return ""
     }
 
     private func setSourceVariableLocked(_ value: String, sourceKey: String) {
-        let normalized = normalizedKey(sourceKey)
+        let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = normalizedKey(trimmed)
         let legacyKey = Prefix.variable + normalized
+        sourceVariableCache[legacyKey] = value
+        let untrimmedLegacyKey: String? = {
+            guard trimmed != sourceKey else { return nil }
+            let rawKey = Prefix.variable + normalizedKey(sourceKey)
+            return rawKey != legacyKey ? rawKey : nil
+        }()
+        if let untrimmedKey = untrimmedLegacyKey {
+            sourceVariableCache.removeValue(forKey: untrimmedKey)
+            defaults.removeObject(forKey: untrimmedKey)
+            if useKeychainForCookies {
+                _ = saveCredentialLocked("", account: untrimmedKey)
+            }
+        }
         if useKeychainForCookies {
             _ = saveCredentialLocked(value, account: legacyKey)
             defaults.removeObject(forKey: legacyKey)
             return
         }
-        defaults.set(value, forKey: legacyKey)
+        if value.isEmpty {
+            defaults.removeObject(forKey: legacyKey)
+        } else {
+            defaults.set(value, forKey: legacyKey)
+        }
     }
 
     /// Removes persisted login credentials, cookies, runtime variables, and source variables when a source or TTS profile is deleted.
@@ -290,6 +367,7 @@ final class LegadoRuntimeStore: @unchecked Sendable {
         for key in Array(memoryCache.keys) where key.hasPrefix(memPrefix) {
             memoryCache.removeValue(forKey: key)
         }
+        sourceVariableCache.removeValue(forKey: Prefix.variable + normalized)
         cookieRecordCache.removeValue(forKey: Prefix.cookieV2 + normalized)
         cookieRecordCache.removeValue(forKey: activeCookieKey)
         if self === LegadoRuntimeStore.shared {
@@ -395,6 +473,10 @@ final class LegadoRuntimeStore: @unchecked Sendable {
                 let account = prefix + normalizedKey(sourceKey)
                 if let value = failedCredentialWrites[account] { _ = saveCredentialLocked(value, account: account) }
                 else { _ = readCredentialLocked(account: account) }
+            }
+            let varAccount = Prefix.variable + normalizedKey(sourceKey.trimmingCharacters(in: .whitespacesAndNewlines))
+            if let pendingVar = failedCredentialWrites[varAccount] {
+                _ = saveCredentialLocked(pendingVar, account: varAccount)
             }
         }
     }

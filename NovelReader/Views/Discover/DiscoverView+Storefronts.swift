@@ -672,7 +672,11 @@ extension DiscoverView {
                 .padding(.horizontal, 18)
         } else {
             // Clean Borderless Paper Rank Feed with local taste-match & minefield folding
-            TasteFilteredDiscoverFeed(items: focusedBooks, palette: palette) { item, rank, _ in
+            TasteFilteredDiscoverFeed(
+                items: focusedBooks,
+                palette: palette,
+                onSelectBook: { openBookDetail($0) }
+            ) { item, rank, _ in
                 cleanPaperRankRow(item: item, rank: rank)
             }
             .padding(.horizontal, 18)
@@ -751,7 +755,11 @@ extension DiscoverView {
             editorialSpotlightCarousel(items: spotItems, subtitlePrefix: "案头推荐")
                 .padding(.horizontal, 18)
 
-            TasteFilteredDiscoverFeed(items: customAPIBooks, palette: palette) { item, rank, _ in
+            TasteFilteredDiscoverFeed(
+                items: customAPIBooks,
+                palette: palette,
+                onSelectBook: { openBookDetail($0) }
+            ) { item, rank, _ in
                 cleanPaperRankRow(item: item, rank: rank)
             }
             .padding(.horizontal, 18)

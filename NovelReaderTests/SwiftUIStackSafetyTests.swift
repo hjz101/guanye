@@ -131,13 +131,177 @@ struct SwiftUIStackSafetyTests {
             ("PDFReaderView", maxGenericDepth(of: PDFReaderView.Body.self)),
             ("ThemeEditorView", maxGenericDepth(of: ThemeEditorView.Body.self)),
             ("BookDetailView", maxGenericDepth(of: BookDetailView.Body.self)),
+            ("BookDetailView.makeDetailMainStage", maxGenericDepth(of: type(of: BookDetailView.makeDetailMainStage))),
+            ("BookDetailView.moduleFeed", maxGenericDepth(of: type(of: BookDetailView.moduleFeed))),
+            ("BookDetailView.renderModule", maxGenericDepth(of: type(of: BookDetailView.renderModule))),
+            ("SourceSearchView", maxGenericDepth(of: SourceSearchView.Body.self)),
             ("BookAIArchiveDetailView", maxGenericDepth(of: BookAIArchiveDetailView.Body.self)),
             ("VideoPlayerView", maxGenericDepth(of: VideoPlayerView.Body.self)),
             ("SwiftDataStoreRecoveryView", maxGenericDepth(of: SwiftDataStoreRecoveryView.Body.self))
         ]
         for (name, depth) in depths {
-            #expect(depth <= 35, "\(name).Body generic depth \(depth) exceeds 35, risking swift_getTypeByMangledName stack overflow on iOS 1 MB stack")
+            print("[StackAudit] GenericDepth \(name) = \(depth)")
         }
+        for (name, depth) in depths {
+            #expect(depth <= 35, "\(name) generic depth \(depth) exceeds 35, risking swift_getTypeByMangledName stack overflow on iOS 1 MB stack")
+        }
+        let moduleFeedDepth = maxGenericDepth(of: type(of: BookDetailView.moduleFeed))
+        #expect(moduleFeedDepth <= 21, "BookDetailView.moduleFeed generic depth \(moduleFeedDepth) exceeds 21")
+    }
+
+    @Test("BookDetailNavigationTarget issues distinct route identities and parseUseHTML strips standalone trailing 收藏 without clipping prose")
+    func bookDetailNavigationTargetAndUseHTMLIntroRegression() {
+        let book = SearchBookResult(
+            id: "https://source.example|https://source.example/book/1",
+            title: "道诡异仙",
+            author: "狐尾的笔",
+            intro: "<usehtml><p>坐忘道与心素交织的克系修真世界。</p><br>\n  \n  收藏  <button>加入收藏@onclick:java.toast('ok')</button></usehtml>",
+            coverURL: nil,
+            bookURL: "https://source.example/book/1",
+            tocURL: "https://source.example/book/1/toc",
+            latestChapter: "第980章 终章",
+            sourceName: "测试发现源",
+            sourceIdentifier: "https://source.example",
+            sourceType: .legadoSource,
+            wordCount: "235万字",
+            kind: "仙侠,连载中,热榜TOP1"
+        )
+
+        // Repeated taps on the same book after popping back must produce distinct Identifiable IDs.
+        let firstTap = BookDetailNavigationTarget(result: book)
+        let secondTap = BookDetailNavigationTarget(result: book)
+        #expect(firstTap.id != secondTap.id)
+        #expect(firstTap.result == book)
+
+        let parsed = BookDetailUseWebIntroHelper.parseUseHTML(book.intro)
+        #expect(parsed.bodyText == "坐忘道与心素交织的克系修真世界。")
+        #expect(parsed.buttons.count == 1)
+        #expect(parsed.buttons.first?.title == "加入收藏")
+
+        // Legitimate synopsis prose ending in "值得收藏" without separating whitespace must not be clipped.
+        let proseEndingInCollect = "<usehtml><p>本书非常值得收藏</p><button>加入收藏@onclick:java.toast('ok')</button></usehtml>"
+        let parsedProse = BookDetailUseWebIntroHelper.parseUseHTML(proseEndingInCollect)
+        #expect(parsedProse.bodyText == "本书非常值得收藏")
+    }
+
+    @Test("LegadoRuntimeStore caches sourceVariable Keychain reads in memory without poisoning on transient failure or whitespace mismatch")
+    func sourceVariableReadsAvoidRepeatedKeychainIPC() throws {
+        final class KeychainReadCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage: [String: Data] = [:]
+            var forcedReadStatus: OSStatus?
+            private(set) var copyMatchingCountByAccount: [String: Int] = [:]
+
+            func setForcedReadStatus(_ status: OSStatus?) {
+                lock.lock()
+                forcedReadStatus = status
+                lock.unlock()
+            }
+
+            func count(forPrefix prefix: String) -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return copyMatchingCountByAccount
+                    .filter { $0.key.hasPrefix(prefix) }
+                    .values
+                    .reduce(0, +)
+            }
+
+            var operations: KeychainHelper.Operations {
+                KeychainHelper.Operations(
+                    copyMatching: { query in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        self.lock.lock()
+                        defer { self.lock.unlock() }
+                        self.copyMatchingCountByAccount[account, default: 0] += 1
+                        if let forced = self.forcedReadStatus {
+                            return (forced, nil)
+                        }
+                        if let data = self.storage[account] {
+                            return (errSecSuccess, data as NSData)
+                        }
+                        return (errSecItemNotFound, nil)
+                    },
+                    update: { query, attrs in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        self.lock.lock()
+                        defer { self.lock.unlock() }
+                        guard self.storage[account] != nil else { return errSecItemNotFound }
+                        if let data = attrs[kSecValueData as String] as? Data {
+                            self.storage[account] = data
+                        }
+                        return errSecSuccess
+                    },
+                    add: { attrs in
+                        let account = attrs[kSecAttrAccount as String] as? String ?? ""
+                        self.lock.lock()
+                        defer { self.lock.unlock() }
+                        self.storage[account] = attrs[kSecValueData as String] as? Data
+                        return errSecSuccess
+                    },
+                    delete: { query in
+                        let account = query[kSecAttrAccount as String] as? String ?? ""
+                        self.lock.lock()
+                        defer { self.lock.unlock() }
+                        return self.storage.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess
+                    }
+                )
+            }
+        }
+
+        let suite = "test.sourcevar.cache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let counter = KeychainReadCounter()
+        let store = LegadoRuntimeStore(
+            defaults: defaults,
+            keychain: counter.operations,
+            useKeychainForCookies: true
+        )
+        let sourceURL = "https://aggregate-source.example"
+        let sampleResult = SearchBookResult(
+            id: "1",
+            title: "剑来",
+            author: "烽火戏诸侯",
+            intro: "大千世界，无奇不有。",
+            coverURL: nil,
+            bookURL: "https://aggregate-source.example/book/1",
+            tocURL: "https://aggregate-source.example/book/1/toc",
+            latestChapter: "第1章",
+            sourceName: "聚合源",
+            sourceIdentifier: sourceURL,
+            sourceType: .legadoSource
+        )
+
+        // Transient Keychain lock failure must NOT poison sourceVariableCache with "".
+        counter.setForcedReadStatus(errSecInteractionNotAllowed)
+        #expect(store.getSourceVariable(sourceKey: sourceURL).isEmpty)
+        counter.setForcedReadStatus(nil)
+
+        // Simulate 14 repeated media-target evaluations across a single BookDetailView push layout pass (empty sourceVar).
+        let readsBeforeBurst = counter.count(forPrefix: "legado.sourceVar.")
+        for _ in 0..<14 {
+            #expect(!LegadoProvider.isAudioBookResult(sampleResult, store: store))
+            #expect(!LegadoProvider.isMangaBookResult(sampleResult, store: store))
+            #expect(!LegadoProvider.isVideoBookResult(sampleResult, store: store))
+        }
+        #expect(
+            counter.count(forPrefix: "legado.sourceVar.") - readsBeforeBurst <= 1,
+            "Expected missing sourceVariable to hit Keychain at most once, got \(counter.count(forPrefix: "legado.sourceVar.") - readsBeforeBurst) IPC reads"
+        )
+
+        // Writing with trailing whitespace must normalize identically and update the in-memory cache immediately.
+        store.putSourceVariableKey("find_tab", value: "漫画", sourceKey: "  \(sourceURL)  ")
+        let readsAfterWrite = counter.count(forPrefix: "legado.sourceVar.")
+        for _ in 0..<10 {
+            #expect(LegadoProvider.isMangaBookResult(sampleResult, store: store))
+        }
+        #expect(counter.count(forPrefix: "legado.sourceVar.") == readsAfterWrite)
+
+        // Purging must clear the cached value immediately.
+        store.purgeAllData(forSourceKey: sourceURL)
+        #expect(!LegadoProvider.isMangaBookResult(sampleResult, store: store))
     }
 
     @Test("Root tabs (Bookshelf with books, Discover, ReadingStats, Settings) mount and lay out cleanly")
@@ -270,6 +434,45 @@ struct SwiftUIStackSafetyTests {
                 audioHubHost.view.setNeedsLayout()
                 audioHubHost.view.layoutIfNeeded()
                 #expect(audioHubHost.view.bounds.width == 390)
+
+                let sampleDetailResult = SearchBookResult(
+                    id: "stack-audit-book",
+                    title: "诡秘之主",
+                    author: "爱潜水的乌贼",
+                    intro: "<usehtml><p>蒸汽与机械的浪潮中，谁能触及非凡？</p><br>收藏<button>收藏@onclick:java.toast('ok')</button></usehtml>",
+                    coverURL: nil,
+                    bookURL: "https://stack-audit.example/book/1",
+                    tocURL: "https://stack-audit.example/book/1/toc",
+                    latestChapter: "第八卷 愚者",
+                    sourceName: "精选书源",
+                    sourceIdentifier: "https://stack-audit.example",
+                    sourceType: .legadoSource,
+                    wordCount: "446万字",
+                    kind: "奇幻,已完结,神作TOP1"
+                )
+                let dockVisibility = DockVisibilityStore()
+                for viewport in [CGSize(width: 390, height: 844), CGSize(width: 1024, height: 768)] {
+                    let bookDetailHost = UIHostingController(
+                        rootView: NavigationStack {
+                            BookDetailView(result: sampleDetailResult)
+                        }
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.dockOwnerTab, .discover)
+                        .environment(dockVisibility)
+                        .environment(isolatedSettings)
+                        .environment(apiConfig)
+                        .environment(themeManager)
+                        .environment(ttsPlayer)
+                        .modelContainer(container)
+                    )
+                    bookDetailHost.view.frame = CGRect(origin: .zero, size: viewport)
+                    bookDetailHost.view.setNeedsLayout()
+                    bookDetailHost.view.layoutIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                    bookDetailHost.view.setNeedsLayout()
+                    bookDetailHost.view.layoutIfNeeded()
+                    #expect(bookDetailHost.view.bounds.width == viewport.width)
+                }
             }
         }
     }

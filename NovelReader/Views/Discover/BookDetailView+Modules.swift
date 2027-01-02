@@ -5,20 +5,21 @@ import UIKit
 extension BookDetailView {
     // MARK: - Dynamic Module Feed (Driven by Plan 1 / Plan 3 + Native CSS Order & Visibility)
 
-    @ViewBuilder
-    func shelfFeedbackPill(_ message: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(palette.accent)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(palette.inkSecondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(palette.cardElevated, in: Capsule())
-        .transition(.opacity)
+    func shelfFeedbackPill(_ message: String) -> AnyView {
+        AnyView(
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(palette.cardElevated, in: Capsule())
+            .transition(.opacity)
+        )
     }
 
     @ViewBuilder
@@ -39,99 +40,116 @@ extension BookDetailView {
             return true
         }()
 
-        ForEach(Array(modules.enumerated()), id: \.element) { idx, module in
+        ForEach(modules, id: \.self) { module in
             if pairTOCAndComments && module == .comments {
                 EmptyView()
             } else if pairTOCAndComments && module == .toc {
-                HStack(alignment: .top, spacing: 10) {
-                    compactTOCBentoTile
-                    compactCommentsBentoTile
-                }
+                AnyView(
+                    HStack(alignment: .top, spacing: 10) {
+                        compactTOCBentoTile
+                        compactCommentsBentoTile
+                    }
+                )
             } else {
                 renderModule(module, style: style)
             }
         }
     }
 
-    @ViewBuilder
-    func renderModule(_ module: BookDetailModuleID, style: ResolvedBookDetailStyle) -> some View {
+    func renderModule(_ module: BookDetailModuleID, style: ResolvedBookDetailStyle) -> AnyView {
+        // iOS 1 MB stack guard: erases each module branch so BookDetailView does not embed
+        // 3 static copies of a 34-level 9-way _ConditionalContent tree inside one AnyView.
         switch module {
         case .hero:
             if style.layoutStyle == .centered {
-                centeredHeroSection(style: style)
+                return AnyView(centeredHeroSection(style: style))
             } else {
-                bentoHeroCard(style: style)
+                return AnyView(bentoHeroCard(style: style))
             }
 
         case .customCard:
             if let html = detailConfig.htmlTemplate,
                !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                BookDetailSandboxedHTMLCard(
-                    htmlTemplate: html,
-                    css: detailConfig.customCSS ?? "",
-                    values: templateValues,
-                    coverURL: activeResult.coverURL,
-                    referer: activeResult.sourceIdentifier,
-                    height: style.htmlHeight,
-                    palette: palette,
-                    isDark: colorScheme == .dark
+                return AnyView(
+                    BookDetailSandboxedHTMLCard(
+                        htmlTemplate: html,
+                        css: detailConfig.customCSS ?? "",
+                        values: templateValues,
+                        coverURL: activeResult.coverURL,
+                        referer: activeResult.sourceIdentifier,
+                        height: style.htmlHeight,
+                        palette: palette,
+                        isDark: colorScheme == .dark
+                    )
                 )
             }
+            return AnyView(EmptyView())
 
         case .metrics:
             // In centered layout, metrics sit right below the centered title as a sleek glass pill;
             // in bento layout, metrics render as a structured 4-column card.
             if !style.visibleMetrics.isEmpty {
                 if style.layoutStyle == .centered {
-                    centeredMetricsPill(style: style)
+                    return AnyView(centeredMetricsPill(style: style))
                 } else {
-                    bentoMetricsCard(style: style)
+                    return AnyView(bentoMetricsCard(style: style))
                 }
             }
+            return AnyView(EmptyView())
 
         case .tags:
             if !detailKindTags.isEmpty {
-                tagsHorizontalStrip(style: style)
+                return AnyView(tagsHorizontalStrip(style: style))
             }
+            return AnyView(EmptyView())
 
         case .toc:
             if isVideoTarget && relatedSeasons.count > 1 {
-                relatedSeasonsCard
+                return AnyView(
+                    VStack(alignment: .leading, spacing: 14) {
+                        relatedSeasonsCard
+                        tocModuleCard(style: style)
+                    }
+                )
             }
-            tocModuleCard(style: style)
+            return AnyView(tocModuleCard(style: style))
 
         case .comments:
             if supportsCommentsCard {
-                commentsExtensionCard
+                return AnyView(commentsExtensionCard)
             }
+            return AnyView(EmptyView())
 
         case .intro:
             if !activeResult.intro.isEmpty {
-                introModuleCard(style: style)
+                return AnyView(introModuleCard(style: style))
             }
+            return AnyView(EmptyView())
 
         case .characters:
-            aiCharactersModuleCard
+            return AnyView(aiCharactersModuleCard)
 
         case .sources:
             if discoveredSources.count > 1 {
-                alternateSourcesCard
+                return AnyView(alternateSourcesCard)
             }
+            return AnyView(EmptyView())
         }
     }
 
     // MARK: - Plan 1: Centered Editorial Hero
 
     func centeredHeroSection(style: ResolvedBookDetailStyle) -> some View {
-        VStack(spacing: 12) {
+        let shelfBook = existingBook
+        return VStack(spacing: 12) {
             detailCover
                 .frame(width: 128, height: 176)
                 .matchedTransitionSource(id: "detail-cover-\(activeResult.id)", in: detailNamespace)
                 .bookTransitionAnchor(
                     sourceID: "detail-cover-\(activeResult.id)",
-                    bookID: existingBook?.id ?? UUID(),
+                    bookID: shelfBook?.id ?? fallbackAnchorBookID,
                     landingStyle: .pushForward,
-                    isActive: existingBook != nil,
+                    isActive: shelfBook != nil,
                     hideDuringTransition: false
                 )
                 .overlay(alignment: .leading) {
@@ -193,16 +211,17 @@ extension BookDetailView {
     // MARK: - Plan 3: Modular Bento Identity Card
 
     func bentoHeroCard(style: ResolvedBookDetailStyle) -> some View {
-        styledCardContainer {
+        let shelfBook = existingBook
+        return styledCardContainer {
             HStack(alignment: .top, spacing: 14) {
                 detailCover
                     .frame(width: 90, height: 124)
                     .matchedTransitionSource(id: "detail-cover-\(activeResult.id)", in: detailNamespace)
                     .bookTransitionAnchor(
                         sourceID: "detail-cover-\(activeResult.id)",
-                        bookID: existingBook?.id ?? UUID(),
+                        bookID: shelfBook?.id ?? fallbackAnchorBookID,
                         landingStyle: .pushForward,
-                        isActive: existingBook != nil,
+                        isActive: shelfBook != nil,
                         hideDuringTransition: false
                     )
 
@@ -792,112 +811,117 @@ extension BookDetailView {
 
     // MARK: - Bottom Floating iOS 27 Liquid Glass Dock
 
-    var bottomLiquidGlassDock: some View {
-        HStack(spacing: 8) {
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                if ensureBookInShelf() != nil {
-                    withAnimation(AppMotion.snappy) { shelfFeedback = "已加入书架" }
-                }
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: existingBook == nil ? "books.vertical.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(existingBook == nil ? "加入书架" : "已在书架")
-                        .font(.system(size: 10.5, weight: .medium))
-                }
-                .foregroundStyle(existingBook == nil ? palette.inkPrimary : palette.accent)
-                .frame(minWidth: 58, minHeight: 46)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
-            .disabled(existingBook != nil)
-
-            if !isMangaTarget && !isVideoTarget && !isAudioTarget {
+    var bottomLiquidGlassDock: AnyView {
+        let shelfBook = existingBook
+        return AnyView(
+            HStack(spacing: 8) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                    launchTTSFromDetail()
+                    if ensureBookInShelf() != nil {
+                        withAnimation(AppMotion.snappy) { shelfFeedback = "已加入书架" }
+                    }
                 } label: {
                     VStack(spacing: 2) {
-                        if isStartingTTS {
-                            ProgressView().controlSize(.mini).frame(height: 18)
-                        } else {
-                            Image(systemName: "headphones")
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                        Text("听书")
+                        Image(systemName: shelfBook == nil ? "books.vertical.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                        Text(shelfBook == nil ? "加入书架" : "已在书架")
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(palette.inkPrimary)
-                    .frame(minWidth: 50, minHeight: 46)
+                    .foregroundStyle(shelfBook == nil ? palette.inkPrimary : palette.accent)
+                    .frame(minWidth: 58, minHeight: 46)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
-                .disabled(isStartingTTS)
-            }
+                .disabled(shelfBook != nil)
 
-            Button {
-                openPrimaryDestination()
-            } label: {
-                Label(primaryOpenLabel, systemImage: primaryOpenIcon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.primaryButtonFg)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(palette.primaryButtonBg, in: Capsule())
+                if expectedMediaCategory == .novel {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                        launchTTSFromDetail()
+                    } label: {
+                        VStack(spacing: 2) {
+                            if isStartingTTS {
+                                ProgressView().controlSize(.mini).frame(height: 18)
+                            } else {
+                                Image(systemName: "headphones")
+                                    .font(.system(size: 16, weight: .semibold))
+                            }
+                            Text("听书")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(palette.inkPrimary)
+                        .frame(minWidth: 50, minHeight: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StudyCardPressStyle(pressedScale: 0.94))
+                    .disabled(isStartingTTS)
+                }
+
+                Button {
+                    openPrimaryDestination()
+                } label: {
+                    Label(primaryOpenLabel, systemImage: primaryOpenIcon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primaryButtonFg)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(palette.primaryButtonBg, in: Capsule())
+                }
+                .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
             }
-            .buttonStyle(StudyCardPressStyle(pressedScale: 0.97))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .liquidGlassSurface(palette, in: Capsule())
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .liquidGlassSurface(palette, in: Capsule())
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        )
     }
 
-    var topMoreMenu: some View {
-        Menu {
-            Button {
-                showCustomizer = true
-            } label: {
-                Label("自定义详情页（CSS / 模板）", systemImage: "slider.horizontal.3")
-            }
-
-            Button {
-                toggleQuickLayoutPreset()
-            } label: {
-                let next: BookDetailLayoutStyle = resolvedStyle.layoutStyle == .bento ? .centered : .bento
-                Label("切换为「\(next.displayName)」", systemImage: next.systemIcon)
-            }
-
-            Button {
-                triggerManualTOCReload()
-            } label: {
-                Label("刷新详情与目录", systemImage: "arrow.clockwise")
-            }
-
-            Button {
-                UIPasteboard.general.string = "\(activeResult.title) - \(activeResult.author)"
-                withAnimation(AppMotion.snappy) { shelfFeedback = "已复制书名与作者" }
-            } label: {
-                Label("复制书名与作者", systemImage: "doc.on.doc")
-            }
-
-            if let src = matchingLegadoSource,
-               !(src.loginUi?.isEmpty ?? true) || !(src.loginUrl?.isEmpty ?? true) {
-                Divider()
+    var topMoreMenu: AnyView {
+        AnyView(
+            Menu {
                 Button {
-                    showSourceLogin = true
+                    showCustomizer = true
                 } label: {
-                    Label("书源登录 / 配置", systemImage: "person.badge.key")
+                    Label("自定义详情页（CSS / 模板）", systemImage: "slider.horizontal.3")
                 }
+
+                Button {
+                    toggleQuickLayoutPreset()
+                } label: {
+                    let next: BookDetailLayoutStyle = resolvedStyle.layoutStyle == .bento ? .centered : .bento
+                    Label("切换为「\(next.displayName)」", systemImage: next.systemIcon)
+                }
+
+                Button {
+                    triggerManualTOCReload()
+                } label: {
+                    Label("刷新详情与目录", systemImage: "arrow.clockwise")
+                }
+
+                Button {
+                    UIPasteboard.general.string = "\(activeResult.title) - \(activeResult.author)"
+                    withAnimation(AppMotion.snappy) { shelfFeedback = "已复制书名与作者" }
+                } label: {
+                    Label("复制书名与作者", systemImage: "doc.on.doc")
+                }
+
+                if let src = matchingLegadoSource,
+                   !(src.loginUi?.isEmpty ?? true) || !(src.loginUrl?.isEmpty ?? true) {
+                    Divider()
+                    Button {
+                        showSourceLogin = true
+                    } label: {
+                        Label("书源登录 / 配置", systemImage: "person.badge.key")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(palette.inkPrimary)
             }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.body.weight(.medium))
-                .foregroundStyle(palette.inkPrimary)
-        }
-        .accessibilityLabel("更多详情页操作")
+            .accessibilityLabel("更多详情页操作")
+        )
     }
 
     // MARK: - Shared UI Sub-helpers

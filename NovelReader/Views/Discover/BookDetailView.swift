@@ -2,6 +2,19 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+struct BookDetailNavigationTarget: Identifiable, Hashable, Sendable {
+    let navigationID = UUID()
+    let result: SearchBookResult
+    let alternateSources: [SearchBookResult]
+
+    var id: UUID { navigationID }
+
+    init(result: SearchBookResult, alternateSources: [SearchBookResult] = []) {
+        self.result = result
+        self.alternateSources = alternateSources
+    }
+}
+
 struct BookDetailView: View {
     @Environment(\.modelContext) var modelContext
     @Environment(\.colorScheme) var colorScheme
@@ -46,6 +59,7 @@ struct BookDetailView: View {
     @State var cachedLegadoSource: LegadoBookSource?
     @State var cachedBooksKey: String?
     @State var cachedMatchedBooks: [Book] = []
+    @State var fallbackAnchorBookID = UUID()
     @Namespace var detailNamespace
 
     var isTwoColumnLayout: Bool {
@@ -160,68 +174,73 @@ struct BookDetailView: View {
             && book.bookURL == activeResult.bookURL
     }
 
-    var isAudioTarget: Bool {
-        activeResult.sourceType.isAudio
-            || matchingLegadoSource?.isAudioSource == true
-            || existingBook?.isAudioBook == true
-            || LegadoProvider.isAudioBookResult(activeResult, chapters: chapters)
-    }
-
-    var isMangaTarget: Bool {
-        !isAudioTarget && (
-            activeResult.sourceType.isManga
-                || matchingLegadoSource?.isMangaSource == true
-                || existingBook?.isMangaBook == true
-                || LegadoProvider.isMangaBookResult(activeResult, chapters: chapters)
-        )
-    }
-
-    var isVideoTarget: Bool {
-        !isAudioTarget && !isMangaTarget && (
-            activeResult.sourceType.isVideo
-                || matchingLegadoSource?.isVideoSource == true
-                || existingBook?.isVideoBook == true
-                || LegadoProvider.isVideoBookResult(activeResult, chapters: chapters)
-        )
-    }
-
-    var resolvedTargetSourceType: BookSourceType {
-        guard activeResult.sourceType.isLegadoBacked else { return activeResult.sourceType }
-        if isAudioTarget { return .legadoAudio }
-        if isMangaTarget { return .legadoManga }
-        if isVideoTarget { return .legadoVideo }
-        return activeResult.sourceType
-    }
-
     var expectedMediaCategory: BookMediaCategory {
-        if isAudioTarget { return .audio }
-        if isMangaTarget { return .manga }
-        if isVideoTarget { return .video }
+        let source = matchingLegadoSource
+        let shelfBook = existingBook
+        if activeResult.sourceType.isAudio
+            || source?.isAudioSource == true
+            || shelfBook?.isAudioBook == true
+            || LegadoProvider.isAudioBookResult(activeResult, chapters: chapters) {
+            return .audio
+        }
+        if activeResult.sourceType.isManga
+            || source?.isMangaSource == true
+            || shelfBook?.isMangaBook == true
+            || LegadoProvider.isMangaBookResult(activeResult, chapters: chapters) {
+            return .manga
+        }
+        if activeResult.sourceType.isVideo
+            || source?.isVideoSource == true
+            || shelfBook?.isVideoBook == true
+            || LegadoProvider.isVideoBookResult(activeResult, chapters: chapters) {
+            return .video
+        }
         return .novel
     }
 
+    var isAudioTarget: Bool { expectedMediaCategory == .audio }
+    var isMangaTarget: Bool { expectedMediaCategory == .manga }
+    var isVideoTarget: Bool { expectedMediaCategory == .video }
+
+    var resolvedTargetSourceType: BookSourceType {
+        guard activeResult.sourceType.isLegadoBacked else { return activeResult.sourceType }
+        switch expectedMediaCategory {
+        case .audio: return .legadoAudio
+        case .manga: return .legadoManga
+        case .video: return .legadoVideo
+        case .novel: return activeResult.sourceType
+        }
+    }
+
     var mediaKindLabel: String {
-        if isAudioTarget { return "有声" }
-        if isMangaTarget { return "漫画" }
-        if isVideoTarget { return "影视" }
-        return "小说"
+        switch expectedMediaCategory {
+        case .audio: return "有声"
+        case .manga: return "漫画"
+        case .video: return "影视"
+        case .novel: return "小说"
+        }
     }
 
     var primaryOpenLabel: String {
-        if isAudioTarget { return "立即听书" }
-        if isMangaTarget { return "开始看漫" }
-        if isVideoTarget { return "立即追剧" }
-        if let book = existingBook, (book.currentChapterIndex > 0 || book.currentCharOffset > 0) {
-            return "继续阅读"
+        switch expectedMediaCategory {
+        case .audio: return "立即听书"
+        case .manga: return "开始看漫"
+        case .video: return "立即追剧"
+        case .novel:
+            if let book = existingBook, (book.currentChapterIndex > 0 || book.currentCharOffset > 0) {
+                return "继续阅读"
+            }
+            return "立即阅读"
         }
-        return "立即阅读"
     }
 
     var primaryOpenIcon: String {
-        if isAudioTarget { return "headphones" }
-        if isMangaTarget { return "photo.on.rectangle.angled" }
-        if isVideoTarget { return "play.rectangle.fill" }
-        return "book.pages.fill"
+        switch expectedMediaCategory {
+        case .audio: return "headphones"
+        case .manga: return "photo.on.rectangle.angled"
+        case .video: return "play.rectangle.fill"
+        case .novel: return "book.pages.fill"
+        }
     }
 
     var supportsCommentsCard: Bool {
@@ -263,99 +282,101 @@ struct BookDetailView: View {
         )
     }
 
-    var body: some View {
-        let content = AnyView(
-            ZStack {
-                StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
+    func makeDetailMainStage() -> some View {
+        ZStack {
+            StudyCanvasBackgroundView(palette: palette).ignoresSafeArea()
 
-                if isTwoColumnLayout {
-                    HStack(alignment: .top, spacing: 20) {
-                        ScrollView(showsIndicators: false) {
-                            VStack(alignment: .leading, spacing: 14) {
-                                renderModule(.hero, style: resolvedStyle)
-                                if let shelfFeedback {
-                                    shelfFeedbackPill(shelfFeedback)
-                                }
-                                bottomLiquidGlassDock
-                            }
-                            .padding(.top, 12)
-                            .padding(.bottom, 24)
-                        }
-                        .frame(width: 344)
-
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                moduleFeed(excludingHero: true)
-                            }
-                            .padding(.top, 12)
-                            .padding(.bottom, 36)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .adaptiveCenteredContent(maxWidth: 1080)
-                    .padding(.horizontal, 20)
-                } else {
-                    ScrollView {
+            if isTwoColumnLayout {
+                HStack(alignment: .top, spacing: 20) {
+                    ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 14) {
-                            moduleFeed(excludingHero: false)
+                            renderModule(.hero, style: resolvedStyle)
                             if let shelfFeedback {
                                 shelfFeedbackPill(shelfFeedback)
                             }
+                            bottomLiquidGlassDock
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 32)
+                        .padding(.top, 12)
+                        .padding(.bottom, 24)
                     }
-                }
-            }
-            .animation(AppMotion.snappy, value: shelfFeedback)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { newWidth in
-                if newWidth > 0, abs(containerWidth - newWidth) > 2 {
-                    containerWidth = newWidth
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !isTwoColumnLayout {
-                    bottomLiquidGlassDock
-                }
-            }
-            .navigationTitle("书籍详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .hidesMainDock()
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    topMoreMenu
-                }
-            }
-            .task(id: "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)") {
-                refreshCachedLookup()
-                aiAnalysis = BookDetailAICharacterService.shared.cached(for: aiCacheKey)
-                aiErrorMessage = nil
-                tocLoadTask?.cancel()
-                tocLoadTask = nil
-                discoverRelatedSeasonsIfNeeded()
-                if let existing = existingBook, !existing.chapters.isEmpty {
-                    tocLoadGeneration = UUID()
-                    isLoadingChapters = false
-                    chapters = existing.sortedChapters.map {
-                        ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength)
+                    .frame(width: 344)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            moduleFeed(excludingHero: true)
+                        }
+                        .padding(.top, 12)
+                        .padding(.bottom, 36)
                     }
-                    if detailWordCount == nil && detailKindTags.isEmpty && detailConfig.autoPreloadTOC {
-                        await loadChapters(preserveExistingChaptersOnError: true)
+                    .frame(maxWidth: .infinity)
+                }
+                .adaptiveCenteredContent(maxWidth: 1080)
+                .padding(.horizontal, 20)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        moduleFeed(excludingHero: false)
+                        if let shelfFeedback {
+                            shelfFeedbackPill(shelfFeedback)
+                        }
                     }
-                } else if detailConfig.autoPreloadTOC {
-                    await loadChapters(preserveExistingChaptersOnError: false)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
                 }
             }
-            .onDisappear {
-                tocLoadTask?.cancel()
-                tocLoadTask = nil
-                seasonSearchTask?.cancel()
-                seasonSearchTask = nil
+        }
+        .animation(AppMotion.snappy, value: shelfFeedback)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0, abs(containerWidth - newWidth) > 2 {
+                containerWidth = newWidth
             }
-        )
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isTwoColumnLayout {
+                bottomLiquidGlassDock
+            }
+        }
+        .navigationTitle("书籍详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesMainDock()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                topMoreMenu
+            }
+        }
+        .task(id: "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)") {
+            refreshCachedLookup()
+            aiAnalysis = BookDetailAICharacterService.shared.cached(for: aiCacheKey)
+            aiErrorMessage = nil
+            tocLoadTask?.cancel()
+            tocLoadTask = nil
+            discoverRelatedSeasonsIfNeeded()
+            if let existing = existingBook, !existing.chapters.isEmpty {
+                tocLoadGeneration = UUID()
+                isLoadingChapters = false
+                chapters = existing.sortedChapters.map {
+                    ChapterMeta(index: $0.index, title: $0.title, url: $0.url, byteOffset: $0.byteOffset, byteLength: $0.byteLength)
+                }
+                if detailWordCount == nil && detailKindTags.isEmpty && detailConfig.autoPreloadTOC {
+                    await loadChapters(preserveExistingChaptersOnError: true)
+                }
+            } else if detailConfig.autoPreloadTOC {
+                await loadChapters(preserveExistingChaptersOnError: false)
+            }
+        }
+        .onDisappear {
+            tocLoadTask?.cancel()
+            tocLoadTask = nil
+            seasonSearchTask?.cancel()
+            seasonSearchTask = nil
+        }
+    }
+
+    var body: some View {
+        let content = AnyView(makeDetailMainStage())
 
         let detailZoomID = "detail-cover-\(activeResult.id)"
         return content

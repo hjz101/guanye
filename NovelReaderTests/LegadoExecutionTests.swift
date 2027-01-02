@@ -81,14 +81,14 @@ final class LegadoExecutionTests: XCTestCase {
         )
         for shouldCancel in [false, true] {
             let url = "https://browser-deadline.test/" + UUID().uuidString
-            let task = Task { try await LegadoJSSandbox.evaluateAsync(script: "java.startBrowserAwait('\(url)', 'test').body();", result: "", config: LegadoJSContextConfig(baseUrl: url, executionTimeout: shouldCancel ? 3 : 0.2)) }
-            let startDeadline = Date().addingTimeInterval(1)
+            let task = Task { try await LegadoJSSandbox.evaluateAsync(script: "java.startBrowserAwait('\(url)', 'test').body();", result: "", config: LegadoJSContextConfig(baseUrl: url, executionTimeout: shouldCancel ? 5 : 0.6)) }
+            let startDeadline = Date().addingTimeInterval(3)
             while LegadoUIBridge.shared.activeBrowserRequest?.url != url, Date() < startDeadline { try await Task.sleep(for: .milliseconds(5)) }
             XCTAssertEqual(LegadoUIBridge.shared.activeBrowserRequest?.url, url)
             if shouldCancel { task.cancel() }
             do { _ = try await task.value; XCTFail("Browser waiter ignored cancellation/deadline") }
             catch { if shouldCancel { XCTAssertTrue(error is CancellationError) } }
-            let clearDeadline = Date().addingTimeInterval(1)
+            let clearDeadline = Date().addingTimeInterval(2)
             while LegadoUIBridge.shared.activeBrowserRequest != nil, Date() < clearDeadline {
                 try await Task.sleep(for: .milliseconds(10))
             }

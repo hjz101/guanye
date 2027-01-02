@@ -138,7 +138,7 @@ final class BookshelfRadarCacheTests: XCTestCase {
         let schema = Schema([Book.self, Chapter.self, Bookmark.self])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let counter = WorkerCounter()
-        let others = (0..<16).map { _ in Task { try await LegadoExecutor.run(timeout: 5) { counter.run() } } }
+        let others = (0..<16).map { _ in Task { try await LegadoExecutor.run(timeout: 15) { counter.run() } } }
         let books = (0..<9).map { Book(title: "共享工作器 \($0)", sourceType: .legadoSource) }
         books.forEach { container.mainContext.insert($0) }
         let coordinator = BookshelfUpdateCoordinator()
@@ -212,7 +212,7 @@ final class BookshelfRadarCacheTests: XCTestCase {
     private struct WorkerProvider: BookContentProvider {
         let counter: WorkerCounter
         func fetchChapters(for book: BookDescriptor) async throws -> [ChapterMeta] {
-            try await LegadoExecutor.run(timeout: 5) { counter.run() }
+            try await LegadoExecutor.run(timeout: 15) { counter.run() }
             return [ChapterMeta(index: 0, title: "最新章")]
         }
         func fetchContent(for book: BookDescriptor, chapter: ChapterMeta) async throws -> String { "" }

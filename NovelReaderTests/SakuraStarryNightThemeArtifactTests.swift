@@ -57,9 +57,12 @@ struct SakuraStarryNightThemeArtifactTests {
         #expect(imported.pack.referencedAssetFilenames.count == 26)
         #expect(imported.pack.referencedAssetFilenames.allSatisfy { assetStore.image(named: $0) != nil })
 
-        // Verify all 5 bottom tab slots have full 4-state PNG icons and all bundled SF symbol overrides are valid.
+        // Verify all 5 bundled bottom tab slots have full 4-state PNG icons and all SF symbol overrides/defaults are valid.
+        let bundledFourStateTabSlots: Set<ThemeIconSlot> = [
+            .tabBookshelf, .tabDiscover, .tabJournal, .tabSettings, .tabSearch
+        ]
         for slot in ThemeIconSlot.allCases {
-            if slot.group == .tabBar {
+            if bundledFourStateTabSlots.contains(slot) {
                 let override = try #require(imported.pack.iconOverrides[slot.rawValue])
                 #expect(override.imageFilename != nil)
                 #expect(override.selectedImageFilename != nil)

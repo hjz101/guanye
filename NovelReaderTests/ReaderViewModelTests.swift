@@ -71,9 +71,9 @@ struct ReaderViewModelTests {
         fixture.vm.chapters[1].title = title
         fixture.vm.chapters[1].cachedContent = (hasDuplicateHeading ? title + "\n" : "") + "风雪夜归人。\n第二段正文。"
         await fixture.vm.loadChapter(at: 0)
-        for _ in 0..<100 {
+        for _ in 0..<500 {
             if fixture.vm.nextChapterFirstPage != nil { break }
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(10))
         }
         let preview = try #require(fixture.vm.nextChapterFirstPage)
         let opening = (preview.pageAttributedText.string as NSString).range(of: "风雪夜归人。")

@@ -155,7 +155,12 @@ final class FeatureInteractionTests: XCTestCase {
             for pending in [false, true] {
                 let app = launch(appearance, pending: pending)
                 app.buttons["设置"].tap()
-                let webDAV = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'WebDAV 云备份'")).firstMatch
+                let cloudHub = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '云同步与传书存储'")).firstMatch
+                for _ in 0..<6 where !cloudHub.isHittable { app.swipeUp() }
+                XCTAssertTrue(cloudHub.waitForExistence(timeout: 5))
+                XCTAssertTrue(cloudHub.isHittable)
+                cloudHub.tap()
+                let webDAV = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'WebDAV'")).firstMatch
                 for _ in 0..<6 where !webDAV.isHittable { app.swipeUp() }
                 XCTAssertTrue(webDAV.waitForExistence(timeout: 5))
                 XCTAssertTrue(webDAV.isHittable)

@@ -59,9 +59,9 @@ final class AuditBatch1FixesTests: XCTestCase {
         XCTAssertEqual(vm.currentChapterIndex, 1)
         XCTAssertEqual(vm.renderToken, tailSegment.renderToken)
 
-        // 1. UTF-16 offset computed directly from tailSegment.paragraphs
+        // 1. UTF-16 offset aligns with rendered CoreText offset (chapter title + newline + paragraph 0 + newline)
         vm.updateVerticalReadingPosition(paragraphIndex: 1, renderToken: tailSegment.renderToken)
-        let expectedOffset = ch1Para0.utf16.count + 1
+        let expectedOffset = "\(ch1.title)\n\(ch1Para0)\n".utf16.count
         XCTAssertEqual(vm.currentCharOffset, expectedOffset)
 
         // 2. AI visible context updates for tail chapter

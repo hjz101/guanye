@@ -63,20 +63,32 @@ final class BookshelfRadarRenderingTests: XCTestCase {
         XCTAssertTrue(URLProtocol.registerClass(RadarShelfProtocol.self))
         defer { URLProtocol.unregisterClass(RadarShelfProtocol.self) }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        // Retain in-memory SwiftData containers until the test finishes so a SwiftUI `@Query`
+        // observer tearing down from the light pass cannot crash when the dark pass saves.
+        var retainedContainers: [ModelContainer] = []
+        defer { retainedContainers.removeAll() }
         for scheme in [ColorScheme.light, .dark] {
             RadarShelfProtocol.chapterCount = 1
             let suite = "radar.controls." + UUID().uuidString
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            let tts = TTSPlayer()
+            defer {
+                tts.stop()
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: directory)
+            }
             let settings = ReaderSettingsStore(defaults: defaults)
             settings.shelfIsGrid = false
             settings.shelfSortOrder = .recentUpdate
             let api = CustomAPIConfigStore(defaults: defaults)
             api.baseURL = "https://radar-ui.test"
             api.isEnabled = true
-            let manager = ThemeManager(defaults: defaults)
+            let manager = ThemeManager(defaults: defaults, storageDirectory: directory,
+                assetStore: ThemeAssetStore(directoryURL: directory.appendingPathComponent("Assets")))
             let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])
             let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+            retainedContainers.append(container)
             let online = Book(title: "长安夜雨", author: "山河客", sourceType: .customAPI, sourceIdentifier: "shelf")
             let local = Book(title: "本地精装藏书", sourceType: .localTXT)
             container.mainContext.insert(online)
@@ -84,7 +96,7 @@ final class BookshelfRadarRenderingTests: XCTestCase {
             try container.mainContext.save()
             let radar = BookshelfUpdateCoordinator()
             let root = BookshelfView(updateRadar: radar).environment(manager).environment(settings).environment(api)
-                .environment(TTSPlayer()).modelContainer(container).environment(\.colorScheme, scheme)
+                .environment(tts).modelContainer(container).environment(\.colorScheme, scheme)
             let host = UIHostingController(rootView: root)
             let window = UIWindow(windowScene: scene)
             window.frame = scene.effectiveGeometry.coordinateSpace.bounds
@@ -123,6 +135,9 @@ final class BookshelfRadarRenderingTests: XCTestCase {
             try await capture(window, scheme: scheme, state: "production-refresh-cached")
             settings.shelfIsGrid = true
             try await capture(window, scheme: scheme, state: "production-cached-grid")
+            window.isHidden = true
+            window.rootViewController = nil
+            try await Task.sleep(for: .milliseconds(50))
             print("Production shelf controls: refreshControl valueChanged and UISwitch valueChanged, opt-in persisted, latest body saved; no button tap or pull gesture synthesized; scheme=\(scheme)")
         }
     }

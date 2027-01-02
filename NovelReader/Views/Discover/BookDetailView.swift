@@ -6,12 +6,102 @@ struct BookDetailNavigationTarget: Identifiable, Hashable, Sendable {
     let navigationID = UUID()
     let result: SearchBookResult
     let alternateSources: [SearchBookResult]
+    let preloadedSource: LegadoBookSource?
 
     var id: UUID { navigationID }
 
-    init(result: SearchBookResult, alternateSources: [SearchBookResult] = []) {
+    init(
+        result: SearchBookResult,
+        alternateSources: [SearchBookResult] = [],
+        preloadedSource: LegadoBookSource? = nil
+    ) {
         self.result = result
         self.alternateSources = alternateSources
+        self.preloadedSource = preloadedSource
+    }
+
+    static func == (lhs: BookDetailNavigationTarget, rhs: BookDetailNavigationTarget) -> Bool {
+        lhs.navigationID == rhs.navigationID
+            && lhs.result == rhs.result
+            && lhs.alternateSources == rhs.alternateSources
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(navigationID)
+        hasher.combine(result)
+        hasher.combine(alternateSources)
+    }
+}
+
+/// Non-observable reference memo that coalesces repeated first-frame SwiftData lookups
+/// inside `BookDetailView.body` (before `.task` runs) without mutating `@State` during view updates.
+@MainActor
+final class BookDetailLookupMemo {
+    private let initialPreloadedSource: LegadoBookSource?
+    private(set) var sourceKey: String?
+    private(set) var legadoSource: LegadoBookSource?
+    private(set) var booksKey: String?
+    private(set) var matchedBooks: [Book] = []
+    private(set) var sourceStoreFetchCount: Int = 0
+    private(set) var booksStoreFetchCount: Int = 0
+
+    init(preloadedSource: LegadoBookSource? = nil, initialSourceIdentifier: String = "") {
+        self.initialPreloadedSource = preloadedSource
+        if let preloadedSource,
+           !initialSourceIdentifier.isEmpty,
+           preloadedSource.bookSourceUrl == initialSourceIdentifier {
+            self.sourceKey = initialSourceIdentifier
+            self.legadoSource = preloadedSource
+        }
+    }
+
+    func resolveSource(
+        isLegadoBacked: Bool,
+        sourceIdentifier: String,
+        in modelContext: ModelContext,
+        forceReload: Bool = false
+    ) -> LegadoBookSource? {
+        guard isLegadoBacked, !sourceIdentifier.isEmpty else {
+            sourceKey = sourceIdentifier
+            legadoSource = nil
+            return nil
+        }
+        if !forceReload, sourceKey == sourceIdentifier {
+            return legadoSource
+        }
+        sourceStoreFetchCount += 1
+        var descriptor = FetchDescriptor<BookSourceRecord>(
+            predicate: #Predicate<BookSourceRecord> { $0.sourceURL == sourceIdentifier }
+        )
+        descriptor.fetchLimit = 1
+        let fetched = (try? modelContext.fetch(descriptor).first)?.parsedSource
+            ?? (initialPreloadedSource?.bookSourceUrl == sourceIdentifier ? initialPreloadedSource : nil)
+        sourceKey = sourceIdentifier
+        legadoSource = fetched
+        return fetched
+    }
+
+    func resolveMatchedBooks(
+        lookupKey: String,
+        bookURL: String,
+        sourceIdentifier: String,
+        in modelContext: ModelContext,
+        forceReload: Bool = false
+    ) -> [Book] {
+        if !forceReload, booksKey == lookupKey {
+            return matchedBooks.filter { !$0.isDeleted && $0.modelContext != nil }
+        }
+        booksStoreFetchCount += 1
+        var descriptor = FetchDescriptor<Book>(
+            predicate: #Predicate<Book> {
+                $0.bookURL == bookURL && $0.sourceIdentifier == sourceIdentifier
+            }
+        )
+        descriptor.fetchLimit = 4
+        let fetched = (try? modelContext.fetch(descriptor)) ?? []
+        booksKey = lookupKey
+        matchedBooks = fetched
+        return fetched.filter { !$0.isDeleted && $0.modelContext != nil }
     }
 }
 
@@ -55,10 +145,8 @@ struct BookDetailView: View {
     @State var isLoadingSeasons = false
     @State var seasonSearchTask: Task<Void, Never>?
     @State var containerWidth: CGFloat = 390
-    @State var cachedSourceKey: String?
-    @State var cachedLegadoSource: LegadoBookSource?
-    @State var cachedBooksKey: String?
-    @State var cachedMatchedBooks: [Book] = []
+    @State var lookupMemo: BookDetailLookupMemo
+    @State var lookupRevision: Int = 0
     @State var fallbackAnchorBookID = UUID()
     @Namespace var detailNamespace
 
@@ -66,7 +154,11 @@ struct BookDetailView: View {
         AdaptiveLayoutMetrics.isBookDetailTwoColumn(width: containerWidth)
     }
 
-    init(result: SearchBookResult, alternateSources: [SearchBookResult] = []) {
+    init(
+        result: SearchBookResult,
+        alternateSources: [SearchBookResult] = [],
+        preloadedSource: LegadoBookSource? = nil
+    ) {
         self.result = result
         let merged: [SearchBookResult] = {
             if alternateSources.isEmpty { return [result] }
@@ -83,6 +175,12 @@ struct BookDetailView: View {
         self._detailStatus = State(initialValue: seedMeta.parsedStatus)
         self._detailRankBadge = State(initialValue: seedMeta.parsedRankBadge)
         self._detailKindTags = State(initialValue: seedMeta.displayTags)
+        self._lookupMemo = State(
+            initialValue: BookDetailLookupMemo(
+                preloadedSource: preloadedSource,
+                initialSourceIdentifier: result.sourceIdentifier
+            )
+        )
     }
 
     var palette: AppSkinPalette {
@@ -105,57 +203,56 @@ struct BookDetailView: View {
         "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)"
     }
 
-    func refreshCachedLookup() {
+    func refreshCachedLookup(force: Bool = true) {
         let sourceKey = activeResult.sourceIdentifier
-        if activeResult.sourceType.isLegadoBacked, !sourceKey.isEmpty {
-            var descriptor = FetchDescriptor<BookSourceRecord>(
-                predicate: #Predicate<BookSourceRecord> { $0.sourceURL == sourceKey }
-            )
-            descriptor.fetchLimit = 1
-            cachedLegadoSource = (try? modelContext.fetch(descriptor).first)?.parsedSource
-        } else {
-            cachedLegadoSource = nil
-        }
-        cachedSourceKey = sourceKey
+        let key = activeLookupKey
+        let needsSourceFetch = force || lookupMemo.sourceKey != sourceKey
+        let needsBooksFetch = force || lookupMemo.booksKey != key
+        guard needsSourceFetch || needsBooksFetch else { return }
 
-        cachedMatchedBooks = fetchMatchingBooksFromStore()
-        cachedBooksKey = activeLookupKey
+        if needsSourceFetch {
+            _ = lookupMemo.resolveSource(
+                isLegadoBacked: activeResult.sourceType.isLegadoBacked,
+                sourceIdentifier: sourceKey,
+                in: modelContext,
+                forceReload: force
+            )
+        }
+        if needsBooksFetch {
+            _ = lookupMemo.resolveMatchedBooks(
+                lookupKey: key,
+                bookURL: activeResult.bookURL,
+                sourceIdentifier: sourceKey,
+                in: modelContext,
+                forceReload: force
+            )
+        }
+        lookupRevision &+= 1
     }
 
     var matchingLegadoSource: LegadoBookSource? {
-        guard activeResult.sourceType.isLegadoBacked else { return nil }
-        if cachedSourceKey == activeResult.sourceIdentifier {
-            return cachedLegadoSource
-        }
-        let targetURL = activeResult.sourceIdentifier
-        var descriptor = FetchDescriptor<BookSourceRecord>(
-            predicate: #Predicate<BookSourceRecord> { $0.sourceURL == targetURL }
+        _ = lookupRevision
+        return lookupMemo.resolveSource(
+            isLegadoBacked: activeResult.sourceType.isLegadoBacked,
+            sourceIdentifier: activeResult.sourceIdentifier,
+            in: modelContext,
+            forceReload: false
         )
-        descriptor.fetchLimit = 1
-        return (try? modelContext.fetch(descriptor).first)?.parsedSource
     }
 
     var matchingLegadoProvider: LegadoProvider? {
         matchingLegadoSource.map { LegadoProvider(source: $0) }
     }
 
-    func fetchMatchingBooksFromStore() -> [Book] {
-        let targetBookURL = activeResult.bookURL
-        let targetSourceID = activeResult.sourceIdentifier
-        var descriptor = FetchDescriptor<Book>(
-            predicate: #Predicate<Book> {
-                $0.bookURL == targetBookURL && $0.sourceIdentifier == targetSourceID
-            }
-        )
-        descriptor.fetchLimit = 4
-        return (try? modelContext.fetch(descriptor)) ?? []
-    }
-
     func fetchMatchingBooks() -> [Book] {
-        if cachedBooksKey == activeLookupKey {
-            return cachedMatchedBooks.filter { !$0.isDeleted && $0.modelContext != nil }
-        }
-        return fetchMatchingBooksFromStore()
+        _ = lookupRevision
+        return lookupMemo.resolveMatchedBooks(
+            lookupKey: activeLookupKey,
+            bookURL: activeResult.bookURL,
+            sourceIdentifier: activeResult.sourceIdentifier,
+            in: modelContext,
+            forceReload: false
+        )
     }
 
     var existingBook: Book? {
@@ -348,7 +445,7 @@ struct BookDetailView: View {
             }
         }
         .task(id: "\(activeResult.sourceIdentifier)|\(activeResult.bookURL)") {
-            refreshCachedLookup()
+            refreshCachedLookup(force: false)
             aiAnalysis = BookDetailAICharacterService.shared.cached(for: aiCacheKey)
             aiErrorMessage = nil
             tocLoadTask?.cancel()
@@ -423,7 +520,7 @@ struct BookDetailView: View {
                 VideoPlayerView(book: book)
                     .navigationTransition(.zoom(sourceID: detailZoomID, in: detailNamespace))
             }
-            .fullScreenCover(isPresented: $showAudioPlayer) {
+            .fullScreenCover(isPresented: $showAudioPlayer, onDismiss: { refreshCachedLookup() }) {
                 AudiobookPlayerView { showAudioPlayer = false }
                     .navigationTransition(.zoom(sourceID: detailZoomID, in: detailNamespace))
             }
@@ -458,7 +555,7 @@ struct BookDetailView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
-            .sheet(isPresented: $showSourceLogin) {
+            .sheet(isPresented: $showSourceLogin, onDismiss: { refreshCachedLookup() }) {
                 if let src = matchingLegadoSource {
                     NavigationStack {
                         BookSourceLoginView(source: src)

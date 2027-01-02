@@ -102,6 +102,7 @@ struct DiscoverView: View {
     @State var filterStatusNotice: String?
     @State var loadGeneration = UUID()
     @State var filterOperationID = UUID()
+    @State var activeReloadToken = UUID()
     @State var activeFilterTask: Task<Void, Never>?
     @State var activeReloadTask: Task<Void, Never>?
     @State var focusedLoadTask: Task<Void, Never>?
@@ -202,16 +203,87 @@ struct DiscoverView: View {
         )
     }
 
+    func resolvePreloadedLegadoSource(for book: SearchBookResult) -> LegadoBookSource? {
+        guard book.sourceType.isLegadoBacked else { return nil }
+        let key = book.sourceIdentifier
+        guard !key.isEmpty else { return nil }
+        if let matched = exploreSources.first(where: { $0.bookSourceUrl == key }) {
+            return matched
+        }
+        return enabledBookSources.first(where: { $0.sourceURL == key })?.parsedSource
+    }
+
+    /// Immediately cancels all in-flight Discover fetches/filters so all 4 `LegadoExecutor` workers
+    /// are freed for `BookDetailView` and no `@MainActor` shelf mutations fire mid-push.
+    func suspendBackgroundDiscoverTasks() {
+        let hadActiveWork = activeFilterTask != nil
+            || activeReloadTask != nil
+            || focusedLoadTask != nil
+            || !lazyShelfTasks.isEmpty
+            || isApplyingFilter
+            || isLoadingFocused
+        if hadActiveWork {
+            loadGeneration = UUID()
+            focusedLoadGeneration = UUID()
+            filterOperationID = UUID()
+        }
+        activeFilterTask?.cancel()
+        activeFilterTask = nil
+        activeReloadToken = UUID()
+        activeReloadTask?.cancel()
+        activeReloadTask = nil
+        focusedLoadTask?.cancel()
+        focusedLoadTask = nil
+        isLoadingFocused = false
+        isLoadingSingleKinds = false
+        isLoadingCustomAPI = false
+        cancelAllLazySingleStoreShelfLoads()
+        isApplyingFilter = false
+        for idx in aggregatedShelves.indices where !aggregatedShelves[idx].hasLoaded && aggregatedShelves[idx].isLoading {
+            aggregatedShelves[idx].isLoading = false
+        }
+        for idx in singleSourceShelves.indices where !singleSourceShelves[idx].hasLoaded && singleSourceShelves[idx].isLoading {
+            singleSourceShelves[idx].isLoading = false
+        }
+    }
+
+    var hasUnfinishedStorefrontWork: Bool {
+        switch selection {
+        case .allAggregated:
+            if totalActiveDiscoverSources == 0 { return false }
+            return aggregatedShelves.isEmpty
+                || aggregatedShelves.contains(where: { !$0.hasLoaded && $0.errorMessage == nil })
+        case .singleSource:
+            guard activeSingleSource != nil else { return false }
+            if focusedKind != nil {
+                return focusedBooks.isEmpty && focusedError == nil
+            }
+            return (singleSourceKinds.isEmpty && singleKindsError == nil)
+                || singleSourceShelves.prefix(3).contains(where: { !$0.hasLoaded && $0.errorMessage == nil })
+        case .customAPI:
+            return hasRealCustomAPI && customAPIBooks.isEmpty
+        }
+    }
+
     func openBookDetail(_ book: SearchBookResult, alternateSources: [SearchBookResult] = []) {
         guard selectedBookDetail == nil else { return }
-        selectedBookDetail = BookDetailNavigationTarget(result: book, alternateSources: alternateSources)
+        suspendBackgroundDiscoverTasks()
+        selectedBookDetail = BookDetailNavigationTarget(
+            result: book,
+            alternateSources: alternateSources,
+            preloadedSource: resolvePreloadedLegadoSource(for: book)
+        )
     }
 
     var body: some View {
         NavigationStack {
             discoverMainStage
                 .navigationDestination(item: $selectedBookDetail) { target in
-                    BookDetailView(result: target.result, alternateSources: target.alternateSources)
+                    BookDetailView(
+                        result: target.result,
+                        alternateSources: target.alternateSources,
+                        preloadedSource: target.preloadedSource
+                    )
                 }
                 .sheet(isPresented: $showCategorySheet) {
                     if let source = activeSingleSource {
@@ -236,15 +308,16 @@ struct DiscoverView: View {
         AnyView(discoverScrollCanvas)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
-                activeFilterTask?.cancel()
-                activeFilterTask = nil
-                activeReloadTask?.cancel()
-                activeReloadTask = nil
-                focusedLoadTask?.cancel()
-                focusedLoadTask = nil
-                isLoadingFocused = false
-                cancelAllLazySingleStoreShelfLoads()
-                isApplyingFilter = false
+                suspendBackgroundDiscoverTasks()
+            }
+            .onChange(of: selectedBookDetail) { _, next in
+                if next == nil,
+                   !appPrivacyLocked,
+                   activeReloadTask == nil,
+                   activeFilterTask == nil,
+                   hasUnfinishedStorefrontWork {
+                    launchBackgroundReload(forceRefresh: false)
+                }
             }
             .onAppear {
                 TasteProfileStore.shared.rebuildIfNeeded(modelContext: modelContext)

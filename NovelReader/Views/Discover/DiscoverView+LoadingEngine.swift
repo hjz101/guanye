@@ -11,7 +11,14 @@ extension DiscoverView {
     /// Cancels any previous reload (immediately freeing blocked Legado workers) and runs a fresh tracked reload.
     func runManagedReload(forceRefresh: Bool) async {
         activeReloadTask?.cancel()
+        let token = UUID()
+        activeReloadToken = token
         let task = Task { @MainActor in
+            defer {
+                if activeReloadToken == token {
+                    activeReloadTask = nil
+                }
+            }
             await triggerReload(forceRefresh: forceRefresh)
         }
         activeReloadTask = task
@@ -24,7 +31,14 @@ extension DiscoverView {
 
     func launchBackgroundReload(forceRefresh: Bool) {
         activeReloadTask?.cancel()
+        let token = UUID()
+        activeReloadToken = token
         activeReloadTask = Task { @MainActor in
+            defer {
+                if activeReloadToken == token {
+                    activeReloadTask = nil
+                }
+            }
             await triggerReload(forceRefresh: forceRefresh)
         }
     }
@@ -108,6 +122,7 @@ extension DiscoverView {
                 title: title,
                 books: cachedBooks,
                 isLoading: cachedBooks.isEmpty,
+                hasLoaded: !cachedBooks.isEmpty,
                 errorMessage: nil
             )
         }
@@ -124,6 +139,7 @@ extension DiscoverView {
                     title: "自有书库 · 站长精选",
                     books: cachedAPI,
                     isLoading: cachedAPI.isEmpty,
+                    hasLoaded: !cachedAPI.isEmpty,
                     errorMessage: nil
                 )
             )
@@ -181,6 +197,7 @@ extension DiscoverView {
             guard let targetKind = Self.preferredInitialKind(in: kinds) else {
                 updateAggregatedShelf(id: source.bookSourceUrl) {
                     $0.isLoading = false
+                    $0.hasLoaded = true
                     $0.errorMessage = "该书源暂无可解析榜单"
                 }
                 return
@@ -205,12 +222,13 @@ extension DiscoverView {
                 $0.title = "\(Self.shortSourceTitle(source.bookSourceName)) · \(targetKind.title)"
                 $0.books = fetchedBooks
                 $0.isLoading = false
+                $0.hasLoaded = true
                 $0.errorMessage = nil
             }
         } catch where Self.isCancellationError(error) {
             if loadGeneration == generation {
                 updateAggregatedShelf(id: source.bookSourceUrl) {
-                    if $0.books.isEmpty { $0.isLoading = false }
+                    if !$0.hasLoaded { $0.isLoading = false }
                 }
             }
             return
@@ -218,6 +236,7 @@ extension DiscoverView {
             guard loadGeneration == generation else { return }
             updateAggregatedShelf(id: source.bookSourceUrl) {
                 $0.isLoading = false
+                $0.hasLoaded = true
                 $0.errorMessage = error.localizedDescription
             }
         }
@@ -228,6 +247,7 @@ extension DiscoverView {
             updateAggregatedShelf(id: "__custom_api__") {
                 $0.books = customAPIBooks
                 $0.isLoading = false
+                $0.hasLoaded = true
             }
             return
         }
@@ -238,6 +258,7 @@ extension DiscoverView {
         updateAggregatedShelf(id: "__custom_api__") {
             $0.books = fetched
             $0.isLoading = false
+            $0.hasLoaded = true
         }
     }
 

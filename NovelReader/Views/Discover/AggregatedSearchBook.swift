@@ -509,7 +509,11 @@ struct AggregatedSourceCompareSheet: View {
             .navigationTitle("全源比对表")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $selectedBookDetail) { target in
-                BookDetailView(result: target.result, alternateSources: target.alternateSources)
+                BookDetailView(
+                    result: target.result,
+                    alternateSources: target.alternateSources,
+                    preloadedSource: target.preloadedSource
+                )
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

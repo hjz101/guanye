@@ -250,6 +250,25 @@ struct SourceSearchView: View {
         return localHits.filter { matchedBookIDs.contains($0.bookID) }
     }
 
+    private func resolvePreloadedLegadoSource(for book: SearchBookResult) -> LegadoBookSource? {
+        guard book.sourceType.isLegadoBacked else { return nil }
+        let key = book.sourceIdentifier
+        guard !key.isEmpty else { return nil }
+        if let matched = cachedSourceFilter?.sources.first(where: { $0.bookSourceUrl == key }) {
+            return matched
+        }
+        return enabledBookSources.first(where: { $0.sourceURL == key })?.parsedSource
+    }
+
+    private func suspendActiveSearchForDetailPush() {
+        guard isSearching || activeSearchTask != nil else { return }
+        searchGeneration = UUID()
+        activeSearchTask?.cancel()
+        activeSearchTask = nil
+        localService.cancel()
+        isSearching = false
+    }
+
     var body: some View {
         NavigationStack {
             AnyView(
@@ -357,9 +376,11 @@ struct SourceSearchView: View {
                                     palette: palette,
                                     onSelectGroup: { group in
                                         guard selectedBookDetail == nil else { return }
+                                        suspendActiveSearchForDetailPush()
                                         selectedBookDetail = BookDetailNavigationTarget(
                                             result: group.primary,
-                                            alternateSources: group.sources
+                                            alternateSources: group.sources,
+                                            preloadedSource: resolvePreloadedLegadoSource(for: group.primary)
                                         )
                                     },
                                     onOpenCompare: { comparingGroup = $0 }
@@ -405,7 +426,11 @@ struct SourceSearchView: View {
             )
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $selectedBookDetail) { target in
-                BookDetailView(result: target.result, alternateSources: target.alternateSources)
+                BookDetailView(
+                    result: target.result,
+                    alternateSources: target.alternateSources,
+                    preloadedSource: target.preloadedSource
+                )
             }
             .onAppear {
                 loadRecentQueries()

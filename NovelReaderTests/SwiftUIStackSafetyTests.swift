@@ -168,10 +168,16 @@ struct SwiftUIStackSafetyTests {
         )
 
         // Repeated taps on the same book after popping back must produce distinct Identifiable IDs.
-        let firstTap = BookDetailNavigationTarget(result: book)
-        let secondTap = BookDetailNavigationTarget(result: book)
+        let sampleSourceJSON = #"{"bookSourceUrl":"https://source.example","bookSourceName":"测试发现源","bookSourceType":0}"#
+        let decodedSource = try? JSONDecoder().decode(LegadoBookSource.self, from: Data(sampleSourceJSON.utf8))
+        #expect(decodedSource != nil)
+
+        let firstTap = BookDetailNavigationTarget(result: book, preloadedSource: decodedSource)
+        let secondTap = BookDetailNavigationTarget(result: book, preloadedSource: decodedSource)
         #expect(firstTap.id != secondTap.id)
+        #expect(firstTap != secondTap)
         #expect(firstTap.result == book)
+        #expect(firstTap.preloadedSource?.bookSourceUrl == "https://source.example")
 
         let parsed = BookDetailUseWebIntroHelper.parseUseHTML(book.intro)
         #expect(parsed.bodyText == "坐忘道与心素交织的克系修真世界。")
@@ -302,6 +308,76 @@ struct SwiftUIStackSafetyTests {
         // Purging must clear the cached value immediately.
         store.purgeAllData(forSourceKey: sourceURL)
         #expect(!LegadoProvider.isMangaBookResult(sampleResult, store: store))
+    }
+
+    @Test("BookDetailLookupMemo eliminates redundant first-frame SwiftData fetches and refreshes on shelf mutation")
+    @MainActor
+    func bookDetailLookupMemoCoalescesFirstFrameSwiftDataFetches() throws {
+        let schema = NovelReaderApp.appSchema
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+
+        let rawJSON1 = #"{"bookSourceUrl":"https://source-a.example","bookSourceName":"发现源A","bookSourceType":0}"#
+        let rawJSON2 = #"{"bookSourceUrl":"https://source-b.example","bookSourceName":"发现源B","bookSourceType":2}"#
+        let sourceA = try JSONDecoder().decode(LegadoBookSource.self, from: Data(rawJSON1.utf8))
+        context.insert(BookSourceRecord(sourceURL: "https://source-a.example", name: "发现源A", rawJSON: rawJSON1))
+        context.insert(BookSourceRecord(sourceURL: "https://source-b.example", name: "发现源B", rawJSON: rawJSON2))
+        try context.save()
+
+        // 1. Preloaded source from DiscoverView / SourceSearchView hits 0 BookSourceRecord SQLite queries across 12 first-frame accesses.
+        let preloadedMemo = BookDetailLookupMemo(
+            preloadedSource: sourceA,
+            initialSourceIdentifier: "https://source-a.example"
+        )
+        for _ in 0..<12 {
+            let resolved = preloadedMemo.resolveSource(
+                isLegadoBacked: true,
+                sourceIdentifier: "https://source-a.example",
+                in: context
+            )
+            #expect(resolved?.bookSourceName == "发现源A")
+            let matched = preloadedMemo.resolveMatchedBooks(
+                lookupKey: "https://source-a.example|https://source-a.example/book/42",
+                bookURL: "https://source-a.example/book/42",
+                sourceIdentifier: "https://source-a.example",
+                in: context
+            )
+            #expect(matched.isEmpty)
+        }
+        #expect(preloadedMemo.sourceStoreFetchCount == 0)
+        #expect(preloadedMemo.booksStoreFetchCount == 1)
+
+        // 2. Inserting a Book and forcing reload updates matchedBooks immediately.
+        let inserted = Book(
+            title: "道诡异仙",
+            author: "狐尾的笔",
+            sourceType: .legadoSource,
+            sourceIdentifier: "https://source-a.example",
+            bookURL: "https://source-a.example/book/42"
+        )
+        context.insert(inserted)
+        try context.save()
+
+        let refreshedBooks = preloadedMemo.resolveMatchedBooks(
+            lookupKey: "https://source-a.example|https://source-a.example/book/42",
+            bookURL: "https://source-a.example/book/42",
+            sourceIdentifier: "https://source-a.example",
+            in: context,
+            forceReload: true
+        )
+        #expect(refreshedBooks.count == 1)
+        #expect(preloadedMemo.booksStoreFetchCount == 2)
+
+        // 3. Switching to another source invalidates cleanly and coalesces subsequent reads into 1 fetch.
+        for _ in 0..<8 {
+            let switched = preloadedMemo.resolveSource(
+                isLegadoBacked: true,
+                sourceIdentifier: "https://source-b.example",
+                in: context
+            )
+            #expect(switched?.isMangaSource == true)
+        }
+        #expect(preloadedMemo.sourceStoreFetchCount == 1)
     }
 
     @Test("Root tabs (Bookshelf with books, Discover, ReadingStats, Settings) mount and lay out cleanly")
@@ -450,11 +526,15 @@ struct SwiftUIStackSafetyTests {
                     wordCount: "446万字",
                     kind: "奇幻,已完结,神作TOP1"
                 )
+                let preloadedDetailSource = try? JSONDecoder().decode(
+                    LegadoBookSource.self,
+                    from: Data(#"{"bookSourceUrl":"https://stack-audit.example","bookSourceName":"精选书源","bookSourceType":0}"#.utf8)
+                )
                 let dockVisibility = DockVisibilityStore()
                 for viewport in [CGSize(width: 390, height: 844), CGSize(width: 1024, height: 768)] {
                     let bookDetailHost = UIHostingController(
                         rootView: NavigationStack {
-                            BookDetailView(result: sampleDetailResult)
+                            BookDetailView(result: sampleDetailResult, preloadedSource: preloadedDetailSource)
                         }
                         .environment(\.colorScheme, scheme)
                         .environment(\.dockOwnerTab, .discover)

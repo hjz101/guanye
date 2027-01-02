@@ -123,9 +123,13 @@ enum CustomFontManager {
         if !registered {
             let error = cfError?.takeRetainedValue()
             let code = error.map { Int(CFErrorGetCode($0)) }
-            // Only "already registered by another URL" is tolerated; a genuine failure must
-            // not leave an orphaned copy on disk.
-            if code != 105 /* kCTFontManagerErrorAlreadyRegistered */ {
+            // Tolerate both same-URL (`alreadyRegistered` = 105) and same-PostScript-name
+            // (`duplicatedName` = 305, logged as `GSFont: "<name>" already exists`) so re-importing
+            // a theme/font already registered in-process succeeds; a genuine failure must not leave
+            // an orphaned copy on disk.
+            let isAlreadyRegistered = code == CTFontManagerError.alreadyRegistered.rawValue
+                || code == CTFontManagerError.duplicatedName.rawValue
+            if !isAlreadyRegistered {
                 let reason = error?.localizedDescription ?? "系统注册失败"
                 try? FileManager.default.removeItem(at: destURL)
                 throw BookProviderError.parseError("字体注册失败：\(reason)")

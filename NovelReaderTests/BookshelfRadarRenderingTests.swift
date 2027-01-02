@@ -7,6 +7,11 @@ import XCTest
 /// Hosts the production bookshelf and real radar state transitions on the selected simulator.
 @MainActor
 final class BookshelfRadarRenderingTests: XCTestCase {
+    /// Retain in-memory SwiftData containers hosted by SwiftUI `@Query` views for the test
+    /// process lifetime so iOS 26 `_SwiftData_SwiftUI` `NotificationCenter` observers tearing down
+    /// asynchronously never dereference a deallocated container during a subsequent `context.save()`.
+    private static var retainedContainers: [ModelContainer] = []
+
     func testBookshelfRadarRendersWarmLinenAndWalnutWithRealBatchResults() async throws {
         let suite = "radar.visual." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -25,6 +30,7 @@ final class BookshelfRadarRenderingTests: XCTestCase {
         let tts = TTSPlayer()
         let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        Self.retainedContainers.append(container)
         let books = [Book(title: "长安夜雨 · 灯下故人", author: "山河客", sourceType: .customAPI),
                      Book(title: "山河入梦", author: "纸上长安", sourceType: .customAPI),
                      Book(title: "无封面的本地藏书", sourceType: .localTXT, totalChapters: 12)]
@@ -63,10 +69,6 @@ final class BookshelfRadarRenderingTests: XCTestCase {
         XCTAssertTrue(URLProtocol.registerClass(RadarShelfProtocol.self))
         defer { URLProtocol.unregisterClass(RadarShelfProtocol.self) }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        // Retain in-memory SwiftData containers until the test finishes so a SwiftUI `@Query`
-        // observer tearing down from the light pass cannot crash when the dark pass saves.
-        var retainedContainers: [ModelContainer] = []
-        defer { retainedContainers.removeAll() }
         for scheme in [ColorScheme.light, .dark] {
             RadarShelfProtocol.chapterCount = 1
             let suite = "radar.controls." + UUID().uuidString
@@ -88,7 +90,7 @@ final class BookshelfRadarRenderingTests: XCTestCase {
                 assetStore: ThemeAssetStore(directoryURL: directory.appendingPathComponent("Assets")))
             let schema = Schema([Book.self, Chapter.self, Bookmark.self, BookSourceRecord.self, ReplaceRule.self, ReadingSession.self, LocalReaderNote.self])
             let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
-            retainedContainers.append(container)
+            Self.retainedContainers.append(container)
             let online = Book(title: "长安夜雨", author: "山河客", sourceType: .customAPI, sourceIdentifier: "shelf")
             let local = Book(title: "本地精装藏书", sourceType: .localTXT)
             container.mainContext.insert(online)

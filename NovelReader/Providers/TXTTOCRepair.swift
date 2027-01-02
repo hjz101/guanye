@@ -338,17 +338,38 @@ enum TXTTOCRepair {
         let autosave = context.autosaveEnabled
         context.autosaveEnabled = false
         defer { context.autosaveEnabled = autosave }
+        let oldChapters = book.chapters
+        let oldChapterSnapshots = book.sortedChapters.map { ch in
+            (
+                id: ch.id,
+                index: ch.index,
+                title: ch.title,
+                url: ch.url,
+                byteOffset: ch.byteOffset,
+                byteLength: ch.byteLength,
+                cachedContent: ch.cachedContent,
+                cachedCommentsJSON: ch.cachedCommentsJSON
+            )
+        }
+        let oldChapterIDs = oldChapterSnapshots.map(\.id)
+        let oldTotalChapters = book.totalChapters
+        let oldConfigData = book.txtChapterConfigurationData
+        let oldChapterIndex = book.currentChapterIndex
+        let oldCharOffset = book.currentCharOffset
+        let oldBookmarkStates = book.bookmarks.map { ($0, $0.chapterIndex, $0.chapterTitle, $0.charOffset, $0.positionKind) }
+        var replacement: [Chapter] = []
+        var oldNoteStates: [(LocalReaderNote, Int, String, Int)] = []
         do {
             // Fetch notes BEFORE mutating SwiftData models: in iOS 26 SwiftData, `context.fetch`
             // can implicitly persist pending changes even with `autosaveEnabled = false`, which
             // would defeat `context.rollback()` if `save(context)` fails later.
             let bookID = book.id
             let notes = try context.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID }))
-            let old = book.chapters
-            let replacement = preview.chapters.map { Chapter(index: $0.index, title: $0.title, byteOffset: $0.byteOffset, byteLength: $0.byteLength, book: book) }
+            oldNoteStates = notes.map { ($0, $0.chapterIndex, $0.chapterTitle, $0.paragraphIndex) }
+            replacement = preview.chapters.map { Chapter(index: $0.index, title: $0.title, byteOffset: $0.byteOffset, byteLength: $0.byteLength, book: book) }
             replacement.forEach { context.insert($0) }
             book.chapters = replacement
-            old.forEach { context.delete($0) }
+            oldChapters.forEach { context.delete($0) }
             book.totalChapters = replacement.count
             book.txtChapterConfigurationData = try JSONEncoder().encode(TXTChapterConfiguration(rule: preview.rule, revision: UUID()))
             for (record, destination) in destinations {
@@ -372,6 +393,53 @@ enum TXTTOCRepair {
             try save(context)
         } catch {
             context.rollback()
+            // On iOS 26 SwiftData, `ModelContext.rollback()` can fail to revert scalar and
+            // relationship mutations on `@Attribute(.unique)` models (`Book`/`Chapter`) after
+            // bulk child insert+delete. Explicitly restore the pre-apply snapshot if anything lingered.
+            if book.totalChapters != oldTotalChapters
+                || book.txtChapterConfigurationData != oldConfigData
+                || book.currentChapterIndex != oldChapterIndex
+                || book.currentCharOffset != oldCharOffset
+                || book.sortedChapters.map(\.id) != oldChapterIDs {
+                for ch in replacement where !ch.isDeleted {
+                    context.delete(ch)
+                }
+                if oldChapters.allSatisfy({ !$0.isDeleted && $0.modelContext != nil }) {
+                    book.chapters = oldChapters
+                } else {
+                    let restored = oldChapterSnapshots.map { snap -> Chapter in
+                        let ch = Chapter(
+                            id: snap.id,
+                            index: snap.index,
+                            title: snap.title,
+                            url: snap.url,
+                            byteOffset: snap.byteOffset,
+                            byteLength: snap.byteLength,
+                            cachedContent: snap.cachedContent,
+                            book: book
+                        )
+                        ch.cachedCommentsJSON = snap.cachedCommentsJSON
+                        context.insert(ch)
+                        return ch
+                    }
+                    book.chapters = restored
+                }
+                book.totalChapters = oldTotalChapters
+                book.txtChapterConfigurationData = oldConfigData
+                book.currentChapterIndex = oldChapterIndex
+                book.currentCharOffset = oldCharOffset
+                for (bm, ci, ct, off, pk) in oldBookmarkStates {
+                    bm.chapterIndex = ci
+                    bm.chapterTitle = ct
+                    bm.charOffset = off
+                    bm.positionKind = pk
+                }
+                for (note, ci, ct, pi) in oldNoteStates {
+                    note.chapterIndex = ci
+                    note.chapterTitle = ct
+                    note.paragraphIndex = pi
+                }
+            }
             throw error
         }
     }

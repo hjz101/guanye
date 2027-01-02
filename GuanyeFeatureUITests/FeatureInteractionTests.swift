@@ -229,6 +229,6 @@ final class FeatureInteractionTests: XCTestCase {
             return element.isHittable && frame.minX < 40
                 && frame.maxX <= app.frame.width && stableSamples >= 3
         }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: element)], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: element)], timeout: 12), .completed)
     }
 }

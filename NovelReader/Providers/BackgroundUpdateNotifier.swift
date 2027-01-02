@@ -235,6 +235,7 @@ final class BackgroundUpdateNotifier {
                 try context.save()
             }
         } catch {
+            context.rollback()
             return false
         }
 

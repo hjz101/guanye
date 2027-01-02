@@ -604,6 +604,9 @@ enum WebArticleImporter {
         let response: URLResponse
         do {
             let (bytes, resp) = try await session.bytes(for: req, delegate: redirectDelegate)
+            if redirectDelegate.didBlockRedirect {
+                throw WebArticleExtractor.ExtractionError.blockedHost
+            }
             response = resp
             if let http = resp as? HTTPURLResponse {
                 guard (200...299).contains(http.statusCode) else {

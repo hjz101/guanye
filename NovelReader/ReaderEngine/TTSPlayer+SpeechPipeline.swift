@@ -373,12 +373,6 @@ extension TTSPlayer {
         isSynthesizingAudio = (snapshot.activeEngine != .system) && !hasMemoryHit
         updateNowPlayingInfo()
 
-        if snapshot.activeEngine != .system {
-            // Start / top up the rolling multi-segment lookahead immediately (including while the
-            // current segment is synthesizing) and prune prefetches outside the active window.
-            scheduleUpcomingPrefetches()
-        }
-
         synthesisTask = Task { [weak self] in
             guard let self, await self.activateMainAudioSession(epoch: epoch) else { return }
             if snapshot.activeEngine == .system {
@@ -422,6 +416,7 @@ extension TTSPlayer {
                     snapshot: snapshot,
                     requestedRate: segmentRate
                 )
+                self.scheduleUpcomingPrefetches()
             } catch {
                 guard !Task.isCancelled, self.canOutput(epoch: epoch) else { return }
                 if self.activeSynthesisKey == key { self.activeSynthesisKey = nil }

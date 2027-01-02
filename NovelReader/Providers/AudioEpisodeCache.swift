@@ -225,6 +225,23 @@ enum AudioVoiceBoostProcessor {
             return nil
         }
 
+        guard let tap = createProcessingTap(preset: preset, smartSpeedMeter: smartSpeedMeter) else {
+            return nil
+        }
+
+        let params = AVMutableAudioMixInputParameters(track: audioTrack)
+        params.audioTapProcessor = tap
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [params]
+        return mix
+    }
+
+    /// Creates the `MTAudioProcessingTap` in a `nonisolated` scope so Swift 6 does not inject
+    /// `@MainActor` executor assertions (`_dispatch_assert_queue_fail`) into CoreMedia audio-thread callbacks.
+    private nonisolated static func createProcessingTap(
+        preset: AudioTonePreset,
+        smartSpeedMeter: (@Sendable (Float, Double) -> Void)?
+    ) -> MTAudioProcessingTap? {
         let state = TapState(preset: preset, smartSpeedMeter: smartSpeedMeter)
         let unmanaged = Unmanaged.passRetained(state)
 
@@ -354,11 +371,6 @@ enum AudioVoiceBoostProcessor {
             unmanaged.release()
             return nil
         }
-
-        let params = AVMutableAudioMixInputParameters(track: audioTrack)
-        params.audioTapProcessor = tap
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = [params]
-        return mix
+        return tap
     }
 }

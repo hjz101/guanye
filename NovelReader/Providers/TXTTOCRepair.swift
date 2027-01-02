@@ -339,6 +339,11 @@ enum TXTTOCRepair {
         context.autosaveEnabled = false
         defer { context.autosaveEnabled = autosave }
         do {
+            // Fetch notes BEFORE mutating SwiftData models: in iOS 26 SwiftData, `context.fetch`
+            // can implicitly persist pending changes even with `autosaveEnabled = false`, which
+            // would defeat `context.rollback()` if `save(context)` fails later.
+            let bookID = book.id
+            let notes = try context.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID }))
             let old = book.chapters
             let replacement = preview.chapters.map { Chapter(index: $0.index, title: $0.title, byteOffset: $0.byteOffset, byteLength: $0.byteLength, book: book) }
             replacement.forEach { context.insert($0) }
@@ -346,8 +351,6 @@ enum TXTTOCRepair {
             old.forEach { context.delete($0) }
             book.totalChapters = replacement.count
             book.txtChapterConfigurationData = try JSONEncoder().encode(TXTChapterConfiguration(rule: preview.rule, revision: UUID()))
-            let bookID = book.id
-            let notes = try context.fetch(FetchDescriptor<LocalReaderNote>(predicate: #Predicate { $0.bookID == bookID }))
             for (record, destination) in destinations {
                 switch record.kind {
                 case .progress:

@@ -68,7 +68,6 @@ final class MangaImageCache: @unchecked Sendable {
     private let disk: MediaDiskStore
     private let session: URLSession
     private let ownershipLock = NSLock()
-    private let ownershipPersistQueue = DispatchQueue(label: "NovelReader.manga.ownership.io", qos: .utility)
     private var owners: [String: Set<String>] = [:]
     private var chapterImages: [String: [LegadoProvider.ResolvedMangaImage]] = [:]
     private var ownershipURL: URL { disk.directory.appendingPathComponent(".book-ownership.json") }
@@ -337,17 +336,12 @@ final class MangaImageCache: @unchecked Sendable {
     }
 
     private func saveOwnership() {
-        let ownersSnapshot = owners
-        let chaptersSnapshot = chapterImages
-        let ownersTarget = ownershipURL
-        let chaptersTarget = chaptersURL
-        ownershipPersistQueue.async {
-            if let data = try? JSONEncoder().encode(ownersSnapshot) {
-                try? data.write(to: ownersTarget, options: .atomic)
-            }
-            if let chapters = try? JSONEncoder().encode(chaptersSnapshot) {
-                try? chapters.write(to: chaptersTarget, options: .atomic)
-            }
+        try? FileManager.default.createDirectory(at: disk.directory, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(owners) {
+            try? data.write(to: ownershipURL, options: .atomic)
+        }
+        if let chapters = try? JSONEncoder().encode(chapterImages) {
+            try? chapters.write(to: chaptersURL, options: .atomic)
         }
     }
 }

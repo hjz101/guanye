@@ -176,18 +176,26 @@ final class MediaDiskStore: @unchecked Sendable {
     let directory: URL
     private let queue = DispatchQueue(label: "NovelReader.media.disk.\(UUID().uuidString)", qos: .utility)
     private let accepts: @Sendable (URL) -> Bool
+    private let onEvict: (@Sendable (URL) -> Void)?
     private let byteLimit: Int64
     private let fileLimit: Int
     private var revisions: [String: Revision] = [:]
     private var pins: [URL: Int] = [:]
     private var trackedBytes: Int64?
     private var trackedCount: Int?
-    private var knownURLs: Set<URL> = []
+    private var knownSizes: [URL: Int64] = [:]
     private var lastDirectoryMtime: Date?
 
-    init(directory: URL, byteLimit: Int64 = 200 * 1024 * 1024, fileLimit: Int = 500, accepts: @escaping @Sendable (URL) -> Bool) {
+    init(
+        directory: URL,
+        byteLimit: Int64 = 200 * 1024 * 1024,
+        fileLimit: Int = 500,
+        accepts: @escaping @Sendable (URL) -> Bool,
+        onEvict: (@Sendable (URL) -> Void)? = nil
+    ) {
         self.directory = directory
         self.accepts = accepts
+        self.onEvict = onEvict
         self.byteLimit = max(0, byteLimit)
         self.fileLimit = max(0, fileLimit)
         queue.sync { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
@@ -207,7 +215,8 @@ final class MediaDiskStore: @unchecked Sendable {
         queue.sync {
             guard let data = try? Data(contentsOf: url) else { return nil }
             touch(url)
-            if trackedCount != nil && !knownURLs.contains(url.standardizedFileURL) {
+            let stdURL = url.standardizedFileURL
+            if trackedCount != nil && knownSizes[stdURL] != Int64(data.count) {
                 trackedBytes = nil
                 trackedCount = nil
             }
@@ -220,16 +229,17 @@ final class MediaDiskStore: @unchecked Sendable {
             let minBytes = Int64(minimumSize)
             let match = fileEntries(in: folder)
                 .filter { $0.url.lastPathComponent.hasPrefix(prefix) && $0.size > minBytes }
-                .max { $0.date < $1.date }?.url
+                .max { $0.date < $1.date }
             if let match {
-                touch(match)
-                if pin { pins[match, default: 0] += 1 }
-                if trackedCount != nil && !knownURLs.contains(match.standardizedFileURL) {
+                touch(match.url)
+                let stdURL = match.url.standardizedFileURL
+                if pin { pins[stdURL, default: 0] += 1 }
+                if trackedCount != nil && knownSizes[stdURL] != match.size {
                     trackedBytes = nil
                     trackedCount = nil
                 }
             }
-            return match
+            return match?.url
         }
     }
 
@@ -242,7 +252,8 @@ final class MediaDiskStore: @unchecked Sendable {
         queue.sync {
             let oldSize = size(url)
             if (try? FileManager.default.removeItem(at: url)) != nil {
-                knownURLs.remove(url.standardizedFileURL)
+                knownSizes.removeValue(forKey: url.standardizedFileURL)
+                onEvict?(url)
                 if let tb = trackedBytes, let tc = trackedCount {
                     trackedBytes = max(0, tb - oldSize)
                     trackedCount = max(0, tc - 1)
@@ -265,9 +276,10 @@ final class MediaDiskStore: @unchecked Sendable {
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: destination, options: .atomic)
             touch(destination)
-            knownURLs.insert(destination.standardizedFileURL)
+            let newSize = Int64(data.count)
+            knownSizes[destination.standardizedFileURL] = newSize
             if let tb = trackedBytes, let tc = trackedCount {
-                trackedBytes = max(0, tb - oldSize) + Int64(data.count)
+                trackedBytes = max(0, tb - oldSize) + newSize
                 trackedCount = tc + (existed ? 0 : 1)
                 lastDirectoryMtime = directoryMtime()
             }
@@ -298,7 +310,7 @@ final class MediaDiskStore: @unchecked Sendable {
                 try FileManager.default.moveItem(at: staging, to: destination)
             }
             touch(destination)
-            knownURLs.insert(destination.standardizedFileURL)
+            knownSizes[destination.standardizedFileURL] = incomingSize
             if let tb = trackedBytes, let tc = trackedCount {
                 trackedBytes = max(0, tb - oldSize) + incomingSize
                 trackedCount = tc + (existed ? 0 : 1)
@@ -312,19 +324,20 @@ final class MediaDiskStore: @unchecked Sendable {
     func clear(in folder: URL? = nil) {
         queue.sync {
             let root = folder ?? directory
+            let rootPrefix = root.standardizedFileURL.path + "/"
             revisions = revisions.filter { !$0.key.hasPrefix(root.path + "/") }
-            pins = pins.filter { !$0.key.path.hasPrefix(root.path + "/") }
+            pins = pins.filter { !$0.key.path.hasPrefix(rootPrefix) }
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if folder == nil {
                 trackedBytes = 0
                 trackedCount = 0
-                knownURLs.removeAll()
+                knownSizes.removeAll()
                 lastDirectoryMtime = directoryMtime()
             } else {
                 trackedBytes = nil
                 trackedCount = nil
-                knownURLs = knownURLs.filter { !$0.path.hasPrefix(root.path + "/") }
+                knownSizes = knownSizes.filter { !$0.key.path.hasPrefix(rootPrefix) }
                 lastDirectoryMtime = nil
             }
         }
@@ -332,9 +345,10 @@ final class MediaDiskStore: @unchecked Sendable {
 
     func unpin(_ url: URL) {
         queue.sync {
-            if let count = pins[url], count > 1 { pins[url] = count - 1 }
-            else { pins.removeValue(forKey: url) }
-            pruneIfNeeded()
+            let stdURL = url.standardizedFileURL
+            if let count = pins[stdURL], count > 1 { pins[stdURL] = count - 1 }
+            else { pins.removeValue(forKey: stdURL) }
+            prune()
         }
     }
 
@@ -355,27 +369,36 @@ final class MediaDiskStore: @unchecked Sendable {
         let entries = fileEntries(in: directory)
         var bytes = entries.reduce(Int64(0)) { $0 + $1.size }
         var count = entries.count
-        var surviving = Set(entries.map { $0.url.standardizedFileURL })
+        var surviving: [URL: Int64] = Dictionary(
+            entries.map { ($0.url.standardizedFileURL, $0.size) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         if bytes <= byteLimit && count <= fileLimit {
             trackedBytes = bytes
             trackedCount = count
-            knownURLs = surviving
+            knownSizes = surviving
             lastDirectoryMtime = directoryMtime()
             return
         }
-        for entry in entries.sorted(by: { $0.date < $1.date }) {
+        let protectedStd = protected?.standardizedFileURL
+        for entry in entries.sorted(by: { lhs, rhs in
+            if lhs.date != rhs.date { return lhs.date < rhs.date }
+            return lhs.url.path < rhs.url.path
+        }) {
             guard bytes > byteLimit || count > fileLimit else { break }
-            guard entry.url != protected, pins[entry.url] == nil else { continue }
+            let entryStd = entry.url.standardizedFileURL
+            guard entryStd != protectedStd, pins[entryStd] == nil else { continue }
             do {
                 try FileManager.default.removeItem(at: entry.url)
                 bytes -= entry.size
                 count -= 1
-                surviving.remove(entry.url.standardizedFileURL)
+                surviving.removeValue(forKey: entryStd)
+                onEvict?(entry.url)
             } catch { /* A failed removal is retried on the next cache operation. */ }
         }
         trackedBytes = bytes
         trackedCount = count
-        knownURLs = surviving
+        knownSizes = surviving
         lastDirectoryMtime = directoryMtime()
     }
 

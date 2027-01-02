@@ -399,6 +399,18 @@ private enum LiveBridgeAssetUploadSlot: Sendable {
                 guard !iconKey.isEmpty else {
                     return .failure(LiveBridgeAssetUploadError(response: .error("图标槽位名称为空")))
                 }
+                if let direct = ThemeIconSlot(rawValue: iconKey) {
+                    return .success(.icon(direct.rawValue))
+                }
+                // Normalize dotted/snake/kebab aliases (e.g. "tab.bookshelf") to canonical ThemeIconSlot rawValue.
+                let normalizedKey = iconKey
+                    .replacingOccurrences(of: ".", with: "")
+                    .replacingOccurrences(of: "_", with: "")
+                    .replacingOccurrences(of: "-", with: "")
+                    .lowercased()
+                if let canonical = ThemeIconSlot.allCases.first(where: { $0.rawValue.lowercased() == normalizedKey }) {
+                    return .success(.icon(canonical.rawValue))
+                }
                 return .success(.icon(iconKey))
             }
             return .failure(LiveBridgeAssetUploadError(response: .error("不支持的素材槽位：\(rawSlot)")))

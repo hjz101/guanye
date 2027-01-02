@@ -484,11 +484,27 @@ extension LegadoBrowserRequest {
         ))
     }
 
+    private static let createdDataStoreIDsKey = "legado.webview.createdDataStoreIDs.v1"
+
+    @MainActor
+    private static func recordCreatedDataStoreIdentifier(_ id: UUID) {
+        var ids = Set(UserDefaults.standard.stringArray(forKey: createdDataStoreIDsKey) ?? [])
+        if ids.insert(id.uuidString).inserted {
+            UserDefaults.standard.set(Array(ids), forKey: createdDataStoreIDsKey)
+        }
+    }
+
     @MainActor
     static func removePersistentWebData(for sourceKey: String) async {
         let trimmed = sourceKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let id = websiteDataStoreIdentifier(for: trimmed)
+        // Skip WebKit store removal when no persistent store was ever created for this source;
+        // avoids unnecessary WebKit XPC startup and an iOS 26.5 Simulator crash when removing
+        // uncreated identifiers before WebKit's RunLoop is initialized.
+        var ids = Set(UserDefaults.standard.stringArray(forKey: createdDataStoreIDsKey) ?? [])
+        guard ids.remove(id.uuidString) != nil else { return }
+        UserDefaults.standard.set(Array(ids), forKey: createdDataStoreIDsKey)
         try? await WKWebsiteDataStore.remove(forIdentifier: id)
     }
 
@@ -502,7 +518,9 @@ extension LegadoBrowserRequest {
            !key.isEmpty,
            (htmlContent?.isEmpty ?? true),
            store === LegadoRuntimeStore.shared {
-            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.websiteDataStoreIdentifier(for: key))
+            let id = Self.websiteDataStoreIdentifier(for: key)
+            Self.recordCreatedDataStoreIdentifier(id)
+            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: id)
         } else {
             configuration.websiteDataStore = .nonPersistent()
         }

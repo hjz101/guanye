@@ -594,16 +594,22 @@ final class TTSOfflineAudioCache {
         }
 
         func insert(_ name: String) {
-            lock.withLock {
-                if seeded { names.insert(name) }
-            }
+            lock.lock()
+            defer { lock.unlock() }
+            if seeded { names.insert(name) }
+        }
+
+        func remove(_ name: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if seeded { names.remove(name) }
         }
 
         func clear() {
-            lock.withLock {
-                seeded = true
-                names.removeAll()
-            }
+            lock.lock()
+            defer { lock.unlock() }
+            seeded = true
+            names.removeAll()
         }
     }
 
@@ -625,11 +631,14 @@ final class TTSOfflineAudioCache {
             resolvedDirectory = caches.appendingPathComponent("GuanyeTTSOfflineAudio", isDirectory: true)
         }
         self.directory = resolvedDirectory
+        let index = filenameIndex
         self.diskStore = MediaDiskStore(
             directory: resolvedDirectory,
             byteLimit: byteLimit,
-            fileLimit: fileLimit
-        ) { $0.pathExtension == "audio" }
+            fileLimit: fileLimit,
+            accepts: { $0.pathExtension == "audio" },
+            onEvict: { url in index.remove(url.lastPathComponent) }
+        )
     }
 
     nonisolated static func diskFilename(forKey key: String) -> String {
